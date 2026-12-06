@@ -1,12 +1,19 @@
 //! 串口连接的回环（接缝 4）。伪终端对的从端当串口设备，主端当板子那一头。
 
 use dbg_transport::testutil::{PtyPair, WAIT};
-use dbg_transport::{ConnectError, Event, SerialSpec, Spec, open};
+use dbg_transport::{
+    ConnectError, DataBits, Event, FlowControl, Parity, SerialSpec, Spec, StopBits, open,
+};
 
 fn spec(board: &PtyPair) -> Spec {
     Spec::Serial(SerialSpec {
         port: board.slave_path().to_string_lossy().into_owned(),
         baud: 115_200,
+        // 旧版界面的默认值：8 数据位、无校验、1 停止位、无流控。
+        data_bits: DataBits::Eight,
+        parity: Parity::None,
+        stop_bits: StopBits::One,
+        flow_control: FlowControl::None,
     })
 }
 
@@ -57,9 +64,54 @@ async fn a_serial_port_that_is_not_there_is_reported_as_an_error() {
     let missing = Spec::Serial(SerialSpec {
         port: "/dev/ttyDOES-NOT-EXIST".into(),
         baud: 115_200,
+        data_bits: DataBits::Eight,
+        parity: Parity::None,
+        stop_bits: StopBits::One,
+        flow_control: FlowControl::None,
     });
 
     assert!(matches!(open(missing).await, Err(ConnectError::Serial(_))));
+}
+
+/// 旧版收发页参数全集的并集：数据位 5/6/7/8 × 校验 无/偶/奇 × 停止位 1/2 ×
+/// 流控 无 / RTS-CTS / XON-XOFF，共 72 组。伪终端不校验线路参数，能钉住的
+/// 就是票面要的「能设、打开成功、字节照走」；参数在真串口上的生效由维护者
+/// 在日常机上验（票面 Notes 的既定分工）。
+#[tokio::test]
+async fn every_parameter_combination_sets_opens_and_passes_bytes() {
+    for data_bits in [
+        DataBits::Five,
+        DataBits::Six,
+        DataBits::Seven,
+        DataBits::Eight,
+    ] {
+        for parity in [Parity::None, Parity::Even, Parity::Odd] {
+            for stop_bits in [StopBits::One, StopBits::Two] {
+                for flow_control in [
+                    FlowControl::None,
+                    FlowControl::Hardware,
+                    FlowControl::Software,
+                ] {
+                    let board = PtyPair::open().unwrap();
+                    let mut connection = open(Spec::Serial(SerialSpec {
+                        port: board.slave_path().to_string_lossy().into_owned(),
+                        baud: 115_200,
+                        data_bits,
+                        parity,
+                        stop_bits,
+                        flow_control,
+                    }))
+                    .await
+                    .unwrap();
+
+                    connection.send(b"ping", None).await.unwrap();
+                    assert_eq!(board.read(4, WAIT).await.unwrap(), b"ping");
+
+                    connection.close().await;
+                }
+            }
+        }
+    }
 }
 
 #[tokio::test]

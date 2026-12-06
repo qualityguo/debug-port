@@ -13,6 +13,7 @@ pub mod testutil;
 
 use bytes::Bytes;
 use russh::client;
+pub use serialport::{DataBits, FlowControl, Parity, StopBits};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -36,11 +37,24 @@ pub enum Spec {
     Udp(NetSpec),
 }
 
-/// 串口：8 个数据位、无校验、1 个停止位、无流控。
+/// 串口：旧版收发页/终端页收发参数的全集。
 #[derive(Clone)]
 pub struct SerialSpec {
     pub port: String,
     pub baud: u32,
+    /// 数据位 5/6/7/8（旧版收发页 DATA_BITS 的并集）。
+    pub data_bits: DataBits,
+    /// 校验：无/奇/偶（旧版 PARITY 的并集）。
+    pub parity: Parity,
+    /// 停止位 1/2。旧版下拉框里的「1.5」在这套栈里没有第三种取值，这不是搬丢：
+    /// pyserial 在 POSIX 上本来就把 1.5 当 2 配——serialposix.py 里
+    /// `cflag |= CSTOPB  # XXX same as TWO.. there is no POSIX support for 1.5`，
+    /// 不报错。serialport 的枚举同样只有 1/2，正好照实映射；旧界面要不要保留
+    /// 「1.5」选项是 M4 的事，保留了也落在这两格里的 2 上。
+    pub stop_bits: StopBits,
+    /// 流控：无 / RTS-CTS（硬件）/ XON-XOFF（软件）。旧版界面只有这三组固定
+    /// 搭配（FLOW_CONTROL 的 rtscts + xonxoff 两个布尔），一一对应。
+    pub flow_control: FlowControl,
 }
 
 /// 网络连接共用的地址：`""` 和 `"0.0.0.0"` 在本机一侧是绑定全部地址（旧版
