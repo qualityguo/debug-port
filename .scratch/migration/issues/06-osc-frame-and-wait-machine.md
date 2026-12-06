@@ -24,6 +24,13 @@
 
 ## Comments
 
+**2026-12-06 双轴评审修复。** Spec/Standards 两轴合起来的四处，全部落地：
+
+- **第 4 处钉住的行为分歧**（评审抓到）：旧版字面量分支提前命中**从不带 note**（note 只在正则分支），我原先一视同仁——已改成 note 只给正则命中（ADR 0004 照搬），补测试 `a_literal_hit_still_returns_early_but_never_carries_a_note` 钉住；「字面量在累计文本里出现仍提前命中」也由这条覆盖（票面验收项原先只有实现没测试）。
+- `Marker::uid()` 抽出（feed 和 memorize_in_text 共用 start-or-end 语义）。
+- **旧版 `bytes` 字段的归属**：PatternHit/IdleSettled 的 `bytes` = `len(text.encode())`，text 是原始文本所以等于 `text.len()`，M5 转 JSON 时派生，不进结构体；`FrameResult.bytes` 保留字段（text 是清洗过的，字节数派生不出来）。
+- 记忆清空时机：旧版每次调用入口查，新版逐次插入查（超 1024 即清），单次调用内可超限的旧行为不同，良性，披露于此。
+
 **2026-12-06 实现完成，待 code-review。** `osc.rs` 三块：`scan_markers`（手写扫描，等价旧版 `_OSC3008_RE`，含「悬着不算完整标记」的语义）、`FrameMemory`（每连接一份的 uuid 记忆，等价旧版模块级 `_FRAME_SEEN`，M5 层持有）、`WaitMachine`（判定本体，喂 `(文本, 时刻, 记忆)`）。正则用 `regex` crate（05 先进来的 dev 依赖转正），编译时加 `(?m)` 对齐旧版 `re.M`，原始写法留作超时提示。
 
 21 条测试。移植时钉住的三处旧行为（都不直观，但 ADR 0004）：

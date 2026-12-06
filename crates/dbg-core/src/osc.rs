@@ -40,6 +40,13 @@ pub struct Marker<'a> {
     pub range: Range<usize>,
 }
 
+impl Marker<'_> {
+    /// 防重复认领用的 uuid：start 优先，空串不算（旧版 `start or end` 的语义）。
+    pub fn uid(&self) -> Option<&str> {
+        truthy(self.params.get("start")).or(truthy(self.params.get("end")))
+    }
+}
+
 /// 找出文本里全部 OSC 3008 标记。标记从 `ESC ] 3008;` 开始，
 /// 到 BEL（`0x07`）或 ST（`ESC \`）结束；结尾是悬着的 ESC 时不算完整标记。
 pub fn scan_markers(text: &str) -> Vec<Marker<'_>> {
@@ -129,8 +136,7 @@ impl FrameMemory {
     /// 把文本里出现的帧 uuid 全记下（send 前排空残留时用，等价旧版 `_memorize_osc`）。
     pub fn memorize_in_text(&mut self, text: &str) {
         for marker in scan_markers(text) {
-            let uid = truthy(marker.params.get("start")).or(truthy(marker.params.get("end")));
-            if let Some(uid) = uid {
+            if let Some(uid) = marker.uid() {
                 self.memorize(uid);
             }
         }
@@ -177,18 +183,18 @@ impl Pattern {
         }
     }
 
-    /// 在一段文本里找命中（提前返回用：累计文本整体）。
-    fn hit(&self, text: &str) -> Option<String> {
+    /// 在一段文本里找命中，带「是否正则」标记（提前返回的 note 只给正则，照旧版）。
+    fn hit(&self, text: &str) -> Option<(String, bool)> {
         match self {
-            Self::Regex { rx, .. } => rx.find(text).map(|m| m.as_str().to_owned()),
-            Self::Literal(lit) => text.contains(lit.as_str()).then(|| lit.clone()),
+            Self::Regex { rx, .. } => rx.find(text).map(|m| (m.as_str().to_owned(), true)),
+            Self::Literal(lit) => text.contains(lit.as_str()).then(|| (lit.clone(), false)),
             Self::Never => None,
         }
     }
 
     /// 在帧文本里找命中（帧结束的权威判定用）。字面量也认（第 10 节第 6 条）。
     fn hit_frame(&self, frame_text: &str) -> Option<String> {
-        self.hit(frame_text)
+        self.hit(frame_text).map(|(matched, _)| matched)
     }
 }
 
@@ -313,7 +319,7 @@ impl WaitMachine {
                         self.frame_start = marker.range.end;
                         self.frame_open = true;
                     }
-                    let uid = start_id.or(end_id);
+                    let uid = marker.uid();
                     if let Some(uid) = uid.filter(|uid| !memory.contains(uid)) {
                         if self.adopted.is_some() && end_id == self.adopted.as_deref() {
                             return Some(self.frame_done(&marker.params, marker.range.start));
@@ -332,9 +338,9 @@ impl WaitMachine {
         }
 
         // ---- pattern 匹配（pattern 存在时仍是首要结束条件） ----
-        if let Some(matched) = self.pattern.hit(&self.accumulated) {
-            let note = self
-                .frame_open
+        // 旧版细节：正则命中且帧开着才带 note；字面量分支从不带（照搬，ADR 0004）。
+        if let Some((matched, from_regex)) = self.pattern.hit(&self.accumulated) {
+            let note = (self.frame_open && from_regex)
                 .then(|| "pattern 命中提前返回;命令帧尚未结束,输出可能不完整".to_owned());
             return Some(WaitOutcome::PatternHit {
                 matched,

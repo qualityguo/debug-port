@@ -150,6 +150,29 @@ fn a_regex_hit_returns_early_with_a_note_while_the_frame_is_open() {
 }
 
 #[test]
+fn a_literal_hit_still_returns_early_but_never_carries_a_note() {
+    // 旧版行为保留：字面量在累计文本里出现照样提前命中；
+    // 但旧版字面量分支从不带 note（note 只在正则分支），帧开着也没有。
+    let mut machine = WaitMachine::new(
+        Pattern::compile("READY", false).unwrap(),
+        None,
+        false,
+        0.0,
+        30.0,
+    )
+    .unwrap();
+    let mut memory = FrameMemory::new();
+    let outcome = machine
+        .feed(&format!("{START}now READY"), 0.1, &mut memory)
+        .unwrap();
+    let WaitOutcome::PatternHit { matched, note, .. } = outcome else {
+        panic!("应当是 pattern 命中: {outcome:?}");
+    };
+    assert_eq!(matched, "READY");
+    assert_eq!(note, None);
+}
+
+#[test]
 fn after_grace_expires_the_machine_falls_back_to_pattern_and_idle() {
     // START 在宽限期（1.5 秒）外才到：不认领，走 pattern/idle 老路。
     let mut machine = WaitMachine::new(regex("没有的词"), Some(1.0), false, 0.0, 30.0).unwrap();
