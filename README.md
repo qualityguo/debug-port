@@ -38,4 +38,20 @@ cargo build       # 产出 target/debug/debug-port
 
 `just check` 不联网：漏洞库用 `just deny-update` 抓下来的那份，超过 90 天会报过期。
 
+## 运行
+
+```sh
+cargo run -- serve                                        # 只起核心和本地接口
+cargo run -- serve --serial /dev/ttyUSB0:115200           # 启动时开一个串口页
+DEBUG_PORT_SSH_PASSWORD=板子密码 cargo run -- serve --ssh root@192.168.1.50:22   # 开一个 SSH 页
+```
+
+不带子命令等于 `serve`。起来后标准输出有一行 `本地接口：http://127.0.0.1:端口/#令牌`。
+
+- 只监听回环地址；每个连接都要带令牌，不带、不对、来源不是本工具的都被拒。
+- SSH 的主机指纹一律接受：板子每重烧一次指纹就变，这是有意的。
+- Ctrl+C 退出，各页面的连接随之收尾。
+
+界面和 MCP 服务还没有接上，现在能连本地接口的只有自己写的 WebSocket 客户端；协议见 `crates/dbg-core/src/wire`。
+
 国内网络下 crates.io 和 static.rust-lang.org 可能很慢，可以给 rustup 和 cargo 配镜像（例如 rsproxy.cn）。镜像属于本机环境，不写进仓库。
