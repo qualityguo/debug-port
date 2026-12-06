@@ -50,3 +50,5 @@
 **顺带处理了一件 workspace 级的事**：漏洞库今天刷新后 RUSTSEC-2026-0543 报 chrono 全版本不再维护。chrono 是 rmcp 3.12 的 default features（`chrono`）带进来的，3.12.0 起新加。处理：dbg-mcp 的 rmcp 改 `default-features = false`，显式列出要的 `macros`、`server`、`client`、`transport-io`——chrono 整个退出依赖树，deny 不打豁免，关卡不松。新代码的本地时间用 advisory 推荐的 `jiff`（不引 chrono）。
 
 **2026-12-06 双轴评审修复。** Spec 轴：验收六条全落实；抓到一处未披露分歧（0x80 欧元字节），已如实写进 Notes——0x80 在 Python gbk 里是非法首字节、在 WHATWG gb18030 里是 €，但它也能当合法尾字节（`B0 80` → 「皜」），预过滤会误伤，只能披露。Standards 轴：无硬违规，四处判断项——`0x` 前缀原来用 `trim_start_matches` 反复剥（对拍实证旧版只剥一次，`0x0x11` 旧版报「非法十六进制字符:0x11」，已改成剥一次并加测试）；rmcp 的 `base64` feature 疑似多余（去掉后编译测试全过，实锤多余，已删）；`charset::feed` 丢返回值补注释；log_prefix 测试头的附录引用错位（A.3 没有前缀常量，改成引用旧断言出处）。
+
+**2026-12-06 追认落档**：0x80 欧元字节分歧升级为方案第 10 节第 14 条（行为变化清单的第 14 条），维护者同日追认通过，encoding_rs 的 WHATWG 行为维持不变。治理口子补上：以后行为分歧当场进第 10 节，不只写 ticket。相关背景见 ADR 0006。
