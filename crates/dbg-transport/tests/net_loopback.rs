@@ -542,3 +542,56 @@ async fn a_reset_connection_still_surfaces_the_old_message() {
         other => panic!("该是错误事件，却来了 {other:?}"),
     }
 }
+
+/// 旧版 `_read_udp` 的 `if dg.data():`：空数据报不是数据，跳过不算数。
+#[tokio::test]
+async fn an_empty_udp_datagram_is_not_data() {
+    let board = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let board_addr = board.local_addr().unwrap();
+    let port = free_udp_port();
+    let mut connection = open(Spec::Udp(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+
+    // 先到一条空的，再到一条真的：收数据只收着真的那条。
+    board.send_to(b"", ("127.0.0.1", port)).await.unwrap();
+    board
+        .send_to(b"real".as_slice(), ("127.0.0.1", port))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        collect(&mut connection, 4, Some(&Peer::from(board_addr))).await,
+        b"real"
+    );
+}
+
+/// 旧版把 server 客户端的套接字错误全归 RemoteHostClosedError（Qt 实测，
+/// `_on_socket_error` 对它静默）：客户端突断（RST）也只更新列表，
+/// server 这条连接不算废。
+#[tokio::test]
+async fn a_reset_from_a_server_client_only_updates_the_list() {
+    let port = free_tcp_port();
+    let mut server = open(Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    let board = board(port).await;
+    let clients = next_clients(&mut server).await;
+    assert_eq!(clients.len(), 1);
+
+    // 客户端那头设 SO_LINGER 0 再摔，摔出 RST。
+    #[allow(deprecated)]
+    board.set_linger(Some(std::time::Duration::ZERO)).unwrap();
+    drop(board);
+
+    // 只来列表变化，没有错误事件：server 连接还活着。
+    assert_eq!(next_clients(&mut server).await, Vec::<Peer>::new());
+    let idle = tokio::time::timeout(std::time::Duration::from_millis(300), server.event()).await;
+    assert!(idle.is_err(), "客户端突断不该废掉 server，却来了 {idle:?}");
+}

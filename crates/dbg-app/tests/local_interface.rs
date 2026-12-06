@@ -42,6 +42,11 @@ async fn start() -> Fixture {
             Spec::Serial(SerialSpec {
                 port: serial_board.slave_path().to_string_lossy().into_owned(),
                 baud: 115_200,
+                // 旧版界面的默认值：8 数据位、无校验、1 停止位、无流控。
+                data_bits: dbg_transport::DataBits::Eight,
+                parity: dbg_transport::Parity::None,
+                stop_bits: dbg_transport::StopBits::One,
+                flow_control: dbg_transport::FlowControl::None,
             }),
             ssh_board.spec(),
         ],
