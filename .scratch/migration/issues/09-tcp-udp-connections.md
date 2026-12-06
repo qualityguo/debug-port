@@ -63,3 +63,11 @@
 - **死端口测试修正了 08 合同的一处误读**：致命错误是事件流的最后一个事件，但 `recv` 不返回 `None`（句柄还攥着事件流发送的一端），主动关掉之后才收尾——测试里先 close 再断言 None。
 - **TCP Client 的连接被重置也算「远端关闭」**：旧版 Qt 把 ECONNRESET/EPIPE 归 RemoteHostClosedError（静默后由 disconnected 发同一句旧文案），这里同样归旧文案；别的错误带原因收尾。SO_LINGER 0 制造 RST 有一条测试钉住。
 - **UDP 空数据报跳过**：旧版 `if dg.data():` 的原话。
+
+**2026-12-06 评审修正：上面「server 客户端的读写错误一律只更新列表」这条偏离记录失准，补全。** 它只对断开类错误成立。核旧版 `_on_socket_error`（net.py 142–150）：server 模式的客户端套接字也接了它，里面分两路——Qt 归 `RemoteHostClosedError` 的静默返回（远端正常关闭由 disconnected 分支处理）；其余错误只要 `errorString()` 非空就 emit 致命 `error_occurred`，页面 `on_net_error` 收到就 `close_net()` 关掉整条连接。照实补记：
+
+- 旧版：RST/EOF 断开类静默移除、只更新列表（server 模式）；非 RST 的客户端错误是致命错误，页面关整条连接。原记录「Qt 实测归 RemoteHostClosedError」覆盖的只是断开类。
+- 新版：一切客户端读写错误都降为列表更新（摘掉、报变化），server 连接本身不废。
+- 这是真实的行为分歧，方向是新版比旧版宽：一个客户端的错误不会再拖死整个 server 连接。按 GBK 0x80 分歧的先例（方案第 10 节第 14 条，26d40d7）记入第 10 节第 15 条，待确认。
+- 测试覆盖：断开类路径有测试钉住（远端关闭、SO_LINGER 0 制造 RST）；非 RST 路径 CI 造不出，没有测试。
+- 本次只补记录和文档，不改行为。
