@@ -4,10 +4,12 @@
 //! 这里也放本地接口的类型和帧格式，因为界面、MCP 服务和核心三方面都要用同一份。
 
 pub mod access;
+pub mod board_info;
 pub mod charset;
 pub mod hex;
 pub mod log_prefix;
 pub mod osc;
 pub mod scrub;
+pub mod settings;
 pub mod tap;
 pub mod wire;

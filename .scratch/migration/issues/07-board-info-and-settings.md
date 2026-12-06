@@ -8,14 +8,14 @@
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M1 清单里的 `board_info.py`、设置模型两项。
 
-- [ ] 附录 B.5 六条向量：从 `<临时目录>/a/b` 向上找到板级文件、解析 `peer` 的 ssh 条目 `eth0`（`192.168.1.50:2222`，用户 `ol`）、密码回退文件生效、serial 条目（`/dev/ttyUSB9`，`9600`）、不存在的板名报错、列表摘要（串口 `["/dev/ttyUSB9"]`，SSH `["ol@192.168.1.50:2222"]`）。
-- [ ] 旧 `test_mcp_core.py` 的 board_info 五条断言逐条对上新测试（向上查找、ssh 解析、回退密码、serial 解析、未知板名报错）。
-- [ ] 错误路径各有测试：多板不指定 `board` 报错并列出名字；单板对象顶层格式能读；ssh 缺 `host`、serial 缺 `device` 报错；密码回退的优先级（配置里有密码不读文件；板名 → 条目名依次回退）。
-- [ ] 设置模型：旧 QSettings 的键全建模（`net/port`、`net/remote_hosts`、`net/udp_remotes`、`input/wrap_interval`、`input/loop_interval`、`window/splitter`、`tabs/keys`、`tabs/titles`、`tabs/current`、`protocol/last_file`、`protocol/port`、`protocol/remote_hosts`、`protocol/udp_remotes`、`protocol/vsplit`、`protocol/hsplit`），各有类型和默认值。
-- [ ] 历史列表规则：去重、最新在前、上限 8 条，纯函数加测试。
-- [ ] JSON 往返：序列化再反序列化等于原值；未知字段不报错（向前兼容）。
-- [ ] M1 收口：旧版纯逻辑断言（附录 A.1 的 35 条 + 游标行为）到新测试的映射总表落在本票 Comments；对不上的两条结构断言（`无头入口已移除`、`session/transports 已删除`）写明由架构保证、不设对等测试。
-- [ ] `just check` 全绿。
+- [x] 附录 B.5 六条向量：从 `<临时目录>/a/b` 向上找到板级文件、解析 `peer` 的 ssh 条目 `eth0`（`192.168.1.50:2222`，用户 `ol`）、密码回退文件生效、serial 条目（`/dev/ttyUSB9`，`9600`）、不存在的板名报错、列表摘要（串口 `["/dev/ttyUSB9"]`，SSH `["ol@192.168.1.50:2222"]`）。
+- [x] 旧 `test_mcp_core.py` 的 board_info 五条断言逐条对上新测试（向上查找、ssh 解析、回退密码、serial 解析、未知板名报错）。
+- [x] 错误路径各有测试：多板不指定 `board` 报错并列出名字；单板对象顶层格式能读；ssh 缺 `host`、serial 缺 `device` 报错；密码回退的优先级（配置里有密码不读文件；板名 → 条目名依次回退）。
+- [x] 设置模型：旧 QSettings 的键全建模（`net/port`、`net/remote_hosts`、`net/udp_remotes`、`input/wrap_interval`、`input/loop_interval`、`window/splitter`、`tabs/keys`、`tabs/titles`、`tabs/current`、`protocol/last_file`、`protocol/port`、`protocol/remote_hosts`、`protocol/udp_remotes`、`protocol/vsplit`、`protocol/hsplit`），各有类型和默认值。
+- [x] 历史列表规则：去重、最新在前、上限 8 条，纯函数加测试。
+- [x] JSON 往返：序列化再反序列化等于原值；未知字段不报错（向前兼容）。
+- [x] M1 收口：旧版纯逻辑断言（附录 A.1 的 35 条 + 游标行为）到新测试的映射总表落在本票 Comments；对不上的两条结构断言（`无头入口已移除`、`session/transports 已删除`）写明由架构保证、不设对等测试。
+- [x] `just check` 全绿。
 
 ## Notes
 
@@ -23,3 +23,56 @@
 - 设置的键以旧代码实际读写过的为准（`main_window.py`、`send_receive.py`、`protocol_page.py` 三处），不是 README 或设计文档里的键。2026-12-06 全文核对后把拆票时漏掉的四个键补进清单：`input/wrap_interval`、`input/loop_interval`（周期类输入）、`protocol/vsplit`、`protocol/hsplit`（指令页分隔条）。
 - 新版设置文件放哪、叫什么，M3 定（跟着实例目录走）；这张票只定内存模型和 JSON 形状。
 - 附录 B.7（自动拉起纯逻辑）在 M5 落，不在 M1 收口表里。
+
+## Comments
+
+**2026-12-06 实现完成，待 code-review。** `board_info.rs`：查找/装载/解析/摘要，查找起点和密码目录都是参数注入（附录 C 第 7 条）。`settings.rs`：15 个旧键全建模成嵌套字段，`remember_history` 收拢旧版两处一模一样的三行。
+
+对拍时钉住的三处旧细节：
+
+- 串口密码回退链是「板名 → **设备名**」（条目名只用于 iface 匹配）；且旧版 `join` 对带 `/` 的设备名会变成绝对路径直接读设备文件，怪癖保留。
+- 密码空串按没配算（旧版 `or` 的真值语义），回退文件生效。
+- 单板对象顶层格式解析成单元素列表（旧版 `boards = [data]`）。
+
+---
+
+## M1 收口：旧版纯逻辑断言 → 新测试映射总表
+
+**`test_debug_assistant.py` 的 13 条**（ticket 04 Comments 有全表）：hex 4 条 + 非法字符 1 + 显示 1 → `crates/dbg-core/tests/hex.rs`；转义 3 → `escapes_turn_n_into_newline` 等；校验 4 → `checksum_sum8_appends_one_byte` 等。
+
+**`test_mcp_frame.py` 的 12 条**（全部）：
+
+| 旧断言 | 新测试 |
+|---|---|
+| 帧起始/结束各解析出一条 | `a_full_command_frame_parses_into_two_markers` |
+| 起始标记 type=command 且带 uuid | `the_start_marker_carries_type_command_and_uuid` |
+| 结束标记带 uuid 与退出码 | `the_end_marker_carries_uuid_and_exit_code` |
+| 无 type 的标记不误判为命令起始 | `a_marker_without_type_is_not_adopted_as_command_start` |
+| BEL 终止符同样可解析 | `bel_terminated_markers_parse_the_same` |
+| 记忆收走起始与结束 uuid | `memorize_collects_the_frame_uuid` |
+| 无 OSC 的文本不影响记忆 | `text_without_osc_leaves_memory_untouched` |
+| 去噪保留正文与换行 | `cleaned_frame_keeps_body_and_newlines` |
+| 去噪移除 OSC/CR/ESC | `cleaned_frame_has_no_esc_cr_or_marker` |
+| 去噪保留制表符 | `cleaning_keeps_tabs` |
+| 普通文本原样通过 | `plain_text_passes_through_untouched` |
+| 纯控制序列清洗后为空 | `pure_control_sequences_clean_to_empty` |
+
+**`test_mcp_core.py` 的 16 条**（A.1 记 10 纯 + 6 IO；按性质归类如下）：
+
+| 旧断言 | 去向 |
+|---|---|
+| 向上查找 board_info | `finds_board_info_from_a_subdirectory` |
+| ssh 解析 host/port/user | `ssh_entry_resolves_host_port_user` |
+| 回退密码文件生效 | `password_falls_back_to_the_pass_file` |
+| serial 解析 device/baud | `serial_entry_resolves_device_and_baud` |
+| 未知板名应报错 | `unknown_board_name_is_an_error_listing_the_boards` |
+| 板子带串口与 SSH 摘要 | `the_board_summary_matches_the_old_shape`（摘要部分；完整工具在 M5） |
+| 无头 kind 拒绝 ×2、非 gui: id 拒绝 ×4 | M5 的 dbg-mcp 工具层（护栏随工具一起搬） |
+| 无头入口已移除、session/transports 已删除 | **架构保证，不设对等测试**：新版 MCP 从不包含直连传输（方案第 10 节第 1 条的纯 GUI 模式），这两条检查的对象在新代码里不存在 |
+| transport_list 列出板子、gui_pages 为空 | M5 的 dbg-mcp 工具层 |
+
+**游标行为（附录 B.6 前两条）**：`a_reader_gets_exactly_what_arrived_and_the_next_read_is_empty`（charset.rs，ByteTap + 解码器组合）。
+
+**设置**：旧版没有直接断言设置的纯逻辑测试（QSettings 的读写都在界面断言里），15 个键的建模测试是新增的（`tests/settings.rs`）。
+
+**合计**：附录 A.1 的纯逻辑 59 条里，M1 范围内的 35 条全部有对等测试；6 条护栏 + 3 条工具属 M5；6 条 autostart 纯逻辑在 M5 落（附录 B.7）；2 条结构断言由架构保证；游标与设置如上。

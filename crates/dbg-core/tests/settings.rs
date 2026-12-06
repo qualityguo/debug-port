@@ -1,0 +1,89 @@
+//! 设置模型：旧 QSettings 的 15 个键全建模、JSON 往返、未知字段向前兼容、
+//! 历史列表规则（去重、最新在前、最多 8 条）。
+
+use dbg_core::settings::{HISTORY_LIMIT, Settings, remember_history};
+
+/// 旧版三处代码读写过的全部键，一个不少地映射到字段上。
+fn settings_with_every_old_key() -> Settings {
+    let json = serde_json::json!({
+        "tabs": {"keys": ["term", "sr"], "titles": ["终端", "收发"], "current": 1},
+        "net": {
+            "port": "/dev/ttyUSB0",
+            "remote_hosts": ["192.168.1.9"],
+            "udp_remotes": ["192.168.1.9:5555"]
+        },
+        "input": {"wrap_interval": "200", "loop_interval": "3000"},
+        "window": {"splitter": [400, 200]},
+        "protocol": {
+            "last_file": "/home/ghq/demo_protocol.json",
+            "port": "2222",
+            "remote_hosts": ["10.0.0.2"],
+            "udp_remotes": ["10.0.0.2:6666"],
+            "vsplit": [300, 500],
+            "hsplit": [600, 100]
+        }
+    });
+    serde_json::from_value(json).unwrap()
+}
+
+#[test]
+fn every_old_qsettings_key_has_a_typed_field() {
+    let settings = settings_with_every_old_key();
+    assert_eq!(settings.tabs.keys, ["term", "sr"]);
+    assert_eq!(settings.tabs.titles, ["终端", "收发"]);
+    assert_eq!(settings.tabs.current, 1);
+    assert_eq!(settings.net.port, "/dev/ttyUSB0");
+    assert_eq!(settings.net.remote_hosts, ["192.168.1.9"]);
+    assert_eq!(settings.net.udp_remotes, ["192.168.1.9:5555"]);
+    assert_eq!(settings.input.wrap_interval, "200");
+    assert_eq!(settings.input.loop_interval, "3000");
+    assert_eq!(settings.window.splitter, [400, 200]);
+    assert_eq!(settings.protocol.last_file, "/home/ghq/demo_protocol.json");
+    assert_eq!(settings.protocol.port, "2222");
+    assert_eq!(settings.protocol.remote_hosts, ["10.0.0.2"]);
+    assert_eq!(settings.protocol.udp_remotes, ["10.0.0.2:6666"]);
+    assert_eq!(settings.protocol.vsplit, [300, 500]);
+    assert_eq!(settings.protocol.hsplit, [600, 100]);
+}
+
+#[test]
+fn json_roundtrip_is_lossless() {
+    let settings = settings_with_every_old_key();
+    let text = serde_json::to_string(&settings).unwrap();
+    let back: Settings = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, settings);
+}
+
+#[test]
+fn empty_json_gives_defaults() {
+    let settings: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(settings, Settings::default());
+    assert_eq!(settings.tabs.current, 0);
+    assert!(settings.net.remote_hosts.is_empty());
+}
+
+#[test]
+fn unknown_fields_are_ignored_for_forward_compatibility() {
+    let settings: Settings =
+        serde_json::from_str(r#"{"net": {"port": "5", "future_key": true}}"#).unwrap();
+    assert_eq!(settings.net.port, "5");
+}
+
+// ---- 历史列表规则 ----
+
+#[test]
+fn history_deduplicates_and_puts_the_newest_first() {
+    let history = vec!["a".to_owned(), "b".to_owned()];
+    assert_eq!(remember_history(&history, "b"), ["b", "a"]);
+    assert_eq!(remember_history(&history, "c"), ["c", "a", "b"]);
+}
+
+#[test]
+fn history_is_capped_at_eight() {
+    let history: Vec<String> = (0..HISTORY_LIMIT).map(|i| i.to_string()).collect();
+    let updated = remember_history(&history, "new");
+    assert_eq!(updated.len(), HISTORY_LIMIT);
+    assert_eq!(updated.first().map(String::as_str), Some("new"));
+    // 挤出去的是排最末尾的最老条目。
+    assert!(!updated.contains(&"7".to_owned()));
+}
