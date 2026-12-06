@@ -1,0 +1,96 @@
+//! 本地接口上跑的二进制帧：页面的字节流，和外壳写回的输入。
+//!
+//! 一条 WebSocket 二进制消息就是一帧，多字节整数一律小端。
+//!
+//! | 帧 | 字节 0 | 之后 |
+//! |---|---|---|
+//! | 流（核心 → 外壳） | `0x01` | 页号 u32，流偏移 u64，然后是数据 |
+//! | 写入（外壳 → 核心） | `0x02` | 页号 u32，然后是数据 |
+
+use bytes::{BufMut, Bytes, BytesMut};
+
+/// 页号：核心给每个页面分配的编号，一个实例内不重复。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PageId(pub u32);
+
+/// 本地接口上的一条二进制帧。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Frame {
+    /// 核心 → 外壳：页面的字节流从 `offset` 起，新到了 `data`。
+    Stream {
+        page: PageId,
+        offset: u64,
+        data: Bytes,
+    },
+    /// 外壳 → 核心：把 `data` 写进页面的连接。
+    Write { page: PageId, data: Bytes },
+}
+
+const STREAM: u8 = 0x01;
+const WRITE: u8 = 0x02;
+
+/// 一帧解不开的原因。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FrameError {
+    /// 连帧头都不够长。
+    #[error("帧太短：只有 {got} 字节")]
+    TooShort { got: usize },
+    #[error("未知的帧类型 0x{0:02x}")]
+    UnknownKind(u8),
+}
+
+impl Frame {
+    pub fn encode(&self) -> Bytes {
+        match self {
+            Frame::Stream { page, offset, data } => {
+                let mut buf = BytesMut::with_capacity(13 + data.len());
+                buf.put_u8(STREAM);
+                buf.put_u32_le(page.0);
+                buf.put_u64_le(*offset);
+                buf.put_slice(data);
+                buf.freeze()
+            }
+            Frame::Write { page, data } => {
+                let mut buf = BytesMut::with_capacity(5 + data.len());
+                buf.put_u8(WRITE);
+                buf.put_u32_le(page.0);
+                buf.put_slice(data);
+                buf.freeze()
+            }
+        }
+    }
+
+    /// 负载不拷贝，直接切出原字节里的一段。
+    pub fn decode(bytes: Bytes) -> Result<Frame, FrameError> {
+        let (kind, body) = match bytes.split_first() {
+            Some(split) => split,
+            None => return Err(FrameError::TooShort { got: 0 }),
+        };
+        let got = bytes.len();
+        match *kind {
+            STREAM if body.len() >= 12 => {
+                let page = PageId(le_u32(&body[..4]));
+                let offset = le_u64(&body[4..12]);
+                Ok(Frame::Stream {
+                    page,
+                    offset,
+                    data: bytes.slice(13..),
+                })
+            }
+            WRITE if body.len() >= 4 => Ok(Frame::Write {
+                page: PageId(le_u32(&body[..4])),
+                data: bytes.slice(5..),
+            }),
+            STREAM | WRITE => Err(FrameError::TooShort { got }),
+            other => Err(FrameError::UnknownKind(other)),
+        }
+    }
+}
+
+fn le_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes(bytes.try_into().expect("长度已检查过"))
+}
+
+fn le_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes(bytes.try_into().expect("长度已检查过"))
+}

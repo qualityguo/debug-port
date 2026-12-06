@@ -1,0 +1,52 @@
+//! 文本帧的 JSON 信封。一条 WebSocket 文本消息就是一条。
+//!
+//! 形状沿用旧版 `ipc.py`，方法名和语义不变：
+//!
+//! ```text
+//! {"id":1,"method":"pages"}            → {"id":1,"ok":true,"result":{...}}
+//! {"method":"send","params":{...}}     → {"ok":false,"error":"..."}
+//! ```
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// 外壳对核心的一次调用。`id` 由外壳定，核心原样带回，外壳靠它对上请求。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: Option<u64>,
+    pub method: String,
+    /// 没给时是 `null`，各方法按空对象对待。
+    #[serde(default)]
+    pub params: Value,
+}
+
+/// 核心对一次调用的回答：`result` 和 `error` 只带其中一个。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Response {
+    pub id: Option<u64>,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl Response {
+    pub fn ok(id: Option<u64>, result: Value) -> Self {
+        Response {
+            id,
+            ok: true,
+            result: Some(result),
+            error: None,
+        }
+    }
+
+    pub fn error(id: Option<u64>, error: impl Into<String>) -> Self {
+        Response {
+            id,
+            ok: false,
+            result: None,
+            error: Some(error.into()),
+        }
+    }
+}

@@ -1,8 +1,26 @@
 # cargo deny 的配置，由 `just check` 的 `deny` 一步运行：依赖漏洞、许可、来源。
 
+[graph]
+# 只看实际要构建的目标：两台机器都是 x86_64 Linux。依赖里给别的平台准备的 crate 不算，
+# 例如只给 UEFI 用的 r-efi（LGPL-2.1）。换了目标要把这里补上。
+targets = ["x86_64-unknown-linux-gnu"]
+
 [licenses]
 # 第三方依赖用到的许可证逐个列在这里；没列的检查会失败，要看过再加。
-allow = []
+# 只收宽松许可。GPL、LGPL、AGPL 一概不放：哪天进了依赖图，先停下来决定。
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0", # serialport。文件级 copyleft：可以链接，改了它的文件要公开改过的那部分
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
 
 [licenses.private]
 # 工程自己的 crate 不对外发布，不写许可证字段。
