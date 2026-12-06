@@ -8,7 +8,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use clap::{Args, Parser, Subcommand};
 use dbg_app::{Options, serve};
-use dbg_transport::{SerialSpec, Spec, SshSpec};
+use dbg_transport::{DataBits, FlowControl, Parity, SerialSpec, Spec, SshSpec, StopBits};
 
 include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
 
@@ -70,6 +70,12 @@ fn serial_spec(text: &str) -> Result<SerialSpec, String> {
     Ok(SerialSpec {
         port: port.to_owned(),
         baud,
+        // 旧版界面的默认值：8 数据位、无校验、1 停止位、无流控。
+        // 完整的命令行参数是页面（M4）的事，这里先按旧版默认值开。
+        data_bits: DataBits::Eight,
+        parity: Parity::None,
+        stop_bits: StopBits::One,
+        flow_control: FlowControl::None,
     })
 }
 
