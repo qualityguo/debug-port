@@ -60,6 +60,7 @@ pub enum ConnectError {
 }
 
 /// 连接上的一件事。四种事件，按发生的顺序从事件流里出来。
+#[derive(Debug, PartialEq)]
 pub enum Event {
     /// 数据到达：一个分片，和它来自的对端。TCP Server 和 UDP 的分片才带对端，
     /// 串口、SSH、TCP Client 的不带。对端和字节在同一个事件里，顺序天然不乱。

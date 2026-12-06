@@ -13,7 +13,7 @@ use bytes::Bytes;
 use russh::keys::Algorithm;
 use russh::keys::PrivateKey;
 use russh::server::Server as _;
-use russh::server::{Auth, ChannelOpenHandle, Msg, RunningServerHandle, Session};
+use russh::server::{Auth, ChannelOpenHandle, Handle, Msg, RunningServerHandle, Session};
 use russh::{Channel, ChannelId, Pty};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -28,6 +28,13 @@ const WAIT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PtyRequest {
     pub term: String,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+/// 客户端发来的窗口尺寸变化。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowChange {
     pub cols: u32,
     pub rows: u32,
 }
@@ -47,12 +54,17 @@ struct Shared {
     shell_input: Mutex<Option<mpsc::UnboundedReceiver<Bytes>>>,
     pty_request: Mutex<Option<PtyRequest>>,
     pty_notify: Notify,
+    /// 客户端发来的窗口尺寸变化。
+    window_change: Mutex<Option<WindowChange>>,
+    window_change_notify: Notify,
     /// 客户端敲过来的字节。
     received: Mutex<Vec<u8>>,
     received_notify: Notify,
     /// 客户端有没有把 shell 开起来。
     shell_open: Mutex<bool>,
     shell_notify: Notify,
+    /// 客户端的 shell 通道，关掉它就等于板子挂断了这一头。
+    shell: Mutex<Option<(Handle, ChannelId)>>,
     /// 客户端有没有把连接收掉。
     disconnected: Mutex<bool>,
     disconnect_notify: Notify,
@@ -92,10 +104,13 @@ impl SshTestServer {
             shell_input: Mutex::new(Some(shell_input)),
             pty_request: Mutex::new(None),
             pty_notify: Notify::new(),
+            window_change: Mutex::new(None),
+            window_change_notify: Notify::new(),
             received: Mutex::new(Vec::new()),
             received_notify: Notify::new(),
             shell_open: Mutex::new(false),
             shell_notify: Notify::new(),
+            shell: Mutex::new(None),
             disconnected: Mutex::new(false),
             disconnect_notify: Notify::new(),
         });
@@ -232,6 +247,39 @@ impl SshTestServer {
             .await
             .expect("客户端没有申请伪终端")
     }
+
+    /// 客户端第一次发来的窗口尺寸变化。
+    pub async fn window_change(&self) -> WindowChange {
+        let wait = async {
+            loop {
+                let notified = self.shared.window_change_notify.notified();
+                if let Some(change) = self.shared.window_change.lock().unwrap().clone() {
+                    return change;
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(WAIT, wait)
+            .await
+            .expect("客户端没有变窗口尺寸")
+    }
+
+    /// 让板子把 shell 正常关掉（发 EOF）。旧版语义里远端正常关闭就是 recv 返回空。
+    pub async fn close_shell(&self) {
+        let wait = async {
+            loop {
+                let notified = self.shared.shell_notify.notified();
+                if let Some(shell) = self.shared.shell.lock().unwrap().clone() {
+                    return shell;
+                }
+                notified.await;
+            }
+        };
+        let (handle, channel) = tokio::time::timeout(WAIT, wait)
+            .await
+            .expect("客户端没有开 shell");
+        let _ = handle.eof(channel).await;
+    }
 }
 
 impl Drop for SshTestServer {
@@ -315,17 +363,37 @@ impl russh::server::Handler for TestServer {
         Ok(())
     }
 
+    async fn window_change_request(
+        &mut self,
+        _channel: ChannelId,
+        col_width: u32,
+        row_height: u32,
+        _pix_width: u32,
+        _pix_height: u32,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        *self.shared.window_change.lock().unwrap() = Some(WindowChange {
+            cols: col_width,
+            rows: row_height,
+        });
+        self.shared.window_change_notify.notify_one();
+        Ok(())
+    }
+
     async fn shell_request(
         &mut self,
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // 留一份句柄：close_shell 要用它把这头正常挂断。
+        let handle = session.handle();
+        *self.shared.shell.lock().unwrap() = Some((handle.clone(), channel));
+        self.shared.shell_notify.notify_one();
         session.channel_success(channel)?;
 
         let Some(mut input) = self.shared.shell_input.lock().unwrap().take() else {
             return Ok(());
         };
-        let handle = session.handle();
         tokio::spawn(async move {
             while let Some(data) = input.recv().await {
                 // 发不出去就是客户端已经断了。

@@ -1,6 +1,6 @@
 //! SSH 连接的回环（接缝 4）。对端是进程内的 SSH 测试服务器，不依赖系统里的 sshd。
 
-use dbg_transport::testutil::{PtyRequest, SshTestServer, WAIT};
+use dbg_transport::testutil::{PtyRequest, SshTestServer, WAIT, WindowChange};
 use dbg_transport::{ConnectError, Event, open};
 
 /// 从事件流里收满 `len` 字节：数据分片按到达顺序拼起来。数据和对端走同一条事件，
@@ -71,4 +71,36 @@ async fn a_rejected_password_is_reported_as_an_authentication_failure() {
         open(board.spec()).await,
         Err(ConnectError::AuthFailed)
     ));
+}
+
+#[tokio::test]
+async fn the_remote_closing_the_shell_surfaces_the_old_message() {
+    let board = SshTestServer::start().await.unwrap();
+    let mut connection = open(board.spec()).await.unwrap();
+
+    board.close_shell().await;
+
+    match tokio::time::timeout(WAIT, connection.event())
+        .await
+        .expect("等错误事件超时")
+    {
+        Some(Event::Error { reason }) => assert_eq!(reason, "远程主机关闭了连接"),
+        other => panic!("该是错误事件，却来了 {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn resizing_the_terminal_reaches_the_remote_pty() {
+    let board = SshTestServer::start().await.unwrap();
+    let mut connection = open(board.spec()).await.unwrap();
+
+    connection.resize(120, 40).await;
+
+    assert_eq!(
+        board.window_change().await,
+        WindowChange {
+            cols: 120,
+            rows: 40,
+        }
+    );
 }
