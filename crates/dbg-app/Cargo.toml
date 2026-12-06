@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # 给集成测试用的帮手：每条测试一个自己的实例发现目录。
-# vt100 屏幕比对（M0 关卡，附录 D）也在这个特性下，没定稿不进正式依赖。
+# vt100 也锁在这个特性里：选型已定稿（方案附录 D），等 M1 的 screen 工具把它领进正式依赖。
 testutil = ["dep:vt100"]
 
 [dependencies]

@@ -8,20 +8,18 @@
 // 回显延迟：真实键入一个字符，轮询终端的 DOM 等它出现。
 
 import { spawn, execSync } from 'node:child_process'
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import WebSocket from '../ui/node_modules/ws/index.js'
+import { EDGE, WAIT, openHeadlessPage } from './cdp.mjs'
 
 const MEGABYTES = 20
 const DEBUG_PORT = 9300 + Math.floor(Math.random() * 90)
-const EDGE = '/usr/bin/microsoft-edge'
-const WAIT = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...a) => console.error('[measure]', ...a)
 
 const work = mkdtempSync(join(tmpdir(), 'dbg-measure-'))
 const dataFile = join(work, 'big.bin')
-let board, core, edge
+let board, core, edge, send
 function cleanup() {
   try { core?.kill() } catch {}
   try { board?.kill() } catch {}
@@ -52,39 +50,12 @@ const info = JSON.parse(execSync(`cat ${join(work, 'instances')}/instance.json`)
 const url = `http://127.0.0.1:8765/#${info.token}`
 log('页面地址拿到了')
 
-// 3) 无头 Edge，挂调试口。资料目录放在本次的临时工作目录里，进程归我们管。
-const profile = join(work, 'edge-profile')
-edge = spawn(EDGE, ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, '--window-size=1100,800', '--no-sandbox', url], { stdio: 'ignore' })
+// 3) 无头 Edge，挂调试口。
+;({ edge, send } = await openHeadlessPage({ cdpPort: DEBUG_PORT, url, match: '8765', work }))
 
 let edgeVersion = ''
 try { edgeVersion = execSync(`${EDGE} --version`).toString().trim() } catch {}
 const networkMode = '原生 Linux，无 WSL'
-
-let targets
-for (let i = 0; i < 30; i++) {
-  await WAIT(1000)
-  try {
-    targets = await fetch(`http://localhost:${DEBUG_PORT}/json`).then((r) => r.json())
-    if (targets.some((t) => t.type === 'page' && t.url.includes('8765'))) break
-  } catch {}
-}
-const page = targets.find((t) => t.type === 'page' && t.url.includes('8765'))
-if (!page) throw new Error('页面没起来')
-
-const cdp = new WebSocket(page.webSocketDebuggerUrl, { maxPayload: 256 * 1024 * 1024 })
-await new Promise((r) => cdp.on('open', r))
-let nextId = 1
-const pending = new Map()
-cdp.on('message', (raw) => {
-  const m = JSON.parse(raw)
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) }
-})
-const send = (method, params) => new Promise((resolve) => {
-  const id = nextId++
-  pending.set(id, resolve)
-  cdp.send(JSON.stringify({ id, method, params }))
-})
-await send('Runtime.enable')
 await WAIT(3000)
 
 // 终端就绪：界面自己的连接收到了报时行。
@@ -119,6 +90,7 @@ const counterReady = send('Runtime.evaluate', { expression: `
     ws.onmessage = (e) => {
       if (!(e.data instanceof ArrayBuffer)) return;
       const b = new Uint8Array(e.data);
+      // 只数流帧（b[0]===1）里页 1 的：13 是帧头长度，0x01 + 页号 u32 + 偏移 u64（小端）。
       if (b[0] !== 1) return;
       const v = new DataView(e.data);
       if (v.getUint32(1, true) !== 1) return;
@@ -155,7 +127,7 @@ log(`空闲回显 ${idleEchoMs} ms`)
 await typeChar('', true)
 await WAIT(500)
 
-// 计数基线（cat 之前），触发 cat，测进行中的回显，等字节停稳再采一次。
+// 计数基线（cat 之前），触发 cat，测进行中的回显，洪流结束后再采一次收尾数。
 async function sample() {
   const r = await send('Runtime.evaluate', { expression: `window.__m ? JSON.stringify({b: window.__m.bytes, g: window.__m.gaps, f: window.__m.frames, now: performance.now()}) : 'null'`, returnByValue: true })
   return JSON.parse(r.result.result.value)

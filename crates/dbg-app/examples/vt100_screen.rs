@@ -8,12 +8,12 @@
 
 use anyhow::bail;
 use std::io::Write as _;
-use std::num::NonZero;
+use std::num::NonZeroU16;
 use vt100::Color;
 
 fn main() -> anyhow::Result<()> {
-    let mut rows = 24u16;
-    let mut cols = 80u16;
+    let mut rows = NonZeroU16::new(24).unwrap();
+    let mut cols = NonZeroU16::new(80).unwrap();
     let mut file: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -43,18 +43,14 @@ fn main() -> anyhow::Result<()> {
     };
     let bytes = std::fs::read(&file)?;
 
-    let mut parser = vt100::Parser::new(
-        NonZero::new(rows).ok_or_else(|| anyhow::anyhow!("行数不能是 0"))?,
-        NonZero::new(cols).ok_or_else(|| anyhow::anyhow!("列数不能是 0"))?,
-        0,
-    );
+    let mut parser = vt100::Parser::new(rows, cols, 0);
     parser.write_all(&bytes)?;
     let screen = parser.screen();
 
     let mut lines = Vec::new();
-    for r in 0..rows {
+    for r in 0..rows.get() {
         let mut line = String::new();
-        for c in 0..cols {
+        for c in 0..cols.get() {
             line.push_str(
                 screen
                     .cell(r, c)
@@ -67,8 +63,8 @@ fn main() -> anyhow::Result<()> {
 
     // 颜色网格：只记非默认的格子，键是「行,列」，值是 [前景, 背景]。
     let mut attrs = serde_json::Map::new();
-    for r in 0..rows {
-        for c in 0..cols {
+    for r in 0..rows.get() {
+        for c in 0..cols.get() {
             let Some(cell) = screen.cell(r, c) else {
                 continue;
             };

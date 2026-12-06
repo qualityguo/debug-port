@@ -7,24 +7,22 @@
 // 一边喂给本机无头 Edge 里的 xterm.js，逐行比对文本和颜色网格。
 // vt100 够不够用（方案附录 D）就看这份比对。
 
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { writeFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
-import WebSocket from '../ui/node_modules/ws/index.js'
+import { WAIT, openHeadlessPage } from './cdp.mjs'
 
 const ROWS = 24
 const COLS = 80
 const HTTP_PORT = 9400 + Math.floor(Math.random() * 90)
 const CDP_PORT = 9500 + Math.floor(Math.random() * 90)
-const EDGE = '/usr/bin/microsoft-edge'
-const WAIT = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...a) => console.error('[compare]', ...a)
 
 const work = mkdtempSync(join(tmpdir(), 'dbg-screen-'))
 const streamFile = join(work, 'screen.bin')
-let server, edge
+let server, edge, send
 function cleanup() {
   try { edge?.kill() } catch {}
   try { server?.close() } catch {}
@@ -128,32 +126,7 @@ function colorName(isDefault, isPalette, isRGB, value) {
 })
 await new Promise((r) => server.listen(HTTP_PORT, '127.0.0.1', r))
 const url = `http://127.0.0.1:${HTTP_PORT}/`
-edge = spawn(EDGE, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${join(work, 'edge-profile')}`, '--window-size=1100,800', '--no-sandbox', url], { stdio: 'ignore' })
-
-let targets
-for (let i = 0; i < 30; i++) {
-  await WAIT(1000)
-  try {
-    targets = await fetch(`http://localhost:${CDP_PORT}/json`).then((r) => r.json())
-    if (targets.some((t) => t.type === 'page' && t.url.includes(String(HTTP_PORT)))) break
-  } catch {}
-}
-const page = targets.find((t) => t.type === 'page' && t.url.includes(String(HTTP_PORT)))
-if (!page) throw new Error('页面没起来')
-const cdp = new WebSocket(page.webSocketDebuggerUrl, { maxPayload: 64 * 1024 * 1024 })
-await new Promise((r) => cdp.on('open', r))
-let nextId = 1
-const pending = new Map()
-cdp.on('message', (raw) => {
-  const m = JSON.parse(raw)
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id) }
-})
-const send = (method, params) => new Promise((resolve) => {
-  const id = nextId++
-  pending.set(id, resolve)
-  cdp.send(JSON.stringify({ id, method, params }))
-})
-await send('Runtime.enable')
+;({ edge, send } = await openHeadlessPage({ cdpPort: CDP_PORT, url, match: String(HTTP_PORT), work }))
 for (let i = 0; i < 30; i++) {
   const r = await send('Runtime.evaluate', { expression: 'window.__ready === true', returnByValue: true })
   if (r.result?.result?.value) break
