@@ -41,10 +41,7 @@ pub(crate) async fn open(spec: &SshSpec) -> Result<Connection, ConnectError> {
         .map_err(|_| ConnectError::TimedOut)?
 }
 
-async fn connect(
-    config: Arc<client::Config>,
-    spec: &SshSpec,
-) -> Result<Connection, ConnectError> {
+async fn connect(config: Arc<client::Config>, spec: &SshSpec) -> Result<Connection, ConnectError> {
     let mut session =
         client::connect(config, (spec.host.as_str(), spec.port), TrustAnyHostKey).await?;
 

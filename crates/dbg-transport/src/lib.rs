@@ -285,8 +285,10 @@ impl Connection {
     /// SSH 的通道要优雅关掉：发 CHANNEL_CLOSE，远端才知道这头挂了。串口没有
     /// 协议可讲，关掉文件描述符就是关闭。
     async fn close_ssh_channel(&mut self) {
-        if let Control::Ssh { write_half, session } =
-            std::mem::replace(&mut self.control, Control::None)
+        if let Control::Ssh {
+            write_half,
+            session,
+        } = std::mem::replace(&mut self.control, Control::None)
         {
             let _ = write_half.close().await;
             // 会话跟着断：句柄一丢，russh 自己收尾。
@@ -305,7 +307,10 @@ impl Drop for Connection {
         // 起个任务把 CHANNEL_CLOSE 发出去，再让会话断掉。没有运行时（连接没在
         // 异步上下文里）就只能放弃优雅：会话直接丢，TCP 由操作系统收尾。
         let ssh = match std::mem::replace(&mut self.control, Control::None) {
-            Control::Ssh { write_half, session } => Some((write_half, session)),
+            Control::Ssh {
+                write_half,
+                session,
+            } => Some((write_half, session)),
             Control::None => None,
         };
         if let Some((write_half, session)) = ssh
