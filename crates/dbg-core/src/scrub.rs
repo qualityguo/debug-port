@@ -27,6 +27,11 @@ enum State {
     OscEsc,
 }
 
+/// 正文态放行的字符：换行、制表符、其余可见字符（DEL 除外）。
+fn readable(c: char) -> bool {
+    c == '\n' || c == '\t' || (c >= ' ' && c != '\x7f')
+}
+
 /// 字符级清洗器。给已经解码成文本的路径用（MCP 的 clean）。
 #[derive(Debug, Default)]
 pub struct Scrubber {
@@ -42,33 +47,23 @@ impl Scrubber {
     pub fn scrub(&mut self, text: &str) -> String {
         // 快路径：正文态收到整块不含 ESC 的文本，直接滤控制符，不逐字符跑状态机。
         if self.state == State::Ground && !text.contains('\x1b') {
-            return text
-                .chars()
-                .filter(|&c| c == '\n' || c == '\t' || (c >= ' ' && c != '\x7f'))
-                .collect();
+            return text.chars().filter(|&c| readable(c)).collect();
         }
         let mut out = String::with_capacity(text.len());
         for ch in text.chars() {
             // 控制符打断 ESC/CSI 序列时，状态回正文并重新处理该字符（旧版递归的直写版）。
-            let current = ch;
             loop {
                 match self.state {
                     State::Ground => {
-                        if current == '\x1b' {
+                        if ch == '\x1b' {
                             self.state = State::Esc;
-                        } else {
-                            // 换行和制表符放行，其余可见字符放行；\r 及其余 C0 丢弃：
-                            // 日志按行读，\r 只会造成行尾杂符。
-                            if current == '\n'
-                                || current == '\t'
-                                || (current >= ' ' && current != '\x7f')
-                            {
-                                out.push(current);
-                            }
+                        } else if readable(ch) {
+                            out.push(ch);
                         }
+                        // \r 及其余 C0 丢弃：日志按行读，\r 只会造成行尾杂符。
                         break;
                     }
-                    State::Esc => match current {
+                    State::Esc => match ch {
                         '[' => {
                             self.state = State::Csi;
                             break;
@@ -92,38 +87,38 @@ impl Scrubber {
                         }
                     },
                     State::Csi => {
-                        if current == '\x1b' {
+                        if ch == '\x1b' {
                             self.state = State::Esc;
                             break;
                         }
-                        if ('@'..='~').contains(&current) {
+                        if ('@'..='~').contains(&ch) {
                             self.state = State::Ground; // 终止字节，序列结束
                             break;
                         }
-                        if current < ' ' {
+                        if ch < ' ' {
                             self.state = State::Ground;
                             continue; // 控制符打断畸形序列：重新处理该字符
                         }
-                        break; // 参数/中间字节（0x20..=0x3f）继续吞
+                        break; // 参数/中间字节（0x20..=0x3f）和 DEL（0x7f）继续吞
                     }
                     State::EscInt => {
-                        if ('0'..='~').contains(&current) {
+                        if ('0'..='~').contains(&ch) {
                             self.state = State::Ground;
-                        } else if current == '\x1b' {
+                        } else if ch == '\x1b' {
                             self.state = State::Esc;
                         }
                         // 其余字符留在 EscInt 里继续吞
                         break;
                     }
                     State::Osc => {
-                        if current == '\x07' {
+                        if ch == '\x07' {
                             self.state = State::Ground; // BEL 终止
-                        } else if current == '\x1b' {
+                        } else if ch == '\x1b' {
                             self.state = State::OscEsc;
                         }
                         break;
                     }
-                    State::OscEsc => match current {
+                    State::OscEsc => match ch {
                         '\\' => {
                             self.state = State::Ground; // ST，OSC 结束
                             break;

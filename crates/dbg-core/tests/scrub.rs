@@ -51,11 +51,22 @@ fn pure_control_sequences_clean_to_empty() {
 
 #[test]
 fn unrecognized_single_char_escape_leaves_no_letter() {
-    // 旧正则不认识 ESC M（单字节序列），字母 M 会留在文本里；
-    // 状态机把它当序列吞掉。这条钉住两边的分歧修掉了。
+    // 旧正则不认识 ESC M（单字节序列）：ESC 被当 C0 控制符单删，字母 M 残留在文本里；
+    // 状态机把它当序列吞掉。对照可执行：同一输入，两边结果不同。
+    fn old_regex_clean(text: &str) -> String {
+        // 旧版 mcp/server.py 的 _CLEAN_RE 原样移植：OSC、CSI、字符集选择、其余 C0 与 DEL。
+        regex::Regex::new(
+            r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:?]*[A-Za-z]|\x1b[()][@-~]|[\x00-\x08\x0b-\x1f\x7f]",
+        )
+        .expect("对照用的旧正则本身要能编译")
+        .replace_all(text, "")
+        .to_string()
+    }
+    assert_eq!(old_regex_clean("\x1bM7text"), "M7text");
     let mut scrubber = Scrubber::new();
     assert_eq!(scrubber.scrub("\x1bM7text"), "7text");
     // ESC ( B 这类带中间字节的旧正则认识的，两边都吞。
+    assert_eq!(old_regex_clean("\x1b(B纯文本"), "纯文本");
     assert_eq!(scrubber.scrub("\x1b(B纯文本"), "纯文本");
 }
 
