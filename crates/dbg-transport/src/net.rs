@@ -326,27 +326,27 @@ pub(crate) fn close_server(state: &TcpServerState) {
 
 /// 每条 TCP Client 连接一份的发送队列：握手完成之前是空的，会话任务连上后
 /// 才装上。句柄的写全走它。
-pub(crate) struct TcpClientLink {
+pub(crate) struct TcpClientQueue {
     writes: Option<mpsc::UnboundedSender<Bytes>>,
 }
 
 pub(crate) async fn open_client(spec: &NetSpec) -> Result<Connection, ConnectError> {
     let (events_tx, events) = mpsc::unbounded_channel();
-    let link = Arc::new(Mutex::new(TcpClientLink { writes: None }));
+    let queue = Arc::new(Mutex::new(TcpClientQueue { writes: None }));
     // 旧版 connectToHost 没有人工超时：连不上靠系统报错（SSH 的 10 秒是旧版
     // SshWorker 自己的参数，不外推）。打开立即返回，握手的成败从事件流里出去。
     let task = tokio::spawn(tcp_client_session(
         spec.host.clone(),
         spec.port,
         events_tx.clone(),
-        link.clone(),
+        queue.clone(),
     ));
     Ok(Connection::from_parts(
         task,
         events_tx,
         events,
         None,
-        Control::TcpClient { link },
+        Control::TcpClient { queue },
     ))
 }
 
@@ -374,11 +374,11 @@ async fn tcp_client_session(
     host: String,
     port: u16,
     events_tx: mpsc::UnboundedSender<Event>,
-    link: Arc<Mutex<TcpClientLink>>,
+    queue: Arc<Mutex<TcpClientQueue>>,
 ) {
     // 断开收尾的唯一出口：发送队列拿走（之后再写就是「没发出去」），错误事件收尾。
     let disconnect = |reason: String| {
-        link.lock().unwrap().writes = None;
+        queue.lock().unwrap().writes = None;
         let _ = events_tx.send(Event::Error { reason });
     };
     let socket = match TcpStream::connect((host.as_str(), port)).await {
@@ -386,7 +386,7 @@ async fn tcp_client_session(
         Err(error) => return disconnect(error.to_string()),
     };
     let (writes_tx, mut writes_rx) = mpsc::unbounded_channel();
-    link.lock().unwrap().writes = Some(writes_tx);
+    queue.lock().unwrap().writes = Some(writes_tx);
     let _ = events_tx.send(Event::Established);
 
     let (mut read_half, mut write_half) = socket.into_split();
@@ -417,9 +417,9 @@ async fn tcp_client_session(
 /// TCP Client 的写：进了发送队列就算交出去了，队列里的字节由会话任务写给
 /// 套接字。握手没完成（旧版此时 write 返回 0）或远端已经断了，都只是
 /// 「没发出去」（`Err`，无错误事件——错误事件由会话任务从事件流里发）。
-pub(crate) fn client_send(link: &Mutex<TcpClientLink>, data: &[u8]) -> io::Result<()> {
-    let link = link.lock().unwrap();
-    let Some(writes) = &link.writes else {
+pub(crate) fn client_send(queue: &Mutex<TcpClientQueue>, data: &[u8]) -> io::Result<()> {
+    let queue = queue.lock().unwrap();
+    let Some(writes) = &queue.writes else {
         return Err(io::Error::new(io::ErrorKind::NotConnected, "还没连上远端"));
     };
     let bytes = Bytes::copy_from_slice(data);

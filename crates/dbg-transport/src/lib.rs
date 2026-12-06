@@ -168,7 +168,7 @@ enum Control {
     /// TCP Client：发送队列在共享状态里（Mutex 护着，握手完成之前是空的）。
     /// 会话任务（连上、读、写）就是读端任务。
     TcpClient {
-        link: Arc<Mutex<net::TcpClientLink>>,
+        queue: Arc<Mutex<net::TcpClientQueue>>,
     },
 }
 
@@ -295,7 +295,7 @@ impl Connection {
     pub async fn send(&mut self, data: &[u8], peer: Option<&Peer>) -> std::io::Result<()> {
         match &self.control {
             Control::TcpServer(state) => return net::server_send(state, data, peer),
-            Control::TcpClient { link } => return net::client_send(link, data),
+            Control::TcpClient { queue } => return net::client_send(queue, data),
             Control::Udp { socket } => return net::udp_send(socket, data, peer).await,
             Control::None | Control::Ssh { .. } => {}
         }
