@@ -1,0 +1,247 @@
+//! 核心：页面和它们的状态。
+//!
+//! 全部状态归一个任务独占，谁都不加锁。外壳经本地接口发来的东西排成消息送到这里，
+//! 连接那一头读到的字节也送到这里，再由这里分发给各个外壳。
+
+use bytes::Bytes;
+use dbg_core::wire::{Frame, PageId, Request, Response};
+use dbg_transport::Spec;
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+/// 读连接一次最多读这么多。
+const CHUNK: usize = 64 * 1024;
+
+/// 外壳的编号，实例内不重复。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ShellId(pub u64);
+
+/// 送给核心的一条消息。
+#[derive(Debug)]
+pub enum ToCore {
+    /// 某个页面的连接接通了，之后往它的连接写字节用 `writer`。
+    BoardOpen {
+        page: PageId,
+        writer: mpsc::UnboundedSender<Bytes>,
+    },
+    /// 某个页面的连接收到了字节。
+    BoardData { page: PageId, data: Bytes },
+    /// 某个页面的连接断了，或者根本没接通。
+    BoardClosed { page: PageId, reason: String },
+    /// 一个外壳握完手了，从这一刻起页面新到的字节都发给它。
+    ShellJoined {
+        shell: ShellId,
+        out: mpsc::UnboundedSender<ToShell>,
+    },
+    /// 一个外壳断开了。
+    ShellLeft { shell: ShellId },
+    /// 外壳往某个页面的连接写字节。
+    ShellInput { page: PageId, data: Bytes },
+    /// 外壳调用一个方法，答案从 `reply` 回去。
+    Request {
+        request: Request,
+        reply: oneshot::Sender<Response>,
+    },
+}
+
+/// 送给外壳的东西。
+#[derive(Debug)]
+pub enum ToShell {
+    /// 页面字节流的一帧。
+    Stream(Frame),
+    /// 一条 JSON 文本，是一次方法调用的回答。
+    Text(String),
+}
+
+/// 往核心送消息的把手。能克隆，外壳和连接各拿一份。
+#[derive(Debug, Clone)]
+pub struct CoreHandle {
+    tx: mpsc::Sender<ToCore>,
+}
+
+impl CoreHandle {
+    pub async fn send(&self, message: ToCore) {
+        // 核心退出后没人收，消息丢掉就是了。
+        let _ = self.tx.send(message).await;
+    }
+
+    /// 调用一个方法，等核心回答。
+    pub async fn request(&self, request: Request) -> Response {
+        let (reply, answer) = oneshot::channel();
+        self.send(ToCore::Request { request, reply }).await;
+        answer.await.unwrap_or_else(|_| {
+            Response::error(None, "核心已经退出，没有回答。请重新启动 debug-port。")
+        })
+    }
+}
+
+struct Page {
+    id: PageId,
+    /// 字节流到目前一共收了多少字节，也是下一段的起点偏移。
+    stream_len: u64,
+    /// 往连接里写字节的通道。没连上时是空的。
+    writer: Option<mpsc::UnboundedSender<Bytes>>,
+}
+
+impl Page {
+    fn new(id: PageId) -> Self {
+        Page {
+            id,
+            stream_len: 0,
+            writer: None,
+        }
+    }
+}
+
+struct Shell {
+    id: ShellId,
+    out: mpsc::UnboundedSender<ToShell>,
+}
+
+/// 核心：页面和连上来的外壳。只能经 [`CoreHandle`] 送消息进来。
+pub struct Core {
+    pages: Vec<Page>,
+    shells: Vec<Shell>,
+}
+
+impl Core {
+    /// 起核心的任务，并让每个页面去连板子。
+    pub fn start(pages: Vec<(PageId, Spec)>) -> (CoreHandle, JoinHandle<()>) {
+        let (tx, rx) = mpsc::channel(256);
+        let handle = CoreHandle { tx };
+
+        let mut core = Core::new();
+        for (page, spec) in pages {
+            core.pages.push(Page::new(page));
+            spawn_connection(page, spec, handle.clone());
+        }
+
+        let task = tokio::spawn(core.run(rx));
+        (handle, task)
+    }
+
+    fn new() -> Self {
+        Core {
+            pages: Vec::new(),
+            shells: Vec::new(),
+        }
+    }
+
+    async fn run(mut self, mut rx: mpsc::Receiver<ToCore>) {
+        while let Some(message) = rx.recv().await {
+            self.handle(message);
+        }
+    }
+
+    fn handle(&mut self, message: ToCore) {
+        match message {
+            ToCore::BoardOpen { page, writer } => {
+                if let Some(page) = self.page_mut(page) {
+                    page.writer = Some(writer);
+                }
+            }
+            ToCore::BoardData { page, data } => self.on_board_data(page, data),
+            ToCore::BoardClosed { page, reason } => {
+                if let Some(page) = self.page_mut(page) {
+                    page.writer = None;
+                }
+                tracing::warn!(page = page.0, reason, "页面的连接结束了");
+            }
+            ToCore::ShellJoined { shell, out } => self.shells.push(Shell { id: shell, out }),
+            ToCore::ShellLeft { shell } => self.shells.retain(|s| s.id != shell),
+            ToCore::ShellInput { page, data } => {
+                if let Some(writer) = self.page_mut(page).and_then(|page| page.writer.as_ref()) {
+                    let _ = writer.send(data);
+                }
+            }
+            ToCore::Request { request, reply } => {
+                let _ = reply.send(self.dispatch(request));
+            }
+        }
+    }
+
+    fn page_mut(&mut self, id: PageId) -> Option<&mut Page> {
+        self.pages.iter_mut().find(|page| page.id == id)
+    }
+
+    /// 页面新到了字节：记下它落在字节流的什么位置，再推给每个外壳。
+    fn on_board_data(&mut self, id: PageId, data: Bytes) {
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        let offset = page.stream_len;
+        page.stream_len += data.len() as u64;
+        let frame = Frame::Stream {
+            page: id,
+            offset,
+            data,
+        };
+
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Stream(frame.clone())).is_ok());
+    }
+
+    /// 外壳调用的方法。名字和语义沿用旧版 `ipc.py`。
+    fn dispatch(&mut self, request: Request) -> Response {
+        match request.method.as_str() {
+            "ping" => Response::ok(request.id, json!({ "pong": true })),
+            other => Response::error(
+                request.id,
+                format!(
+                    "未知方法: {other:?}(pages/send/recv/screen/connect/new_page/close_page/log/ping)"
+                ),
+            ),
+        }
+    }
+}
+
+/// 打开一条连接，然后守着它：读到的字节交给核心，核心要写的字节写进去。
+fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) {
+    tokio::spawn(async move {
+        let connection = match dbg_transport::open(spec).await {
+            Ok(connection) => connection,
+            Err(error) => {
+                tracing::warn!(page = page.0, %error, "页面的连接打不开");
+                core.send(ToCore::BoardClosed {
+                    page,
+                    reason: error.to_string(),
+                })
+                .await;
+                return;
+            }
+        };
+
+        let (writer, mut writes) = mpsc::unbounded_channel::<Bytes>();
+        core.send(ToCore::BoardOpen { page, writer }).await;
+
+        let (mut reader, mut write_half) = connection.into_halves();
+        let writer_task = tokio::spawn(async move {
+            while let Some(data) = writes.recv().await {
+                let sent = write_half.write_all(&data).await;
+                // 冲一下，保证这一段马上发出去。
+                if sent.is_err() || write_half.flush().await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let mut buf = vec![0u8; CHUNK];
+        let reason = loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => break "对端关闭了连接".to_owned(),
+                Ok(n) => {
+                    core.send(ToCore::BoardData {
+                        page,
+                        data: Bytes::copy_from_slice(&buf[..n]),
+                    })
+                    .await;
+                }
+                Err(error) => break error.to_string(),
+            }
+        };
+        writer_task.abort();
+        core.send(ToCore::BoardClosed { page, reason }).await;
+    });
+}

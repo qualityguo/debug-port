@@ -17,7 +17,7 @@ use tokio::io::unix::AsyncFd;
 pub struct PtyPair {
     master: AsyncFd<std::fs::File>,
     /// 从端的描述符要一直开着：Linux 上从端没人打开时，读主端会报 EIO。
-    _slave: OwnedFd,
+    slave: OwnedFd,
     slave_path: PathBuf,
 }
 
@@ -41,7 +41,7 @@ impl PtyPair {
 
         Ok(PtyPair {
             master,
-            _slave: slave,
+            slave,
             slave_path,
         })
     }
@@ -49,6 +49,18 @@ impl PtyPair {
     /// 从端的设备路径，交给串口连接去打开。
     pub fn slave_path(&self) -> &Path {
         &self.slave_path
+    }
+
+    /// 等串口连接把从端设成原始模式，也就是说它已经打开并配好了线路。
+    pub async fn wait_until_raw(&self, timeout: Duration) -> io::Result<()> {
+        tokio::time::timeout(timeout, async {
+            while !is_raw(&self.slave)? {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "串口连接没有打开从端"))?
     }
 
     /// 板子那一头收到的东西：读满 `len` 字节为止。`timeout` 内凑不满就报错。
@@ -82,4 +94,13 @@ impl PtyPair {
         use std::io::Write;
         self.master.get_ref().write_all(data)
     }
+}
+
+/// 从端是不是原始模式：不按行缓冲、不回显、不解释控制字符。
+fn is_raw(fd: &OwnedFd) -> io::Result<bool> {
+    use rustix::termios::LocalModes;
+
+    let termios = rustix::termios::tcgetattr(fd)?;
+    let cooked = LocalModes::ICANON | LocalModes::ECHO | LocalModes::ISIG;
+    Ok(termios.local_modes.intersection(cooked).is_empty())
 }

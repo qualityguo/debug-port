@@ -1,0 +1,468 @@
+//! 本地接口（接缝 1）：进程内起一个实例，用 WebSocket 客户端去打。
+//!
+//! 实例里有两条终端页：一条串口页对着伪终端对，一条 SSH 页对着进程内的 SSH 测试服务器。
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use dbg_app::{Instance, Options, PageOptions, serve};
+use dbg_core::wire::{Frame, PageId};
+use dbg_transport::testutil::{PtyPair, SshTestServer};
+use dbg_transport::{SerialSpec, SshSpec};
+use futures_util::{SinkExt, StreamExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Error;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// 另一头动作最多等这么久。
+const WAIT: Duration = Duration::from_secs(5);
+
+/// 页号按给的顺序从 1 分：先是串口页，再是 SSH 页。
+const SERIAL: PageId = PageId(1);
+const SSH: PageId = PageId(2);
+
+struct Fixture {
+    instance: Instance,
+    serial_board: PtyPair,
+    ssh_board: SshTestServer,
+}
+
+async fn start() -> Fixture {
+    let serial_board = PtyPair::open().unwrap();
+    let ssh_board = SshTestServer::start().await.unwrap();
+    let instance = serve(Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        pages: vec![
+            PageOptions::Serial(SerialSpec {
+                port: serial_board.slave_path().to_string_lossy().into_owned(),
+                baud: 115_200,
+            }),
+            PageOptions::Ssh(SshSpec {
+                host: "127.0.0.1".into(),
+                port: ssh_board.addr().port(),
+                user: "root".into(),
+                password: "secret".into(),
+            }),
+        ],
+    })
+    .await
+    .unwrap();
+
+    // 连接是异步打开的。两条都通了，夹具才算就绪。
+    serial_board.wait_until_raw(WAIT).await.unwrap();
+    ssh_board.wait_for_shell().await;
+
+    Fixture {
+        instance,
+        serial_board,
+        ssh_board,
+    }
+}
+
+impl Fixture {
+    /// 照界面的方式连一个外壳。回来时核心已经知道它连上了。
+    async fn connect(&self) -> Ws {
+        let mut shell = connect_as_ui(
+            &self.instance,
+            Some(self.instance.token()),
+            Some(&own_origin(&self.instance)),
+        )
+        .await
+        .unwrap();
+        // 核心按顺序处理消息：它回答了 ping，说明前面那条“外壳连上了”已经处理过。
+        ping(&mut shell, 0).await;
+        shell
+    }
+}
+
+/// 外壳自己的来源：界面就是从实例的地址上打开的。
+fn own_origin(instance: &Instance) -> String {
+    format!("http://{}", instance.addr())
+}
+
+/// 一次握手的结果。
+type Handshake = Result<Ws, Error>;
+
+/// 握手被拒时的 HTTP 状态码。没被拒就说明测试写错了。
+fn rejection_status(error: &Error) -> u16 {
+    match error {
+        Error::Http(response) => response.status().as_u16(),
+        other => panic!("本该被拒，结果出了别的事：{other}"),
+    }
+}
+
+/// 照界面的方式握手：令牌放在地址的查询串里，带上来源。
+async fn connect_as_ui(
+    instance: &Instance,
+    token: Option<&str>,
+    origin: Option<&str>,
+) -> Handshake {
+    let mut url = format!("ws://{}/ws", instance.addr());
+    if let Some(token) = token {
+        url.push_str(&format!("?token={token}"));
+    }
+    let mut request = url.into_client_request().unwrap();
+    if let Some(origin) = origin {
+        request
+            .headers_mut()
+            .insert("Origin", origin.parse().unwrap());
+    }
+    connect_async(request)
+        .await
+        .map(|(stream, _response)| stream)
+}
+
+/// 照 MCP 服务的方式握手：带令牌，不带来源。
+async fn connect_as_shell(instance: &Instance, token: &str) -> Handshake {
+    connect_as_ui(instance, Some(token), None).await
+}
+
+/// 手写一条握手请求发过去，把状态行读回来。用来放一个客户端库不肯发的 `Host`。
+async fn raw_handshake_status(instance: &Instance, host: &str, origin: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let request = format!(
+        "GET /ws?token={} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\n\r\n",
+        instance.token()
+    );
+    let mut stream = tokio::net::TcpStream::connect(instance.addr())
+        .await
+        .unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = vec![0u8; 1024];
+    let read = tokio::time::timeout(WAIT, stream.read(&mut response))
+        .await
+        .expect("服务器没回话")
+        .unwrap();
+    String::from_utf8_lossy(&response[..read])
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+async fn ping(ws: &mut Ws, id: u64) -> String {
+    let request = dbg_core::wire::Request {
+        id: Some(id),
+        method: "ping".into(),
+        params: serde_json::json!({}),
+    };
+    ws.send(tokio_tungstenite::tungstenite::Message::text(
+        serde_json::to_string(&request).unwrap(),
+    ))
+    .await
+    .unwrap();
+
+    tokio::time::timeout(WAIT, ws.next())
+        .await
+        .expect("核心没有回答 ping")
+        .expect("外壳断了")
+        .unwrap()
+        .into_text()
+        .expect("回答是文本")
+        .to_string()
+}
+
+const OK: &str = r#"{"id":1,"ok":true,"result":{"pong":true}}"#;
+
+#[tokio::test]
+async fn a_shell_with_the_right_token_and_origin_can_ping_the_core() {
+    let fixture = start().await;
+    let mut shell = connect_as_ui(
+        &fixture.instance,
+        Some(fixture.instance.token()),
+        Some(&own_origin(&fixture.instance)),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(ping(&mut shell, 1).await, OK);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shell_without_an_origin_can_ping_the_core() {
+    let fixture = start().await;
+    let token = fixture.instance.token().to_owned();
+    let mut shell = connect_as_shell(&fixture.instance, &token).await.unwrap();
+
+    assert_eq!(ping(&mut shell, 1).await, OK);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_connection_without_a_token_is_rejected() {
+    let fixture = start().await;
+    let origin = own_origin(&fixture.instance);
+
+    let error = connect_as_ui(&fixture.instance, None, Some(&origin))
+        .await
+        .unwrap_err();
+
+    assert_eq!(rejection_status(&error), 401);
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_connection_with_a_wrong_token_is_rejected() {
+    let fixture = start().await;
+    let origin = own_origin(&fixture.instance);
+    let wrong = "0".repeat(64);
+
+    let error = connect_as_ui(&fixture.instance, Some(&wrong), Some(&origin))
+        .await
+        .unwrap_err();
+
+    assert_eq!(rejection_status(&error), 401);
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_connection_from_another_site_is_rejected() {
+    let fixture = start().await;
+    let token = fixture.instance.token().to_owned();
+
+    let error = connect_as_ui(
+        &fixture.instance,
+        Some(&token),
+        Some("https://evil.example"),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(rejection_status(&error), 403);
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_connection_whose_host_is_not_loopback_is_rejected() {
+    let fixture = start().await;
+    // DNS 重绑定：别人的域名解析到了 127.0.0.1，来源也做成和它一致。
+    let status = raw_handshake_status(
+        &fixture.instance,
+        "evil.example:1234",
+        "http://evil.example:1234",
+    )
+    .await;
+
+    assert!(status.starts_with("HTTP/1.1 403"), "状态行是 {status}");
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_handwritten_handshake_with_the_right_host_is_accepted() {
+    let fixture = start().await;
+    let host = fixture.instance.addr().to_string();
+    let origin = own_origin(&fixture.instance);
+
+    let status = raw_handshake_status(&fixture.instance, &host, &origin).await;
+
+    assert!(status.starts_with("HTTP/1.1 101"), "状态行是 {status}");
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn each_instance_gets_its_own_random_token() {
+    let first = start().await;
+    let second = start().await;
+    let origin = own_origin(&first.instance);
+
+    let tokens = (first.instance.token(), second.instance.token());
+    assert_ne!(tokens.0, tokens.1);
+    assert_eq!(tokens.0.len(), 64);
+    assert!(tokens.0.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
+    // 第二个实例的令牌拿到第一个实例上不管用。
+    let error = connect_as_ui(&first.instance, Some(tokens.1), Some(&origin))
+        .await
+        .unwrap_err();
+    assert_eq!(rejection_status(&error), 401);
+
+    first.instance.shutdown().await;
+    second.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_interface_listens_on_loopback_only() {
+    let fixture = start().await;
+    assert!(fixture.instance.addr().ip().is_loopback());
+    fixture.instance.shutdown().await;
+
+    let refused = serve(Options {
+        listen: "0.0.0.0:0".parse().unwrap(),
+        pages: Vec::new(),
+    })
+    .await;
+    assert!(refused.is_err());
+}
+
+/// 外壳收到的流：拼起来的字节，和每一帧的偏移与负载。
+struct Stream {
+    data: Vec<u8>,
+    frames: Vec<(u64, Bytes)>,
+}
+
+/// 读某个页面的流帧，攒够 `len` 字节为止。别的页面的帧跳过。
+async fn collect_stream(ws: &mut Ws, page: PageId, len: usize) -> Stream {
+    let mut stream = Stream {
+        data: Vec::new(),
+        frames: Vec::new(),
+    };
+    while stream.data.len() < len {
+        let message = tokio::time::timeout(WAIT, ws.next())
+            .await
+            .expect("等不到足够的字节")
+            .expect("外壳断了")
+            .unwrap();
+        let WsMessage::Binary(bytes) = message else {
+            continue;
+        };
+        let frame = Frame::decode(bytes).expect("流帧解得开");
+        let Frame::Stream {
+            page: frame_page,
+            offset,
+            data,
+        } = frame
+        else {
+            panic!("核心只会发流帧，收到的是 {frame:?}");
+        };
+        if frame_page == page {
+            stream.data.extend_from_slice(&data);
+            stream.frames.push((offset, data));
+        }
+    }
+    stream
+}
+
+async fn send_write(ws: &mut Ws, page: PageId, data: &[u8]) {
+    let frame = Frame::Write {
+        page,
+        data: Bytes::copy_from_slice(data),
+    };
+    ws.send(WsMessage::binary(frame.encode())).await.unwrap();
+}
+
+/// 板子吐的一段已知内容：256 个字节值各来一遍，再加中文和颜色控制序列。什么都原样过。
+fn board_output() -> Vec<u8> {
+    let mut output: Vec<u8> = (0..=255u8).collect();
+    output.extend_from_slice("板子就绪\r\n".as_bytes());
+    output.extend_from_slice(b"\x1b[31mRED\x1b[0m plain\r\n");
+    output
+}
+
+/// 帧首尾相接：第一帧从 `start` 起，之后每帧的偏移等于上一帧的偏移加长度。
+fn assert_contiguous(frames: &[(u64, Bytes)], start: u64) {
+    let mut expected = start;
+    for (offset, data) in frames {
+        assert_eq!(*offset, expected, "帧的偏移接不上");
+        expected += data.len() as u64;
+    }
+}
+
+#[tokio::test]
+async fn ssh_output_reaches_the_shell_byte_for_byte_and_in_order() {
+    let fixture = start().await;
+    let mut shell = fixture.connect().await;
+    let output = board_output();
+
+    fixture.ssh_board.write(&output);
+
+    let stream = collect_stream(&mut shell, SSH, output.len()).await;
+    assert_eq!(stream.data, output);
+    assert_contiguous(&stream.frames, 0);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn serial_output_reaches_the_shell_byte_for_byte_and_in_order() {
+    let fixture = start().await;
+    let mut shell = fixture.connect().await;
+    let output = board_output();
+
+    fixture.serial_board.write(&output).unwrap();
+
+    let stream = collect_stream(&mut shell, SERIAL, output.len()).await;
+    assert_eq!(stream.data, output);
+    assert_contiguous(&stream.frames, 0);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn bytes_from_the_shell_reach_the_ssh_board() {
+    let fixture = start().await;
+    let mut shell = fixture.connect().await;
+    let typed = b"ls -l\r";
+
+    send_write(&mut shell, SSH, typed).await;
+
+    assert_eq!(fixture.ssh_board.received(typed.len()).await, typed);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn bytes_from_the_shell_reach_the_serial_board() {
+    let fixture = start().await;
+    let mut shell = fixture.connect().await;
+    let typed = b"AT+VER?\r\n";
+
+    send_write(&mut shell, SERIAL, typed).await;
+
+    assert_eq!(
+        fixture.serial_board.read(typed.len(), WAIT).await.unwrap(),
+        typed
+    );
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn stream_frames_are_numbered_so_that_a_gap_shows() {
+    let fixture = start().await;
+    let mut shell = fixture.connect().await;
+
+    for chunk in [b"first".as_slice(), b"second", b"third"] {
+        fixture.ssh_board.write(chunk);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let stream = collect_stream(&mut shell, SSH, 16).await;
+
+    // 分三段写的，板子和外壳之间就是三帧，首尾相接。
+    assert_eq!(stream.frames.len(), 3, "每一段各是一帧");
+    assert_contiguous(&stream.frames, 0);
+
+    // 外壳要是丢了中间一帧，剩下的两帧偏移就接不上，缺口看得见。
+    let [first, _, third] = &stream.frames[..] else {
+        unreachable!("上面已经断言过是三帧");
+    };
+    assert_ne!(third.0, first.0 + first.1.len() as u64);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shell_that_arrives_later_starts_from_the_current_end() {
+    let fixture = start().await;
+    let mut early = fixture.connect().await;
+    fixture.ssh_board.write(b"before");
+    // 等早来的外壳收全了，后来的这时才连。
+    assert_eq!(collect_stream(&mut early, SSH, 6).await.data, b"before");
+
+    let mut late = fixture.connect().await;
+    fixture.ssh_board.write(b"after");
+
+    let stream = collect_stream(&mut late, SSH, 5).await;
+    assert_eq!(stream.data, b"after");
+    assert_eq!(stream.frames[0].0, 6, "偏移是字节流里的绝对位置");
+
+    fixture.instance.shutdown().await;
+}

@@ -50,6 +50,9 @@ struct Shared {
     /// 客户端敲过来的字节。
     received: Mutex<Vec<u8>>,
     received_notify: Notify,
+    /// 客户端有没有把 shell 开起来。
+    shell_open: Mutex<bool>,
+    shell_notify: Notify,
 }
 
 impl SshTestServer {
@@ -83,6 +86,8 @@ impl SshTestServer {
             pty_notify: Notify::new(),
             received: Mutex::new(Vec::new()),
             received_notify: Notify::new(),
+            shell_open: Mutex::new(false),
+            shell_notify: Notify::new(),
         });
 
         // 接受连接的那个 Future 借着服务器和监听套接字，所以两者都得搬进任务里；
@@ -108,6 +113,11 @@ impl SshTestServer {
             accept_loop,
             shutdown,
         })
+    }
+
+    /// 服务器的地址。
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
     }
 
     /// 连到这台假板子的参数。用户名 `root`，密码 `secret`。
@@ -145,6 +155,22 @@ impl SshTestServer {
         tokio::time::timeout(WAIT, wait)
             .await
             .expect("板子那一头没等到这么多字节")
+    }
+
+    /// 等客户端把 shell 开起来，也就是连接这一头完全就绪了。
+    pub async fn wait_for_shell(&self) {
+        let wait = async {
+            loop {
+                let notified = self.shared.shell_notify.notified();
+                if *self.shared.shell_open.lock().unwrap() {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(WAIT, wait)
+            .await
+            .expect("客户端没有开 shell");
     }
 
     /// 客户端申请到的伪终端尺寸。
@@ -249,6 +275,8 @@ impl russh::server::Handler for TestServer {
                 }
             }
         });
+        *self.shared.shell_open.lock().unwrap() = true;
+        self.shared.shell_notify.notify_one();
         Ok(())
     }
 

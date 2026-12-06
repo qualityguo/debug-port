@@ -10,3 +10,19 @@ name = "debug-port"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1"
+axum = { version = "0.8.9", features = ["ws"] }
+bytes = "1"
+dbg-core = { version = "0.1.0", path = "../dbg-core" }
+dbg-transport = { version = "0.1.0", path = "../dbg-transport" }
+futures-util = "0.3"
+rand = "0.10"
+serde_json = "1"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "signal"] }
+tracing = "0.1"
+
+[dev-dependencies]
+dbg-core = { path = "../dbg-core" }
+dbg-transport = { path = "../dbg-transport", features = ["testutil"] }
+futures-util = "0.3"
+tokio-tungstenite = "0.30"
