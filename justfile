@@ -34,3 +34,7 @@ ui-test: ui-deps
 
 ui-build: ui-deps
     cd ui && npm run build
+
+# 本地接口的类型改了之后跑这个，生成物写进 ui/src/generated。
+gen-types:
+    DBG_UPDATE_TYPES=1 cargo test -p dbg-core --test types

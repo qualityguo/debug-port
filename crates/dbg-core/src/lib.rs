@@ -4,4 +4,6 @@
 //! 这里也放本地接口的类型和帧格式，因为界面、MCP 服务和核心三方面都要用同一份。
 
 pub mod access;
+pub mod hex;
+pub mod tap;
 pub mod wire;

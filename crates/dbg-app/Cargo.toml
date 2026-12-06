@@ -18,8 +18,10 @@ dbg-core = { version = "0.1.0", path = "../dbg-core" }
 dbg-transport = { version = "0.1.0", path = "../dbg-transport" }
 futures-util = "0.3"
 rand = "0.10"
+serde = "1"
 serde_json = "1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "signal"] }
+tokio-tungstenite = "0.30"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

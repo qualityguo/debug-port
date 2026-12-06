@@ -220,7 +220,7 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
                 },
                 Message::Text(text) => {
                     let response = match serde_json::from_str::<Request>(&text) {
-                        Ok(request) => state.core.request(request).await,
+                        Ok(request) => state.core.request(shell, request).await,
                         Err(error) => {
                             Response::error(None, format!("请求不是合法的 JSON：{error}"))
                         }

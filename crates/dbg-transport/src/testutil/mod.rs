@@ -20,4 +20,4 @@ pub async fn read_exact(
 }
 
 pub use pty::PtyPair;
-pub use ssh_server::{PtyRequest, SshTestServer};
+pub use ssh_server::{BoardWriter, PtyRequest, SshTestServer};

@@ -499,3 +499,316 @@ async fn shutting_the_instance_down_also_closes_the_serial_connection() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
+
+// ---- `pages`、`send`、`recv`：名字和语义沿用旧版 `ipc.py` ----
+
+use dbg_app::client::LocalClient;
+use dbg_core::wire::{PageInfo, RecvParams, SendParams};
+
+impl Fixture {
+    /// 照 MCP 服务的方式连上去：带令牌，不带来源。
+    async fn client(&self) -> LocalClient {
+        let client = LocalClient::connect(self.instance.addr(), self.instance.token())
+            .await
+            .unwrap();
+        // 核心按顺序处理消息：它回答了 ping，说明前面那条“外壳连上了”已经处理过，
+        // 之后板子吐的字节才会进这个读者的游标。
+        let ping = dbg_core::wire::Request {
+            id: Some(0),
+            method: "ping".into(),
+            params: serde_json::json!({}),
+        };
+        assert!(client.call("ping", ping.params).await.ok);
+        client
+    }
+}
+
+async fn call(client: &LocalClient, method: &str, params: serde_json::Value) -> serde_json::Value {
+    let response = client.call(method, params).await;
+    assert!(response.ok, "{method} 没成功：{:?}", response.error);
+    response.result.unwrap()
+}
+
+/// 板子刚吐的字节要过一会儿才到核心，第一次读用它等。
+fn waiting_recv(page: &str) -> RecvParams {
+    RecvParams {
+        timeout: 5.0,
+        ..recv_params(page)
+    }
+}
+
+fn recv_params(page: &str) -> RecvParams {
+    RecvParams {
+        page: page.to_owned(),
+        max_bytes: 8192,
+        timeout: 0.0,
+        peek: false,
+        clean: false,
+    }
+}
+
+#[tokio::test]
+async fn pages_lists_the_pages_with_the_ids_the_other_methods_take() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let listed: Vec<PageInfo> =
+        serde_json::from_value(call(&client, "pages", serde_json::json!({})).await["pages"].take())
+            .unwrap();
+
+    assert_eq!(
+        listed
+            .iter()
+            .map(|page| page.id.as_str())
+            .collect::<Vec<_>>(),
+        ["gui:0", "gui:1"],
+        "按启动配置的顺序编号"
+    );
+    assert_eq!(listed[0].conn_type, "serial");
+    assert!(
+        listed[0].target.starts_with("/dev/pts/"),
+        "{}",
+        listed[0].target
+    );
+    assert_eq!(listed[1].conn_type, "ssh");
+    assert_eq!(
+        listed[1].target,
+        format!("127.0.0.1:{}", fixture.ssh_board.addr().port())
+    );
+    for page in &listed {
+        assert!(page.connected, "{} 没连上", page.id);
+        assert_eq!(page.charset, "utf-8");
+        assert_eq!(page.supported, ["send", "recv"]);
+    }
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_writes_text_to_the_ssh_board_and_reports_how_many_bytes() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    let params = SendParams {
+        page: "gui:1".into(),
+        text: Some("ls -l".into()),
+        hex: None,
+        append_newline: false,
+    };
+
+    let result = call(&client, "send", serde_json::to_value(&params).unwrap()).await;
+
+    assert_eq!(result["sent"], 5);
+    assert_eq!(result["note"], "字节已按键盘输入写入连接");
+    assert_eq!(fixture.ssh_board.received(5).await, b"ls -l");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_can_append_a_carriage_return_like_pressing_enter() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    call(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:1", "text": "ls", "append_newline": true }),
+    )
+    .await;
+
+    // 只补一个 \r：SSH 的伪终端会把它变成换行，补 \r\n 就多出一个空行。
+    assert_eq!(fixture.ssh_board.received(3).await, b"ls\r");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_accepts_hex_and_writes_it_to_the_serial_board() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let result = call(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:0", "hex": "0x1B 5B", "append_newline": true }),
+    )
+    .await;
+
+    // 串口页补的是 \r\n，串口协议的惯例。
+    assert_eq!(result["sent"], 4);
+    assert_eq!(
+        fixture.serial_board.read(4, WAIT).await.unwrap(),
+        b"\x1b[\r\n"
+    );
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_with_both_text_and_hex_is_an_error() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let response = client
+        .call(
+            "send",
+            serde_json::json!({ "page": "gui:1", "text": "a", "hex": "61" }),
+        )
+        .await;
+
+    assert_eq!(response.error.as_deref(), Some("text 和 hex 必须二选一"));
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_to_a_page_that_does_not_exist_is_an_error() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let response = client
+        .call("send", serde_json::json!({ "page": "gui:9", "text": "a" }))
+        .await;
+
+    assert_eq!(response.error.as_deref(), Some("没有这样的页面: gui:9"));
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_returns_what_arrived_since_the_last_read_and_then_nothing() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    let output = board_output();
+    fixture.ssh_board.write(&output);
+
+    let first = client.recv(waiting_recv("gui:1")).await;
+
+    assert_eq!(first.bytes, output.len());
+    assert_eq!(first.hex, dbg_core::hex::to_hex_display(&output));
+    assert!(first.text.contains("板子就绪\r\n"));
+    assert!(first.text.contains('\u{fffd}'), "解不开的字节换成替换字符");
+    assert_eq!(first.pending, 0);
+    assert_eq!(first.conn_id, "gui:1");
+
+    // 再读一次不重复。
+    let second = client.recv(recv_params("gui:1")).await;
+    assert_eq!(second.bytes, 0);
+    assert_eq!(second.text, "");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_with_peek_leaves_the_data_for_the_next_read() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    fixture.ssh_board.write(b"abc");
+
+    let peek = RecvParams {
+        peek: true,
+        ..waiting_recv("gui:1")
+    };
+    assert_eq!(client.recv(peek.clone()).await.text, "abc");
+    assert_eq!(
+        client.recv(peek.clone()).await.text,
+        "abc",
+        "看多少遍都还在"
+    );
+    assert_eq!(client.recv(recv_params("gui:1")).await.text, "abc");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_waits_for_new_data_up_to_its_timeout() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let waiting = RecvParams {
+        timeout: 5.0,
+        ..recv_params("gui:1")
+    };
+    // 数据还没到，先等一会儿再由板子吐出来。
+    let late = tokio::spawn({
+        let board = fixture.ssh_board.writer();
+        async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            board.write(b"late");
+        }
+    });
+    let started = tokio::time::Instant::now();
+    let got = client.recv(waiting).await;
+
+    assert_eq!(got.text, "late");
+    assert!(started.elapsed() >= Duration::from_millis(200));
+
+    // 等不到就到时返回空的，不报错。
+    let nothing = RecvParams {
+        timeout: 0.2,
+        ..recv_params("gui:1")
+    };
+    let started = tokio::time::Instant::now();
+    let got = client.recv(nothing).await;
+    assert_eq!(got.bytes, 0);
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    late.await.unwrap();
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_reader_that_arrives_later_does_not_get_older_output() {
+    let fixture = start().await;
+    let early = fixture.client().await;
+    fixture.ssh_board.write(b"old stuff");
+
+    // 早来的读者先读完，后来的这时才连。
+    assert_eq!(early.recv(waiting_recv("gui:1")).await.text, "old stuff");
+    let late = fixture.client().await;
+
+    fixture.ssh_board.write(b"fresh");
+    assert_eq!(late.recv(waiting_recv("gui:1")).await.text, "fresh");
+    // 早来的读者也只剩新的。
+    assert_eq!(early.recv(recv_params("gui:1")).await.text, "fresh");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_with_clean_is_refused_for_now() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let response = client
+        .call(
+            "recv",
+            serde_json::json!({ "page": "gui:1", "clean": true }),
+        )
+        .await;
+
+    assert_eq!(response.error.as_deref(), Some("clean 还没有做，M5 再加"));
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_caps_the_answer_at_max_bytes() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    fixture.ssh_board.write(b"0123456789");
+
+    let small = RecvParams {
+        max_bytes: 4,
+        ..recv_params("gui:1")
+    };
+    let first = client
+        .recv(RecvParams {
+            timeout: 5.0,
+            ..small
+        })
+        .await;
+
+    assert_eq!(first.text, "0123");
+    assert_eq!(first.pending, 6);
+    assert_eq!(client.recv(recv_params("gui:1")).await.text, "456789");
+
+    fixture.instance.shutdown().await;
+}

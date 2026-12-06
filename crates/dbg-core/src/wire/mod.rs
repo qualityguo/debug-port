@@ -7,6 +7,8 @@
 
 mod envelope;
 mod frame;
+mod methods;
 
 pub use envelope::{Request, Response};
 pub use frame::{Frame, FrameError, PageId};
+pub use methods::{PageInfo, PageRef, PagesResult, RecvParams, RecvResult, SendParams, SendResult};

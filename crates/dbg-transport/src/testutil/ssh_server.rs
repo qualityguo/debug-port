@@ -137,10 +137,14 @@ impl SshTestServer {
 
     /// 让板子从 shell 吐出这些字节。
     pub fn write(&self, data: impl AsRef<[u8]>) {
-        // 没人收就是客户端已经断了，测试自会失败。
-        let _ = self
-            .board_output
-            .send(Bytes::copy_from_slice(data.as_ref()));
+        self.writer().write(data);
+    }
+
+    /// 板子那一头的写入端，能克隆，交给别的任务在别的时刻写。
+    pub fn writer(&self) -> BoardWriter {
+        BoardWriter {
+            board_output: self.board_output.clone(),
+        }
     }
 
     /// 客户端敲到板子上的字节，攒够 `len` 个才返回。
@@ -215,6 +219,21 @@ impl Drop for SshTestServer {
     fn drop(&mut self) {
         self.shutdown.shutdown("测试结束".into());
         self.accept_loop.abort();
+    }
+}
+
+/// 让板子从 shell 吐字节的把手，从 [`SshTestServer::writer`] 来。
+#[derive(Debug, Clone)]
+pub struct BoardWriter {
+    board_output: mpsc::UnboundedSender<Bytes>,
+}
+
+impl BoardWriter {
+    pub fn write(&self, data: impl AsRef<[u8]>) {
+        // 没人收就是客户端已经断了，测试自会失败。
+        let _ = self
+            .board_output
+            .send(Bytes::copy_from_slice(data.as_ref()));
     }
 }
 

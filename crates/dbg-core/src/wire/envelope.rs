@@ -9,9 +9,11 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 /// 外壳对核心的一次调用。`id` 由外壳定，核心原样带回，外壳靠它对上请求。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct Request {
     pub id: Option<u64>,
     pub method: String,
@@ -21,7 +23,8 @@ pub struct Request {
 }
 
 /// 核心对一次调用的回答：`result` 和 `error` 只带其中一个。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct Response {
     pub id: Option<u64>,
     pub ok: bool,
