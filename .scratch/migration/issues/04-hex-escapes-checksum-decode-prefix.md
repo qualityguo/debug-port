@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-human
+**Status:** resolved
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M1 清单里的 hex、字符集增量解码、日志前缀格式三项。
 
@@ -54,3 +54,5 @@
 **2026-12-06 追认落档**：0x80 欧元字节分歧升级为方案第 10 节第 14 条（行为变化清单的第 14 条），维护者同日追认通过，encoding_rs 的 WHATWG 行为维持不变。治理口子补上：以后行为分歧当场进第 10 节，不只写 ticket。相关背景见 ADR 0006。
 
 **2026-12-06 状态对齐：实现与双轴评审均已完成（各票的评审修复提交见 git log），此前 Status 停在 ready-for-agent 是流程漏翻，不是欠工作。待维护者验收。**
+
+**2026-12-06 维护者验收通过，工单关闭。**

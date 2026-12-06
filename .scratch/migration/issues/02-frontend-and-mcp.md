@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (工作区骨架 + 最小核心).
 
-**Status:** ready-for-human
+**Status:** resolved
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M0 的第 4、5 步。
 
@@ -51,3 +51,5 @@
 - `LocalClient::recv` 在连接断了时会 panic（unwrapErr 的“这个外壳已经断开”路径），MCP 服务把核心的拒绝转成工具错误，这条在 M3 顺带收拾。
 - 前端终端固定 80×24，窗口大小同步是 M3 的“终端行列同步”。
 - 检查器的 schema 有 7 个 portability 警告（`--strict` 可见），rmcp 生成的，不影响使用；M5 对工具入参再做一轮。
+
+**2026-12-06 维护者验收通过，工单关闭。**

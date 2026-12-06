@@ -4,7 +4,7 @@
 
 **Blocked by:** 05 (帧文本的清洗用清洗器).
 
-**Status:** ready-for-human
+**Status:** resolved
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M1 清单里的「OSC 3008 命令帧解析与等待判定」，行为常量见附录 A.3。
 
@@ -42,3 +42,5 @@
 另：`(?!)x` 是 Python look-ahead 语法，Rust regex 不支持——旧版拿它当「永不匹配」的内部占位，新版用 `Pattern::Never` 表达，超时提示的显示名保留 `(?!)x` 对齐旧文案。
 
 **2026-12-06 状态对齐：实现与双轴评审均已完成（各票的评审修复提交见 git log），此前 Status 停在 ready-for-agent 是流程漏翻，不是欠工作。待维护者验收。**
+
+**2026-12-06 维护者验收通过，工单关闭。**

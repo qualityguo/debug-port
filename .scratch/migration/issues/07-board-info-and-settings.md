@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-human
+**Status:** resolved
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M1 清单里的 `board_info.py`、设置模型两项。
 
@@ -78,3 +78,5 @@
 **合计**：上表逐条对完，无遗漏。M1 已覆盖 30 条对等测试（debug_assistant 13 + mcp_frame 12 + board_info 5），摘要 1 条部分覆盖（格式已测，工具本体在 M5）；其余按性质分流——护栏 6 条和 transport_list/gui_pages 3 条随工具在 M5，mcp_server 的工具清单 1 条也在 M5，结构断言 2 条由架构保证，autostart 纯逻辑 6 条在 M5 落（附录 B.7）。A.1 按文件统计的分栏（纯逻辑 59、其中迁移范围 42）是粗估口径，逐条重分以此表为准。
 
 **2026-12-06 双轴评审修复。** Spec 轴：验收逐条落实；抓到票面第 13 行的文字错误（「板名 → 条目名」应为串口回退到「设备名」，实现和测试本来就对，票改回留痕）、ssh tag 回退链缺测试（补上条目名和 `"ssh"` 兜底两级）、收口表合计算术不通（已改成逐条重分的精确口径）、B.6 后三条去向补进表。Standards 轴一处硬违规——lib.rs 的 crate 章程「纯逻辑，无 IO」被 board_info 的文件读取打破却没披露（章程加了一句例外说明）；四处**未披露的行为分歧全部对齐旧版**而不是披露：空串 host/device 按没配算（旧版 `not picked.get(...)`）、ssh tag 链空名字面量跳过（旧版 `or` 真值）、`boards: null` 走单板路径（旧版 `.get` 对 null 返回 None）、摘要缺 host 渲染字面量 `"None"`（旧版 f-string）；另把坏 UTF-8 归「解析失败」（旧版 UnicodeDecodeError ⊂ ValueError）、默认值提成具名常量（22/root/115200）、serde 容器级 default、装载走 take 免克隆。BoardSummary 的 `desc` 补不了旧测试（旧版没断言过它），类型上忠实保留。
+
+**2026-12-06 维护者验收通过，工单关闭。**

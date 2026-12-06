@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M0 的第 1、2、3、7 步。
 
@@ -51,3 +51,5 @@
 留给后面的：补缺口（M3）、外壳读游标（M3）、外壳慢时核心侧的队列没有背压（每个外壳一条无界通道）、`--ssh` 不认 IPv6 字面量。
 
 本机环境上做的事（都没用 sudo，没动全局配置）：装了工具链 1.100.1、`just` 1.59.0、`cargo-deny` 0.22.3；下载走了 rsproxy.cn 镜像，`Cargo.lock` 的 275 个校验和逐个和 crates.io 官方索引核对过一致；漏洞库抓了一份在本地。
+
+**2026-12-06 维护者验收通过，工单关闭。**
