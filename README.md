@@ -30,9 +30,12 @@ cargo install cargo-deny --version 0.22.3 --locked
 ## 检查与构建
 
 ```sh
-just check      # rustfmt、clippy、cargo test、cargo deny、前端类型检查、eslint、vitest
-just ui-build   # 构建前端到 ui/dist
-cargo build     # 产出 target/debug/debug-port
+just deny-update  # 抓一次 RustSec 漏洞库（在 GitHub 上）。新机器上跑一次，之后隔一阵跑一次
+just check        # rustfmt、clippy、cargo test、cargo deny、前端类型检查、eslint、vitest
+just ui-build     # 构建前端到 ui/dist
+cargo build       # 产出 target/debug/debug-port
 ```
+
+`just check` 不联网：漏洞库用 `just deny-update` 抓下来的那份，超过 90 天会报过期。
 
 国内网络下 crates.io 和 static.rust-lang.org 可能很慢，可以给 rustup 和 cargo 配镜像（例如 rsproxy.cn）。镜像属于本机环境，不写进仓库。

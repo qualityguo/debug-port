@@ -10,8 +10,14 @@ clippy:
 test:
     cargo test --workspace
 
+# 依赖的漏洞、许可、来源。用本地已有的漏洞库，不联网，检查才是确定的。
+# 漏洞库超过 90 天这里会报过期，那就跑一次 `just deny-update`。
 deny:
-    cargo deny check
+    cargo deny --offline check
+
+# 更新漏洞库。库在 GitHub 上，连不上会失败，重试即可。
+deny-update:
+    cargo deny fetch all
 
 # 前端依赖：锁文件比 node_modules 新，或者还没装过，才装一次。
 ui-deps:
