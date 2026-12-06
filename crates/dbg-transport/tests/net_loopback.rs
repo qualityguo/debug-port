@@ -511,3 +511,34 @@ async fn closing_a_udp_connection_closes_the_socket_and_shuts_the_handle_up() {
         .unwrap();
     assert_eq!(rebound.local_addr().unwrap().port(), port);
 }
+
+/// 连接被重置（板子那头设 SO_LINGER 0 再摔）和干净的文件尾一样是「远端关闭」：
+/// 旧版把这类错误归 RemoteHostClosedError，同一句旧文案。
+#[tokio::test]
+async fn a_reset_connection_still_surfaces_the_old_message() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut client = open(Spec::TcpClient(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    expect_established(&mut client).await;
+    let (board_side, _) = listener.accept().await.unwrap();
+    // tokio 的 set_linger 废弃了，说它会在 drop 时卡线程——这里要的就是这个
+    // 效果：摔出 RST。测试里故意用。
+    #[allow(deprecated)]
+    board_side
+        .set_linger(Some(std::time::Duration::ZERO))
+        .unwrap();
+    drop(board_side);
+
+    match tokio::time::timeout(WAIT, client.event())
+        .await
+        .expect("等错误事件超时")
+    {
+        Some(Event::Error { reason }) => assert_eq!(reason, "远程主机关闭了连接"),
+        other => panic!("该是错误事件，却来了 {other:?}"),
+    }
+}

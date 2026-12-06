@@ -26,7 +26,7 @@
 
 ## Comments
 
-**2026-12-06 实现完成，待 code-review。** 五步小提交，接缝 4 新增 14 条网络回环测试（`net_loopback.rs`），接缝 1 新增 2 条 TCP Client 页面测试；原有串口 7 条、SSH 6 条、接缝 1 的 29 条原样全绿，`just check` 全绿。
+**2026-12-06 实现完成，待 code-review。** 五步小提交，接缝 4 新增 15 条网络回环测试（`net_loopback.rs`），接缝 1 新增 2 条 TCP Client 页面测试；原有串口 7 条、SSH 6 条、接缝 1 的 29 条原样全绿，`just check` 全绿。
 
 落点：
 
@@ -60,4 +60,5 @@
 - **踢客户端直接关套接字**：排队没发完的字节不保证送达（旧版 disconnectFromHost 会先冲缓冲）——踢人不用讲究。
 - **写目标照旧版原话**：指定的对端不在列表里时发全部（`[clients[peer]] if peer in clients else list(clients.values())`，空串也走全部）——UI 调用方永远给活客户端或空串，这个分支到不了，照搬只为对拍一致。
 - **死端口测试修正了 08 合同的一处误读**：致命错误是事件流的最后一个事件，但 `recv` 不返回 `None`（句柄还攥着事件流发送的一端），主动关掉之后才收尾——测试里先 close 再断言 None。
+- **TCP Client 的连接被重置也算「远端关闭」**：旧版 Qt 把 ECONNRESET/EPIPE 归 RemoteHostClosedError（静默后由 disconnected 发同一句旧文案），这里同样归旧文案；别的错误带原因收尾。SO_LINGER 0 制造 RST 有一条测试钉住。
 - **UDP 空数据报跳过**：旧版 `if dg.data():` 的原话。

@@ -378,6 +378,15 @@ async fn tcp_client_session(
 
     let (mut read_half, mut write_half) = socket.into_split();
     let mut buf = vec![0u8; CHUNK];
+    // 远端没了的经典路数（连接被重置、管道断了）在旧版里 Qt 归为
+    // RemoteHostClosedError：`_on_socket_error` 静默、`_on_client_disconnected`
+    // 照发「远程主机关闭了连接」。这里同样归到旧文案，别的错误带原因收尾。
+    let remote_gone = |error: &std::io::Error| {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+        )
+    };
     loop {
         tokio::select! {
             read = read_half.read(&mut buf) => match read {
@@ -392,11 +401,17 @@ async fn tcp_client_session(
                         break;
                     }
                 }
+                Err(error) if remote_gone(&error) => {
+                    break disconnect("远程主机关闭了连接".to_owned())
+                }
                 Err(error) => break disconnect(error.to_string()),
             },
             // 写失败跟读出错一样是连接废了：明说，事件流以错误收尾。
             Some(data) = writes_rx.recv() => {
                 if let Err(error) = write_half.write_all(&data).await {
+                    if remote_gone(&error) {
+                        break disconnect("远程主机关闭了连接".to_owned());
+                    }
                     break disconnect(error.to_string());
                 }
             }
