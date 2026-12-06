@@ -44,9 +44,18 @@ struct Serve(Child);
 
 impl Serve {
     fn start() -> Self {
+        Self::start_with(&["serve", "--listen", "127.0.0.1:0"], &[])
+    }
+
+    /// 带上参数和环境变量起 `debug-port`。
+    fn start_with(args: &[&str], env: &[(&str, String)]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_debug-port"));
+        command.args(args);
+        for (name, value) in env {
+            command.env(name, value);
+        }
         Serve(
-            Command::new(env!("CARGO_BIN_EXE_debug-port"))
-                .args(["serve", "--listen", "127.0.0.1:0"])
+            command
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())
@@ -180,4 +189,144 @@ fn serve_exits_on_ctrl_c_while_a_shell_is_still_connected() {
         matches!(closed, None | Some(Err(_)) | Some(Ok(WsMessage::Close(_)))),
         "{closed:?}"
     );
+}
+
+/// 每条测试自己的临时目录。
+fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "debug-port-cli-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// 等一个文件里出现内容，返回它。
+fn read_when_written(path: &std::path::Path) -> String {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match std::fs::read_to_string(path) {
+            Ok(text) if !text.trim().is_empty() => return text.trim().to_owned(),
+            _ if Instant::now() > deadline => panic!("{} 一直没有写进东西", path.display()),
+            _ => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+#[test]
+fn running_debug_port_without_arguments_hands_the_address_to_the_browser() {
+    let dir = temp_dir("browser");
+    // 假浏览器：把它收到的参数原样写进文件。
+    let script = dir.join("browser.sh");
+    let seen = dir.join("seen.txt");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut serve = Serve::start_with(
+        &[],
+        &[
+            ("BROWSER", script.to_string_lossy().into_owned()),
+            (
+                "DEBUG_PORT_INSTANCE_DIR",
+                dir.to_string_lossy().into_owned(),
+            ),
+        ],
+    );
+    let url = read_when_written(&seen);
+
+    let (addr, token) = split_url(&url);
+    assert!(addr.starts_with("127.0.0.1:"), "地址是 {addr}");
+    assert_eq!(token.len(), 64, "令牌在地址的 # 片段里");
+    // 标准输出上也有一行。
+    let printed = first_url(serve.0.stdout.take().unwrap());
+    assert_eq!(printed, url);
+
+    press_ctrl_c(&serve);
+    let status = serve.finish();
+    assert!(status.success(), "退出状态是 {status}");
+}
+
+#[test]
+fn mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails() {
+    let dir = temp_dir("mcp");
+    let child = Command::new(env!("CARGO_BIN_EXE_debug-port"))
+        .args(["mcp"])
+        .env("DEBUG_PORT_INSTANCE_DIR", &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .process_group(0)
+        .spawn()
+        .expect("起得来 debug-port mcp");
+    // 中途失败也不留孤儿进程。
+    struct Kill(Child);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut child = Kill(child);
+
+    use std::io::Write;
+    let mut stdin = child.0.stdin.take().unwrap();
+    let stdout = child.0.stdout.take().unwrap();
+    let lines = std::thread::spawn(move || {
+        BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .map(|line| line.trim().to_owned())
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+    });
+
+    let mut send = |message: &str| {
+        stdin.write_all(message.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+    };
+    send(
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cli-test","version":"0"}}}"#,
+    );
+    send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    send(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    send(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send","arguments":{"conn_id":"gui:0","text":"a"}}}"#,
+    );
+    drop(stdin);
+
+    let deadline = Instant::now() + WAIT;
+    while !lines.is_finished() {
+        assert!(
+            Instant::now() < deadline,
+            "debug-port mcp 没有在标准输入关掉后退出"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let answers = lines.join().unwrap().join("\n");
+    let listed = answers
+        .lines()
+        .find(|line| line.contains(r#""id":1"#))
+        .expect("有 tools/list 的回答");
+    assert!(
+        listed.contains(r#""name":"send""#) && listed.contains(r#""name":"recv""#),
+        "{listed}"
+    );
+    let called = answers
+        .lines()
+        .find(|line| line.contains(r#""id":2"#))
+        .expect("有 tools/call 的回答");
+    assert!(called.contains("没有在运行"), "{called}");
 }

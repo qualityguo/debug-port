@@ -7,6 +7,34 @@ members = [
     "crates/dbg-mcp",
 ]
 
+[package]
+name = "debug-port"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "调试助手：一个无头的核心，加浏览器界面和 MCP 服务两种外壳"
+
+[[bin]]
+name = "debug-port"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dbg-app = { path = "crates/dbg-app" }
+dbg-core = { path = "crates/dbg-core" }
+dbg-mcp = { version = "0.1.0", path = "crates/dbg-mcp" }
+dbg-transport = { path = "crates/dbg-transport" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "time", "io-std"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+futures-util = "0.3"
+serde_json = "1"
+tokio-tungstenite = "0.30"
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

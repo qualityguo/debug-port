@@ -4,4 +4,4 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * 核心对一次调用的回答：`result` 和 `error` 只带其中一个。
  */
-export type Response = { id: bigint | null, ok: boolean, result: JsonValue | null, error: string | null, };
+export type Response = { id: number | null, ok: boolean, result: JsonValue | null, error: string | null, };

@@ -61,15 +61,20 @@ struct Shared {
 impl SshTestServer {
     /// 起一个来者不拒的服务器。
     pub async fn start() -> io::Result<Self> {
-        Self::start_with(true).await
+        Self::start_with(true, 0).await
     }
 
     /// 起一个拒收密码的服务器，用来看认证失败时的表现。
     pub async fn start_rejecting_passwords() -> io::Result<Self> {
-        Self::start_with(false).await
+        Self::start_with(false, 0).await
     }
 
-    async fn start_with(accept_password: bool) -> io::Result<Self> {
+    /// 起一个来者不拒的服务器，监听给定的端口（给手工验证用的假板子）。
+    pub async fn start_on(port: u16) -> io::Result<Self> {
+        Self::start_with(true, port).await
+    }
+
+    async fn start_with(accept_password: bool, port: u16) -> io::Result<Self> {
         let key =
             PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).map_err(io::Error::other)?;
         let config = Arc::new(russh::server::Config {
@@ -78,7 +83,7 @@ impl SshTestServer {
             auth_rejection_time: Duration::ZERO,
             ..Default::default()
         });
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let addr = listener.local_addr()?;
 
         let (board_output, shell_input) = mpsc::unbounded_channel::<Bytes>();
@@ -145,6 +150,20 @@ impl SshTestServer {
         BoardWriter {
             board_output: self.board_output.clone(),
         }
+    }
+
+    /// 等客户端开 shell，不限时。给假板子那样的手工例子用。
+    pub async fn wait_for_shell_any(&self) -> io::Result<()> {
+        tokio::time::timeout(Duration::from_secs(3600), async {
+            loop {
+                if *self.shared.shell_open.lock().unwrap() {
+                    return;
+                }
+                self.shared.shell_notify.notified().await;
+            }
+        })
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "等客户端等了一个小时还没来"))
     }
 
     /// 客户端敲到板子上的字节，攒够 `len` 个才返回。

@@ -1,0 +1,140 @@
+// 界面连本地接口的那一层：握手、把流帧拼成字符、调方法。终端本身不在这里。
+import type { Request } from '../generated/Request'
+import type { Response } from '../generated/Response'
+import { decodeFrame, encodeWrite, type Page } from './frame'
+
+export type Status = 'connecting' | 'connected' | 'disconnected'
+
+/** 地址的 `#` 片段里只有令牌；界面就是从本地接口自己的地址上打开的。 */
+export function readToken(fragment: string): string | null {
+  const token = fragment.replace(/^#/, '')
+  return token === '' ? null : token
+}
+
+type SocketFactory = (url: string) => WebSocket
+
+/** `WebSocket.OPEN`：写死一个数，省得测的时候非得有浏览器的全局对象。 */
+const SOCKET_OPEN = 1
+
+export class CoreConnection {
+  /** 终端收到的字符。一帧可能只有半个字符，这里给的总是拼好的。 */
+  onOutput: (text: string) => void = () => {}
+  onStatus: (status: Status) => void = () => {}
+
+  private readonly socket: WebSocket
+  private readonly decoder = new TextDecoder('utf-8')
+  /** 这个连接盯着哪个页面的流。定了之前，页面的输出不给终端。 */
+  private page: Page | null = null
+  private nextId = 1
+  /** 等着回答的调用。核心断了就都回绝。 */
+  /** 握手完成前要调的方法，开着了再发。 */
+  private queued: string[] = []
+  /** 还没选定页面时到的流帧，选定了再倒给终端：页面的输出不等人。 */
+  private early: Uint8Array[] = []
+  private readonly waiting = new Map<
+    number,
+    { resolve: (response: Response) => void; reject: (error: Error) => void }
+  >()
+
+  constructor(
+    where: { host: string; token: string },
+    makeSocket: SocketFactory = (url) => new WebSocket(url),
+  ) {
+    this.onStatus('connecting')
+    this.socket = makeSocket(`ws://${where.host}/ws?token=${encodeURIComponent(where.token)}`)
+    this.socket.binaryType = 'arraybuffer'
+    this.socket.onopen = () => {
+      this.onStatus('connected')
+      // 握手没完成时攒下的调用，现在才发得出去。
+      for (const request of this.queued.splice(0)) {
+        this.socket.send(request)
+      }
+    }
+    this.socket.onmessage = (event) => this.onMessage(event.data)
+    this.socket.onclose = () => {
+      this.onStatus('disconnected')
+      // 核心断了，等着的调用都没有回答。
+      for (const pending of this.waiting.values()) {
+        pending.reject(new Error('和核心的连接断了，方法没有回答。'))
+      }
+      this.waiting.clear()
+    }
+  }
+
+  /** 终端改看这个页面。之前到的这个页面的流帧这时才交给终端。 */
+  watchPage(page: Page) {
+    this.page = page
+    for (const bytes of this.early.splice(0)) {
+      this.onStream(bytes)
+    }
+  }
+
+  /** 往盯着的页面里写字节，就是键入。 */
+  send(data: Uint8Array) {
+    if (this.page === null || this.socket.readyState !== SOCKET_OPEN) {
+      return
+    }
+    this.socket.send(encodeWrite(this.page, data))
+  }
+
+  /** 调一个方法，等核心回答。核心拒绝了照常回答（`ok` 是 false）；连接断了才算没回答。 */
+  call(method: string, params: Request['params']): Promise<Response> {
+    return new Promise((resolve, reject) => {
+      const id = this.nextId++
+      this.waiting.set(id, { resolve, reject })
+      const request: Request = { id, method, params }
+      const text = JSON.stringify(request)
+      if (this.socket.readyState === SOCKET_OPEN) {
+        this.socket.send(text)
+      } else {
+        this.queued.push(text)
+      }
+    })
+  }
+
+  close() {
+    this.socket.close()
+  }
+
+  private onMessage(data: string | ArrayBuffer | ArrayBufferView) {
+    if (typeof data === 'string') {
+      // 不是 JSON 的文本不会是回答。
+      let response: Response
+      try {
+        response = JSON.parse(data) as Response
+      } catch {
+        return
+      }
+      if (response.id !== null) {
+        this.waiting.get(response.id)?.resolve(response)
+        this.waiting.delete(response.id)
+      }
+    } else {
+      this.onStream(data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
+    }
+  }
+
+  private onStream(bytes: Uint8Array) {
+    let frame
+    try {
+      frame = decodeFrame(bytes)
+    } catch {
+      return
+    }
+    if (frame.kind !== 'stream') {
+      return
+    }
+    if (this.page === null) {
+      // 页面还没选定：先攒着，免得把开头一段丢了。
+      this.early.push(bytes)
+      return
+    }
+    if (frame.page !== this.page) {
+      return
+    }
+    const text = this.decoder.decode(frame.data, { stream: true })
+    if (text !== '') {
+      this.onOutput(text)
+    }
+  }
+}

@@ -113,7 +113,8 @@ impl LocalClient {
     /// 读页面新到的数据（游标语义）。没有新数据时最多等 `timeout` 秒，等到为止。
     ///
     /// 等的动作在这一头做：核心收到 `recv` 手头没有就马上回空的。
-    pub async fn recv(&self, params: RecvParams) -> RecvResult {
+    /// 核心拒绝了（页面不存在之类）回来的是原因，不 panic：调用方多半是 MCP 服务，panic 了这次调用就永远没有回答。
+    pub async fn recv(&self, params: RecvParams) -> Result<RecvResult, String> {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs_f64(params.timeout.max(0.0));
         loop {
@@ -127,16 +128,13 @@ impl LocalClient {
                     ..
                 } => result,
                 Response { error, .. } => {
-                    panic!(
-                        "recv 没成功：{}",
-                        error.unwrap_or_else(|| "核心没说原因".to_owned())
-                    )
+                    return Err(error.unwrap_or_else(|| "核心没说原因".to_owned()));
                 }
             };
-            let result: RecvResult =
-                serde_json::from_value(result).expect("核心的 recv 回答看不懂");
+            let result: RecvResult = serde_json::from_value(result)
+                .map_err(|error| format!("核心的 recv 回答看不懂：{error}"))?;
             if result.bytes > 0 || tokio::time::Instant::now() >= deadline {
-                return result;
+                return Ok(result);
             }
             tokio::time::sleep(POLL).await;
         }

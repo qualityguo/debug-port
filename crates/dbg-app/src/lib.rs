@@ -2,6 +2,9 @@
 
 pub mod client;
 pub(crate) mod core;
+pub mod discovery;
 pub mod local_interface;
+pub mod ui;
 
 pub use local_interface::{Instance, Options, serve};
+pub use ui::UiAssets;

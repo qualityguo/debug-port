@@ -31,11 +31,20 @@ struct Fixture {
     ssh_board: SshTestServer,
 }
 
+/// 发现文件放临时目录里，测试不碰真实的用户目录。
+fn instance_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("debug-port-interface-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 async fn start() -> Fixture {
     let serial_board = PtyPair::open().unwrap();
     let ssh_board = SshTestServer::start().await.unwrap();
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(instance_dir()),
+        ui: Default::default(),
         pages: vec![
             Spec::Serial(SerialSpec {
                 port: serial_board.slave_path().to_string_lossy().into_owned(),
@@ -294,6 +303,8 @@ async fn the_interface_refuses_to_listen_on_anything_but_ipv4_loopback() {
         let refused = serve(Options {
             listen: listen.parse().unwrap(),
             pages: Vec::new(),
+            instance_dir: Some(instance_dir()),
+            ui: Default::default(),
         })
         .await;
         // 得是因为地址不是回环才拒的，不是碰巧出了别的错。
@@ -680,7 +691,7 @@ async fn recv_returns_what_arrived_since_the_last_read_and_then_nothing() {
     let output = board_output();
     fixture.ssh_board.write(&output);
 
-    let first = client.recv(waiting_recv("gui:1")).await;
+    let first = client.recv(waiting_recv("gui:1")).await.unwrap();
 
     assert_eq!(first.bytes, output.len());
     assert_eq!(first.hex, dbg_core::hex::to_hex_display(&output));
@@ -690,7 +701,7 @@ async fn recv_returns_what_arrived_since_the_last_read_and_then_nothing() {
     assert_eq!(first.conn_id, "gui:1");
 
     // 再读一次不重复。
-    let second = client.recv(recv_params("gui:1")).await;
+    let second = client.recv(recv_params("gui:1")).await.unwrap();
     assert_eq!(second.bytes, 0);
     assert_eq!(second.text, "");
 
@@ -707,13 +718,13 @@ async fn recv_with_peek_leaves_the_data_for_the_next_read() {
         peek: true,
         ..waiting_recv("gui:1")
     };
-    assert_eq!(client.recv(peek.clone()).await.text, "abc");
+    assert_eq!(client.recv(peek.clone()).await.unwrap().text, "abc");
     assert_eq!(
-        client.recv(peek.clone()).await.text,
+        client.recv(peek.clone()).await.unwrap().text,
         "abc",
         "看多少遍都还在"
     );
-    assert_eq!(client.recv(recv_params("gui:1")).await.text, "abc");
+    assert_eq!(client.recv(recv_params("gui:1")).await.unwrap().text, "abc");
 
     fixture.instance.shutdown().await;
 }
@@ -736,7 +747,7 @@ async fn recv_waits_for_new_data_up_to_its_timeout() {
         }
     });
     let started = tokio::time::Instant::now();
-    let got = client.recv(waiting).await;
+    let got = client.recv(waiting).await.unwrap();
 
     assert_eq!(got.text, "late");
     assert!(started.elapsed() >= Duration::from_millis(200));
@@ -747,7 +758,7 @@ async fn recv_waits_for_new_data_up_to_its_timeout() {
         ..recv_params("gui:1")
     };
     let started = tokio::time::Instant::now();
-    let got = client.recv(nothing).await;
+    let got = client.recv(nothing).await.unwrap();
     assert_eq!(got.bytes, 0);
     assert!(started.elapsed() >= Duration::from_millis(200));
     late.await.unwrap();
@@ -762,13 +773,22 @@ async fn a_reader_that_arrives_later_does_not_get_older_output() {
     fixture.ssh_board.write(b"old stuff");
 
     // 早来的读者先读完，后来的这时才连。
-    assert_eq!(early.recv(waiting_recv("gui:1")).await.text, "old stuff");
+    assert_eq!(
+        early.recv(waiting_recv("gui:1")).await.unwrap().text,
+        "old stuff"
+    );
     let late = fixture.client().await;
 
     fixture.ssh_board.write(b"fresh");
-    assert_eq!(late.recv(waiting_recv("gui:1")).await.text, "fresh");
+    assert_eq!(
+        late.recv(waiting_recv("gui:1")).await.unwrap().text,
+        "fresh"
+    );
     // 早来的读者也只剩新的。
-    assert_eq!(early.recv(recv_params("gui:1")).await.text, "fresh");
+    assert_eq!(
+        early.recv(recv_params("gui:1")).await.unwrap().text,
+        "fresh"
+    );
 
     fixture.instance.shutdown().await;
 }
@@ -804,11 +824,15 @@ async fn recv_caps_the_answer_at_max_bytes() {
             timeout: 5.0,
             ..small
         })
-        .await;
+        .await
+        .unwrap();
 
     assert_eq!(first.text, "0123");
     assert_eq!(first.pending, 6);
-    assert_eq!(client.recv(recv_params("gui:1")).await.text, "456789");
+    assert_eq!(
+        client.recv(recv_params("gui:1")).await.unwrap().text,
+        "456789"
+    );
 
     fixture.instance.shutdown().await;
 }

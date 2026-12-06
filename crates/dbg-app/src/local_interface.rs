@@ -9,6 +9,9 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+
+use crate::ui::UiAssets;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -34,6 +37,10 @@ pub struct Options {
     pub listen: SocketAddr,
     /// 启动时就开好的页面，每个连什么由它的 [`Spec`] 定，页号按顺序从 1 分。
     pub pages: Vec<Spec>,
+    /// 实例发现文件放哪个目录（[`crate::discovery`]）。不给就用默认的；测试一律给临时目录。
+    pub instance_dir: Option<PathBuf>,
+    /// 内嵌的界面，在本地接口自己的地址上提供。没有构建产物就是空的。
+    pub ui: UiAssets,
 }
 
 /// 一个跑起来的实例：核心加本地接口。
@@ -42,6 +49,8 @@ pub struct Instance {
     token: String,
     shutdown: Option<oneshot::Sender<()>>,
     server: JoinHandle<()>,
+    /// 这个实例的发现文件，关掉时删。
+    discovery_file: Option<PathBuf>,
     core: RunningCore,
 }
 
@@ -68,6 +77,9 @@ impl Instance {
         }
         let _ = (&mut self.server).await;
         self.core.abort();
+        if let Some(file) = self.discovery_file.take() {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 
@@ -98,13 +110,38 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
     let core = RunningCore::start(pages);
 
     let token = new_token();
+    let instance_dir = match &options.instance_dir {
+        Some(dir) => Some(dir.clone()),
+        None => match crate::discovery::default_dir() {
+            Ok(dir) => Some(dir),
+            Err(error) => {
+                tracing::warn!(%error, "实例发现文件写不了，debug-port mcp 找不到这个实例");
+                None
+            }
+        },
+    };
+    let discovery_file = match instance_dir {
+        Some(dir) => Some(crate::discovery::claim(
+            &dir,
+            &crate::discovery::InstanceInfo {
+                pid: std::process::id(),
+                id: crate::discovery::new_id(),
+                addr,
+                token: token.clone(),
+            },
+        )?),
+        None => None,
+    };
     let state = Arc::new(InterfaceState {
         core: core.handle(),
+        ui: options.ui,
         token: token.clone(),
         next_shell: AtomicU64::new(1),
     });
     let app = Router::new()
         .route("/ws", get(ws_upgrade))
+        // 其余路径都是界面。
+        .fallback(ui_page)
         .with_state(state);
 
     let (shutdown, shutdown_rx) = oneshot::channel();
@@ -122,6 +159,7 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
         token,
         shutdown: Some(shutdown),
         server,
+        discovery_file,
         core,
     })
 }
@@ -140,6 +178,7 @@ fn new_token() -> String {
 
 struct InterfaceState {
     core: CoreHandle,
+    ui: UiAssets,
     token: String,
     /// 给外壳编号用。
     next_shell: AtomicU64,
@@ -167,6 +206,10 @@ async fn ws_upgrade(
     }
 
     ws.on_upgrade(move |socket| shell_session(socket, state))
+}
+
+async fn ui_page(State(state): State<Arc<InterfaceState>>, uri: axum::http::Uri) -> HttpResponse {
+    crate::ui::respond(state.ui, uri.path())
 }
 
 fn rejected(status: StatusCode, reason: String) -> HttpResponse {

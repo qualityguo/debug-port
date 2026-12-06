@@ -15,6 +15,8 @@ use ts_rs::TS;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Request {
+    /// TypeScript 那头当 number：JSON 里的 id 本来就是数，JSON.stringify 不认 bigint。
+    #[ts(type = "number | null")]
     pub id: Option<u64>,
     pub method: String,
     /// 没给时是 `null`，各方法按空对象对待。
@@ -26,6 +28,7 @@ pub struct Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Response {
+    #[ts(type = "number | null")]
     pub id: Option<u64>,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

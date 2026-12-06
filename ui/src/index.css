@@ -6,5 +6,7 @@ body,
 }
 
 body {
+  margin: 0;
+  background: #1e1e1e;
   font-family: system-ui, 'Segoe UI', Roboto, 'Noto Sans CJK SC', sans-serif;
 }

@@ -1,0 +1,61 @@
+// 本地接口的二进制帧。格式定在 crates/dbg-core/src/wire/frame.rs，所有数都是小端。
+//
+//   流帧（核心发给外壳）：01 | 页号 u32 | 偏移 u64 | 负载
+//   写入帧（外壳发给核心）：02 | 页号 u32 | 负载
+
+/** 流帧的帧头有多长：种类、页号、偏移。 */
+export const STREAM_HEADER = 13
+/** 写入帧的帧头有多长：种类、页号。 */
+export const WRITE_HEADER = 5
+
+const KIND_STREAM = 0x01
+const KIND_WRITE = 0x02
+
+/** 页号在这个实例里的编号，从 1 起。 */
+export type Page = number
+
+export type StreamFrame = { kind: 'stream'; page: Page; offset: bigint; data: Uint8Array }
+export type WriteFrame = { kind: 'write'; page: Page; data: Uint8Array }
+export type Frame = StreamFrame | WriteFrame
+
+function pageOf(bytes: Uint8Array): Page {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return view.getUint32(1, true)
+}
+
+/** 解一帧。帧太短或者种类不认识就抛错。 */
+export function decodeFrame(bytes: Uint8Array): Frame {
+  const kind = bytes[0]
+  if (kind === undefined) {
+    throw new Error(`帧太短：只有 ${bytes.byteLength} 字节`)
+  }
+  if (kind === KIND_STREAM) {
+    if (bytes.byteLength < STREAM_HEADER) {
+      throw new Error(`流帧太短：只有 ${bytes.byteLength} 字节，帧头就要 ${STREAM_HEADER} 字节`)
+    }
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    return {
+      kind: 'stream',
+      page: view.getUint32(1, true),
+      offset: view.getBigUint64(5, true),
+      data: bytes.subarray(STREAM_HEADER),
+    }
+  }
+  if (kind === KIND_WRITE) {
+    if (bytes.byteLength < WRITE_HEADER) {
+      throw new Error(`写入帧太短：只有 ${bytes.byteLength} 字节，帧头就要 ${WRITE_HEADER} 字节`)
+    }
+    return { kind: 'write', page: pageOf(bytes), data: bytes.subarray(WRITE_HEADER) }
+  }
+  throw new Error(`不认识的帧种类：${kind}`)
+}
+
+/** 把外壳要往页面里写的字节包成写入帧。 */
+export function encodeWrite(page: Page, data: Uint8Array): Uint8Array<ArrayBuffer> {
+  const buffer = new ArrayBuffer(WRITE_HEADER + data.byteLength)
+  const frame = new Uint8Array(buffer)
+  frame[0] = KIND_WRITE
+  new DataView(buffer).setUint32(1, page, true)
+  frame.set(data, WRITE_HEADER)
+  return frame
+}

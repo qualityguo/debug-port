@@ -4,7 +4,11 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * 外壳对核心的一次调用。`id` 由外壳定，核心原样带回，外壳靠它对上请求。
  */
-export type Request = { id: bigint | null, method: string, 
+export type Request = { 
+/**
+ * TypeScript 那头当 number：JSON 里的 id 本来就是数，JSON.stringify 不认 bigint。
+ */
+id: number | null, method: string, 
 /**
  * 没给时是 `null`，各方法按空对象对待。
  */

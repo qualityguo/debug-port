@@ -1,3 +1,43 @@
-.placeholder {
-  padding: 24px;
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: #1e1e1e;
+  color: #d4d4d4;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.4rem 0.8rem;
+  font-size: 0.85rem;
+  border-bottom: 1px solid #333;
+}
+
+.target {
+  color: #9e9e9e;
+}
+
+.status {
+  margin-left: auto;
+}
+
+.status-connected {
+  color: #6a9955;
+}
+
+.status-disconnected {
+  color: #f48771;
+}
+
+.terminal {
+  padding: 0.4rem;
+  /* 终端自己定大小（80×24），不让它被父容器撑开。 */
+  flex: none;
+}
+
+.problem {
+  margin: 2rem;
+  line-height: 1.6;
 }
