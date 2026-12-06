@@ -33,3 +33,5 @@
 - vt100 比对的新基建：`examples/vt100_screen`（印屏幕和颜色网格）+ `scripts/screen_compare.mjs`（生成 ANSI 流、无头 Edge 里 xterm.js 吃同一条流、逐行比对），`just screen-compare` 一条命令。
 
 **遗留一件事**：打标签 `m0-gate` 和首次推送都做完了本地部分（标签已打在过关的提交上），推送 `origin` 等维护者点头。
+
+**2026-12-06 维护者确认两件事**：方案「运行环境」一行改成本机 Linux（迁离 WSL）追认；`m0-gate` 标签和首次推送放行。M1 的 ticket 先不拆，等维护者发话。
