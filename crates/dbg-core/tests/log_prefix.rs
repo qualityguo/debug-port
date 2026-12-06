@@ -1,4 +1,5 @@
-//! 收发日志的行前缀格式（附录 A.3 的行为常量，旧版 `_log_prefix`）。
+//! 收发日志的行前缀格式（旧断言「时间戳已加」「记录:带日志前缀帧」的格式出处，
+//! 实现在 `send_receive.py` 的 `_log_prefix`）。
 
 use dbg_core::log_prefix::log_prefix;
 use jiff::civil::date;

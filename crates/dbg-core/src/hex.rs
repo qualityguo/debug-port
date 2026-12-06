@@ -4,7 +4,12 @@
 pub fn parse_hex_text(text: &str) -> Result<Vec<u8>, String> {
     let mut digits = String::new();
     for token in text.replace(',', " ").split_whitespace() {
-        let token = token.trim_start_matches("0x").trim_start_matches("0X");
+        // `0x` 前缀不分大小写，只剥一次：`0x0x11` 报错，不是收下 `11`（对拍旧版）。
+        let token = if token.len() >= 2 && token[..2].eq_ignore_ascii_case("0x") {
+            &token[2..]
+        } else {
+            token
+        };
         if token.is_empty() {
             continue;
         }

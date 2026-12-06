@@ -19,6 +19,7 @@
 
 - 以旧代码的实际行为为准（ADR 0004）；`hex.rs` 的解析和显示、`tap.rs` 的游标在 M0 已经搬了，这张票只补缺并对照附录 B 核向量。
 - 解码用 `encoding_rs`（纯 Rust，WHATWG 编码标准实现；gbk 标签按标准映射到 gb18030 解码器，对合法 GBK 字节序列结果一致）。新依赖记进 Comments。
+- **一处已知且披露的分歧（0x80 字节）**：旧版 Python 的 gbk 编解码器把 0x80 当非法首字节（`errors="replace"` 出一个 U+FFFD，实测基准环境 `b'\x80a'` → `\uFFFDa`）；WHATWG gb18030 解码器解成欧元符号 €。0x80 同时能当合法尾字节（`b'\xb0\x80'` 解出「皜」），无法在不破坏合法序列的前提下预过滤对齐。严重性低：只有设备按 CP936 发欧元符号时新旧显示不同（旧版显示替换符，本身也是坏显示），M5 接 `recv` 时沿用本模块，不再重复处理。
 - 旧版 `recv` 不是增量解码（附录 C 第 2 条），界面路径才是；新版统一用增量解码，所以这张票只做解码器本体，`recv` 在 M5 接上。
 - 附录 B.7（自动拉起的纯逻辑）不在这张票：它属于 `dbg-mcp` 的单元测试，M5 落。
 
@@ -46,4 +47,6 @@
 
 对拍：GBK 的分片行为和冻结基准一致（`b'\xbaA'.decode('gbk')` 解出「篈」——尾字节可以是 ASCII 区，测试里钉了这个案例），`b'\xffa'` 变单个 U+FFFD 不扩散。
 
-**顺带处理了一件 workspace 级的事**：漏洞库今天刷新后 RUSTSEC-2026-0543 报 chrono 全版本不再维护。chrono 是 rmcp 3.12 的 default features（`chrono`）带进来的，3.12.0 起新加。处理：dbg-mcp 的 rmcp 改 `default-features = false`，显式列出要的 `base64`、`macros`、`server`、`client`、`transport-io`——chrono 整个退出依赖树，deny 不打豁免，关卡不松。新代码的本地时间用 advisory 推荐的 `jiff`（不引 chrono）。
+**顺带处理了一件 workspace 级的事**：漏洞库今天刷新后 RUSTSEC-2026-0543 报 chrono 全版本不再维护。chrono 是 rmcp 3.12 的 default features（`chrono`）带进来的，3.12.0 起新加。处理：dbg-mcp 的 rmcp 改 `default-features = false`，显式列出要的 `macros`、`server`、`client`、`transport-io`——chrono 整个退出依赖树，deny 不打豁免，关卡不松。新代码的本地时间用 advisory 推荐的 `jiff`（不引 chrono）。
+
+**2026-12-06 双轴评审修复。** Spec 轴：验收六条全落实；抓到一处未披露分歧（0x80 欧元字节），已如实写进 Notes——0x80 在 Python gbk 里是非法首字节、在 WHATWG gb18030 里是 €，但它也能当合法尾字节（`B0 80` → 「皜」），预过滤会误伤，只能披露。Standards 轴：无硬违规，四处判断项——`0x` 前缀原来用 `trim_start_matches` 反复剥（对拍实证旧版只剥一次，`0x0x11` 旧版报「非法十六进制字符:0x11」，已改成剥一次并加测试）；rmcp 的 `base64` feature 疑似多余（去掉后编译测试全过，实锤多余，已删）；`charset::feed` 丢返回值补注释；log_prefix 测试头的附录引用错位（A.3 没有前缀常量，改成引用旧断言出处）。

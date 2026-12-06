@@ -21,6 +21,11 @@ fn anything_else_is_an_error_saying_why() {
     assert_eq!(parse_hex_text("GG").unwrap_err(), "非法十六进制字符:GG");
     assert_eq!(parse_hex_text("AG").unwrap_err(), "非法十六进制字符:AG");
     assert_eq!(parse_hex_text("  ").unwrap_err(), "发送内容为空");
+    // 0x 前缀只剥一次，剥完不合法照报（对拍旧版：b'0x0x11' 报错）。
+    assert_eq!(
+        parse_hex_text("0x0x11").unwrap_err(),
+        "非法十六进制字符:0x11"
+    );
 }
 
 #[test]

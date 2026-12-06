@@ -25,7 +25,8 @@ impl CharsetDecoder {
     /// 的语义各自变成一个 U+FFFD，后面的字节不受影响。
     pub fn feed(&mut self, bytes: &[u8]) -> String {
         // decode_to_string 往备用容量里追加、不扩容，每块自己开一个 String。
-        // 容量给足：最坏情况每个字节都替换成一个 U+FFFD（3 字节）。
+        // 容量给足：最坏情况每个字节都替换成一个 U+FFFD（3 字节）。替换模式下
+        // 它永远成功（出错信息都换成了 U+FFFD），返回值里的错误标记不用管。
         let mut out = String::with_capacity(bytes.len() * 3 + 4);
         let _ = self.decoder.decode_to_string(bytes, &mut out, false);
         out
