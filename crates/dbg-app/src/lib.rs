@@ -6,5 +6,8 @@ pub mod discovery;
 pub mod local_interface;
 pub mod ui;
 
+#[cfg(feature = "testutil")]
+pub mod testutil;
+
 pub use local_interface::{Instance, Options, serve};
 pub use ui::UiAssets;

@@ -649,6 +649,7 @@ dependencies = [
  "anyhow",
  "axum",
  "bytes",
+ "dbg-app",
  "dbg-core",
  "dbg-transport",
  "futures-util",

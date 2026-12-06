@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# 给集成测试用的帮手：每条测试一个自己的实例发现目录。
+testutil = []
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8.9", features = ["ws"] }
@@ -21,5 +25,6 @@ tokio-tungstenite = "0.30"
 tracing = "0.1"
 
 [dev-dependencies]
+dbg-app = { path = ".", features = ["testutil"] }
 dbg-transport = { path = "../dbg-transport", features = ["testutil"] }
 tokio-tungstenite = "0.30"

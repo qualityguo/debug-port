@@ -1,21 +1,6 @@
 //! 实例发现文件：MCP 服务靠它找到在运行的实例和令牌。只有本人可读。
 
-use dbg_app::{Options, discovery, serve};
-use std::path::PathBuf;
-
-/// 每条测试自己的目录，不碰真实的用户目录。
-fn temp_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "debug-port-discovery-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use dbg_app::{Options, discovery, serve, testutil::instance_dir};
 
 async fn start_in(dir: &std::path::Path) -> dbg_app::Instance {
     serve(Options {
@@ -36,7 +21,7 @@ fn mode(path: &std::path::Path) -> u32 {
 
 #[tokio::test]
 async fn an_instance_writes_a_file_saying_where_it_is_and_its_token() {
-    let dir = temp_dir();
+    let dir = instance_dir("discovery");
     let instance = start_in(&dir).await;
 
     let found = discovery::find_alive(&dir);
@@ -53,7 +38,7 @@ async fn an_instance_writes_a_file_saying_where_it_is_and_its_token() {
 #[cfg(unix)]
 #[tokio::test]
 async fn only_the_owner_can_read_the_file() {
-    let dir = temp_dir();
+    let dir = instance_dir("discovery");
     let instance = start_in(&dir).await;
 
     let file = dir.join("instance.json");
@@ -64,7 +49,7 @@ async fn only_the_owner_can_read_the_file() {
 
 #[tokio::test]
 async fn a_second_instance_takes_the_next_slot() {
-    let dir = temp_dir();
+    let dir = instance_dir("discovery");
     let first = start_in(&dir).await;
     let second = start_in(&dir).await;
 
@@ -84,7 +69,7 @@ async fn a_second_instance_takes_the_next_slot() {
 
 #[tokio::test]
 async fn a_file_left_by_a_dead_instance_is_not_mistaken_for_a_live_one() {
-    let dir = temp_dir();
+    let dir = instance_dir("discovery");
     discovery::write(
         &dir,
         &discovery::InstanceInfo {
@@ -115,8 +100,9 @@ async fn the_default_dir_is_under_the_user_s_runtime_dir() {
 
 #[tokio::test]
 async fn simultaneous_claims_each_take_a_slot() {
-    let dir = temp_dir();
-    let info = |id: &str| discovery::InstanceInfo {
+    let dir = instance_dir("discovery");
+    // 地址是假的，没人在听；claim 和 find_alive 都只看文件，不真去连。
+    let make_info = |id: &str| discovery::InstanceInfo {
         pid: std::process::id(),
         id: id.to_owned(),
         addr: "127.0.0.1:1".parse().unwrap(),
@@ -127,7 +113,7 @@ async fn simultaneous_claims_each_take_a_slot() {
     let mut handles = Vec::new();
     for index in 1..=4 {
         let dir = dir.clone();
-        let info = info(&format!("racer-{index}"));
+        let info = make_info(&format!("racer-{index}"));
         handles.push(std::thread::spawn(move || discovery::claim(&dir, &info)));
     }
     let mut paths = Vec::new();

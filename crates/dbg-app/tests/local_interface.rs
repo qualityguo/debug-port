@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use dbg_app::{Instance, Options, serve};
+use dbg_app::{Instance, Options, serve, testutil::instance_dir};
 use dbg_core::wire::{Frame, PageId};
 use dbg_transport::testutil::{PtyPair, SshTestServer};
 use dbg_transport::{SerialSpec, Spec};
@@ -31,27 +31,12 @@ struct Fixture {
     ssh_board: SshTestServer,
 }
 
-/// 发现文件放临时目录里，测试不碰真实的用户目录。
-fn instance_dir() -> std::path::PathBuf {
-    // 每次调用一个新目录：测试失败时不关实例，槽位不释放，共用一个目录会互相占满。
-    let dir = std::env::temp_dir().join(format!(
-        "debug-port-interface-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 async fn start() -> Fixture {
     let serial_board = PtyPair::open().unwrap();
     let ssh_board = SshTestServer::start().await.unwrap();
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
-        instance_dir: Some(instance_dir()),
+        instance_dir: Some(instance_dir("interface")),
         ui: Default::default(),
         pages: vec![
             Spec::Serial(SerialSpec {
@@ -311,7 +296,7 @@ async fn the_interface_refuses_to_listen_on_anything_but_ipv4_loopback() {
         let refused = serve(Options {
             listen: listen.parse().unwrap(),
             pages: Vec::new(),
-            instance_dir: Some(instance_dir()),
+            instance_dir: Some(instance_dir("interface")),
             ui: Default::default(),
         })
         .await;
