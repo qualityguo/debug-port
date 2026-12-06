@@ -26,7 +26,7 @@
 
 ## Comments
 
-**2026-12-06 实现完成，待 code-review。** 五步小提交，接缝 4 新增 15 条网络回环测试（`net_loopback.rs`），接缝 1 新增 2 条 TCP Client 页面测试；原有串口 7 条、SSH 6 条、接缝 1 的 29 条原样全绿，`just check` 全绿。
+**2026-12-06 实现完成，待 code-review。** 七步小提交，接缝 4 新增 15 条网络回环测试（`net_loopback.rs`），接缝 1 新增 2 条 TCP Client 页面测试；原有串口 7 条、SSH 6 条、接缝 1 的 29 条原样全绿，`just check` 全绿。
 
 落点：
 
@@ -48,6 +48,7 @@
 - `214368d` 核心守护接上已建立：TCP Client 连上了才告诉核心
 - `6c55c51` 旧测试对拍补齐：两连接 TCP 回环互发、UDP 关闭断开
 - `1aae621` clippy：accept 循环写成 while let，测试里冗余的 matches! 改 is_err
+- `6db5828` 连接被重置也是「远端关闭」：ECONNRESET/EPIPE 归旧文案（SO_LINGER 0 制造 RST 的测试钉住）
 
 对拍与偏离，各一句话：
 
