@@ -5,10 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# 给集成测试用的假板子：伪终端对、进程内的 SSH 测试服务器。
+testutil = ["dep:rustix", "dep:rand"]
+
 [dependencies]
 bytes = "1"
+rand = { version = "0.10", optional = true }
 russh = "0.66.1"
+rustix = { version = "1", features = ["alloc", "pty", "termios"], optional = true }
 serialport = { version = "4.10.1", default-features = false }
 thiserror = "2"
 tokio = { version = "1.54.1", features = ["io-util", "net", "rt", "macros", "time", "sync"] }
 tokio-serial = { version = "5.5.0", default-features = false }
+
+[dev-dependencies]
+dbg-transport = { path = ".", features = ["testutil"] }
