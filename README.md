@@ -1,0 +1,38 @@
+# debug-port
+
+调试助手的新工程：Rust 核心，加浏览器界面和 MCP 服务两种外壳。人和 AI 经同一个本地接口操作同一份内容。
+
+- 迁移做什么、怎么验收：`docs/迁移方案.md` 和 `.scratch/migration/spec.md`
+- 决策的来龙去脉：`docs/adr/`
+- 用语：`GLOSSARY.md`
+
+当前进度：M0 限时原型。
+
+## 从源码构建
+
+需要三样东西，都不需要 sudo。
+
+### Rust 工具链
+
+版本钉在 `rust-toolchain.toml`（1.100.1，含 rustfmt 和 clippy）。装好 [rustup](https://rustup.rs) 之后，在本仓库里第一次运行 `cargo` 会自动装上对应版本。
+
+### `just` 和 `cargo-deny`
+
+```sh
+cargo install just --version 1.59.0 --locked
+cargo install cargo-deny --version 0.22.3 --locked
+```
+
+### Node
+
+版本钉在 `.nvmrc`（v26.14.0），用 nvm 之类按文件装即可，npm 随附。
+
+## 检查与构建
+
+```sh
+just check      # rustfmt、clippy、cargo test、cargo deny、前端类型检查、eslint、vitest
+just ui-build   # 构建前端到 ui/dist
+cargo build     # 产出 target/debug/debug-port
+```
+
+国内网络下 crates.io 和 static.rust-lang.org 可能很慢，可以给 rustup 和 cargo 配镜像（例如 rsproxy.cn）。镜像属于本机环境，不写进仓库。

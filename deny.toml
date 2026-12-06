@@ -1,0 +1,16 @@
+# cargo deny 的配置，由 `just check` 的 `deny` 一步运行：依赖漏洞、许可、来源。
+
+[licenses]
+# 第三方依赖用到的许可证逐个列在这里；没列的检查会失败，要看过再加。
+allow = []
+
+[licenses.private]
+# 工程自己的 crate 不对外发布，不写许可证字段。
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
