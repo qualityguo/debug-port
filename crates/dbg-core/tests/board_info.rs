@@ -128,6 +128,30 @@ fn serial_password_falls_back_to_the_device_name() {
 }
 
 #[test]
+fn ssh_password_falls_back_to_the_entry_tag() {
+    // ssh 的回退链第二级是条目名（tag）；条目没名字且没给 iface 时，tag 兜底成 "ssh"。
+    let root = temp_root("pass-tag-ssh");
+    let board = r#"{"boards": [{"name": "peer",
+        "ssh": [{"name": "eth0", "host": "h"}]}]}"#;
+    write(&root, BOARD_FILE_NAME, board);
+    write(&root, "eth0", "by-tag\n");
+    let connection = resolve(Some("peer"), Some("eth0"), LinkKind::Ssh, &root, &root).unwrap();
+    let dbg_core::board_info::Connection::Ssh { password, .. } = connection else {
+        panic!("应当是 SSH 连接");
+    };
+    assert_eq!(password.as_deref(), Some("by-tag"));
+    // 条目没名字、iface 也没给：取第一项，tag 兜底 "ssh"。
+    let board = r#"{"boards": [{"name": "peer", "ssh": [{"host": "h"}]}]}"#;
+    write(&root, BOARD_FILE_NAME, board);
+    write(&root, "ssh", "by-ssh\n");
+    let connection = resolve(Some("peer"), None, LinkKind::Ssh, &root, &root).unwrap();
+    let dbg_core::board_info::Connection::Ssh { password, .. } = connection else {
+        panic!("应当是 SSH 连接");
+    };
+    assert_eq!(password.as_deref(), Some("by-ssh"));
+}
+
+#[test]
 fn empty_password_in_config_falls_through() {
     // 旧版 `picked.get("password") or fallback`：空串按没配算。
     let root = temp_root("pass-empty");
@@ -218,6 +242,59 @@ fn broken_json_and_broken_shapes_are_distinguished() {
     write(&root, BOARD_FILE_NAME, "[1, 2, 3]");
     let error = load_boards(&root.join(BOARD_FILE_NAME)).unwrap_err();
     assert!(error.to_string().contains("格式错误"));
+    // 文件不是合法 UTF-8：旧版 UnicodeDecodeError ⊂ ValueError，归「解析失败」。
+    fs::write(root.join(BOARD_FILE_NAME), [0xff, 0xfe, b'{']).unwrap();
+    let error = load_boards(&root.join(BOARD_FILE_NAME)).unwrap_err();
+    assert!(error.to_string().contains("解析失败"), "{error}");
+}
+
+// ---- 旧版真值口径的对拍（空串按没配算、null 按没有算） ----
+
+#[test]
+fn empty_string_host_or_device_counts_as_missing() {
+    let root = temp_root("empty-string");
+    write(
+        &root,
+        BOARD_FILE_NAME,
+        r#"{"boards": [{"name": "peer", "ssh": [{"host": ""}]}]}"#,
+    );
+    let error = resolve(Some("peer"), None, LinkKind::Ssh, &root, &root).unwrap_err();
+    assert!(error.to_string().contains("SSH 条目缺少 host"), "{error}");
+    write(
+        &root,
+        BOARD_FILE_NAME,
+        r#"{"boards": [{"name": "peer", "serial": [{"device": ""}]}]}"#,
+    );
+    let error = resolve(Some("peer"), None, LinkKind::Serial, &root, &root).unwrap_err();
+    assert!(error.to_string().contains("串口条目缺少 device"), "{error}");
+}
+
+#[test]
+fn a_null_boards_key_takes_the_single_board_path() {
+    // 旧版 data.get("boards") 对 null 返回 None：带 name 键就走单板。
+    let root = temp_root("null-boards");
+    write(
+        &root,
+        BOARD_FILE_NAME,
+        r#"{"boards": null, "name": "solo"}"#,
+    );
+    let boards = load_boards(&root.join(BOARD_FILE_NAME)).unwrap();
+    assert_eq!(boards.len(), 1);
+    assert_eq!(boards[0].name.as_deref(), Some("solo"));
+}
+
+#[test]
+fn summary_renders_a_missing_host_as_the_old_none_literal() {
+    // 旧版 f-string 对缺 host 渲染出字面量 "None"（畸形配置的边角，照搬）。
+    let root = temp_root("summary-none");
+    write(
+        &root,
+        BOARD_FILE_NAME,
+        r#"{"boards": [{"name": "peer", "ssh": [{"user": "ol"}]}]}"#,
+    );
+    let boards = load_boards(&root.join(BOARD_FILE_NAME)).unwrap();
+    let json = serde_json::to_value(summarize(&boards[0])).unwrap();
+    assert_eq!(json["ssh"], serde_json::json!(["ol@None:22"]));
 }
 
 // ---- 附录 B.5：列表摘要 ----

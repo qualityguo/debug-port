@@ -4,13 +4,13 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M1 清单里的 `board_info.py`、设置模型两项。
 
 - [x] 附录 B.5 六条向量：从 `<临时目录>/a/b` 向上找到板级文件、解析 `peer` 的 ssh 条目 `eth0`（`192.168.1.50:2222`，用户 `ol`）、密码回退文件生效、serial 条目（`/dev/ttyUSB9`，`9600`）、不存在的板名报错、列表摘要（串口 `["/dev/ttyUSB9"]`，SSH `["ol@192.168.1.50:2222"]`）。
 - [x] 旧 `test_mcp_core.py` 的 board_info 五条断言逐条对上新测试（向上查找、ssh 解析、回退密码、serial 解析、未知板名报错）。
-- [x] 错误路径各有测试：多板不指定 `board` 报错并列出名字；单板对象顶层格式能读；ssh 缺 `host`、serial 缺 `device` 报错；密码回退的优先级（配置里有密码不读文件；板名 → 条目名依次回退）。
+- [x] 错误路径各有测试：多板不指定 `board` 报错并列出名字；单板对象顶层格式能读；ssh 缺 `host`、serial 缺 `device` 报错；密码回退的优先级（配置里有密码不读文件；ssh 按板名 → 条目名回退，串口按板名 → 设备名回退——拆票时写成「条目名」是笔误，旧版串口链是 `fallback_password(name) or fallback_password(picked["device"])`，条目名只用于 iface 匹配）。
 - [x] 设置模型：旧 QSettings 的键全建模（`net/port`、`net/remote_hosts`、`net/udp_remotes`、`input/wrap_interval`、`input/loop_interval`、`window/splitter`、`tabs/keys`、`tabs/titles`、`tabs/current`、`protocol/last_file`、`protocol/port`、`protocol/remote_hosts`、`protocol/udp_remotes`、`protocol/vsplit`、`protocol/hsplit`），各有类型和默认值。
 - [x] 历史列表规则：去重、最新在前、上限 8 条，纯函数加测试。
 - [x] JSON 往返：序列化再反序列化等于原值；未知字段不报错（向前兼容）。
@@ -71,8 +71,10 @@
 | 无头入口已移除、session/transports 已删除 | **架构保证，不设对等测试**：新版 MCP 从不包含直连传输（方案第 10 节第 1 条的纯 GUI 模式），这两条检查的对象在新代码里不存在 |
 | transport_list 列出板子、gui_pages 为空 | M5 的 dbg-mcp 工具层 |
 
-**游标行为（附录 B.6 前两条）**：`a_reader_gets_exactly_what_arrived_and_the_next_read_is_empty`（charset.rs，ByteTap + 解码器组合）。
+**游标行为（附录 B.6 前两条）**：`a_reader_gets_exactly_what_arrived_and_the_next_read_is_empty`（charset.rs，ByteTap + 解码器组合）。**B.6 后三条（清洗经接口）**：`peek_clean_sees_readable_text_while_raw_keeps_escapes`、`terminal_record_survives_a_osc_string_split_across_writes`（scrub.rs，05 落的）。
 
 **设置**：旧版没有直接断言设置的纯逻辑测试（QSettings 的读写都在界面断言里），15 个键的建模测试是新增的（`tests/settings.rs`）。
 
-**合计**：附录 A.1 的纯逻辑 59 条里，M1 范围内的 35 条全部有对等测试；6 条护栏 + 3 条工具属 M5；6 条 autostart 纯逻辑在 M5 落（附录 B.7）；2 条结构断言由架构保证；游标与设置如上。
+**合计**：上表逐条对完，无遗漏。M1 已覆盖 30 条对等测试（debug_assistant 13 + mcp_frame 12 + board_info 5），摘要 1 条部分覆盖（格式已测，工具本体在 M5）；其余按性质分流——护栏 6 条和 transport_list/gui_pages 3 条随工具在 M5，mcp_server 的工具清单 1 条也在 M5，结构断言 2 条由架构保证，autostart 纯逻辑 6 条在 M5 落（附录 B.7）。A.1 按文件统计的分栏（纯逻辑 59、其中迁移范围 42）是粗估口径，逐条重分以此表为准。
+
+**2026-12-06 双轴评审修复。** Spec 轴：验收逐条落实；抓到票面第 13 行的文字错误（「板名 → 条目名」应为串口回退到「设备名」，实现和测试本来就对，票改回留痕）、ssh tag 回退链缺测试（补上条目名和 `"ssh"` 兜底两级）、收口表合计算术不通（已改成逐条重分的精确口径）、B.6 后三条去向补进表。Standards 轴一处硬违规——lib.rs 的 crate 章程「纯逻辑，无 IO」被 board_info 的文件读取打破却没披露（章程加了一句例外说明）；四处**未披露的行为分歧全部对齐旧版**而不是披露：空串 host/device 按没配算（旧版 `not picked.get(...)`）、ssh tag 链空名字面量跳过（旧版 `or` 真值）、`boards: null` 走单板路径（旧版 `.get` 对 null 返回 None）、摘要缺 host 渲染字面量 `"None"`（旧版 f-string）；另把坏 UTF-8 归「解析失败」（旧版 UnicodeDecodeError ⊂ ValueError）、默认值提成具名常量（22/root/115200）、serde 容器级 default、装载走 take 免克隆。BoardSummary 的 `desc` 补不了旧测试（旧版没断言过它），类型上忠实保留。
