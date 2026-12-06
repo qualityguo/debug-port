@@ -182,3 +182,22 @@ async fn a_failing_write_surfaces_an_error_event_too() {
     // 连接废了，再写直接失败。
     assert!(connection.send(b"hello", None).await.is_err());
 }
+
+/// 串口枚举：设备名 + 可得的描述信息。手上没有真 USB 串口时列表为空——
+/// 「一台没有串口的机器返回空列表、不炸」本身就是这条断言的一半；另一半是
+/// 返回的每个设备名都拿去能当打开串口的路径用（非空、落在 /dev 下）。
+#[test]
+fn enumerating_ports_gives_usable_names_and_an_empty_list_on_a_portless_machine() {
+    let ports = dbg_transport::serial::available_ports();
+
+    for info in &ports {
+        assert!(!info.port.is_empty(), "设备名不该是空的");
+        assert!(
+            info.port.starts_with("/dev/"),
+            "设备名该是能打开的路径，现在是 {info:?}"
+        );
+        if let Some(description) = &info.description {
+            assert!(!description.is_empty(), "描述要么不给，要么就是非空的");
+        }
+    }
+}
