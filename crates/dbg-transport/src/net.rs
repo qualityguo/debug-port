@@ -25,7 +25,7 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::{CHUNK, ConnectError, Connection, Control, Event, NetSpec, Peer};
+use super::{CHUNK, ConnectError, Connection, Control, Event, NetSpec, Peer, data_event};
 
 /// UDP 单个数据报的上限。旧版 receiveDatagram(65536) 的 65536 原样搬过来：
 /// IPv4 UDP 载荷最多 65507 字节，这个缓冲装得下任何一整条。
@@ -81,10 +81,7 @@ async fn udp_pump(socket: Arc<UdpSocket>, events_tx: mpsc::UnboundedSender<Event
         match socket.recv_from(&mut buf).await {
             Ok((0, _)) => continue,
             Ok((n, from)) => {
-                let event = Event::Data {
-                    data: Bytes::copy_from_slice(&buf[..n]),
-                    peer: Some(Peer::from(from)),
-                };
+                let event = data_event(&buf[..n], Some(Peer::from(from)));
                 if events_tx.send(event).is_err() {
                     // 没人听了：连接被主动关掉，错误也不用再报。
                     break;
@@ -231,10 +228,7 @@ async fn client_session(
             read = read_half.read(&mut buf) => match read {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let event = Event::Data {
-                        data: Bytes::copy_from_slice(&buf[..n]),
-                        peer: Some(peer.clone()),
-                    };
+                    let event = data_event(&buf[..n], Some(peer.clone()));
                     if state.events.send(event).is_err() {
                         // 没人听了：连接被主动关掉。
                         break;
@@ -356,16 +350,33 @@ pub(crate) async fn open_client(spec: &NetSpec) -> Result<Connection, ConnectErr
     ))
 }
 
+/// 远端正常关闭的旧文案（旧版 `_on_client_disconnected` 的原话，SSH 的 EOF
+/// 收尾用的也是这句）。
+const REMOTE_GONE: &str = "远程主机关闭了连接";
+
+/// 断开收尾的原因：远端没了的经典路数（连接被重置、管道断了）在旧版里 Qt 归为
+/// RemoteHostClosedError——`_on_socket_error` 静默、`_on_client_disconnected`
+/// 照发旧文案。归到旧文案，别的错误原样带原因。
+fn gone_reason(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe => {
+            REMOTE_GONE.to_owned()
+        }
+        _ => error.to_string(),
+    }
+}
+
 /// TCP Client 的会话任务：连上、装发送队列、发「已建立」，然后读写挤在一个
-/// select 里。EOF 是「远程主机关闭了连接」——旧版 `_on_client_disconnected`
-/// 只对 client 模式把远端断开当致命错误；读写出错带原因收尾（08 的读规则）。
+/// select 里。EOF 和读写出错都以错误事件收尾（08 的读规则）：远端没了的经典
+/// 路数（EOF、连接被重置、管道断了）归旧文案——旧版 `_on_client_disconnected`
+/// 只对 client 模式把远端断开当致命错误；其余错误带原因收尾。
 async fn tcp_client_session(
     host: String,
     port: u16,
     events_tx: mpsc::UnboundedSender<Event>,
     link: Arc<Mutex<TcpClientLink>>,
 ) {
-    // 断开收尾：发送队列拿走（之后再写就是「没发出去」），错误事件收尾。
+    // 断开收尾的唯一出口：发送队列拿走（之后再写就是「没发出去」），错误事件收尾。
     let disconnect = |reason: String| {
         link.lock().unwrap().writes = None;
         let _ = events_tx.send(Event::Error { reason });
@@ -380,41 +391,22 @@ async fn tcp_client_session(
 
     let (mut read_half, mut write_half) = socket.into_split();
     let mut buf = vec![0u8; CHUNK];
-    // 远端没了的经典路数（连接被重置、管道断了）在旧版里 Qt 归为
-    // RemoteHostClosedError：`_on_socket_error` 静默、`_on_client_disconnected`
-    // 照发「远程主机关闭了连接」。这里同样归到旧文案，别的错误带原因收尾。
-    let remote_gone = |error: &std::io::Error| {
-        matches!(
-            error.kind(),
-            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
-        )
-    };
     loop {
         tokio::select! {
             read = read_half.read(&mut buf) => match read {
-                Ok(0) => break disconnect("远程主机关闭了连接".to_owned()),
+                Ok(0) => break disconnect(REMOTE_GONE.to_owned()),
                 Ok(n) => {
-                    let event = Event::Data {
-                        data: Bytes::copy_from_slice(&buf[..n]),
-                        peer: None,
-                    };
-                    if events_tx.send(event).is_err() {
+                    if events_tx.send(data_event(&buf[..n], None)).is_err() {
                         // 没人听了：连接被主动关掉，错误也不用再报。
                         break;
                     }
                 }
-                Err(error) if remote_gone(&error) => {
-                    break disconnect("远程主机关闭了连接".to_owned())
-                }
-                Err(error) => break disconnect(error.to_string()),
+                Err(error) => break disconnect(gone_reason(&error)),
             },
             // 写失败跟读出错一样是连接废了：明说，事件流以错误收尾。
             Some(data) = writes_rx.recv() => {
                 if let Err(error) = write_half.write_all(&data).await {
-                    if remote_gone(&error) {
-                        break disconnect("远程主机关闭了连接".to_owned());
-                    }
-                    break disconnect(error.to_string());
+                    break disconnect(gone_reason(&error));
                 }
             }
             else => break,

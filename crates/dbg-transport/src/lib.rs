@@ -172,6 +172,15 @@ enum Control {
     },
 }
 
+/// 读到的一块字节变成数据事件：一个分片，带对端就标上。串口、SSH、TCP Client
+/// 不带对端（只有一条），TCP Server 和 UDP 每个分片各带各的对端。
+pub(crate) fn data_event(buf: &[u8], peer: Option<Peer>) -> Event {
+    Event::Data {
+        data: Bytes::copy_from_slice(buf),
+        peer,
+    }
+}
+
 /// 读连接的后台任务：读到的字节变成数据事件，读到头或读出错变成带原因的错误事件，
 /// 然后事件流到此为止。
 async fn pump(
@@ -189,8 +198,7 @@ async fn pump(
                 break;
             }
             Ok(n) => {
-                let data = Bytes::copy_from_slice(&buf[..n]);
-                if events_tx.send(Event::Data { data, peer: None }).is_err() {
+                if events_tx.send(data_event(&buf[..n], None)).is_err() {
                     // 没人听了：连接已经被主动关掉，错误也不用再报。
                     break;
                 }
