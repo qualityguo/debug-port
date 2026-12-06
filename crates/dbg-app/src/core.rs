@@ -398,11 +398,12 @@ fn to_response<T: serde::Serialize>(id: Option<u64>, result: T) -> Response {
     }
 }
 
-/// 一条连接的种类和它连的是什么，给 `pages` 用。
+/// 一条连接的种类和它连的是什么，给 `pages` 用。名字照旧版 NetManager 的模式。
 fn describe(spec: &Spec) -> (&'static str, String) {
     match spec {
         Spec::Serial(serial) => ("serial", serial.port.clone()),
         Spec::Ssh(ssh) => ("ssh", format!("{}:{}", ssh.host, ssh.port)),
+        Spec::Udp(net) => ("udp", format!("{}:{}", net.host, net.port)),
     }
 }
 
@@ -450,7 +451,7 @@ fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()
                     };
                     // 冲一下，保证这一段马上发出去。写失败不在这一步上报：连接废了
                     // 会发错误事件，从上面那个分支走出去，只报一次。
-                    let _ = connection.send(&data).await;
+                    let _ = connection.send(&data, None).await;
                 }
             }
         }

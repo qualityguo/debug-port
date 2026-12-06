@@ -4,6 +4,7 @@
 //! 里出来，四种事件：数据到达（分片带对端）、已建立、错误（带原因）、客户端列表变化。
 //! 页面会话不关心对面到底是哪一种连接。
 
+pub mod net;
 pub mod serial;
 pub mod ssh;
 
@@ -12,6 +13,7 @@ pub mod testutil;
 
 use bytes::Bytes;
 use russh::client;
+use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -26,6 +28,8 @@ pub type BoxedWriter = Box<dyn AsyncWrite + Unpin + Send>;
 pub enum Spec {
     Serial(SerialSpec),
     Ssh(SshSpec),
+    /// 绑定本机地址和端口，数据报一条条收。绑定成功打开返回即已建立。
+    Udp(NetSpec),
 }
 
 /// 串口：8 个数据位、无校验、1 个停止位、无流控。
@@ -33,6 +37,14 @@ pub enum Spec {
 pub struct SerialSpec {
     pub port: String,
     pub baud: u32,
+}
+
+/// 网络连接共用的地址：`""` 和 `"0.0.0.0"` 在本机一侧是绑定全部地址（旧版
+/// AnyIPv4 的语义），其余按地址解析。
+#[derive(Clone)]
+pub struct NetSpec {
+    pub host: String,
+    pub port: u16,
 }
 
 /// SSH：密码登录。
@@ -57,6 +69,10 @@ pub enum ConnectError {
     AuthFailed,
     #[error("SSH 连接超时")]
     TimedOut,
+    #[error("监听失败：{0}")]
+    Listen(std::io::Error),
+    #[error("绑定失败：{0}")]
+    Bind(std::io::Error),
 }
 
 /// 连接上的一件事。四种事件，按发生的顺序从事件流里出来。
@@ -124,6 +140,9 @@ enum Control {
         write_half: russh::ChannelWriteHalf<client::Msg>,
         session: client::Handle<ssh::TrustAnyHostKey>,
     },
+    /// UDP：写半边是 send_to（每个数据报各带目标），读端在后台任务里泵着。
+    /// 套接字和读端任务共享一份，主动关闭时任务被掐断，句柄一丢套接字就关。
+    Udp { socket: Arc<tokio::net::UdpSocket> },
 }
 
 /// 读连接的后台任务：读到的字节变成数据事件，读到头或读出错变成带原因的错误事件，
@@ -160,11 +179,12 @@ async fn pump(
 }
 
 impl Connection {
-    /// 组装一条没有对端的连接（串口、以后 TCP Client 也是）：读半边交给后台任务，
-    /// 读到的字节变成数据事件；写半边和控制操作留在句柄里。
+    /// 组装一条没有对端的连接（串口）：读半边交给后台任务，读到的字节变成
+    /// 数据事件；写半边和控制操作留在句柄里。
     ///
-    /// 读到 EOF 时事件流以 `eof_reason` 的错误事件收尾——串口、SSH 对 EOF 各有各的
-    /// 说法。带对端、分片要标对端的连接（TCP Server、UDP）自己泵事件。
+    /// 读到 EOF 时事件流以 `eof_reason` 的错误事件收尾——串口、SSH、TCP Client
+    /// 对 EOF 各有各的说法。带对端、分片要标对端的连接（TCP Server、UDP）和
+    /// 读写要挤在一个任务里的 TCP Client 自己泵事件。
     pub(crate) fn new(
         reader: impl AsyncRead + Unpin + Send + 'static,
         writer: BoxedWriter,
@@ -173,7 +193,7 @@ impl Connection {
     ) -> Connection {
         let (events_tx, events) = mpsc::unbounded_channel();
         let task = tokio::spawn(pump(reader, events_tx.clone(), eof_reason));
-        Connection::from_parts(task, events_tx, events, writer, control)
+        Connection::from_parts(task, events_tx, events, Some(writer), control)
     }
 
     /// 组装一条 SSH 连接。SSH 的读半边要借着自己才能变成 AsyncRead，这一步
@@ -197,7 +217,7 @@ impl Connection {
             task,
             events_tx,
             events,
-            writer,
+            Some(writer),
             Control::Ssh {
                 write_half,
                 session,
@@ -205,17 +225,18 @@ impl Connection {
         )
     }
 
-    fn from_parts(
+    /// 组装一条连接，部件齐了就拼上。串口、SSH、网络三种都走这里。
+    pub(crate) fn from_parts(
         task: JoinHandle<()>,
         events_tx: mpsc::UnboundedSender<Event>,
         events: mpsc::UnboundedReceiver<Event>,
-        writer: BoxedWriter,
+        writer: Option<BoxedWriter>,
         control: Control,
     ) -> Connection {
         Connection {
             events,
             events_tx: Some(events_tx),
-            writer: Some(writer),
+            writer,
             control,
             reader: Some(task),
         }
@@ -226,11 +247,20 @@ impl Connection {
         self.events.recv().await
     }
 
-    /// 发字节给板子，写满、冲出去才算成功。
+    /// 发字节给板子，写满、冲出去才算成功。带 `peer` 的写目标语义见 [`net`]：
+    /// UDP 按目标 "ip:port" 发；串口、SSH 没有对端的概念，带了也发往唯一的对端。
     ///
     /// 写失败说明连接废了：这里返回错误，带原因的错误事件也从事件流里出去——
     /// 连接废了就明说，不悄悄丢字。之后这条连接不可再写。
-    pub async fn send(&mut self, data: &[u8]) -> std::io::Result<()> {
+    ///
+    /// 还有一类「没得发」的错误：UDP 目标非法或没带目标。这些只返回 `Err`，
+    /// 不发错误事件——连接还活着，旧版此时 `write` 返回 0，页面拿 0 就知道
+    /// 没发出去。
+    pub async fn send(&mut self, data: &[u8], peer: Option<&Peer>) -> std::io::Result<()> {
+        if let Control::Udp { socket } = &self.control {
+            return net::udp_send(socket, data, peer).await;
+        }
+        // 串口、SSH 没有对端的概念：带了 `peer` 也发往那唯一的对端。
         let Some(writer) = self.writer.as_mut() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotConnected,
@@ -283,7 +313,8 @@ impl Connection {
     }
 
     /// SSH 的通道要优雅关掉：发 CHANNEL_CLOSE，远端才知道这头挂了。串口没有
-    /// 协议可讲，关掉文件描述符就是关闭。
+    /// 协议可讲，关掉文件描述符就是关闭。UDP 更简单：读端任务已经被掐断，
+    /// 句柄一丢套接字就关了。
     async fn close_ssh_channel(&mut self) {
         if let Control::Ssh {
             write_half,
@@ -311,7 +342,9 @@ impl Drop for Connection {
                 write_half,
                 session,
             } => Some((write_half, session)),
-            Control::None => None,
+            // UDP 和串口没有要异步收尾的东西：读端任务已掐断，套接字随控制块
+            // 一起丢弃，TCP 由操作系统收尾。
+            _ => None,
         };
         if let Some((write_half, session)) = ssh
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
@@ -330,5 +363,6 @@ pub async fn open(spec: Spec) -> Result<Connection, ConnectError> {
     match spec {
         Spec::Serial(spec) => serial::open(&spec).await,
         Spec::Ssh(spec) => ssh::open(&spec).await,
+        Spec::Udp(spec) => net::open_udp(&spec).await,
     }
 }
