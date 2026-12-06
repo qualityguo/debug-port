@@ -53,6 +53,9 @@ struct Shared {
     /// 客户端有没有把 shell 开起来。
     shell_open: Mutex<bool>,
     shell_notify: Notify,
+    /// 客户端有没有把连接收掉。
+    disconnected: Mutex<bool>,
+    disconnect_notify: Notify,
 }
 
 impl SshTestServer {
@@ -88,6 +91,8 @@ impl SshTestServer {
             received_notify: Notify::new(),
             shell_open: Mutex::new(false),
             shell_notify: Notify::new(),
+            disconnected: Mutex::new(false),
+            disconnect_notify: Notify::new(),
         });
 
         // 接受连接的那个 Future 借着服务器和监听套接字，所以两者都得搬进任务里；
@@ -171,6 +176,22 @@ impl SshTestServer {
         tokio::time::timeout(WAIT, wait)
             .await
             .expect("客户端没有开 shell");
+    }
+
+    /// 等客户端把连接收掉：它关了通道，或者整个会话断了。
+    pub async fn wait_for_disconnect(&self) {
+        let wait = async {
+            loop {
+                let notified = self.shared.disconnect_notify.notified();
+                if *self.shared.disconnected.lock().unwrap() {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(WAIT, wait)
+            .await
+            .expect("客户端没有断开连接");
     }
 
     /// 客户端申请到的伪终端尺寸。
@@ -277,6 +298,16 @@ impl russh::server::Handler for TestServer {
         });
         *self.shared.shell_open.lock().unwrap() = true;
         self.shared.shell_notify.notify_one();
+        Ok(())
+    }
+
+    async fn channel_close(
+        &mut self,
+        _channel: ChannelId,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        *self.shared.disconnected.lock().unwrap() = true;
+        self.shared.disconnect_notify.notify_one();
         Ok(())
     }
 

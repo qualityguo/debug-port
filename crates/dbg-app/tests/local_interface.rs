@@ -466,3 +466,12 @@ async fn a_shell_that_arrives_later_starts_from_the_current_end() {
 
     fixture.instance.shutdown().await;
 }
+
+#[tokio::test]
+async fn shutting_the_instance_down_closes_the_connection_to_the_board() {
+    let fixture = start().await;
+
+    fixture.instance.shutdown().await;
+
+    fixture.ssh_board.wait_for_disconnect().await;
+}

@@ -26,7 +26,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::core::{CoreHandle, ShellId, ToCore, ToShell};
+use crate::core::{CoreHandle, RunningCore, ShellId, ToCore, ToShell};
 
 /// 起一个实例时给的条件。
 pub struct Options {
@@ -48,7 +48,7 @@ pub struct Instance {
     token: String,
     shutdown: Option<oneshot::Sender<()>>,
     server: JoinHandle<()>,
-    core: JoinHandle<()>,
+    core: RunningCore,
 }
 
 impl Instance {
@@ -107,11 +107,11 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
             (PageId(index as u32 + 1), spec)
         })
         .collect();
-    let (core, core_task) = crate::core::Core::start(pages);
+    let core = RunningCore::start(pages);
 
     let token = new_token();
     let state = Arc::new(InterfaceState {
-        core,
+        core: core.handle(),
         token: token.clone(),
         next_shell: AtomicU64::new(1),
     });
@@ -134,7 +134,7 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
         token,
         shutdown: Some(shutdown),
         server,
-        core: core_task,
+        core,
     })
 }
 

@@ -14,6 +14,9 @@ use tokio::task::JoinHandle;
 /// 读连接一次最多读这么多。
 const CHUNK: usize = 64 * 1024;
 
+/// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
+const TO_CORE_CAPACITY: usize = 256;
+
 /// 外壳的编号，实例内不重复。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShellId(pub u64);
@@ -77,6 +80,48 @@ impl CoreHandle {
     }
 }
 
+/// 跑起来的核心：消息循环的任务，加上每个页面连接的任务。只能经 [`CoreHandle`] 送消息进来，
+/// 关掉时连接跟着收尾。
+pub struct RunningCore {
+    handle: CoreHandle,
+    task: JoinHandle<()>,
+    connections: Vec<JoinHandle<()>>,
+}
+
+impl RunningCore {
+    /// 起核心，并让每个页面去连板子。
+    pub fn start(pages: Vec<(PageId, Spec)>) -> Self {
+        let (tx, rx) = mpsc::channel(TO_CORE_CAPACITY);
+        let handle = CoreHandle { tx };
+        let (core, connections) = Core::start(pages, handle.clone());
+        let task = tokio::spawn(core.run(rx));
+        RunningCore {
+            handle,
+            task,
+            connections,
+        }
+    }
+
+    pub fn handle(&self) -> CoreHandle {
+        self.handle.clone()
+    }
+
+    /// 停掉核心和所有连接。任务被直接掐断，连接手里的串口和套接字随之关掉。
+    pub fn abort(&mut self) {
+        self.task.abort();
+        for connection in &self.connections {
+            connection.abort();
+        }
+        self.connections.clear();
+    }
+}
+
+impl Drop for RunningCore {
+    fn drop(&mut self) {
+        self.abort();
+    }
+}
+
 struct Page {
     id: PageId,
     /// 字节流到目前一共收了多少字节，也是下一段的起点偏移。
@@ -108,18 +153,16 @@ pub struct Core {
 
 impl Core {
     /// 起核心的任务，并让每个页面去连板子。
-    pub fn start(pages: Vec<(PageId, Spec)>) -> (CoreHandle, JoinHandle<()>) {
-        let (tx, rx) = mpsc::channel(256);
-        let handle = CoreHandle { tx };
-
+    fn start(pages: Vec<(PageId, Spec)>, handle: CoreHandle) -> (Self, Vec<JoinHandle<()>>) {
         let mut core = Core::new();
-        for (page, spec) in pages {
-            core.pages.push(Page::new(page));
-            spawn_connection(page, spec, handle.clone());
-        }
-
-        let task = tokio::spawn(core.run(rx));
-        (handle, task)
+        let connections = pages
+            .into_iter()
+            .map(|(page, spec)| {
+                core.pages.push(Page::new(page));
+                spawn_connection(page, spec, handle.clone())
+            })
+            .collect();
+        (core, connections)
     }
 
     fn new() -> Self {
@@ -198,7 +241,7 @@ impl Core {
 }
 
 /// 打开一条连接，然后守着它：读到的字节交给核心，核心要写的字节写进去。
-fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) {
+fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
     tokio::spawn(async move {
         let connection = match dbg_transport::open(spec).await {
             Ok(connection) => connection,
@@ -243,5 +286,5 @@ fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) {
         };
         writer_task.abort();
         core.send(ToCore::BoardClosed { page, reason }).await;
-    });
+    })
 }

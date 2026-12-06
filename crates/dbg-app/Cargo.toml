@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow = "1"
 axum = { version = "0.8.9", features = ["ws"] }
 bytes = "1"
+clap = { version = "4", features = ["derive"] }
 dbg-core = { version = "0.1.0", path = "../dbg-core" }
 dbg-transport = { version = "0.1.0", path = "../dbg-transport" }
 futures-util = "0.3"
@@ -20,6 +21,7 @@ rand = "0.10"
 serde_json = "1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "signal"] }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 dbg-core = { path = "../dbg-core" }

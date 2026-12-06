@@ -24,12 +24,14 @@ pub enum Spec {
 }
 
 /// 串口：8 个数据位、无校验、1 个停止位、无流控。
+#[derive(Clone)]
 pub struct SerialSpec {
     pub port: String,
     pub baud: u32,
 }
 
 /// SSH：密码登录。
+#[derive(Clone)]
 pub struct SshSpec {
     pub host: String,
     pub port: u16,
