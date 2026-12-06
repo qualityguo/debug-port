@@ -453,3 +453,64 @@ async fn the_remote_closing_the_connection_is_a_fatal_error_with_the_old_message
         other => panic!("该是错误事件，却来了 {other:?}"),
     }
 }
+
+/// 旧测试的 TCP 回环照搬：两条独立的连接，一条 TCP Server 一条 TCP Client 互发，
+/// 验证两条互不串话。
+#[tokio::test]
+async fn a_tcp_client_and_a_tcp_server_exchange_bytes_both_ways_without_cross_talk() {
+    let port = free_tcp_port();
+    let mut server = open(Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    let mut client = open(Spec::TcpClient(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+
+    expect_established(&mut client).await;
+    let peer = next_clients(&mut server).await.remove(0);
+
+    // Client → Server：server 侧分片带客户端的 "ip:port"，client 侧发出去就算了。
+    client.send(b"PING", None).await.unwrap();
+    assert_eq!(collect(&mut server, 4, Some(&peer)).await, b"PING");
+
+    // Server → Client（发全部）：client 侧分片不带对端。字节原样，没有回音。
+    server.send(b"PONG", None).await.unwrap();
+    assert_eq!(collect(&mut client, 4, None).await, b"PONG");
+}
+
+/// 旧测试的「关闭并断开」：UDP 关掉之后句柄不可再写、事件流收尾，端口放掉了。
+#[tokio::test]
+async fn closing_a_udp_connection_closes_the_socket_and_shuts_the_handle_up() {
+    let board = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let board_addr = board.local_addr().unwrap();
+    let port = free_udp_port();
+    let mut connection = open(Spec::Udp(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+
+    connection.close().await;
+
+    // 主动关闭之后的错误不算错：句柄写不出去，事件流就此收尾。
+    assert!(
+        connection
+            .send(b"late", Some(&Peer::from(board_addr)))
+            .await
+            .is_err()
+    );
+    assert_eq!(connection.event().await, None);
+
+    // 端口真的放掉了：同一个端口随手就能再绑上。
+    let rebound = tokio::net::UdpSocket::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
+    assert_eq!(rebound.local_addr().unwrap().port(), port);
+}
