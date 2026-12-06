@@ -12,14 +12,10 @@ use dbg_core::wire::{
     Frame, PageId, PageInfo, PagesResult, RecvParams, RecvResult, Request, Response, SendParams,
     SendResult,
 };
-use dbg_transport::Spec;
+use dbg_transport::{Event, Spec};
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
-
-/// 读连接一次最多读这么多。
-const CHUNK: usize = 64 * 1024;
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
@@ -410,10 +406,11 @@ fn describe(spec: &Spec) -> (&'static str, String) {
     }
 }
 
-/// 打开一条连接，然后守着它：读到的字节交给核心，核心要写的字节写进去。
+/// 打开一条连接，然后守着它：事件流里的数据事件交给核心，核心要写的字节写进连接。
+/// 连接废了（错误事件）或者主动关掉了，就告诉核心一声。
 fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let connection = match dbg_transport::open(spec).await {
+        let mut connection = match dbg_transport::open(spec).await {
             Ok(connection) => connection,
             Err(error) => {
                 tracing::warn!(page = page.0, %error, "页面的连接打不开");
@@ -429,43 +426,33 @@ fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()
         let (writer, mut writes) = mpsc::unbounded_channel::<Bytes>();
         core.send(ToCore::BoardOpen { page, writer }).await;
 
-        let (mut reader, mut write_half) = connection.into_halves();
-        let writer_core = core.clone();
-        let writer_task = tokio::spawn(async move {
-            while let Some(data) = writes.recv().await {
-                // 冲一下，保证这一段马上发出去。
-                let sent = match write_half.write_all(&data).await {
-                    Ok(()) => write_half.flush().await,
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = sent {
-                    // 写不进去就告诉核心：这页的连接废了，外壳再往里敲的字不能悄悄丢掉。
-                    writer_core
-                        .send(ToCore::BoardClosed {
-                            page,
-                            reason: format!("往连接里写不进去：{error}"),
-                        })
-                        .await;
-                    break;
+        loop {
+            tokio::select! {
+                event = connection.event() => match event {
+                    // 不会再来事件了：错误早在事件里报过，或者这是主动关闭。
+                    None => break,
+                    Some(Event::Data { data, .. }) => {
+                        core.send(ToCore::BoardData { page, data }).await;
+                    }
+                    // 「已建立」和「客户端列表变化」轮不到串口和 SSH 发：打开返回时
+                    // 就已经建立，也没有客户端列表。等 09 的网络连接用上再说。
+                    Some(Event::Established | Event::ClientsChanged { .. }) => {}
+                    Some(Event::Error { reason }) => {
+                        // 旧版语义：致命错误，主窗口收到就关连接。
+                        core.send(ToCore::BoardClosed { page, reason }).await;
+                        break;
+                    }
+                },
+                written = writes.recv() => {
+                    let Some(data) = written else {
+                        // 核心没了，这条连接也不用守了。
+                        break;
+                    };
+                    // 冲一下，保证这一段马上发出去。写失败不在这一步上报：连接废了
+                    // 会发错误事件，从上面那个分支走出去，只报一次。
+                    let _ = connection.send(&data).await;
                 }
             }
-        });
-
-        let mut buf = vec![0u8; CHUNK];
-        let reason = loop {
-            match reader.read(&mut buf).await {
-                Ok(0) => break "对端关闭了连接".to_owned(),
-                Ok(n) => {
-                    core.send(ToCore::BoardData {
-                        page,
-                        data: Bytes::copy_from_slice(&buf[..n]),
-                    })
-                    .await;
-                }
-                Err(error) => break error.to_string(),
-            }
-        };
-        writer_task.abort();
-        core.send(ToCore::BoardClosed { page, reason }).await;
+        }
     })
 }
