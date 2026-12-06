@@ -112,3 +112,33 @@ async fn the_default_dir_is_under_the_user_s_runtime_dir() {
     let dir = discovery::default_dir().unwrap();
     assert!(dir.starts_with(std::env::temp_dir()) || dir.to_string_lossy().contains("debug-port"));
 }
+
+#[tokio::test]
+async fn simultaneous_claims_each_take_a_slot() {
+    let dir = temp_dir();
+    let info = |id: &str| discovery::InstanceInfo {
+        pid: std::process::id(),
+        id: id.to_owned(),
+        addr: "127.0.0.1:1".parse().unwrap(),
+        token: id.to_owned(),
+    };
+
+    // 四个申请同时起，抢同一个目录：谁都不该因为别人抢先一步而整个失败。
+    let mut handles = Vec::new();
+    for index in 1..=4 {
+        let dir = dir.clone();
+        let info = info(&format!("racer-{index}"));
+        handles.push(std::thread::spawn(move || discovery::claim(&dir, &info)));
+    }
+    let mut paths = Vec::new();
+    for handle in handles {
+        let path = handle.join().unwrap().expect("同时申请也该各占一个槽位");
+        paths.push(path);
+    }
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), 4, "四个申请占的槽位互不相同：{paths:?}");
+
+    let found = discovery::find_alive(&dir);
+    assert_eq!(found.len(), 4);
+}

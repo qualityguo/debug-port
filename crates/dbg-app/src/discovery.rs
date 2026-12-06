@@ -96,7 +96,13 @@ pub fn claim(dir: &Path, info: &InstanceInfo) -> std::io::Result<PathBuf> {
             }
             None => {}
         }
-        write_file(&path, info)?;
+        // 读着是空的，写的时候可能别人已经抢先占了：这格让给它，看下一格。
+        if let Err(error) = write_file(&path, info) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(error);
+            }
+            continue;
+        }
         return Ok(path);
     }
     Err(std::io::Error::new(

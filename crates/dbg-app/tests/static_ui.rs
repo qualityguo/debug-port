@@ -3,11 +3,26 @@
 use dbg_app::{Options, UiAssets, serve};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// 发现文件放临时目录里，测试不碰真实的用户目录。
+/// 每次调用一个新目录：三条测试并行起，共用一个目录会抢同一个槽位。
+fn instance_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "debug-port-static-ui-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 async fn start(ui: UiAssets) -> dbg_app::Instance {
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: Vec::new(),
-        instance_dir: None,
+        instance_dir: Some(instance_dir()),
         ui,
     })
     .await
