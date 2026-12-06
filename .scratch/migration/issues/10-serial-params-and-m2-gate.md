@@ -4,7 +4,7 @@
 
 **Blocked by:** 08 (连接抽象的事件面), 09 (TCP Client / TCP Server / UDP 三种网络连接).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M2 一节，测试走接缝 4。
 
@@ -122,3 +122,5 @@
 - **描述给不出是 `None` 不是旧版的 "n/a"**：旧版 pyserial 给描述缺失的设备填 "n/a"，这是显示层的兜底；这层只带信息，显示成什么是 M4 的事。
 - **停止位 Spec 只有 One/Two**：1.5 → 2 的映射依据写在 `SerialSpec::stop_bits` 文档注释（pyserial POSIX 源码出处），票面 Notes 既定「不算搬丢」。
 - **参数生效的边界**照票面 Notes：伪终端测不出参数差异，断言只有「能设、打开成功、字节照走」；真 USB 串口上参数是否生效由维护者日常机验，当普通缺陷修。
+
+**2026-12-06 双轴评审（Standards/Spec）完成，修复已合入集成分支（m2-transport `c14b3e8`）。实现、评审、修复、对拍清单、量测数字齐备，待维护者自己过一遍验收。**

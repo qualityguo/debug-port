@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M2 一节，测试走接缝 4。
 
@@ -52,3 +52,5 @@
 - **「读端 EIO」与实测不符（票面照实改判）**：票面写「伪终端主端关闭 → 读端 EIO」，实测这台机器 pty 从端在主端关闭后读到的是 0 字节（永久，非一次性），EIO 出现在**写**路径（`a_failing_write` 钉住 `os error 5`）。读路径按「串口没有 EOF 的概念，读到文件尾是异常」照实上报带原因的错误事件——语义等价（异常 → 错误事件），真 USB 拔出走读出错分支同样收敛成错误事件。对照旧版：pyserial 在 pty 这场景拿到 `b''` 会空转（`if data:` 永假，不报错不退出），新版严格更好（ADR 0004 下旧代码跑起来的行为以实际为准，此处是票面验收意图内的行为修正）。
 - **SSH EOF 文案覆盖面**：russh 读端对远端 EOF 和会话断开都返回 Ok(0)，所以「远程主机关闭了连接」两种都报——旧版 paramiko 对 OSError 和 EOF 本来也是同一句，一致。
 - **测试服务器 `close_shell` 的时序**：服务端 handler 存句柄的早晚与客户端 `open` 返回存在竞态（russh 对 want_reply 的答复时机与 handler 执行交错），回读访问器一律写成等待式（同 `pty_request`），消费方不用自己 sleep。
+
+**2026-12-06 双轴评审（Standards/Spec）完成，修复已合入集成分支（m2-transport `c14b3e8`）。实现、评审、修复、对拍清单、量测数字齐备，待维护者自己过一遍验收。**
