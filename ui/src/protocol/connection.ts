@@ -1,9 +1,36 @@
 // 界面连本地接口的那一层：握手、把流帧拼成字符、调方法。终端本身不在这里。
 import type { Request } from '../generated/Request'
 import type { Response } from '../generated/Response'
-import { decodeFrame, encodeWrite, type Page } from './frame'
+import { decodeFrame, encodeWrite, type Page, type StreamFrame } from './frame'
 
 export type Status = 'connecting' | 'connected' | 'disconnected'
+
+/** 字节流走到哪了：量关卡（20 MB 无缺口、5 MB/s）就靠这几个数。 */
+export class ByteStreamStats {
+  /** 流帧里的负载一共多少字节。 */
+  bytes = 0
+  /** 到手的流帧数。 */
+  frames = 0
+  /** 偏移接不上的次数：每处缺口记一次，不管缺多少字节。 */
+  gaps = 0
+  /** 该页下一个该到的偏移；别的页不算。 */
+  private nextOffset: bigint | null = null
+
+  feed(frame: StreamFrame): void {
+    if (this.nextOffset !== null && frame.offset !== this.nextOffset) {
+      this.gaps++
+    }
+    this.nextOffset = frame.offset + BigInt(frame.data.byteLength)
+    this.bytes += frame.data.byteLength
+    this.frames++
+  }
+
+  /** 从第一个帧起到现在，平均每秒多少字节。 */
+  throughput(started: number): number {
+    const seconds = (performance.now() - started) / 1000
+    return seconds > 0 ? this.bytes / seconds : 0
+  }
+}
 
 /** 地址的 `#` 片段里只有令牌；界面就是从本地接口自己的地址上打开的。 */
 export function readToken(fragment: string): string | null {
@@ -20,6 +47,8 @@ export class CoreConnection {
   /** 终端收到的字符。一帧可能只有半个字符，这里给的总是拼好的。 */
   onOutput: (text: string) => void = () => {}
   onStatus: (status: Status) => void = () => {}
+  /** 盯着的页面的字节流统计；页面没选定时不动。 */
+  readonly stats = new ByteStreamStats()
 
   private readonly socket: WebSocket
   private readonly decoder = new TextDecoder('utf-8')
@@ -132,6 +161,7 @@ export class CoreConnection {
     if (frame.page !== this.page) {
       return
     }
+    this.stats.feed(frame)
     const text = this.decoder.decode(frame.data, { stream: true })
     if (text !== '') {
       this.onOutput(text)

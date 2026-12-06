@@ -7,7 +7,8 @@
 //!
 //! 它像一块开了 root shell 的板子：连上先吐一段带颜色的横幅，之后敲什么回显什么，
 //! 回车就“执行”一条命令。`--flood-mb N` 让它连上后一次吐 N 兆字节的输出，
-//! 用来量终端的吞吐。
+//! 用来量终端的吞吐。`--serve-file 路径` 让“cat”这条命令把文件吐出来（M0 关卡的
+//! 20 MB 量测就是这么跑的：`just measure` 会自己生成数据和起板子）。
 
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ async fn main() {
     let mut port = 2222u16;
     let mut flood_mb = 0usize;
     let mut say_every = 0u64;
+    let mut serve_file: Option<std::path::PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -41,6 +43,11 @@ async fn main() {
                     .expect("--say-every 后面给秒数")
                     .parse()
                     .expect("是数字")
+            }
+            "--serve-file" => {
+                serve_file = Some(std::path::PathBuf::from(
+                    args.next().expect("--serve-file 后面给文件路径"),
+                ))
             }
             other => panic!("不认识的参数：{other}"),
         }
@@ -98,7 +105,9 @@ async fn main() {
     }
 
     // 回显：测试服务器里没有伪终端的行规程，键盘回显由这里做。
+    // 敲进来的行也留一份，回车时看看是不是“cat”。
     let mut consumed = 0usize;
+    let mut line = Vec::new();
     loop {
         let got =
             match tokio::time::timeout(Duration::from_millis(20), board.received(consumed + 1))
@@ -114,12 +123,40 @@ async fn main() {
             match byte {
                 b'\r' | b'\n' => {
                     if byte == b'\r' {
-                        echo.extend_from_slice(b"\r\nyou typed it.\r\nroot@board:~# ");
+                        echo.extend_from_slice(b"\r\n");
+                        if line == b"cat" {
+                            match &serve_file {
+                                Some(path) => match std::fs::read(path) {
+                                    Ok(content) => {
+                                        eprintln!("cat：吐 {} 字节", content.len());
+                                        board.write(&content);
+                                    }
+                                    Err(error) => echo
+                                        .extend_from_slice(format!("cat: {error}\r\n").as_bytes()),
+                                },
+                                None => {
+                                    echo.extend_from_slice("cat: 没给 --serve-file\r\n".as_bytes())
+                                }
+                            }
+                        } else {
+                            echo.extend_from_slice(b"you typed it.");
+                        }
+                        echo.extend_from_slice(b"\r\nroot@board:~# ");
+                        line.clear();
                     }
                 }
-                0x03 => echo.extend_from_slice(b"^C"),
-                0x7f | 0x08 => echo.extend_from_slice(b"\x08 \x08"),
-                0x20..=0x7e => echo.push(byte),
+                0x03 => {
+                    echo.extend_from_slice(b"^C");
+                    line.clear();
+                }
+                0x7f | 0x08 => {
+                    echo.extend_from_slice(b"\x08 \x08");
+                    line.pop();
+                }
+                0x20..=0x7e => {
+                    echo.push(byte);
+                    line.push(byte);
+                }
                 _ => {}
             }
         }
