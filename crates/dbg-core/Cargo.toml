@@ -5,15 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[dev-dependencies]
-# 给清洗器的对照测试用：把旧版 _clean_text 的正则原样移植过来当基准。06 的等待判定会把它转正。
-regex = "1"
-
 [dependencies]
 bytes = "1"
 encoding_rs = "0.8"
 http = "1"
 jiff = "1"
+# 帧等待判定的正则模式（旧版 re.M，这里加 (?m)）；清洗器对照测试也用。
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

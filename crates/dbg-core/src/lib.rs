@@ -7,6 +7,7 @@ pub mod access;
 pub mod charset;
 pub mod hex;
 pub mod log_prefix;
+pub mod osc;
 pub mod scrub;
 pub mod tap;
 pub mod wire;
