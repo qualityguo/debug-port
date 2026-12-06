@@ -2,13 +2,13 @@
 //!
 //! 一个 WebSocket 入口 `/ws`。访问规则（ADR 0003）：
 //!
-//! - 只监听回环地址，别处一律拒绑。
+//! - 只监听 IPv4 回环地址（ADR 0003：只绑 127.0.0.1），别处一律拒绑。
 //! - 每个连接都带令牌，放在地址的查询串里：`/ws?token=<令牌>`。令牌每次启动随机生成，
 //!   界面那份放在自动打开的地址的 `#` 片段里。
 //! - 握手时校验 `Host` 和 `Origin`，规则在 [`dbg_core::access`]。
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -20,7 +20,7 @@ use axum::response::{IntoResponse, Response as HttpResponse};
 use axum::routing::get;
 use dbg_core::access::{check_handshake, token_matches};
 use dbg_core::wire::{Frame, PageId, Request, Response};
-use dbg_transport::{SerialSpec, SshSpec};
+use dbg_transport::Spec;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
@@ -30,16 +30,10 @@ use crate::core::{CoreHandle, RunningCore, ShellId, ToCore, ToShell};
 
 /// 起一个实例时给的条件。
 pub struct Options {
-    /// 监听地址。只能是回环地址。
+    /// 监听地址。只能是 IPv4 回环地址。
     pub listen: SocketAddr,
-    /// 启动时就开好的页面，页号按顺序从 1 分。
-    pub pages: Vec<PageOptions>,
-}
-
-/// 一个启动时就开好的页面，连什么由它定。
-pub enum PageOptions {
-    Serial(SerialSpec),
-    Ssh(SshSpec),
+    /// 启动时就开好的页面，每个连什么由它的 [`Spec`] 定，页号按顺序从 1 分。
+    pub pages: Vec<Spec>,
 }
 
 /// 一个跑起来的实例：核心加本地接口。
@@ -88,8 +82,8 @@ impl Drop for Instance {
 /// 起一个实例。
 pub async fn serve(options: Options) -> anyhow::Result<Instance> {
     anyhow::ensure!(
-        options.listen.ip().is_loopback(),
-        "本地接口只能监听回环地址，收到的是 {}",
+        is_ipv4_loopback(options.listen.ip()),
+        "本地接口只能监听 IPv4 回环地址，收到的是 {}",
         options.listen
     );
     let listener = TcpListener::bind(options.listen).await?;
@@ -99,13 +93,7 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
         .pages
         .into_iter()
         .enumerate()
-        .map(|(index, page)| {
-            let spec = match page {
-                PageOptions::Serial(spec) => dbg_transport::Spec::Serial(spec),
-                PageOptions::Ssh(spec) => dbg_transport::Spec::Ssh(spec),
-            };
-            (PageId(index as u32 + 1), spec)
-        })
+        .map(|(index, spec)| (PageId(index as u32 + 1), spec))
         .collect();
     let core = RunningCore::start(pages);
 
@@ -136,6 +124,11 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
         server,
         core,
     })
+}
+
+/// 只有 127.0.0.1 这样的 IPv4 回环地址算数。`::1` 也是回环，但 ADR 0003 定的是只绑 127.0.0.1。
+fn is_ipv4_loopback(ip: IpAddr) -> bool {
+    ip.is_loopback() && ip.is_ipv4()
 }
 
 /// 32 字节随机数，写成 64 个十六进制字符。
@@ -208,7 +201,14 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
     };
 
     let from_shell = async {
-        while let Some(Ok(message)) = stream.next().await {
+        while let Some(message) = stream.next().await {
+            let message = match message {
+                Ok(message) => message,
+                Err(error) => {
+                    tracing::debug!(%error, "外壳的连接出了错");
+                    break;
+                }
+            };
             match message {
                 Message::Binary(bytes) => match Frame::decode(bytes) {
                     Ok(Frame::Write { page, data }) => {

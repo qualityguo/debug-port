@@ -5,10 +5,10 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use dbg_app::{Instance, Options, PageOptions, serve};
+use dbg_app::{Instance, Options, serve};
 use dbg_core::wire::{Frame, PageId};
 use dbg_transport::testutil::{PtyPair, SshTestServer};
-use dbg_transport::{SerialSpec, SshSpec};
+use dbg_transport::{SerialSpec, Spec};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Error;
@@ -37,16 +37,11 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: vec![
-            PageOptions::Serial(SerialSpec {
+            Spec::Serial(SerialSpec {
                 port: serial_board.slave_path().to_string_lossy().into_owned(),
                 baud: 115_200,
             }),
-            PageOptions::Ssh(SshSpec {
-                host: "127.0.0.1".into(),
-                port: ssh_board.addr().port(),
-                user: "root".into(),
-                password: "secret".into(),
-            }),
+            ssh_board.spec(),
         ],
     })
     .await
@@ -290,17 +285,24 @@ async fn each_instance_gets_its_own_random_token() {
 }
 
 #[tokio::test]
-async fn the_interface_listens_on_loopback_only() {
+async fn the_interface_refuses_to_listen_on_anything_but_ipv4_loopback() {
     let fixture = start().await;
     assert!(fixture.instance.addr().ip().is_loopback());
     fixture.instance.shutdown().await;
 
-    let refused = serve(Options {
-        listen: "0.0.0.0:0".parse().unwrap(),
-        pages: Vec::new(),
-    })
-    .await;
-    assert!(refused.is_err());
+    for listen in ["0.0.0.0:0", "[::1]:0", "192.168.1.2:0"] {
+        let refused = serve(Options {
+            listen: listen.parse().unwrap(),
+            pages: Vec::new(),
+        })
+        .await;
+        // 得是因为地址不是回环才拒的，不是碰巧出了别的错。
+        assert!(
+            matches!(&refused, Err(error) if error.to_string().contains("回环地址")),
+            "监听 {listen}，结果是 {:?}",
+            refused.err()
+        );
+    }
 }
 
 /// 外壳收到的流：拼起来的字节，和每一帧的偏移与负载。
@@ -436,15 +438,14 @@ async fn stream_frames_are_numbered_so_that_a_gap_shows() {
     }
     let stream = collect_stream(&mut shell, SSH, 16).await;
 
-    // 分三段写的，板子和外壳之间就是三帧，首尾相接。
-    assert_eq!(stream.frames.len(), 3, "每一段各是一帧");
+    // 分三段写的，板子和外壳之间就是两三帧（负载高时相邻两段可能并成一帧），首尾相接。
+    assert!(stream.frames.len() >= 2, "帧数是 {}", stream.frames.len());
     assert_contiguous(&stream.frames, 0);
 
-    // 外壳要是丢了中间一帧，剩下的两帧偏移就接不上，缺口看得见。
-    let [first, _, third] = &stream.frames[..] else {
-        unreachable!("上面已经断言过是三帧");
-    };
-    assert_ne!(third.0, first.0 + first.1.len() as u64);
+    // 外壳要是丢了中间的帧，剩下的帧偏移就接不上，缺口看得见。
+    let first = &stream.frames[0];
+    let last = &stream.frames[stream.frames.len() - 1];
+    assert_ne!(last.0, first.0 + first.1.len() as u64);
 
     fixture.instance.shutdown().await;
 }
@@ -474,4 +475,27 @@ async fn shutting_the_instance_down_closes_the_connection_to_the_board() {
     fixture.instance.shutdown().await;
 
     fixture.ssh_board.wait_for_disconnect().await;
+}
+
+#[tokio::test]
+async fn shutting_the_instance_down_also_closes_the_serial_connection() {
+    let mut fixture = start().await;
+
+    // 夹具自己开着的那个从端放掉，这样串口连接是不是还握着从端，主端读一下就知道。
+    fixture.serial_board.release_slave();
+    assert!(
+        !fixture.serial_board.is_hung_up().unwrap(),
+        "连接还开着，板子那一头不该看到挂断"
+    );
+
+    fixture.instance.shutdown().await;
+
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !fixture.serial_board.is_hung_up().unwrap() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "实例关掉了，板子那一头还没看到挂断"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }

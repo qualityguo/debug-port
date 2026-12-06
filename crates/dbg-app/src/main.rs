@@ -4,8 +4,8 @@ use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use dbg_app::{Options, PageOptions, serve};
-use dbg_transport::{SerialSpec, SshSpec};
+use dbg_app::{Options, serve};
+use dbg_transport::{SerialSpec, Spec, SshSpec};
 
 #[derive(Parser)]
 #[command(
@@ -114,12 +114,12 @@ async fn run(args: ServeArgs) -> anyhow::Result<()> {
 
     let ssh_password = std::env::var("DEBUG_PORT_SSH_PASSWORD").unwrap_or_default();
     let mut pages = Vec::new();
-    if let Some(spec) = args.serial {
-        pages.push(PageOptions::Serial(spec));
+    if let Some(serial) = args.serial {
+        pages.push(Spec::Serial(serial));
     }
-    if let Some(mut spec) = args.ssh {
-        spec.password = ssh_password;
-        pages.push(PageOptions::Ssh(spec));
+    if let Some(mut ssh) = args.ssh {
+        ssh.password = ssh_password;
+        pages.push(Spec::Ssh(ssh));
     }
 
     let instance = serve(Options {

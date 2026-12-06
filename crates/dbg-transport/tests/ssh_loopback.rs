@@ -1,22 +1,8 @@
 //! SSH 连接的回环（接缝 4）。对端是进程内的 SSH 测试服务器，不依赖系统里的 sshd。
 
-use std::time::Duration;
-
-use dbg_transport::testutil::{PtyRequest, SshTestServer};
+use dbg_transport::testutil::{PtyRequest, SshTestServer, read_exact};
 use dbg_transport::{ConnectError, open};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-/// 板子那一头回话最多等这么久。
-const WAIT: Duration = Duration::from_secs(5);
-
-async fn read_exact(reader: &mut (impl AsyncReadExt + Unpin), len: usize) -> Vec<u8> {
-    let mut buf = vec![0; len];
-    tokio::time::timeout(WAIT, reader.read_exact(&mut buf))
-        .await
-        .expect("读超时")
-        .expect("读失败");
-    buf
-}
+use tokio::io::AsyncWriteExt;
 
 /// 测试服务器每启动一次换一把新的主机密钥，所以每一条测试都在顺带说明：
 /// 没见过的主机指纹照常接受。板子每重烧一次指纹就变，这是有意的。

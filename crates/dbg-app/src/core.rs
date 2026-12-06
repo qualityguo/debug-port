@@ -260,11 +260,22 @@ fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()
         core.send(ToCore::BoardOpen { page, writer }).await;
 
         let (mut reader, mut write_half) = connection.into_halves();
+        let writer_core = core.clone();
         let writer_task = tokio::spawn(async move {
             while let Some(data) = writes.recv().await {
-                let sent = write_half.write_all(&data).await;
                 // 冲一下，保证这一段马上发出去。
-                if sent.is_err() || write_half.flush().await.is_err() {
+                let sent = match write_half.write_all(&data).await {
+                    Ok(()) => write_half.flush().await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = sent {
+                    // 写不进去就告诉核心：这页的连接废了，外壳再往里敲的字不能悄悄丢掉。
+                    writer_core
+                        .send(ToCore::BoardClosed {
+                            page,
+                            reason: format!("往连接里写不进去：{error}"),
+                        })
+                        .await;
                     break;
                 }
             }

@@ -39,23 +39,71 @@ fn split_url(url: &str) -> (String, String) {
     (addr.to_owned(), token.to_owned())
 }
 
-fn start_serve() -> Child {
-    Command::new(env!("CARGO_BIN_EXE_debug-port"))
-        .args(["serve", "--listen", "127.0.0.1:0"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        // 自己一个进程组，发给它的信号不会波及测试进程。
-        .process_group(0)
-        .spawn()
-        .expect("起得来 debug-port")
+/// 跑着的 `debug-port serve`。测试中途失败时由 [`Drop`] 收掉，不留孤儿进程。
+struct Serve(Child);
+
+impl Serve {
+    fn start() -> Self {
+        Serve(
+            Command::new(env!("CARGO_BIN_EXE_debug-port"))
+                .args(["serve", "--listen", "127.0.0.1:0"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                // 自己一个进程组，发给它的信号不会波及测试进程。
+                .process_group(0)
+                .spawn()
+                .expect("起得来 debug-port"),
+        )
+    }
+
+    /// 等它自己退出，返回退出状态；超时就当失败。
+    fn finish(mut self) -> std::process::ExitStatus {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            match self.0.try_wait().expect("等得到退出状态") {
+                Some(status) => {
+                    // 已经退出，不用再收。
+                    std::mem::forget(self);
+                    return status;
+                }
+                None if Instant::now() > deadline => panic!("Ctrl+C 之后 debug-port 没有退出"),
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    }
+}
+
+impl Drop for Serve {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// 给它发 Ctrl+C（SIGINT；它自己一个进程组，只发给它）。
+fn press_ctrl_c(serve: &Serve) {
+    let signaled = Command::new("kill")
+        .args(["-INT", &serve.0.id().to_string()])
+        .status()
+        .expect("发得出 SIGINT");
+    assert!(signaled.success(), "SIGINT 没发出去");
+}
+
+fn ping_request(id: u64) -> WsMessage {
+    let request = Request {
+        id: Some(id),
+        method: "ping".into(),
+        params: serde_json::json!({}),
+    };
+    WsMessage::text(serde_json::to_string(&request).unwrap())
 }
 
 #[test]
 fn serve_prints_an_address_a_shell_can_connect_to_and_exits_on_ctrl_c() {
-    let mut child = start_serve();
+    let mut serve = Serve::start();
 
-    let url = first_url(child.stdout.take().unwrap());
+    let url = first_url(serve.0.stdout.take().unwrap());
     let (addr, token) = split_url(&url);
     assert!(
         addr.starts_with("127.0.0.1:"),
@@ -63,21 +111,14 @@ fn serve_prints_an_address_a_shell_can_connect_to_and_exits_on_ctrl_c() {
     );
     assert_eq!(token.len(), 64);
 
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
         let request = format!("ws://{addr}/ws?token={token}")
             .into_client_request()
             .unwrap();
         let (mut shell, _response) = connect_async(request).await.expect("外壳连得上");
 
-        let ping = Request {
-            id: Some(1),
-            method: "ping".into(),
-            params: serde_json::json!({}),
-        };
-        shell
-            .send(WsMessage::text(serde_json::to_string(&ping).unwrap()))
-            .await
-            .unwrap();
+        shell.send(ping_request(1)).await.unwrap();
         let answer = tokio::time::timeout(WAIT, shell.next())
             .await
             .expect("核心没有回答 ping")
@@ -93,23 +134,50 @@ fn serve_prints_an_address_a_shell_can_connect_to_and_exits_on_ctrl_c() {
         );
     });
 
-    // Ctrl+C：发 SIGINT，它该自己收尾退出。
-    let signaled = Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
-        .status()
-        .expect("发得出 SIGINT");
-    assert!(signaled.success(), "SIGINT 没发出去");
-
-    let deadline = Instant::now() + WAIT;
-    let status = loop {
-        match child.try_wait().expect("等得到退出状态") {
-            Some(status) => break status,
-            None if Instant::now() > deadline => {
-                let _ = child.kill();
-                panic!("Ctrl+C 之后 debug-port 没有退出")
-            }
-            None => std::thread::sleep(Duration::from_millis(20)),
-        }
-    };
+    press_ctrl_c(&serve);
+    let status = serve.finish();
     assert!(status.success(), "退出状态是 {status}");
+}
+
+#[test]
+fn serve_exits_on_ctrl_c_while_a_shell_is_still_connected() {
+    let mut serve = Serve::start();
+
+    let url = first_url(serve.0.stdout.take().unwrap());
+    let (addr, token) = split_url(&url);
+
+    // 外壳连着不放，像界面的页面一直开着那样。
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut shell = runtime.block_on(async {
+        let request = format!("ws://{addr}/ws?token={token}")
+            .into_client_request()
+            .unwrap();
+        let (mut shell, _response) = connect_async(request).await.expect("外壳连得上");
+        shell.send(ping_request(1)).await.unwrap();
+        let answer = tokio::time::timeout(WAIT, shell.next())
+            .await
+            .expect("核心没有回答 ping")
+            .expect("外壳断了")
+            .unwrap();
+        assert!(answer.is_text());
+        shell
+    });
+
+    press_ctrl_c(&serve);
+    let status = serve.finish();
+    assert!(status.success(), "退出状态是 {status}");
+
+    // 实例关掉后，连着的外壳也该被断开。
+    let closed = runtime.block_on(async {
+        tokio::time::timeout(WAIT, shell.next())
+            .await
+            .expect("实例关掉后外壳没有被断开")
+    });
+    assert!(
+        matches!(closed, None | Some(Err(_)) | Some(Ok(WsMessage::Close(_)))),
+        "{closed:?}"
+    );
 }

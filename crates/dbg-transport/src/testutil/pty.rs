@@ -17,7 +17,7 @@ use tokio::io::unix::AsyncFd;
 pub struct PtyPair {
     master: AsyncFd<std::fs::File>,
     /// 从端的描述符要一直开着：Linux 上从端没人打开时，读主端会报 EIO。
-    slave: OwnedFd,
+    slave: Option<OwnedFd>,
     slave_path: PathBuf,
 }
 
@@ -41,9 +41,32 @@ impl PtyPair {
 
         Ok(PtyPair {
             master,
-            slave,
+            slave: Some(slave),
             slave_path,
         })
+    }
+
+    /// 放掉夹具自己开着的那份从端，好让别人看出串口设备还有没有连接握着。
+    /// 之后别再读写主端，读会报 EIO。
+    pub fn release_slave(&mut self) {
+        self.slave.take();
+    }
+
+    /// 板子那一头是不是已经挂断：从端一份都没打开时，Linux 上读主端报 EIO。
+    /// 调用前先 [`release_slave`]，否则夹具自己那份从端会把它挡住。
+    pub fn is_hung_up(&self) -> io::Result<bool> {
+        use std::io::Read;
+
+        let mut sink = [0u8; 256];
+        loop {
+            match self.master.get_ref().read(&mut sink) {
+                Ok(_) => {} // 积压的字节倒掉，接着看。
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+                Err(e) => {
+                    return Ok(e.kind() == io::ErrorKind::BrokenPipe || e.raw_os_error() == Some(5));
+                }
+            }
+        }
     }
 
     /// 从端的设备路径，交给串口连接去打开。
@@ -54,7 +77,7 @@ impl PtyPair {
     /// 等串口连接把从端设成原始模式，也就是说它已经打开并配好了线路。
     pub async fn wait_until_raw(&self, timeout: Duration) -> io::Result<()> {
         tokio::time::timeout(timeout, async {
-            while !is_raw(&self.slave)? {
+            while !is_raw(self.slave.as_ref().expect("从端还开着"))? {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
             Ok(())

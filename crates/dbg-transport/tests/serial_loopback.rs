@@ -1,28 +1,14 @@
 //! 串口连接的回环（接缝 4）。伪终端对的从端当串口设备，主端当板子那一头。
 
-use std::time::Duration;
-
-use dbg_transport::testutil::PtyPair;
+use dbg_transport::testutil::{PtyPair, WAIT, read_exact};
 use dbg_transport::{ConnectError, SerialSpec, Spec, open};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-/// 板子那一头回话最多等这么久，超时说明数据根本没到。
-const WAIT: Duration = Duration::from_secs(5);
+use tokio::io::AsyncWriteExt;
 
 fn spec(board: &PtyPair) -> Spec {
     Spec::Serial(SerialSpec {
         port: board.slave_path().to_string_lossy().into_owned(),
         baud: 115_200,
     })
-}
-
-async fn read_exact(reader: &mut (impl AsyncReadExt + Unpin), len: usize) -> Vec<u8> {
-    let mut buf = vec![0; len];
-    tokio::time::timeout(WAIT, reader.read_exact(&mut buf))
-        .await
-        .expect("读超时")
-        .expect("读失败");
-    buf
 }
 
 #[tokio::test]

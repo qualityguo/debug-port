@@ -1,5 +1,5 @@
 # 一条命令跑完全部检查，提交前必须全绿。
-check: fmt clippy test deny ui-typecheck ui-lint ui-test
+check: fmt clippy test deny ui-typecheck ui-lint ui-test ui-build
 
 fmt:
     cargo fmt --all --check
