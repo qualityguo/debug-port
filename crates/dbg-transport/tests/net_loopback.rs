@@ -250,10 +250,7 @@ async fn the_client_list_tracks_living_clients_and_disconnects_update_it() {
     // 断不存在的对端：不出错也不出事件，事件流就这么闲着。
     server.disconnect_client(Some(&Peer::new("127.0.0.1:1")));
     let idle = tokio::time::timeout(std::time::Duration::from_millis(300), server.event()).await;
-    assert!(
-        matches!(idle, Err(_)),
-        "断不存在的对端不该有事件，却来了 {idle:?}"
-    );
+    assert!(idle.is_err(), "断不存在的对端不该有事件，却来了 {idle:?}");
 }
 
 #[tokio::test]

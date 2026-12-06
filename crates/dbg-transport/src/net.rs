@@ -205,13 +205,10 @@ pub(crate) async fn open_server(spec: &NetSpec) -> Result<Connection, ConnectErr
 }
 
 async fn accept_loop(listener: TcpListener, state: Arc<TcpServerState>) {
-    loop {
-        match listener.accept().await {
-            Ok((socket, addr)) => state.admit(socket, addr),
-            // 旧版没接 QTcpServer 的 acceptError：接纳失败不声不响，就此停住，
-            // 已连上的客户端照常干活。
-            Err(_) => break,
-        }
+    // 旧版没接 QTcpServer 的 acceptError：接纳失败不声不响，就此停住，已连上的
+    // 客户端照常干活。
+    while let Ok((socket, addr)) = listener.accept().await {
+        state.admit(socket, addr);
     }
 }
 
