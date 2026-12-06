@@ -328,3 +328,96 @@ pub(crate) fn close_server(state: &TcpServerState) {
         client.task.abort();
     }
 }
+
+// ---------- TCP Client ----------
+
+/// 每条 TCP Client 连接一份的发送队列：握手完成之前是空的，会话任务连上后
+/// 才装上。句柄的写全走它。
+pub(crate) struct TcpClientLink {
+    writes: Option<mpsc::UnboundedSender<Bytes>>,
+}
+
+pub(crate) async fn open_client(spec: &NetSpec) -> Result<Connection, ConnectError> {
+    let (events_tx, events) = mpsc::unbounded_channel();
+    let link = Arc::new(Mutex::new(TcpClientLink { writes: None }));
+    // 旧版 connectToHost 没有人工超时：连不上靠系统报错（SSH 的 10 秒是旧版
+    // SshWorker 自己的参数，不外推）。打开立即返回，握手的成败从事件流里出去。
+    let task = tokio::spawn(tcp_client_session(
+        spec.host.clone(),
+        spec.port,
+        events_tx.clone(),
+        link.clone(),
+    ));
+    Ok(Connection::from_parts(
+        task,
+        events_tx,
+        events,
+        None,
+        Control::TcpClient { link },
+    ))
+}
+
+/// TCP Client 的会话任务：连上、装发送队列、发「已建立」，然后读写挤在一个
+/// select 里。EOF 是「远程主机关闭了连接」——旧版 `_on_client_disconnected`
+/// 只对 client 模式把远端断开当致命错误；读写出错带原因收尾（08 的读规则）。
+async fn tcp_client_session(
+    host: String,
+    port: u16,
+    events_tx: mpsc::UnboundedSender<Event>,
+    link: Arc<Mutex<TcpClientLink>>,
+) {
+    // 断开收尾：发送队列拿走（之后再写就是「没发出去」），错误事件收尾。
+    let disconnect = |reason: String| {
+        link.lock().unwrap().writes = None;
+        let _ = events_tx.send(Event::Error { reason });
+    };
+    let socket = match TcpStream::connect((host.as_str(), port)).await {
+        Ok(socket) => socket,
+        Err(error) => return disconnect(error.to_string()),
+    };
+    let (writes_tx, mut writes_rx) = mpsc::unbounded_channel();
+    link.lock().unwrap().writes = Some(writes_tx);
+    let _ = events_tx.send(Event::Established);
+
+    let (mut read_half, mut write_half) = socket.into_split();
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        tokio::select! {
+            read = read_half.read(&mut buf) => match read {
+                Ok(0) => break disconnect("远程主机关闭了连接".to_owned()),
+                Ok(n) => {
+                    let event = Event::Data {
+                        data: Bytes::copy_from_slice(&buf[..n]),
+                        peer: None,
+                    };
+                    if events_tx.send(event).is_err() {
+                        // 没人听了：连接被主动关掉，错误也不用再报。
+                        break;
+                    }
+                }
+                Err(error) => break disconnect(error.to_string()),
+            },
+            // 写失败跟读出错一样是连接废了：明说，事件流以错误收尾。
+            Some(data) = writes_rx.recv() => {
+                if let Err(error) = write_half.write_all(&data).await {
+                    break disconnect(error.to_string());
+                }
+            }
+            else => break,
+        }
+    }
+}
+
+/// TCP Client 的写：进了发送队列就算交出去了，队列里的字节由会话任务写给
+/// 套接字。握手没完成（旧版此时 write 返回 0）或远端已经断了，都只是
+/// 「没发出去」（`Err`，无错误事件——错误事件由会话任务从事件流里发）。
+pub(crate) fn client_send(link: &Mutex<TcpClientLink>, data: &[u8]) -> io::Result<()> {
+    let link = link.lock().unwrap();
+    let Some(writes) = &link.writes else {
+        return Err(io::Error::new(io::ErrorKind::NotConnected, "还没连上远端"));
+    };
+    let bytes = Bytes::copy_from_slice(data);
+    writes
+        .send(bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::NotConnected, "远端已经断了，没发出去"))
+}

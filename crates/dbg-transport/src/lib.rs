@@ -13,7 +13,7 @@ pub mod testutil;
 
 use bytes::Bytes;
 use russh::client;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -30,6 +30,8 @@ pub enum Spec {
     Ssh(SshSpec),
     /// 监听本机地址和端口，等板子连进来。监听成功打开返回即已建立。
     TcpServer(NetSpec),
+    /// 连向远端。唯一异步建立的：打开立即返回，握手成功才发「已建立」。
+    TcpClient(NetSpec),
     /// 绑定本机地址和端口，数据报一条条收。绑定成功打开返回即已建立。
     Udp(NetSpec),
 }
@@ -88,7 +90,8 @@ pub enum Event {
     Established,
     /// 致命错误：连接废了，带原因。收到就该关掉这条连接（旧版 error_occurred 的语义）。
     Error { reason: String },
-    /// TCP Server 的客户端列表变了，带当前的列表。实物在 M2 的网络票里。
+    /// TCP Server 的客户端列表变了，带当前的存活客户端（"ip:port" 全量，照旧版
+    /// clients_changed(list)）。连上、断开、被踢各发一次。
     ClientsChanged { clients: Vec<Peer> },
 }
 
@@ -148,6 +151,11 @@ enum Control {
     /// TCP Server：客户端列表、事件出口和各客户端的发送队列都在共享状态里，
     /// 读端任务是 accept 循环。
     TcpServer(Arc<net::TcpServerState>),
+    /// TCP Client：发送队列在共享状态里（Mutex 护着，握手完成之前是空的）。
+    /// 会话任务（连上、读、写）就是读端任务。
+    TcpClient {
+        link: Arc<Mutex<net::TcpClientLink>>,
+    },
 }
 
 /// 读连接的后台任务：读到的字节变成数据事件，读到头或读出错变成带原因的错误事件，
@@ -253,7 +261,8 @@ impl Connection {
     }
 
     /// 发字节给板子，写满、冲出去才算成功。带 `peer` 的写目标语义见 [`net`]：
-    /// UDP 按目标 "ip:port" 发；串口、SSH 没有对端的概念，带了也发往唯一的对端。
+    /// TCP Server 发指定客户端或全部，UDP 按目标 "ip:port" 发；串口、SSH 没有
+    /// 对端的概念，带了也发往唯一的对端。
     ///
     /// 写失败说明连接废了：这里返回错误，带原因的错误事件也从事件流里出去——
     /// 连接废了就明说，不悄悄丢字。之后这条连接不可再写。
@@ -264,6 +273,7 @@ impl Connection {
     pub async fn send(&mut self, data: &[u8], peer: Option<&Peer>) -> std::io::Result<()> {
         match &self.control {
             Control::TcpServer(state) => return net::server_send(state, data, peer),
+            Control::TcpClient { link } => return net::client_send(link, data),
             Control::Udp { socket } => return net::udp_send(socket, data, peer).await,
             Control::None | Control::Ssh { .. } => {}
         }
@@ -389,6 +399,7 @@ pub async fn open(spec: Spec) -> Result<Connection, ConnectError> {
         Spec::Serial(spec) => serial::open(&spec).await,
         Spec::Ssh(spec) => ssh::open(&spec).await,
         Spec::TcpServer(spec) => net::open_server(&spec).await,
+        Spec::TcpClient(spec) => net::open_client(&spec).await,
         Spec::Udp(spec) => net::open_udp(&spec).await,
     }
 }

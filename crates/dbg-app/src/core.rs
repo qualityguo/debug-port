@@ -404,6 +404,7 @@ fn describe(spec: &Spec) -> (&'static str, String) {
         Spec::Serial(serial) => ("serial", serial.port.clone()),
         Spec::Ssh(ssh) => ("ssh", format!("{}:{}", ssh.host, ssh.port)),
         Spec::TcpServer(net) => ("tcp-server", format!("{}:{}", net.host, net.port)),
+        Spec::TcpClient(net) => ("tcp-client", format!("{}:{}", net.host, net.port)),
         Spec::Udp(net) => ("udp", format!("{}:{}", net.host, net.port)),
     }
 }

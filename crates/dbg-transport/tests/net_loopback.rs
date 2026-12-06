@@ -358,3 +358,98 @@ async fn closing_the_server_disconnects_every_client_and_reports_nothing_more() 
     read_to_eof(&mut board_a).await;
     read_to_eof(&mut board_b).await;
 }
+
+// ---------- TCP Client ----------
+//
+// 板子那一头是一个真的监听套接字。不去 accept 也握得上手（内核 backlog 兜着），
+// 所以「握手成功」和「板子收发」可以分开验。
+
+/// 「已建立」是 TCP Client 握手成功的唯一信号。
+async fn expect_established(connection: &mut dbg_transport::Connection) {
+    match tokio::time::timeout(WAIT, connection.event())
+        .await
+        .expect("等已建立超时")
+    {
+        Some(Event::Established) => {}
+        other => panic!("该是已建立，却来了 {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_tcp_client_returns_at_once_and_establishes_when_the_handshake_completes() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    // 打开立即返回：握手还在后头跑，open 照样成功（唯一的异步建立）。
+    let mut client = open(Spec::TcpClient(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+
+    // 握手没完成之前写不出去（旧版此时 write 返回 0）。
+    assert!(client.send(b"early", None).await.is_err());
+
+    // 握手成功出「已建立」，这是第一件事。
+    expect_established(&mut client).await;
+
+    // 之后写的到得了板子那头。
+    client.send(b"late", None).await.unwrap();
+    let (mut board_side, _) = tokio::time::timeout(WAIT, listener.accept())
+        .await
+        .expect("等板子接客超时")
+        .unwrap();
+    assert_eq!(read_exact(&mut board_side, 4).await, b"late");
+}
+
+#[tokio::test]
+async fn connecting_to_a_dead_port_ends_in_an_error_without_hanging() {
+    // 旧测试连 127.0.0.1:1 制造失败的做法。
+    let mut client = open(Spec::TcpClient(NetSpec {
+        host: "127.0.0.1".into(),
+        port: 1,
+    }))
+    .await
+    .unwrap();
+
+    // 打开照样成功，失败从事件流里出去：带原因的错误事件，事件流以它收尾。
+    match tokio::time::timeout(WAIT, client.event())
+        .await
+        .expect("等错误事件超时")
+    {
+        Some(Event::Error { reason }) => assert!(!reason.is_empty(), "错误信息不可读"),
+        other => panic!("该是错误事件，却来了 {other:?}"),
+    }
+
+    // 连不上就收场，不挂死：主动关掉之后不再有事件，也写不出去。
+    client.close().await;
+    assert_eq!(client.event().await, None);
+    assert!(client.send(b"late", None).await.is_err());
+}
+
+#[tokio::test]
+async fn the_remote_closing_the_connection_is_a_fatal_error_with_the_old_message() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut client = open(Spec::TcpClient(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    expect_established(&mut client).await;
+    let (board_side, _) = listener.accept().await.unwrap();
+
+    // 板子那头整个没了：远端关闭是 client 模式的致命错误
+    // （旧版 _on_client_disconnected 的原话）。
+    drop(board_side);
+
+    match tokio::time::timeout(WAIT, client.event())
+        .await
+        .expect("等错误事件超时")
+    {
+        Some(Event::Error { reason }) => assert_eq!(reason, "远程主机关闭了连接"),
+        other => panic!("该是错误事件，却来了 {other:?}"),
+    }
+}
