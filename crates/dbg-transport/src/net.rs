@@ -15,13 +15,15 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
-use super::{ConnectError, Connection, Control, Event, NetSpec, Peer};
+use super::{CHUNK, ConnectError, Connection, Control, Event, NetSpec, Peer};
 
 /// UDP 单个数据报的上限。旧版 receiveDatagram(65536) 的 65536 原样搬过来：
 /// IPv4 UDP 载荷最多 65507 字节，这个缓冲装得下任何一整条。
@@ -118,4 +120,211 @@ pub(crate) async fn udp_send(
     // 数据报是原子的：send_to 回来就是系统调用做完了。失败只是「没发出去」，
     // 不上报错误（旧版 writeDatagram 失败返回 0，连接不断）。
     socket.send_to(data, addr).await.map(|_| ())
+}
+
+// ---------- TCP Server ----------
+
+/// server 手里的一个活客户端。写半边经每客户端一个的发送队列递给它自己的任务
+/// （旧版 sock.write 的缓冲语义：进了队列就算交出去了），`task` 用来在踢人和
+/// 关连接的时候掐断它。
+struct ServerClient {
+    peer: Peer,
+    writes: mpsc::UnboundedSender<Bytes>,
+    task: JoinHandle<()>,
+}
+
+/// server 的共享状态：客户端列表和事件出口。accept、各客户端的读写任务、句柄
+/// 三方都摸它；锁只护住列表本身那几行，不跨 await。
+pub(crate) struct TcpServerState {
+    clients: Mutex<Vec<ServerClient>>,
+    events: mpsc::UnboundedSender<Event>,
+}
+
+impl TcpServerState {
+    fn snapshot(&self) -> Vec<Peer> {
+        self.clients
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|client| client.peer.clone())
+            .collect()
+    }
+
+    /// 报一次客户端列表变化。载荷是全量的存活客户端（旧版
+    /// clients_changed(list)），M3 的客户端栏直接拿去填。
+    fn report_clients(&self) {
+        let _ = self.events.send(Event::ClientsChanged {
+            clients: self.snapshot(),
+        });
+    }
+
+    /// 接进一个客户端：进列表、报变化、起它自己的读写任务。
+    fn admit(self: &Arc<Self>, socket: TcpStream, addr: SocketAddr) {
+        let peer = Peer::from(addr);
+        let (writes, rx) = mpsc::unbounded_channel();
+        let task = tokio::spawn(client_session(socket, peer.clone(), rx, self.clone()));
+        self.clients.lock().unwrap().push(ServerClient {
+            peer: peer.clone(),
+            writes,
+            task,
+        });
+        self.report_clients();
+    }
+
+    /// 客户端自己走了（EOF 或出错）：还在列表里就摘掉并报变化。不在了说明
+    /// 是被踢的（踢人已经报过），不再重复报。
+    fn drop_client(self: &Arc<Self>, peer: &Peer) {
+        let mut clients = self.clients.lock().unwrap();
+        if let Some(index) = clients.iter().position(|client| &client.peer == peer) {
+            clients.remove(index);
+            drop(clients);
+            self.report_clients();
+        }
+    }
+}
+
+pub(crate) async fn open_server(spec: &NetSpec) -> Result<Connection, ConnectError> {
+    let addr = net_addr(&spec.host, spec.port).map_err(ConnectError::Listen)?;
+    let listener = TcpListener::bind(addr)
+        .await
+        .map_err(ConnectError::Listen)?;
+    let (events_tx, events) = mpsc::unbounded_channel();
+    let state = Arc::new(TcpServerState {
+        clients: Mutex::new(Vec::new()),
+        events: events_tx.clone(),
+    });
+    // 监听成功即建立：打开返回就算连上了，不发「已建立」（只有 TCP Client 发）。
+    let task = tokio::spawn(accept_loop(listener, state.clone()));
+    Ok(Connection::from_parts(
+        task,
+        events_tx,
+        events,
+        None,
+        Control::TcpServer(state),
+    ))
+}
+
+async fn accept_loop(listener: TcpListener, state: Arc<TcpServerState>) {
+    loop {
+        match listener.accept().await {
+            Ok((socket, addr)) => state.admit(socket, addr),
+            // 旧版没接 QTcpServer 的 acceptError：接纳失败不声不响，就此停住，
+            // 已连上的客户端照常干活。
+            Err(_) => break,
+        }
+    }
+}
+
+/// 一个客户端的读写任务：读到的字节带着对端发出去，写队列里的字节写给这个
+/// 客户端。EOF 和读写出错都只当「这个客户端走了」——这类错误在旧版里 Qt 归为
+/// RemoteHostClosedError，`_on_socket_error` 静默、`_on_client_disconnected`
+/// 只更新列表；server 自己不当致命错误（旧版只有 client 模式的远端断开才发）。
+async fn client_session(
+    socket: TcpStream,
+    peer: Peer,
+    mut writes_rx: mpsc::UnboundedReceiver<Bytes>,
+    state: Arc<TcpServerState>,
+) {
+    let (mut read_half, mut write_half) = socket.into_split();
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        tokio::select! {
+            read = read_half.read(&mut buf) => match read {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let event = Event::Data {
+                        data: Bytes::copy_from_slice(&buf[..n]),
+                        peer: Some(peer.clone()),
+                    };
+                    if state.events.send(event).is_err() {
+                        // 没人听了：连接被主动关掉。
+                        break;
+                    }
+                }
+            },
+            Some(data) = writes_rx.recv() => {
+                if write_half.write_all(&data).await.is_err() {
+                    break;
+                }
+            }
+            else => break,
+        }
+    }
+    state.drop_client(&peer);
+}
+
+/// server 的写：带 `peer` 发给指定的客户端，不带发给全部。旧版 write 的原话
+/// 照搬：指定的对端不在列表里时发全部（`[clients[peer]] if peer in clients else
+/// list(clients.values())`），空串也走全部。没有客户端就 `Err`——数据不吃掉
+/// 也不算发送成功（旧版返回 0）。
+pub(crate) fn server_send(
+    state: &TcpServerState,
+    data: &[u8],
+    peer: Option<&Peer>,
+) -> io::Result<()> {
+    let bytes = Bytes::copy_from_slice(data);
+    let targets: Vec<mpsc::UnboundedSender<Bytes>> = {
+        let clients = state.clients.lock().unwrap();
+        match peer {
+            Some(peer) => match clients.iter().find(|client| &client.peer == peer) {
+                Some(client) => vec![client.writes.clone()],
+                None => clients.iter().map(|client| client.writes.clone()).collect(),
+            },
+            None => clients.iter().map(|client| client.writes.clone()).collect(),
+        }
+    };
+    if targets.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "还没有客户端连上来",
+        ));
+    }
+    // 递进发送队列就算交出去了：客户端死活由它自己的读写任务发现，变成列表
+    // 变化，不算连接的写失败。
+    let mut sent = false;
+    for writes in targets {
+        if writes.send(bytes.clone()).is_ok() {
+            sent = true;
+        }
+    }
+    if sent {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "客户端刚好都断了",
+        ))
+    }
+}
+
+/// server 踢客户端：`None` = 全部（旧版的空串），`Some(peer)` = 指定的那一个。
+/// 断开不存在的对端什么都不发生（旧版 targets 为空连变化都不报）。被踢的客户端
+/// 套接字直接关掉；排队没发完的字节不保证送达——踢人不用讲究。
+pub(crate) fn server_disconnect(state: &TcpServerState, peer: Option<&Peer>) {
+    let mut clients = state.clients.lock().unwrap();
+    let mut kicked = Vec::new();
+    match peer {
+        None => kicked.append(&mut clients),
+        Some(peer) => {
+            if let Some(index) = clients.iter().position(|client| &client.peer == peer) {
+                kicked.push(clients.remove(index));
+            }
+        }
+    }
+    if kicked.is_empty() {
+        return;
+    }
+    for client in kicked {
+        client.task.abort();
+    }
+    drop(clients);
+    state.report_clients();
+}
+
+/// 主动关闭 server：把还连着的客户端一并踢光（旧版 stop() 逐个
+/// disconnectFromHost），accept 任务在 `close()` 里一并被掐断。
+pub(crate) fn close_server(state: &TcpServerState) {
+    for client in state.clients.lock().unwrap().drain(..) {
+        client.task.abort();
+    }
 }

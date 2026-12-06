@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 /// 读连接一次最多读这么多。
-const CHUNK: usize = 64 * 1024;
+pub(crate) const CHUNK: usize = 64 * 1024;
 
 /// 一条连接的写半边：往这里写就是发给板子。
 pub type BoxedWriter = Box<dyn AsyncWrite + Unpin + Send>;
@@ -28,6 +28,8 @@ pub type BoxedWriter = Box<dyn AsyncWrite + Unpin + Send>;
 pub enum Spec {
     Serial(SerialSpec),
     Ssh(SshSpec),
+    /// 监听本机地址和端口，等板子连进来。监听成功打开返回即已建立。
+    TcpServer(NetSpec),
     /// 绑定本机地址和端口，数据报一条条收。绑定成功打开返回即已建立。
     Udp(NetSpec),
 }
@@ -143,6 +145,9 @@ enum Control {
     /// UDP：写半边是 send_to（每个数据报各带目标），读端在后台任务里泵着。
     /// 套接字和读端任务共享一份，主动关闭时任务被掐断，句柄一丢套接字就关。
     Udp { socket: Arc<tokio::net::UdpSocket> },
+    /// TCP Server：客户端列表、事件出口和各客户端的发送队列都在共享状态里，
+    /// 读端任务是 accept 循环。
+    TcpServer(Arc<net::TcpServerState>),
 }
 
 /// 读连接的后台任务：读到的字节变成数据事件，读到头或读出错变成带原因的错误事件，
@@ -257,8 +262,10 @@ impl Connection {
     /// 不发错误事件——连接还活着，旧版此时 `write` 返回 0，页面拿 0 就知道
     /// 没发出去。
     pub async fn send(&mut self, data: &[u8], peer: Option<&Peer>) -> std::io::Result<()> {
-        if let Control::Udp { socket } = &self.control {
-            return net::udp_send(socket, data, peer).await;
+        match &self.control {
+            Control::TcpServer(state) => return net::server_send(state, data, peer),
+            Control::Udp { socket } => return net::udp_send(socket, data, peer).await,
+            Control::None | Control::Ssh { .. } => {}
         }
         // 串口、SSH 没有对端的概念：带了 `peer` 也发往那唯一的对端。
         let Some(writer) = self.writer.as_mut() else {
@@ -284,6 +291,15 @@ impl Connection {
         Ok(())
     }
 
+    /// TCP Server 踢客户端：`None` = 全部（旧版的空串），`Some(peer)` = 指定的
+    /// 那一个。断开不存在的对端什么都不发生；其他种类的连接没有客户端，也什么
+    /// 都不做。列表变化从事件流里出去。
+    pub fn disconnect_client(&mut self, peer: Option<&Peer>) {
+        if let Control::TcpServer(state) = &self.control {
+            net::server_disconnect(state, peer);
+        }
+    }
+
     /// 控制操作：把终端行列同步给远端的伪终端。串口没有行列，什么都不做。
     /// 旧版 resize 失败就吞掉：行列同步尽力而为，不值得为它废一条连接。
     pub async fn resize(&mut self, cols: u32, rows: u32) {
@@ -296,6 +312,10 @@ impl Connection {
     /// 端口失效不算错），句柄不可再写。直接丢弃句柄也算主动关闭。
     pub async fn close(&mut self) {
         self.stop_reading().await;
+        // TCP Server 的客户端要一并踢光（旧版 stop() 逐个 disconnectFromHost）。
+        if let Control::TcpServer(state) = &self.control {
+            net::close_server(state);
+        }
         self.close_ssh_channel().await;
         self.writer = None;
         self.events_tx = None;
@@ -342,6 +362,11 @@ impl Drop for Connection {
                 write_half,
                 session,
             } => Some((write_half, session)),
+            // TCP Server 的客户端也要一并踢光（旧版 stop() 的语义）。
+            Control::TcpServer(state) => {
+                net::close_server(&state);
+                None
+            }
             // UDP 和串口没有要异步收尾的东西：读端任务已掐断，套接字随控制块
             // 一起丢弃，TCP 由操作系统收尾。
             _ => None,
@@ -363,6 +388,7 @@ pub async fn open(spec: Spec) -> Result<Connection, ConnectError> {
     match spec {
         Spec::Serial(spec) => serial::open(&spec).await,
         Spec::Ssh(spec) => ssh::open(&spec).await,
+        Spec::TcpServer(spec) => net::open_server(&spec).await,
         Spec::Udp(spec) => net::open_udp(&spec).await,
     }
 }

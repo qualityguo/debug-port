@@ -1,13 +1,23 @@
 //! UDP / TCP Server / TCP Client 的回环（接缝 4）。板子那一头由本机回环套接字充当：
 //! tokio 的 TcpListener / TcpStream / UdpSocket 直接当对端，不依赖外面的板子。
 
-use dbg_transport::testutil::WAIT;
+use dbg_transport::testutil::{WAIT, read_exact};
 use dbg_transport::{Event, NetSpec, Peer, Spec, open};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 /// 探一个空闲端口再让给业务。旧测试的 probe 做法：先 listen 再关掉，绑定和打开
 /// 之间有个小窗口，测试机上只有我们自己在抢端口。
 fn free_udp_port() -> u16 {
     std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn free_tcp_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
@@ -140,4 +150,211 @@ async fn a_bind_failure_is_reported_synchronously_at_open() {
         message.starts_with("绑定失败：") && message.len() > "绑定失败：".len(),
         "错误信息不可读：{message}"
     );
+}
+
+// ---------- TCP Server ----------
+//
+// 板子那一头是直接连上来的原始套接字：server 等的就是别人 connect 进来。
+
+/// 板子那一头：连上 server 的一个原始套接字。
+async fn board(port: u16) -> TcpStream {
+    TcpStream::connect(("127.0.0.1", port)).await.unwrap()
+}
+
+/// 收下一个客户端列表变化。列表是全量的存活客户端 "ip:port"
+/// （照旧版 clients_changed(list)）。
+async fn next_clients(connection: &mut dbg_transport::Connection) -> Vec<Peer> {
+    match tokio::time::timeout(WAIT, connection.event())
+        .await
+        .expect("等列表变化超时")
+    {
+        Some(Event::ClientsChanged { clients }) => clients,
+        other => panic!("该是客户端列表变化，却来了 {other:?}"),
+    }
+}
+
+/// 从套接字那头读到文件尾：`n == 0` 是干净的关闭。
+async fn read_to_eof(stream: &mut TcpStream) {
+    let mut buf = [0u8; 1];
+    let n = tokio::time::timeout(WAIT, stream.read(&mut buf))
+        .await
+        .expect("等关闭超时")
+        .unwrap();
+    assert_eq!(n, 0, "该是干净的文件尾，却读到了 {} 字节", n);
+}
+
+#[tokio::test]
+async fn a_client_connecting_to_the_server_exchanges_bytes_and_peers_are_labeled_right() {
+    let port = free_tcp_port();
+    // host 填空串：监听全部地址（旧版 AnyIPv4），客户端照样从 127.0.0.1 连进来。
+    let mut server = open(Spec::TcpServer(NetSpec {
+        host: "".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    let mut board_side = board(port).await;
+
+    // 连上：列表变化一次，带客户端的 "ip:port"。server 打开返回即已建立，
+    // 不会有「已建立」事件，第一件事就是这个列表。
+    let clients = next_clients(&mut server).await;
+    assert_eq!(clients.len(), 1);
+    let peer = clients[0].clone();
+    assert!(
+        peer.as_str().starts_with("127.0.0.1:"),
+        "对端得是 ip:port，现在这个是 {peer}"
+    );
+
+    // 板子 → server：server 侧每个分片带客户端的 "ip:port"。
+    board_side.write_all(b"PING").await.unwrap();
+    assert_eq!(collect(&mut server, 4, Some(&peer)).await, b"PING");
+
+    // server → 板子（发全部）：字节原样到达。
+    server.send(b"PONG", None).await.unwrap();
+    assert_eq!(read_exact(&mut board_side, 4).await, b"PONG");
+}
+
+#[tokio::test]
+async fn the_client_list_tracks_living_clients_and_disconnects_update_it() {
+    let port = free_tcp_port();
+    let mut server = open(Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+
+    let mut board_a = board(port).await;
+    let clients = next_clients(&mut server).await;
+    assert_eq!(clients.len(), 1);
+    let peer_a = clients[0].clone();
+
+    let board_b = board(port).await;
+    let clients = next_clients(&mut server).await;
+    // 列表按连接的先后排（旧版 dict 的插入序），第二个是另一个 "ip:port"。
+    assert_eq!(clients.len(), 2);
+    assert_eq!(clients[0], peer_a);
+    assert_ne!(clients[1], peer_a);
+    assert!(clients[1].as_str().starts_with("127.0.0.1:"));
+
+    // 板子那头走了：server 只更新列表，不算连接的错误（不出现错误事件）。
+    drop(board_b);
+    let clients = next_clients(&mut server).await;
+    assert_eq!(clients, vec![peer_a.clone()]);
+
+    // 踢掉指定的客户端：列表清空，被踢的那头读到干净的文件尾。
+    server.disconnect_client(Some(&peer_a));
+    assert_eq!(next_clients(&mut server).await, Vec::<Peer>::new());
+    read_to_eof(&mut board_a).await;
+
+    // 断不存在的对端：不出错也不出事件，事件流就这么闲着。
+    server.disconnect_client(Some(&Peer::new("127.0.0.1:1")));
+    let idle = tokio::time::timeout(std::time::Duration::from_millis(300), server.event()).await;
+    assert!(
+        matches!(idle, Err(_)),
+        "断不存在的对端不该有事件，却来了 {idle:?}"
+    );
+}
+
+#[tokio::test]
+async fn disconnecting_everyone_reports_one_change_and_kicks_all_boards() {
+    let port = free_tcp_port();
+    let mut server = open(Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    let mut board_a = board(port).await;
+    let mut board_b = board(port).await;
+    let _ = next_clients(&mut server).await;
+    let _ = next_clients(&mut server).await;
+
+    // 空串 = 全部（旧版 disconnect_client("")）：一次变化，两头都断。
+    server.disconnect_client(None);
+    assert_eq!(next_clients(&mut server).await, Vec::<Peer>::new());
+    read_to_eof(&mut board_a).await;
+    read_to_eof(&mut board_b).await;
+}
+
+#[tokio::test]
+async fn writes_go_to_the_named_client_only_or_to_everyone_and_nowhere_is_not_a_success() {
+    let port = free_tcp_port();
+    let mut server = open(Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    let mut board_a = board(port).await;
+    let mut board_b = board(port).await;
+    let clients = next_clients(&mut server).await;
+    let peer_a = clients[0].clone();
+    let _ = next_clients(&mut server).await;
+
+    // 发指定客户端：只有它收到。
+    server.send(b"to-a", Some(&peer_a)).await.unwrap();
+    assert_eq!(read_exact(&mut board_a, 4).await, b"to-a");
+
+    // 发全部：都收到。board_b 收到的第一段就是它——「to-a」没漏给它。
+    server.send(b"all", None).await.unwrap();
+    assert_eq!(read_exact(&mut board_a, 3).await, b"all");
+    assert_eq!(read_exact(&mut board_b, 3).await, b"all");
+
+    // 没有客户端：不吃掉数据也不算发送成功（旧版返回 0 的语义）。
+    server.disconnect_client(None);
+    let _ = next_clients(&mut server).await;
+    assert!(server.send(b"lost", None).await.is_err());
+
+    // 数据没被吃掉悄悄排着：新客户端连上来只收得到新发的。
+    let mut board_c = board(port).await;
+    let _ = next_clients(&mut server).await;
+    server.send(b"new", None).await.unwrap();
+    assert_eq!(read_exact(&mut board_c, 3).await, b"new");
+}
+
+#[tokio::test]
+async fn a_listen_failure_is_reported_synchronously_at_open() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+
+    // 端口被占着：监听失败在打开时就同步报错，错误信息可读（旧版 errorString，
+    // 兜底「监听失败」的语义）。
+    let error = match open(Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    {
+        Err(error) => error,
+        Ok(_) => panic!("端口被占着，监听居然成功了"),
+    };
+    let message = error.to_string();
+    assert!(
+        message.starts_with("监听失败：") && message.len() > "监听失败：".len(),
+        "错误信息不可读：{message}"
+    );
+}
+
+#[tokio::test]
+async fn closing_the_server_disconnects_every_client_and_reports_nothing_more() {
+    let port = free_tcp_port();
+    let mut server = open(Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    }))
+    .await
+    .unwrap();
+    let mut board_a = board(port).await;
+    let mut board_b = board(port).await;
+    let _ = next_clients(&mut server).await;
+    let _ = next_clients(&mut server).await;
+
+    server.close().await;
+
+    // 主动关闭之后的错误不算错（旧版 _stopping）：事件流就此收尾，写不出去。
+    assert_eq!(server.event().await, None);
+    assert!(server.send(b"late", None).await.is_err());
+    read_to_eof(&mut board_a).await;
+    read_to_eof(&mut board_b).await;
 }
