@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 (字符集增量解码).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M1 清单里的「两个 ANSI 清洗器（合并成一个状态机）」。
 
@@ -28,3 +28,5 @@
 **2026-12-06 实现完成，待 code-review。** `scrub.rs` 两个入口：`Scrubber`（字符级，给 MCP 的 clean）和 `LogScrubber`（字节级 = 解码器 + 状态机，给「记录」落盘）。六态转移逐行对照旧版 `_LogScrubber`，快路径保留（正文态整块无 ESC 直接滤控制符）。测试 13 条：B.4 清洗向量 8–12、C#5 的 `ESC M` 分歧对照、跨块连续（CSI 劈半、连续 ESC、控制符打断、OSC 被 CSI 打断）、快路径与逐字符等价、B.6 的 peek-clean 和三分片终端记录。
 
 状态转移里两处「打断后重新处理该字符」的语义用循环直写（旧版是递归 `_step`），行为对拍一致：`\x1b[31\nmX` → `\nmX`（打断后回正文，`m` 按正文放行）。
+
+**2026-12-06 状态对齐：实现与双轴评审均已完成（各票的评审修复提交见 git log），此前 Status 停在 ready-for-agent 是流程漏翻，不是欠工作。待维护者验收。**

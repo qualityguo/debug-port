@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M1 清单里的 hex、字符集增量解码、日志前缀格式三项。
 
@@ -52,3 +52,5 @@
 **2026-12-06 双轴评审修复。** Spec 轴：验收六条全落实；抓到一处未披露分歧（0x80 欧元字节），已如实写进 Notes——0x80 在 Python gbk 里是非法首字节、在 WHATWG gb18030 里是 €，但它也能当合法尾字节（`B0 80` → 「皜」），预过滤会误伤，只能披露。Standards 轴：无硬违规，四处判断项——`0x` 前缀原来用 `trim_start_matches` 反复剥（对拍实证旧版只剥一次，`0x0x11` 旧版报「非法十六进制字符:0x11」，已改成剥一次并加测试）；rmcp 的 `base64` feature 疑似多余（去掉后编译测试全过，实锤多余，已删）；`charset::feed` 丢返回值补注释；log_prefix 测试头的附录引用错位（A.3 没有前缀常量，改成引用旧断言出处）。
 
 **2026-12-06 追认落档**：0x80 欧元字节分歧升级为方案第 10 节第 14 条（行为变化清单的第 14 条），维护者同日追认通过，encoding_rs 的 WHATWG 行为维持不变。治理口子补上：以后行为分歧当场进第 10 节，不只写 ticket。相关背景见 ADR 0006。
+
+**2026-12-06 状态对齐：实现与双轴评审均已完成（各票的评审修复提交见 git log），此前 Status 停在 ready-for-agent 是流程漏翻，不是欠工作。待维护者验收。**
