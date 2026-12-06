@@ -157,8 +157,8 @@ impl DebugPortMcp {
     }
 }
 
-const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入。\n\ntext 支持 \\r\\n\\t 转义（与界面发送框一致）；hex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个回车：终端页发 \\r（等同按一次 Enter，pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。";
-const RECV_DOC: &str = "读取页面新到的数据（游标语义：只返回上次没读过的，不重复）。\n\ntimeout>0 时最多等这么久；peek=true 只看不动游标。clean=true 把 ANSI/OSC 控制序列洗成可读文本。hex 字段始终是原始字节。";
+const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入（M0 不做转义，控制字符请用 hex）。\n\nhex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个 \\r，等同按一次 Enter（pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。";
+const RECV_DOC: &str = "读取页面新到的数据（游标语义：只返回上次没读过的，不重复）。\n\ntimeout>0 时最多等这么久；peek=true 只看不动游标。clean 现在还不支持（M5 再加），给了会报错。hex 字段始终是原始字节。";
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for DebugPortMcp {

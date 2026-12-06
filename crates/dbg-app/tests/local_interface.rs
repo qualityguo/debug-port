@@ -33,7 +33,15 @@ struct Fixture {
 
 /// 发现文件放临时目录里，测试不碰真实的用户目录。
 fn instance_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("debug-port-interface-{}", std::process::id()));
+    // 每次调用一个新目录：测试失败时不关实例，槽位不释放，共用一个目录会互相占满。
+    let dir = std::env::temp_dir().join(format!(
+        "debug-port-interface-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -645,11 +653,11 @@ async fn send_accepts_hex_and_writes_it_to_the_serial_board() {
     )
     .await;
 
-    // 串口页补的是 \r\n，串口协议的惯例。
-    assert_eq!(result["sent"], 4);
+    // 补的也是单个 \r：M0 的页面都是终端页，等同按一次 Enter。
+    assert_eq!(result["sent"], 3);
     assert_eq!(
-        fixture.serial_board.read(4, WAIT).await.unwrap(),
-        b"\x1b[\r\n"
+        fixture.serial_board.read(3, WAIT).await.unwrap(),
+        b"\x1b[\r"
     );
 
     fixture.instance.shutdown().await;

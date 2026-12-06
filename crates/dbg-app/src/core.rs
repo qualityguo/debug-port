@@ -318,20 +318,19 @@ impl Core {
                 Err(error) => return Response::error(id, error),
             },
         };
-        // 补一个回车。终端页发 \r（等同按一次 Enter，伪终端自己转成换行，不会多出空行）；
-        // 串口按协议惯例补 \r\n。
+        // 补一个回车：等同按一次 Enter，只发 \r。伪终端的行规程自己把它转成换行，
+        // 补 \r\n 就多出一个空行（旧版 ipc.py 的注释原话）。M0 的页面都是终端页。
         let mut data = data;
         if params.append_newline {
-            data.extend_from_slice(if page.conn_type == "ssh" {
-                b"\r"
-            } else {
-                b"\r\n"
-            });
+            data.extend_from_slice(b"\r");
         }
         // `page` 借着 `self.pages`，先把要用的拿出来再写。
         let writer = page.writer.clone().expect("上面查过有连接");
         let sent = data.len();
-        let _ = writer.send(Bytes::from(data));
+        // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
+        if writer.send(Bytes::from(data)).is_err() {
+            return Response::error(id, format!("{} 的连接刚好断了，没发出去", params.page));
+        }
         to_response(
             id,
             SendResult {
@@ -352,11 +351,13 @@ impl Core {
         let Some(index) = self.index_of(&params.page) else {
             return Response::error(id, format!("没有这样的页面: {}", params.page));
         };
+        // 页面自己带着页号，别在这里再编一次“gui:N 是 N+1”。
+        let page_id = self.pages[index].id;
         let Some(tap) = self
             .shells
             .iter_mut()
             .find(|s| s.id == shell)
-            .map(|s| s.taps.entry(PageId(index as u32 + 1)).or_default())
+            .map(|s| s.taps.entry(page_id).or_default())
         else {
             return Response::error(id, "这个外壳已经断开了");
         };
