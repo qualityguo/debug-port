@@ -1,4 +1,4 @@
-//! 传输：串口、TCP Client、TCP Server、UDP、SSH，统一成一种连接抽象。
+//! 连接：串口、TCP Client、TCP Server、UDP、SSH 五种，统一成一种抽象。
 //!
 //! 打开一条连接返回一个句柄：事件流 + 写半边 + 控制操作。连接上发生的事按顺序从事件流
 //! 里出来，四种事件：数据到达（分片带对端）、已建立、错误（带原因）、客户端列表变化。
@@ -136,17 +136,33 @@ impl From<std::net::SocketAddr> for Peer {
 }
 
 /// 一条打开的连接：事件流 + 写半边 + 控制操作。
+///
+/// 三个 `Option` 组成收尾状态机，谁在什么时候被拿走、拿走后哪些路径非法：
+///
+/// - `reader`（守着读端的后台任务）：`close()` 的第一步（`stop_reading`）和
+///   `Drop` 谁先到谁拿走并掐断。拿走后读端不再产生事件，错误不会再从事件流里
+///   出来。
+/// - `writer`（写半边）：只有串口、SSH 有——网络三种的写半边在各自的 `Control`
+///   里，这个字段从头就是 `None`。两条拿走的路：`send()` 写失败（和 `events_tx`
+///   一起）、`close()`。拿走后 `send()` 直接返回「连接已经关了」，不碰事件流。
+/// - `events_tx`（句柄手里发错误事件的一端）：`send()` 写失败发完致命错误事件
+///   就拿走（串口、SSH 上这一步和拿 `writer` 同时发生），`close()` 也拿走。拿走
+///   后句柄自己不再发任何事件：致命错误已报完（08 的语义，收到就该关连接），
+///   主动关闭期间的错误不算错。读端任务还攥着自己那份克隆，它的收尾归
+///   `reader` 管。
+///
+/// 三处拿走都幂等：`close()` 对已经收尾的连接，每一步都是空操作。
 pub struct Connection {
-    /// 连接上的事按顺序从这里出来。
+    /// 连接上的事按顺序从这里出来。不是 `Option`、从不被拿走；`close()` 把
+    /// 积压的事件抽干。
     events: mpsc::UnboundedReceiver<Event>,
-    /// 事件流发的一端，写失败时要往里塞错误事件。发错误事件后拿走它：错误是
-    /// 致命的，事件流以它收尾。
+    /// 收尾状态机见 struct 注释。
     events_tx: Option<mpsc::UnboundedSender<Event>>,
-    /// 写半边。连接关掉或写废了之后拿走，之后再写直接失败。
+    /// 收尾状态机见 struct 注释。
     writer: Option<BoxedWriter>,
     /// 控制操作。
     control: Control,
-    /// 守着读端的后台任务。主动关闭时掐掉它，错误就不会再从事件流里出来。
+    /// 收尾状态机见 struct 注释。
     reader: Option<JoinHandle<()>>,
 }
 
@@ -168,8 +184,17 @@ enum Control {
     /// TCP Client：发送队列在共享状态里（Mutex 护着，握手完成之前是空的）。
     /// 会话任务（连上、读、写）就是读端任务。
     TcpClient {
-        link: Arc<Mutex<net::TcpClientLink>>,
+        queue: Arc<Mutex<net::TcpClientQueue>>,
     },
+}
+
+/// 读到的一块字节变成数据事件：一个分片，带对端就标上。串口、SSH、TCP Client
+/// 不带对端（只有一条），TCP Server 和 UDP 每个分片各带各的对端。
+pub(crate) fn data_event(buf: &[u8], peer: Option<Peer>) -> Event {
+    Event::Data {
+        data: Bytes::copy_from_slice(buf),
+        peer,
+    }
 }
 
 /// 读连接的后台任务：读到的字节变成数据事件，读到头或读出错变成带原因的错误事件，
@@ -189,8 +214,7 @@ async fn pump(
                 break;
             }
             Ok(n) => {
-                let data = Bytes::copy_from_slice(&buf[..n]);
-                if events_tx.send(Event::Data { data, peer: None }).is_err() {
+                if events_tx.send(data_event(&buf[..n], None)).is_err() {
                     // 没人听了：连接已经被主动关掉，错误也不用再报。
                     break;
                 }
@@ -287,7 +311,7 @@ impl Connection {
     pub async fn send(&mut self, data: &[u8], peer: Option<&Peer>) -> std::io::Result<()> {
         match &self.control {
             Control::TcpServer(state) => return net::server_send(state, data, peer),
-            Control::TcpClient { link } => return net::client_send(link, data),
+            Control::TcpClient { queue } => return net::client_send(queue, data),
             Control::Udp { socket } => return net::udp_send(socket, data, peer).await,
             Control::None | Control::Ssh { .. } => {}
         }
