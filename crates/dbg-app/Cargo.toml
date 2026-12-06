@@ -7,7 +7,8 @@ publish.workspace = true
 
 [features]
 # 给集成测试用的帮手：每条测试一个自己的实例发现目录。
-testutil = []
+# vt100 屏幕比对（M0 关卡，附录 D）也在这个特性下，没定稿不进正式依赖。
+testutil = ["dep:vt100"]
 
 [dependencies]
 anyhow = "1"
@@ -23,6 +24,7 @@ serde_json = "1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time"] }
 tokio-tungstenite = "0.30"
 tracing = "0.1"
+vt100 = { version = "0.18.1", optional = true }
 
 [dev-dependencies]
 dbg-app = { path = ".", features = ["testutil"] }

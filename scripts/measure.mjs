@@ -1,8 +1,8 @@
 // M0 关卡的量测：20 MB 无缺口、持续吞吐、按键回显延迟。
 //
-//   node scripts/measure.mjs
+//   just measure
 //
-// 自己生成 20 MB 数据、起假板子和核心，调起 Windows 的无头 Chrome 打开界面，
+// 自己生成 20 MB 数据、起假板子和核心，调起本机的无头 Edge 打开界面，
 // 往终端里键入 cat（界面自己的连接负责显示），页面里另开的一条连接数流帧的
 // 字节和缺口（它和终端收到的字节流一模一样，量的就是同一条传输）。
 // 回显延迟：真实键入一个字符，轮询终端的 DOM 等它出现。
@@ -15,23 +15,17 @@ import WebSocket from '../ui/node_modules/ws/index.js'
 
 const MEGABYTES = 20
 const DEBUG_PORT = 9300 + Math.floor(Math.random() * 90)
-const CHROME_WSL = '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe'
-const CHROME_WIN = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+const EDGE = '/usr/bin/microsoft-edge'
 const WAIT = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...a) => console.error('[measure]', ...a)
 
 const work = mkdtempSync(join(tmpdir(), 'dbg-measure-'))
 const dataFile = join(work, 'big.bin')
-let board, core
-function killChrome(marker) {
-  const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -match '${marker}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`
-  const encoded = Buffer.from(ps, 'utf16le').toString('base64')
-  try { execSync(`powershell.exe -NoProfile -EncodedCommand ${encoded}`, { stdio: 'ignore' }) } catch {}
-}
+let board, core, edge
 function cleanup() {
   try { core?.kill() } catch {}
   try { board?.kill() } catch {}
-  killChrome('dbg-measure-profile')
+  try { edge?.kill() } catch {}
 }
 process.on('exit', cleanup)
 const die = () => process.exit(1)
@@ -58,23 +52,13 @@ const info = JSON.parse(execSync(`cat ${join(work, 'instances')}/instance.json`)
 const url = `http://127.0.0.1:8765/#${info.token}`
 log('页面地址拿到了')
 
-// 3) 无头 Chrome，挂调试口。
-killChrome('dbg-measure-profile')
-const profile = `C:\\Users\\Public\\dbg-e2e\\dbg-measure-profile-${Date.now()}`
-const chrome = spawn(CHROME_WSL, ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, '--window-size=1100,800', url], { stdio: 'ignore' })
+// 3) 无头 Edge，挂调试口。资料目录放在本次的临时工作目录里，进程归我们管。
+const profile = join(work, 'edge-profile')
+edge = spawn(EDGE, ['--headless=new', `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, '--window-size=1100,800', '--no-sandbox', url], { stdio: 'ignore' })
 
-let chromeVersion = ''
-{
-  const ps = `(Get-Item '${CHROME_WIN}').VersionInfo.ProductVersion`
-  const encoded = Buffer.from(ps, 'utf16le').toString('base64')
-  try { chromeVersion = execSync(`powershell.exe -NoProfile -EncodedCommand ${encoded}`).toString().trim() } catch {}
-}
-let networkMode = '未知'
-{
-  const ps = `(Get-Content $env:USERPROFILE\\.wslconfig -ErrorAction SilentlyContinue | Select-String networkingMode).Line`
-  const encoded = Buffer.from(ps, 'utf16le').toString('base64')
-  try { networkMode = execSync(`powershell.exe -NoProfile -EncodedCommand ${encoded}`).toString().trim() || '默认（NAT）' } catch {}
-}
+let edgeVersion = ''
+try { edgeVersion = execSync(`${EDGE} --version`).toString().trim() } catch {}
+const networkMode = '原生 Linux，无 WSL'
 
 let targets
 for (let i = 0; i < 30; i++) {
@@ -130,7 +114,7 @@ const counterReady = send('Runtime.evaluate', { expression: `
   (async () => {
     const ws = new WebSocket(\`ws://\${location.host}/ws?token=\${location.hash.slice(1)}\`);
     ws.binaryType = 'arraybuffer';
-    window.__m = { bytes: 0, frames: 0, gaps: 0, next: null, t0: 0, tEnd: 0, catStart: 0, catBytes0: 0 };
+    window.__m = { bytes: 0, frames: 0, gaps: 0, next: null, t0: 0, fastEnd: null, lastFrameT: 0 };
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('ws 打不开')) });
     ws.onmessage = (e) => {
       if (!(e.data instanceof ArrayBuffer)) return;
@@ -144,6 +128,11 @@ const counterReady = send('Runtime.evaluate', { expression: `
       window.__m.bytes += b.length - 13;
       window.__m.frames++;
       if (window.__m.t0 === 0) window.__m.t0 = performance.now();
+      // 猝发段（cat 的洪流）的末帧：跟上一帧挨得近（<150ms）才算还在大流量里。
+      // 洪流停了以后只剩每 2 秒一次的报时行，帧间隔大，fastEnd 就冻在 cat 结束的那一刻。
+      const now = performance.now();
+      if (window.__m.lastFrameT && now - window.__m.lastFrameT < 150) window.__m.fastEnd = { t: now, b: window.__m.bytes };
+      window.__m.lastFrameT = now;
     };
     return 'counting';
   })()
@@ -180,28 +169,38 @@ log(`繁忙回显 ${busyEchoMs} ms`)
 // 忙碌期间打的字符混在洪流里，清行再说，免得影响下一次判断。
 await typeChar('', true)
 
-let last = -1
+// 等 cat 的洪流结束：字节到了预期量，而且猝发末帧不再前进。
+// 假板子之后还会每 2 秒报时，字节永远在慢慢涨，不能拿「字节停稳」当结束。
+const expected = MEGABYTES * 1024 * 1024
+let fast = null
 let final
-while (true) {
+for (let i = 0; i < 120; i++) {
   final = await sample()
-  if (final === null || final.b === last) break
-  last = final.b
-  await WAIT(3000)
+  if (final === null) throw new Error('计数连接没了')
+  if (final.b - baseline.b >= expected) {
+    const r = await send('Runtime.evaluate', { expression: 'JSON.stringify(window.__m.fastEnd)', returnByValue: true })
+    const cur = JSON.parse(r.result.result.value)
+    if (cur && fast && cur.t === fast.t) break
+    fast = cur
+  }
+  await WAIT(500)
 }
+if (!fast || !final) throw new Error('cat 的输出没到预期量，或计数连接断了')
 
 const receivedBytes = final.b - baseline.b
-const elapsedS = (final.now - baseline.now) / 1000
-const throughputMBps = receivedBytes / 1024 / 1024 / elapsedS
-const expected = MEGABYTES * 1024 * 1024
+// 吞吐只算洪流那一段：从打 cat 前的基线到猝发末帧，报时的零头不算。
+const burstSeconds = (fast.t - baseline.now) / 1000
+const burstBytes = fast.b - baseline.b
+const throughputMBps = burstBytes / 1024 / 1024 / burstSeconds
 
 console.log(JSON.stringify({
-  chromeVersion,
+  edgeVersion,
   networkMode,
   expectedBytes: expected,
   receivedBytes,
   gaps: final.g,
   frames: final.f,
-  seconds: Number(elapsedS.toFixed(2)),
+  burstSeconds: Number(burstSeconds.toFixed(2)),
   throughputMBps: Number(throughputMBps.toFixed(2)),
   idleEchoMs,
   busyEchoMs,

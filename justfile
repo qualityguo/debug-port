@@ -35,6 +35,24 @@ ui-test: ui-deps
 ui-build: ui-deps
     cd ui && npm run build
 
+# M0 关卡的量测：生成 20 MB 数据、起假板子和核心、经无头 Edge 真实键入，
+# 量缺口、吞吐和回显延迟。要先把两个二进制都 build 出来。
+measure: build build-fake-board
+    node scripts/measure.mjs
+
+build:
+    cargo build
+
+build-fake-board:
+    cargo build -p dbg-transport --features testutil --example fake_board
+
+# M0 关卡的 vt100/xterm.js 屏幕比对：同一条 ANSI 流喂两边，比对屏幕内容和颜色。
+screen-compare: build-vt100-screen
+    node scripts/screen_compare.mjs
+
+build-vt100-screen:
+    cargo build -p dbg-app --features testutil --example vt100_screen
+
 # 本地接口的类型改了之后跑这个，生成物写进 ui/src/generated。
 gen-types:
     DBG_UPDATE_TYPES=1 cargo test -p dbg-core --test types
