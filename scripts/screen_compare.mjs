@@ -60,6 +60,10 @@ function buildStream() {
   parts.push('L'.repeat(80))
   parts.push('X')
   parts.push('\r\n最后一行带\x1b[38;5;208m颜色\x1b[0m')
+  // 备用屏幕缓冲：vim/htop 这类全屏程序的标志行为。进去画一屏，退出来主屏要原样恢复。
+  parts.push('\x1b[?1049h\x1b[2J\x1b[H')
+  parts.push('\x1b[38;5;118m备用屏幕\x1b[0m退出即恢复主屏\r\n')
+  parts.push('\x1b[?1049l')
   return Buffer.from(parts.join(''), 'utf8')
 }
 const stream = buildStream()
