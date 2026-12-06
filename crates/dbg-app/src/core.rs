@@ -398,11 +398,14 @@ fn to_response<T: serde::Serialize>(id: Option<u64>, result: T) -> Response {
     }
 }
 
-/// 一条连接的种类和它连的是什么，给 `pages` 用。
+/// 一条连接的种类和它连的是什么，给 `pages` 用。名字照旧版 NetManager 的模式。
 fn describe(spec: &Spec) -> (&'static str, String) {
     match spec {
         Spec::Serial(serial) => ("serial", serial.port.clone()),
         Spec::Ssh(ssh) => ("ssh", format!("{}:{}", ssh.host, ssh.port)),
+        Spec::TcpServer(net) => ("tcp-server", format!("{}:{}", net.host, net.port)),
+        Spec::TcpClient(net) => ("tcp-client", format!("{}:{}", net.host, net.port)),
+        Spec::Udp(net) => ("udp", format!("{}:{}", net.host, net.port)),
     }
 }
 
@@ -410,6 +413,10 @@ fn describe(spec: &Spec) -> (&'static str, String) {
 /// 连接废了（错误事件）或者主动关掉了，就告诉核心一声。
 fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
     tokio::spawn(async move {
+        // TCP Client 是唯一异步建立的连接：打开先返回，握手成功才告诉核心，
+        // 页面的「连接中…」就挂在这一段（旧版 established 信号的实物）。其余
+        // 四种打开返回时就已经建立。
+        let connecting = matches!(spec, Spec::TcpClient(_));
         let mut connection = match dbg_transport::open(spec).await {
             Ok(connection) => connection,
             Err(error) => {
@@ -424,7 +431,11 @@ fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()
         };
 
         let (writer, mut writes) = mpsc::unbounded_channel::<Bytes>();
-        core.send(ToCore::BoardOpen { page, writer }).await;
+        let mut writer = Some(writer);
+        // 打开即建立的四种，这一刻就告诉核心。
+        if !connecting && let Some(writer) = writer.take() {
+            core.send(ToCore::BoardOpen { page, writer }).await;
+        }
 
         loop {
             tokio::select! {
@@ -434,9 +445,14 @@ fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()
                     Some(Event::Data { data, .. }) => {
                         core.send(ToCore::BoardData { page, data }).await;
                     }
-                    // 「已建立」和「客户端列表变化」轮不到串口和 SSH 发：打开返回时
-                    // 就已经建立，也没有客户端列表。等 09 的网络连接用上再说。
-                    Some(Event::Established | Event::ClientsChanged { .. }) => {}
+                    Some(Event::Established) => {
+                        // TCP Client 连上了：「连接中…」到此结束。
+                        if let Some(writer) = writer.take() {
+                            core.send(ToCore::BoardOpen { page, writer }).await;
+                        }
+                    }
+                    // 客户端列表变化是 M3 页面会话的事，这里只把信息带上。
+                    Some(Event::ClientsChanged { .. }) => {}
                     Some(Event::Error { reason }) => {
                         // 旧版语义：致命错误，主窗口收到就关连接。
                         core.send(ToCore::BoardClosed { page, reason }).await;
@@ -450,7 +466,7 @@ fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()
                     };
                     // 冲一下，保证这一段马上发出去。写失败不在这一步上报：连接废了
                     // 会发错误事件，从上面那个分支走出去，只报一次。
-                    let _ = connection.send(&data).await;
+                    let _ = connection.send(&data, None).await;
                 }
             }
         }

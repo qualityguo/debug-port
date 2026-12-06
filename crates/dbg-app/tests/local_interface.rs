@@ -829,3 +829,99 @@ async fn recv_caps_the_answer_at_max_bytes() {
 
     fixture.instance.shutdown().await;
 }
+
+// ---- TCP Client 页面：唯一异步建立的连接，「连接中…」就挂在打开和已建立之间 ----
+
+use dbg_transport::NetSpec;
+use tokio::io::AsyncReadExt;
+
+/// 起一个只有一条 TCP Client 页的实例，页面对着给的地址。
+async fn start_tcp_client_page(host: &str, port: u16) -> (Instance, LocalClient) {
+    let instance = serve(Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(instance_dir("interface-tcp-client")),
+        ui: Default::default(),
+        pages: vec![Spec::TcpClient(NetSpec {
+            host: host.to_owned(),
+            port,
+        })],
+    })
+    .await
+    .unwrap();
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    (instance, client)
+}
+
+async fn page_state(client: &LocalClient) -> PageInfo {
+    let result = call(client, "pages", serde_json::json!({})).await;
+    let listed: Vec<PageInfo> = serde_json::from_value(result["pages"].clone()).unwrap();
+    listed.into_iter().next().unwrap()
+}
+
+#[tokio::test]
+async fn a_tcp_client_page_is_connected_only_after_the_handshake_and_bytes_reach_the_board() {
+    // 板子那一头：一个真的监听套接字，握手由内核 backlog 兜着。
+    let board = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = board.local_addr().unwrap();
+    let (instance, client) = start_tcp_client_page(&addr.ip().to_string(), addr.port()).await;
+
+    // 握手完成的那一刻页面才算连接上（旧版「连接中…」结束）。轮到它翻面为止。
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let page = loop {
+        let page = page_state(&client).await;
+        if page.connected {
+            break page;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "板子那头挂着监听，页面却一直没连上"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(page.conn_type, "tcp-client");
+    assert_eq!(page.target, format!("{addr}"));
+
+    // 连上之后写的字节经连接到得了板子那头（accept 之后读得到）。
+    let result = call(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:0", "text": "hi", "append_newline": false }),
+    )
+    .await;
+    assert_eq!(result["sent"], 2);
+    let (mut board_side, _) = board.accept().await.unwrap();
+    let mut buf = [0u8; 2];
+    tokio::time::timeout(WAIT, board_side.read_exact(&mut buf))
+        .await
+        .expect("等字节超时")
+        .unwrap();
+    assert_eq!(&buf, b"hi");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_tcp_client_page_that_cannot_connect_stays_disconnected() {
+    // 旧测试连 127.0.0.1:1 制造失败的做法；这里用黑洞地址让握手挂着或失败，
+    // 两种都到不了「已建立」。无论哪条路，页面都不该算连接上，也写不进去。
+    let (instance, client) = start_tcp_client_page("10.255.255.1", 1).await;
+
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !page_state(&client).await.connected,
+            "握手还没完成，页面不该算连接上"
+        );
+    }
+    let response = client
+        .call(
+            "send",
+            serde_json::json!({ "page": "gui:0", "text": "hi", "append_newline": false }),
+        )
+        .await;
+    assert!(!response.ok, "没连上就该发不出去：{:?}", response.result);
+
+    instance.shutdown().await;
+}

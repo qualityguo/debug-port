@@ -37,7 +37,7 @@ async fn bytes_written_through_the_connection_arrive_at_the_board() {
     let mut connection = open(spec(&board)).await.unwrap();
     let sent = b"AT+VER?\r\n";
 
-    connection.send(sent).await.unwrap();
+    connection.send(sent, None).await.unwrap();
 
     assert_eq!(board.read(sent.len(), WAIT).await.unwrap(), sent);
 }
@@ -103,7 +103,7 @@ async fn closing_the_connection_reports_no_further_errors_and_blocks_writes() {
     connection.close().await;
 
     // 关掉之后句柄不可再写。
-    assert!(connection.send(b"hi").await.is_err());
+    assert!(connection.send(b"hi", None).await.is_err());
 
     // 板子此刻拔掉也不会再有错误上来：主动关闭期间的错误不算错（旧版 _stopping）。
     drop(board);
@@ -117,7 +117,7 @@ async fn a_failing_write_surfaces_an_error_event_too() {
 
     // 拔出替身再写：写不进去，连接废了就明说，不悄悄丢字。
     drop(board);
-    assert!(connection.send(b"hello").await.is_err());
+    assert!(connection.send(b"hello", None).await.is_err());
 
     match tokio::time::timeout(WAIT, connection.event())
         .await
@@ -128,5 +128,5 @@ async fn a_failing_write_surfaces_an_error_event_too() {
     }
 
     // 连接废了，再写直接失败。
-    assert!(connection.send(b"hello").await.is_err());
+    assert!(connection.send(b"hello", None).await.is_err());
 }

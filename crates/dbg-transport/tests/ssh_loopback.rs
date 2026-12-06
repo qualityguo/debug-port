@@ -43,7 +43,7 @@ async fn bytes_typed_arrive_at_the_board() {
     let mut connection = open(board.spec()).await.unwrap();
 
     let typed = b"ls -l\r";
-    connection.send(typed).await.unwrap();
+    connection.send(typed, None).await.unwrap();
 
     assert_eq!(board.received(typed.len()).await, typed);
 }
