@@ -17,6 +17,7 @@ async fn serve_with(settings_path: Option<std::path::PathBuf>) -> dbg_app::Insta
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: Vec::new(),
         instance_dir: Some(fresh_settings_path()),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         settings_path,
     })
@@ -165,6 +166,7 @@ async fn a_successful_ssh_connection_remembers_host_port_user_but_never_the_pass
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: Vec::new(),
         instance_dir: Some(instance_dir("settings")),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         settings_path: Some(path.clone()),
     })
@@ -221,6 +223,7 @@ async fn a_failed_ssh_connection_writes_nothing_back() {
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: vec![board.spec()],
         instance_dir: Some(instance_dir("settings")),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         settings_path: Some(path.clone()),
     })

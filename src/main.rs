@@ -138,6 +138,19 @@ async fn main() -> ExitCode {
 /// 起核心和本地接口。`open_browser` 时把带令牌的地址交给浏览器。
 async fn run(args: ServeArgs, open_browser: bool) -> anyhow::Result<()> {
     let ssh_password = std::env::var("DEBUG_PORT_SSH_PASSWORD").unwrap_or_default();
+    // 主题强制（票 23）：serve 进程拥有环境，启动时读一次。旧名沿用
+    // （spec 行为 131）；认不出的值跟随系统，但得说一声，别让人以为写对了。
+    let theme_value = std::env::var("DEBUG_ASSISTANT_THEME").ok();
+    let theme = dbg_core::wire::Theme::from_env_value(theme_value.as_deref());
+    // 认不出的值跟随系统，但得说一声，别让人以为写对了。
+    if theme == dbg_core::wire::Theme::System
+        && let Some(raw) = theme_value
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    {
+        eprintln!("DEBUG_ASSISTANT_THEME='{raw}' 认不出（只认 dark/light），改为跟随系统深浅色");
+    }
     let mut pages = Vec::new();
     if let Some(serial) = args.serial {
         pages.push(Spec::Serial(serial));
@@ -152,6 +165,7 @@ async fn run(args: ServeArgs, open_browser: bool) -> anyhow::Result<()> {
         pages,
         instance_dir: None,
         settings_path: None,
+        theme,
         ui: dbg_app::UiAssets(ASSETS),
     })
     .await?;

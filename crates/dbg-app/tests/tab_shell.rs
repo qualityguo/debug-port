@@ -31,6 +31,7 @@ async fn start_two_serial() -> Fixture {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("tab-shell")),
         settings_path: Some(settings_file("tab-shell")),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         pages,
     })
@@ -253,6 +254,7 @@ async fn start_with_settings(settings_path: std::path::PathBuf) -> dbg_app::Inst
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("tab-shell")),
         settings_path: Some(settings_path),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         pages: Vec::new(),
     })
@@ -344,6 +346,7 @@ async fn cli_startup_pages_beat_the_saved_tabs() {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("tab-shell")),
         settings_path: Some(path),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         pages: vec![serial_spec(&board)],
     })

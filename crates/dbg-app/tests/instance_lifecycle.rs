@@ -46,6 +46,7 @@ async fn start_serial(idle_exit_seconds: u64) -> Fixture {
         })],
         instance_dir: Some(dir.clone()),
         settings_path: Some(settings_path),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
     })
     .await
@@ -75,6 +76,7 @@ async fn start(idle_exit_seconds: u64) -> Fixture {
         pages: Vec::new(),
         instance_dir: Some(dir.clone()),
         settings_path: Some(settings_path),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
     })
     .await

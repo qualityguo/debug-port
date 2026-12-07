@@ -35,6 +35,7 @@ async fn start_instance_in(
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(dir.to_path_buf()),
         settings_path: Some(dir.join("settings.json")),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         pages,
     })
