@@ -2,21 +2,26 @@
 //
 //   流帧（核心发给外壳）：01 | 页号 u32 | 偏移 u64 | 负载
 //   写入帧（外壳发给核心）：02 | 页号 u32 | 负载
+//   清屏帧（核心发给外壳）：03 | 页号 u32
 
 /** 流帧的帧头有多长：种类、页号、偏移。 */
 export const STREAM_HEADER = 13
 /** 写入帧的帧头有多长：种类、页号。 */
 export const WRITE_HEADER = 5
+/** 清屏帧的帧头有多长：种类、页号。 */
+export const CLEAR_HEADER = 5
 
 const KIND_STREAM = 0x01
 const KIND_WRITE = 0x02
+const KIND_CLEAR = 0x03
 
 /** 页号在这个实例里的编号，从 1 起。 */
 export type Page = number
 
 export type StreamFrame = { kind: 'stream'; page: Page; offset: bigint; data: Uint8Array }
 export type WriteFrame = { kind: 'write'; page: Page; data: Uint8Array }
-export type Frame = StreamFrame | WriteFrame
+export type ClearFrame = { kind: 'clear'; page: Page }
+export type Frame = StreamFrame | WriteFrame | ClearFrame
 
 function pageOf(bytes: Uint8Array): Page {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -46,6 +51,12 @@ export function decodeFrame(bytes: Uint8Array): Frame {
       throw new Error(`写入帧太短：只有 ${bytes.byteLength} 字节，帧头就要 ${WRITE_HEADER} 字节`)
     }
     return { kind: 'write', page: pageOf(bytes), data: bytes.subarray(WRITE_HEADER) }
+  }
+  if (kind === KIND_CLEAR) {
+    if (bytes.byteLength < CLEAR_HEADER) {
+      throw new Error(`清屏帧太短：只有 ${bytes.byteLength} 字节，帧头就要 ${CLEAR_HEADER} 字节`)
+    }
+    return { kind: 'clear', page: pageOf(bytes) }
   }
   throw new Error(`不认识的帧种类：${kind}`)
 }

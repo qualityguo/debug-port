@@ -1,4 +1,4 @@
-//! 本地接口上跑的二进制帧：页面的字节流，和外壳写回的输入。
+//! 本地接口上跑的二进制帧：页面的字节流、外壳写回的输入、清屏通知。
 //!
 //! 一条 WebSocket 二进制消息就是一帧，多字节整数一律小端。
 //!
@@ -6,6 +6,7 @@
 //! |---|---|---|
 //! | 流（核心 → 外壳） | `0x01` | 页号 u32，流偏移 u64，然后是数据 |
 //! | 写入（外壳 → 核心） | `0x02` | 页号 u32，然后是数据 |
+//! | 清屏（核心 → 外壳） | `0x03` | 页号 u32 |
 
 use bytes::{BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
@@ -29,10 +30,14 @@ pub enum Frame {
     },
     /// 外壳 → 核心：把 `data` 写进页面的连接。
     Write { page: PageId, data: Bytes },
+    /// 核心 → 外壳：终端页的核心屏幕清空了（清屏接口或换目标重开），
+    /// 界面照着清自己的显示。字节流不动，这只是屏幕状态的通知。
+    Clear { page: PageId },
 }
 
 const STREAM: u8 = 0x01;
 const WRITE: u8 = 0x02;
+const CLEAR: u8 = 0x03;
 
 /// 一帧解不开的原因。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -62,6 +67,12 @@ impl Frame {
                 buf.put_slice(data);
                 buf.freeze()
             }
+            Frame::Clear { page } => {
+                let mut buf = BytesMut::with_capacity(5);
+                buf.put_u8(CLEAR);
+                buf.put_u32_le(page.0);
+                buf.freeze()
+            }
         }
     }
 
@@ -86,7 +97,10 @@ impl Frame {
                 page: PageId(le_u32(&body[..4])),
                 data: bytes.slice(5..),
             }),
-            STREAM | WRITE => Err(FrameError::TooShort { got }),
+            CLEAR if body.len() >= 4 => Ok(Frame::Clear {
+                page: PageId(le_u32(&body[..4])),
+            }),
+            STREAM | WRITE | CLEAR => Err(FrameError::TooShort { got }),
             other => Err(FrameError::UnknownKind(other)),
         }
     }

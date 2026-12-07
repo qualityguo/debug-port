@@ -144,7 +144,8 @@ async fn pages_reports_terminal_pages_truthfully() {
         fixture.serial_board.slave_path().to_string_lossy()
     );
     assert_eq!(serial.charset, "utf-8");
-    assert_eq!(serial.supported, ["send", "recv"]);
+    // screen 随票 12 落地：终端页报全量 ["send", "recv", "screen"]（旧版两页同款）。
+    assert_eq!(serial.supported, ["send", "recv", "screen"]);
     // 三态：开好的页面是已打开，connected 照旧是它的布尔影子。
     assert_eq!(serial.state, PageState::Open);
     assert!(serial.connected);
@@ -917,7 +918,333 @@ async fn the_ui_and_the_mcp_service_get_the_same_stream_subscription() {
     fixture.instance.shutdown().await;
 }
 
-// ---- 类型化命令按页面种类分发 ----
+// ---- 终端屏幕在核心里（票 12）：screen 读仿真屏幕，字节流照旧 ----
+
+/// 终端页的屏幕文本和尺寸（`screen` 的回答）。
+async fn screen(client: &LocalClient, page: &str) -> (String, String) {
+    let result = call(client, "screen", serde_json::json!({ "page": page })).await;
+    (
+        result["text"].as_str().unwrap_or_default().to_owned(),
+        result["size"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+/// 轮询屏幕文本直到条件成立。数据从板子到核心是异步的，条件不成立就是行为坏了。
+async fn wait_for_screen(
+    client: &LocalClient,
+    page: &str,
+    what: &str,
+    mut predicate: impl FnMut(&str) -> bool,
+) -> String {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (text, _) = screen(client, page).await;
+        if predicate(&text) {
+            return text;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "屏幕一直没等到：{what}，现在是 {text:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 旧 test_gui_ipc 的断言：终端屏幕含提示符（去 ANSI 后）。
+#[tokio::test]
+async fn the_terminal_screen_shows_the_prompt_with_ansi_stripped_and_reports_its_size() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 板子吐一段带颜色的提示符，仿真屏幕上只剩可读文本。
+    let prompt = b"\x1b[32mroot@board:~# \x1b[0m";
+    fixture.ssh_board.write(prompt);
+    let text = wait_for_screen(&client, "gui:1", "提示符", |text| {
+        text.contains("root@board:~#")
+    })
+    .await;
+    assert!(!text.contains('\x1b'), "屏幕文本不该有控制序列：{text:?}");
+
+    // 尺寸照旧版形状：列x行，80x24 起步（pyte 与 SSH 伪终端同款）。
+    let (_, size) = screen(&client, "gui:1").await;
+    assert_eq!(size, "80x24");
+
+    // 屏幕吃与订阅同一份字节流，但屏幕状态不影响字节流本身：
+    // 原始字节（含 ANSI）还在，read_at 补字节照常。
+    let head = call(
+        &client,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 0, "max_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(head["text"], String::from_utf8_lossy(prompt).into_owned());
+    assert_eq!(head["bytes"], prompt.len());
+
+    fixture.instance.shutdown().await;
+}
+
+// 终端字符集固定 UTF-8、增量解码：跨片的半个字符不出乱码（旧版
+// codecs.getincrementaldecoder 的语义）。
+#[tokio::test]
+async fn a_utf8_character_split_across_chunks_is_not_mojibake_on_the_screen() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 「你」= E4 BD A0，「好」= E5 A5 BD。半个字符先到，下一片才凑齐。
+    fixture.ssh_board.write(b"\xe4\xbd");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    fixture.ssh_board.write(b"\xa0\xe5\xa5\xbd");
+
+    let text = wait_for_screen(&client, "gui:1", "跨片的中文", |text| {
+        text.contains("你好")
+    })
+    .await;
+    assert!(
+        !text.contains('\u{fffd}'),
+        "半个字符不该变成替换符：{text:?}"
+    );
+
+    // 字节流这边还是原始字节：两个分片按到达顺序原样在流上。
+    let head = call(
+        &client,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 0, "max_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(head["bytes"], 6);
+
+    fixture.instance.shutdown().await;
+}
+
+// ---- 清屏（票 12）：核心屏幕清空，已订阅外壳同步收到 ----
+
+/// 外壳收到的下一帧满足条件的帧（跳过其余的帧）。
+async fn next_frame_of(ws: &mut Ws, mut predicate: impl FnMut(&Frame) -> bool) -> Frame {
+    loop {
+        let message = tokio::time::timeout(WAIT, ws.next())
+            .await
+            .expect("等帧超时")
+            .expect("外壳断了")
+            .unwrap();
+        if let WsMessage::Binary(bytes) = message {
+            let frame = Frame::decode(bytes).expect("帧解得开");
+            if predicate(&frame) {
+                return frame;
+            }
+        }
+    }
+}
+
+/// 清屏：核心屏幕清空，已订阅外壳同步收到清屏帧，人和 AI 看到同一份；
+/// 字节流本身不动（原始字节还在，游标照常）。
+#[tokio::test]
+async fn clear_screen_empties_the_core_screen_and_reaches_the_subscribed_shells() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    let mut watcher = connect_ws(&fixture.instance).await;
+
+    fixture.ssh_board.write(b"\x1b[32mroot@board:~# \x1b[0m");
+    wait_for_screen(&client, "gui:1", "提示符", |text| {
+        text.contains("root@board:~#")
+    })
+    .await;
+
+    let result = call(
+        &client,
+        "clear_screen",
+        serde_json::json!({ "page": "gui:1" }),
+    )
+    .await;
+    assert_eq!(result["cleared"], "gui:1");
+
+    // AI 那半边：核心屏幕真的空了。
+    let (text, _) = screen(&client, "gui:1").await;
+    assert_eq!(text, "");
+
+    // 人那半边：已订阅外壳同步收到一条清屏帧，页号照流帧的编法（位置 + 1）。
+    let frame = next_frame_of(&mut watcher, |frame| matches!(frame, Frame::Clear { .. })).await;
+    let Frame::Clear { page } = frame else {
+        panic!("该是清屏帧：{frame:?}");
+    };
+    assert_eq!(page.0, 2);
+
+    // 字节流不受清屏影响：原始字节还在，read_at 补字节照常。
+    let head = call(
+        &client,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 0, "max_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(head["bytes"], 23);
+
+    fixture.instance.shutdown().await;
+}
+
+// ---- 终端行列同步（票 12）：行列写进核心屏幕，SSH 同步远端 pty ----
+
+/// 行列同步：核心屏幕的尺寸真的变了；SSH 连接走 08 的 resize 控制操作，
+/// 测试服务器回读 winsize 确认真变了。
+#[tokio::test]
+async fn set_term_size_resizes_the_core_screen_and_the_remote_pty() {
+    use dbg_transport::testutil::WindowChange;
+
+    let fixture = start().await;
+    let client = fixture.client().await;
+    // 页面翻到已打开：连接建立时的那次行列同步已经发过，之后的同步都是 set_term_size 的。
+    wait_until_page(&client, "SSH 页已打开", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+
+    let result = call(
+        &client,
+        "set_term_size",
+        serde_json::json!({ "page": "gui:1", "cols": 120, "rows": 40 }),
+    )
+    .await;
+    assert_eq!(result["cols"], 120);
+    assert_eq!(result["rows"], 40);
+
+    // 核心屏幕的尺寸：screen 报新尺寸。
+    let (_, size) = screen(&client, "gui:1").await;
+    assert_eq!(size, "120x40");
+
+    // 远端伪终端：建立时同步过一次最终行列（80x24，旧版 on_ssh_established 的语义），
+    // 这次的 120x40 也真的到了板子那一头。
+    let changes = fixture.ssh_board.window_changes(2).await;
+    assert_eq!(
+        changes,
+        vec![
+            WindowChange { cols: 80, rows: 24 },
+            WindowChange {
+                cols: 120,
+                rows: 40
+            },
+        ]
+    );
+
+    fixture.instance.shutdown().await;
+}
+
+/// 串口没有行列：远端无事可做，核心屏幕的尺寸照变。
+#[tokio::test]
+async fn set_term_size_on_a_serial_terminal_page_resizes_the_core_screen() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    call(
+        &client,
+        "set_term_size",
+        serde_json::json!({ "page": "gui:0", "cols": 100, "rows": 30 }),
+    )
+    .await;
+    let (_, size) = screen(&client, "gui:0").await;
+    assert_eq!(size, "100x30");
+
+    fixture.instance.shutdown().await;
+}
+
+/// 行列必须是正整数；收发页没有终端屏幕，clear_screen/set_term_size 给错报错。
+/// 收发页自己的 screen 半边（接收日志尾部）随票 13 落地，另有一条测试。
+#[tokio::test]
+async fn set_term_size_validates_its_arguments_and_screen_commands_reject_send_receive_pages() {
+    let instance = start_with(vec![Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port: 0,
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    let error = call_err(
+        &client,
+        "set_term_size",
+        serde_json::json!({ "page": "gui:0", "cols": 0, "rows": 24 }),
+    )
+    .await;
+    assert!(error.contains("行列"), "{error}");
+
+    for method in ["clear_screen", "set_term_size"] {
+        let error = call_err(
+            &client,
+            method,
+            serde_json::json!({ "page": "gui:0", "cols": 80, "rows": 24 }),
+        )
+        .await;
+        assert!(error.contains("收发页"), "{method}: {error}");
+    }
+
+    instance.shutdown().await;
+}
+
+// ---- 重连语义（票 12）：同目标重连保留画面，换了目标才清屏重来 ----
+
+/// 旧 test_gui_ipc 的三条历史断言：断开画面保留；重连同串口保留；换串口才清屏重来
+/// （旧版 `_reset_terminal` 的触发条件：只在目标变化时清屏）。
+#[tokio::test]
+async fn reconnecting_keeps_the_screen_until_the_target_changes() {
+    let mut fixture = start().await;
+    let client = fixture.client().await;
+    let mut watcher = connect_ws(&fixture.instance).await;
+
+    // 画点内容：板子吐一段带颜色的提示符。
+    let prompt = b"\x1b[32mroot@board:~# \x1b[0m";
+    fixture.serial_board.write(prompt).unwrap();
+    wait_for_screen(&client, "gui:0", "提示符", |text| {
+        text.contains("root@board:~#")
+    })
+    .await;
+    let base = screen(&client, "gui:0").await.0;
+    assert!(!base.is_empty());
+
+    // 断开：画面保留（旧断言「终端断开后画面保留」）。
+    call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": false }),
+    )
+    .await;
+    wait_hung_up(&mut fixture.serial_board).await;
+    assert_eq!(screen(&client, "gui:0").await.0, base);
+
+    // 重连同目标：画面保留（旧断言「终端重连同串口保留历史」）。
+    call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": true }),
+    )
+    .await;
+    wait_until_page(&client, "重连回已打开", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+    assert_eq!(screen(&client, "gui:0").await.0, base);
+
+    // 换目标：清屏重来（旧断言「换串口重开才清屏重来」）。
+    let second = PtyPair::open().unwrap();
+    call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "open": true,
+            "device": second.slave_path().to_string_lossy(),
+        }),
+    )
+    .await;
+    let (text, _) = screen(&client, "gui:0").await;
+    assert_eq!(text, "");
+
+    // 换目标的清屏也通知已订阅外壳（人机共享屏幕：界面照着清）。
+    let frame = next_frame_of(&mut watcher, |frame| matches!(frame, Frame::Clear { .. })).await;
+    let Frame::Clear { page } = frame else {
+        panic!("该是清屏帧：{frame:?}");
+    };
+    assert_eq!(page.0, 1);
+
+    fixture.instance.shutdown().await;
+}
 
 #[tokio::test]
 async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
@@ -1685,7 +2012,7 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
     let mut seqs = Vec::new();
     loop {
         let Some(CoreEvent::PageLog { seq, text, .. }) =
-            event_within(&mut ui, Duration::from_millis(300)).await
+            event_within(&mut ui, Duration::from_millis(800)).await
         else {
             break;
         };

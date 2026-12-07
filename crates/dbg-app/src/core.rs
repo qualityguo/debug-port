@@ -19,17 +19,18 @@ use dbg_core::hex::to_hex_display;
 use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    ClearCountersParams, ClearCountersResult, ClosePageParams, ClosePageResult, ConnectParams,
-    CoreEvent, DisconnectClientParams, DisconnectClientResult, Frame, NewPageParams, NewPageResult,
-    PageId, PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response,
-    ScreenParams, ScreenResult, SendParams, UpdateOptionsParams, UpdateOptionsResult,
+    ClearCountersParams, ClearCountersResult, ClearScreenParams, ClosePageParams, ClosePageResult,
+    ConnectParams, CoreEvent, DisconnectClientParams, DisconnectClientResult, Frame, NewPageParams,
+    NewPageResult, PageId, PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult,
+    Request, Response, ScreenParams, SendParams, SetTermSizeParams, UpdateOptionsParams,
+    UpdateOptionsResult,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::page::{ConnMsg, PageCommand, PageKey, PageKind, PageSession, Screen, SrMode, TermMode};
+use crate::page::{ConnMsg, PageCommand, PageKey, PageKind, PageSession, SrMode, TermMode};
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
@@ -99,8 +100,8 @@ pub enum ToCore {
 /// 送给外壳的东西。
 #[derive(Debug)]
 pub enum ToShell {
-    /// 页面字节流的一帧。
-    Stream(Frame),
+    /// 一条二进制帧：页面的字节流，或终端页的清屏通知。
+    Frame(Frame),
     /// 页面显示日志的增量（推送事件，不是方法回答）。
     Event(CoreEvent),
     /// 一条 JSON 文本，是一次方法调用的回答。
@@ -276,10 +277,12 @@ impl Core {
         let key = PageKey(self.next_key);
         self.next_key += 1;
         let mut session = PageSession::new(key, kind, title);
-        // 启动页一上来就连（旧版开窗即恢复各页面的连接）。
+        // 启动页一上来就连（旧版开窗即恢复各页面的连接）。第一次打开算换目标，
+        // 屏幕清过这件事看一眼摘掉：此刻还没有外壳，广播是空操作。
         if let Err(error) = session.open_connection(&self.handle) {
             tracing::warn!(page = key.0, %error, "页面的连接开不了");
         }
+        let _ = session.take_screen_cleared();
         self.pages.push(session);
     }
 
@@ -437,7 +440,7 @@ impl Core {
 
     /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，
     /// 收发页把这片字节并进显示日志（旧版 `_handle_rx`：tap 先喂，暂停管不到它），
-    /// 再推流帧给每个外壳；最后叫醒欠着的 recv。
+    /// 终端页的屏幕也吃同一份字节流，然后推流帧给每个外壳；最后叫醒欠着的 recv。
     fn on_board_data(&mut self, key: PageKey, data: Bytes, peer: Option<String>) {
         let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
             return;
@@ -449,6 +452,8 @@ impl Core {
         }
         // 收发页的接收路径：合并窗口、暂停、计数都在这里面。
         self.pages[index].receive(&data, peer.as_deref());
+        // 屏幕状态不影响字节流本身：游标、read_at 补字节照常。
+        self.pages[index].note_data(&data);
         // 流帧头上的页号按位置编：页号 = 位置 + 1。
         let frame = Frame::Stream {
             page: PageId(index as u32 + 1),
@@ -457,7 +462,7 @@ impl Core {
         };
 
         self.shells
-            .retain(|shell| shell.out.send(ToShell::Stream(frame.clone())).is_ok());
+            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
 
         // 有新数据：欠在这个页面上的 recv 全部醒来（旧版 30 毫秒轮询改成了这一下）。
         self.settle_parked_recvs(key);
@@ -501,6 +506,19 @@ impl Core {
         }
     }
 
+    /// 屏幕清了：给每个外壳发一条清屏帧（页号照流帧的编法：位置 + 1）。
+    /// 字节流不动，这只是屏幕状态的通知。
+    fn broadcast_screen_clear(&mut self, key: PageKey) {
+        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
+            return;
+        };
+        let frame = Frame::Clear {
+            page: PageId(index as u32 + 1),
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
+    }
+
     /// 外壳调用的方法。名字和语义沿用旧版 `ipc.py`。
     fn dispatch(&mut self, shell: ShellId, request: Request, reply: oneshot::Sender<Response>) {
         // 没给参数按空对象对待。
@@ -519,18 +537,20 @@ impl Core {
                 self.recv(shell, id, params, reply);
                 return;
             }
+            "screen" => self.screen(id, params),
+            "clear_screen" => self.clear_screen(id, params),
+            "set_term_size" => self.set_term_size(id, params),
             "connect" => return self.connect(id, params, reply),
             "new_page" => self.new_page(id, params),
             "close_page" => self.close_page(id, params),
             "read_at" => self.read_at(id, params),
-            "screen" => self.screen(id, params),
             "update_options" => self.update_options(id, params),
             "clear_counters" => self.clear_counters(id, params),
             "disconnect_client" => self.disconnect_client(id, params),
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/screen/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/ping)"
                 ),
             ),
         };
@@ -577,6 +597,64 @@ impl Core {
             Err(error) => return Response::error(id, error),
         };
         match self.pages[index].command(PageCommand::Send(params), &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `screen`：读页面当前的画面。终端页是核心里的仿真屏幕，收发页是接收日志
+    /// 的尾部（票 13 的半边）。都走类型化命令，按页面种类分发。
+    fn screen(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ScreenParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("screen 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::Screen, &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `clear_screen`：清空终端页的核心屏幕。已订阅外壳同步收到清屏帧
+    /// （界面照着清自己的显示，人和 AI 看到同一份）；字节流不动。
+    fn clear_screen(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ClearScreenParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("clear_screen 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let key = self.pages[index].key();
+        match self.pages[index].command(PageCommand::ClearScreen(params), &page_ref(index)) {
+            Ok(result) => {
+                // 命令真清了屏幕才广播；通知走在回答前面，外壳先清再收到回话。
+                if self.pages[index].take_screen_cleared() {
+                    self.broadcast_screen_clear(key);
+                }
+                Response::ok(id, result)
+            }
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `set_term_size`：终端行列同步（界面把算好的行列报上来）。行列写进核心
+    /// 屏幕尺寸；SSH 连接经 08 的 resize 控制操作同步远端伪终端。
+    fn set_term_size(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: SetTermSizeParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("set_term_size 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::SetTermSize(params), &page_ref(index)) {
             Ok(result) => Response::ok(id, result),
             Err(error) => Response::error(id, error),
         }
@@ -686,29 +764,6 @@ impl Core {
         })
     }
 
-    /// `screen`：读一个页面当下的画面。收发页是接收日志的尾部 40 行
-    /// （旧版 `_screen` 的 `rx_tail` 半边）；终端页的仿真屏幕随票 12 落地。
-    fn screen(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: ScreenParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("screen 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        match self.pages[index].screen() {
-            Ok(Screen::ReceiveTail(text)) => to_response(
-                id,
-                ScreenResult {
-                    text,
-                    size: "rx_tail".to_owned(),
-                },
-            ),
-            Err(error) => Response::error(id, error),
-        }
-    }
-
     /// `update_options`：收发页的选项更新。回答是改完之后的页面信息。
     fn update_options(&mut self, id: Option<u64>, params: Value) -> Response {
         let params: UpdateOptionsParams = match serde_json::from_value(params) {
@@ -775,7 +830,13 @@ impl Core {
         };
         // 同一页面上还欠着的 connect 先按现状回答，别压着旧问题。
         self.settle_connects(self.pages[index].key());
-        match self.pages[index].connect(&params, &self.handle) {
+        let key = self.pages[index].key();
+        let opened = self.pages[index].connect(&params, &self.handle);
+        // 换目标重开清了屏幕的话，先广播清屏通知再回答（外壳先清再收到回话）。
+        if self.pages[index].take_screen_cleared() {
+            self.broadcast_screen_clear(key);
+        }
+        match opened {
             Err(error) => {
                 let _ = reply.send(Response::error(id, error));
             }
@@ -785,7 +846,6 @@ impl Core {
                 let _ = reply.send(Response::ok(id, serde_json::to_value(info).unwrap()));
             }
             Ok(true) => {
-                let key = self.pages[index].key();
                 self.pending_connects.push(PendingConnect {
                     key,
                     id,
@@ -851,6 +911,7 @@ impl Core {
                 serial: Default::default(),
                 ssh: Default::default(),
                 mode: TermMode::Serial,
+                term: Box::default(),
             },
             other => {
                 return Response::error(

@@ -250,8 +250,8 @@ pub struct ScreenParams {
     pub page: PageRef,
 }
 
-/// `screen` 的回答。终端页是仿真屏幕，`size` 是 `列x行`；
-/// 收发页是接收日志的尾部 40 行，`size` 是 `rx_tail`。
+/// `screen` 的回答。终端页是核心里仿真屏幕的内容（每行去尾空白、去尾空行），
+/// `size` 是 `列x行`；收发页是接收日志的尾部 40 行，`size` 是 `rx_tail`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ScreenResult {
@@ -301,3 +301,36 @@ pub struct ClearCountersParams {
 
 /// `clear_counters` 的回答：归零后的页面信息（两个计数都是 0）。
 pub type ClearCountersResult = PageInfo;
+/// `clear_screen` 的参数：清空终端页的核心屏幕。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearScreenParams {
+    pub page: PageRef,
+}
+
+/// `clear_screen` 的回答。已订阅外壳会同步收到一条清屏帧（[`Frame::Clear`]），
+/// 人和 AI 看到同一份；字节流本身不动。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearScreenResult {
+    /// 被清的页面 id，照参数里的写法。
+    pub cleared: PageRef,
+}
+
+/// `set_term_size` 的参数：终端行列同步。行列写进核心屏幕的尺寸；SSH 连接再经
+/// resize 控制操作同步远端伪终端（串口没有行列，远端无事可做）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetTermSizeParams {
+    pub page: PageRef,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// `set_term_size` 的回答：应用之后的行列。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetTermSizeResult {
+    pub cols: u16,
+    pub rows: u16,
+}

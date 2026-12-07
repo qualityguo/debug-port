@@ -214,7 +214,8 @@ async fn the_page_list_is_reachable_through_the_local_interface() {
 
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].conn_type, "ssh");
-    assert_eq!(pages[0].supported, ["send", "recv"]);
+    // screen 随票 12 落地：终端页报全量（旧版两页都报 send/recv/screen）。
+    assert_eq!(pages[0].supported, ["send", "recv", "screen"]);
 
     instance.shutdown().await;
 }

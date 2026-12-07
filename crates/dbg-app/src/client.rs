@@ -30,7 +30,7 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 pub struct LocalClient {
     sink: Mutex<SplitSink<Ws, WsMessage>>,
     stream: Mutex<SplitStream<Ws>>,
-    /// 等回答时先到的流帧，留给 [`LocalClient::next_frame`]。
+    /// 等回答时先到的帧（流帧、清屏帧），留给 [`LocalClient::next_frame`]。
     queued: std::sync::Mutex<VecDeque<Frame>>,
     next_id: AtomicU64,
 }
@@ -61,7 +61,7 @@ impl LocalClient {
         })
     }
 
-    /// 调一个方法，等它的回答。回答之前到的流帧不会丢，见 [`LocalClient::next_frame`]。
+    /// 调一个方法，等它的回答。回答之前到的帧不会丢，见 [`LocalClient::next_frame`]。
     pub async fn call(&self, method: &str, params: serde_json::Value) -> Response {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = Request {
@@ -97,7 +97,8 @@ impl LocalClient {
                     }
                 }
                 WsMessage::Binary(bytes) => {
-                    if let Ok(frame @ Frame::Stream { .. }) = Frame::decode(bytes) {
+                    // 核心推来的帧都攒着，[`LocalClient::next_frame`] 慢慢取。
+                    if let Ok(frame) = Frame::decode(bytes) {
                         self.queued.lock().unwrap().push_back(frame);
                     }
                 }
@@ -106,7 +107,7 @@ impl LocalClient {
         }
     }
 
-    /// 页面接下来的输出里已经到了的一帧；没有就返回 `None`。
+    /// 回答之前已经到了的一帧；没有就返回 `None`。
     pub fn next_frame(&self) -> Option<Frame> {
         self.queued.lock().unwrap().pop_front()
     }

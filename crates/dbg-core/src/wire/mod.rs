@@ -16,8 +16,9 @@ pub use envelope::{Request, Response};
 pub use events::CoreEvent;
 pub use frame::{Frame, FrameError, PageId};
 pub use methods::{
-    ClearCountersParams, ClearCountersResult, ClosePageParams, ClosePageResult, ConnectParams,
-    ConnectResult, DisconnectClientParams, DisconnectClientResult, NewPageParams, NewPageResult,
-    PageInfo, PageRef, PageState, PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult,
-    ScreenParams, ScreenResult, SendParams, SendResult, UpdateOptionsParams, UpdateOptionsResult,
+    ClearCountersParams, ClearCountersResult, ClearScreenParams, ClearScreenResult,
+    ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DisconnectClientParams,
+    DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState, PagesResult,
+    ReadAtParams, ReadAtResult, RecvParams, RecvResult, ScreenParams, ScreenResult, SendParams,
+    SendResult, SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams, UpdateOptionsResult,
 };

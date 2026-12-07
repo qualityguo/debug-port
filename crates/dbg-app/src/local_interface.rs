@@ -234,7 +234,7 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
     let to_shell = async {
         while let Some(message) = out_rx.recv().await {
             let message = match message {
-                ToShell::Stream(frame) => Message::binary(frame.encode()),
+                ToShell::Frame(frame) => Message::binary(frame.encode()),
                 ToShell::Event(event) => {
                     Message::text(serde_json::to_string(&event).expect("事件一定能转成 JSON"))
                 }
@@ -260,8 +260,8 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
                     Ok(Frame::Write { page, data }) => {
                         state.core.send(ToCore::ShellInput { page, data }).await;
                     }
-                    // 流帧只有核心会发，外壳发来的就当没看见。
-                    Ok(Frame::Stream { .. }) => {}
+                    // 流帧和清屏帧只有核心会发，外壳发来的就当没看见。
+                    Ok(Frame::Stream { .. }) | Ok(Frame::Clear { .. }) => {}
                     Err(error) => tracing::warn!(%error, "外壳发来一帧解不开的字节"),
                 },
                 Message::Text(text) => {
