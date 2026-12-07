@@ -1,4 +1,7 @@
-.app {
+/* 外壳骨架（票 18）：标签栏、页面区、状态栏。配色沿用 M0 的深色占位——
+   浅色 Tabby 风与跟随系统是票 23 的主题票的事。 */
+
+.shell {
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -6,21 +9,71 @@
   color: #d4d4d4;
 }
 
-.bar {
+/* 标签栏：一个标签一个页面，加号在末尾（占位，语义归 19）。 */
+.tabbar {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 0.4rem 0.8rem;
-  font-size: 0.85rem;
+  gap: 2px;
+  padding: 0.3rem 0.6rem 0;
   border-bottom: 1px solid #333;
 }
 
-.target {
+.tab {
+  appearance: none;
+  border: 1px solid #333;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: #252526;
   color: #9e9e9e;
+  padding: 0.25rem 0.9rem;
+  font-size: 0.85rem;
+  cursor: pointer;
 }
 
-.status {
-  margin-left: auto;
+.tab-current {
+  background: #1e1e1e;
+  color: #d4d4d4;
+}
+
+.tab-add {
+  appearance: none;
+  border: none;
+  background: none;
+  color: #9e9e9e;
+  font-size: 1rem;
+  padding: 0.25rem 0.6rem;
+  cursor: not-allowed;
+}
+
+/* 页面区：按页面种类挂组件的插槽。没选中的页面挂着但隐藏（终端的画面不丢）。 */
+.page-area {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.terminal {
+  padding: 0.4rem;
+  /* 终端自己定大小（80×24），不让它被父容器撑开。 */
+  flex: none;
+}
+
+/* 状态栏：三态连接文案、临时提示、退出入口。 */
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.85rem;
+  border-top: 1px solid #333;
 }
 
 .status-connected {
@@ -31,10 +84,37 @@
   color: #f48771;
 }
 
-.terminal {
-  padding: 0.4rem;
-  /* 终端自己定大小（80×24），不让它被父容器撑开。 */
-  flex: none;
+/* 临时提示：看得出来，不挡视线（新提示顶掉旧的，几秒自动消失）。 */
+.notice {
+  color: #dcdcaa;
+}
+
+.exit {
+  appearance: none;
+  margin-left: auto;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: none;
+  color: #9e9e9e;
+  font-size: 0.8rem;
+  padding: 0.15rem 0.7rem;
+  cursor: pointer;
+}
+
+/* 收发页占位：把页面信息亮出来（表单归 20）。 */
+.send-receive {
+  margin: 2rem;
+  line-height: 1.6;
+}
+
+.page-info {
+  margin: 0;
+}
+
+.page-info-note {
+  margin: 0.6rem 0 0;
+  color: #9e9e9e;
+  font-size: 0.85rem;
 }
 
 .problem {

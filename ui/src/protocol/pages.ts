@@ -1,5 +1,4 @@
-// 从核心给的页面列表里挑出终端该显示的那个。
-import type { PageInfo } from '../generated/PageInfo'
+// 从核心给的页面列表里读出页号。
 
 /**
  * 页面的 id 形如 `gui:3`，流帧和写入帧里的页号是它的后继：`gui:0` 是页号 1。
@@ -8,9 +7,4 @@ import type { PageInfo } from '../generated/PageInfo'
 export function pageNumberOf(id: string): number | null {
   const match = /^gui:(\d+)$/.exec(id)
   return match === null ? null : Number(match[1]) + 1
-}
-
-/** M0 的终端只显示一个页面：有 SSH 页就显示第一个 SSH 页，没有就显示第一个。 */
-export function choosePage(pages: ReadonlyArray<PageInfo>): PageInfo | undefined {
-  return pages.find((page) => page.conn_type === 'ssh') ?? pages[0]
 }

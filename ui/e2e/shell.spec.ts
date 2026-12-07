@@ -27,6 +27,46 @@ test.describe('冒烟：--ssh 启动页', () => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
     await expect(shell.page.locator('.tabbar .tab', { hasText: '终端' })).toBeVisible()
   })
+
+  test('终端页占位保住 M0 的键入路径（watchPage、流帧、onData）', async ({ shell }) => {
+    // 键入走 M0 的路：xterm onData → 写入帧 → 核心 → 板子，回显从流帧回来。
+    // 报时行证明流帧在进终端；键入的回显证明 onData 在发。
+    await expect(shell.page.locator('.status')).toHaveText('已连接')
+    await expect
+      .poll(async () => shell.page.locator('.xterm-rows').textContent(), { timeout: 15_000 })
+      .toContain('报时')
+    await shell.page.keyboard.type('hi')
+    await shell.page.keyboard.press('Enter')
+    await expect
+      .poll(async () => shell.page.locator('.xterm-rows').textContent(), { timeout: 15_000 })
+      .toContain('you typed it')
+  })
+})
+
+test.describe('冒烟：收发页占位', () => {
+  test('收发页占位显示页面信息（表单归 20）', async ({ shell }) => {
+    // 外壳还没有加号（票 19），页面区路由得有别的办法见到收发页：经接口开一页，
+    // 刷新让外壳重取页面列表（页面列表事件广播也是票 19 的）。
+    await shell.page.evaluate(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const ws = new WebSocket(`ws://${location.host}/ws?token=${location.hash.slice(1)}`)
+          ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'new_page', params: { plugin: 'send_receive' } }))
+          ws.onmessage = (event) => {
+            const answer = JSON.parse(String(event.data)) as { ok: boolean; error: string | null }
+            resolve(answer.ok ? 'opened' : `failed: ${answer.error}`)
+            ws.close()
+          }
+          ws.onerror = () => reject(new Error('接口连不上'))
+        }),
+    )
+    await shell.page.reload()
+    await expect(shell.page.locator('.status')).toHaveText('已连接')
+    // 占位亮的是页面信息：标题、连接类型、三态、计数。
+    await expect(shell.page.locator('.send-receive .page-info')).toContainText('收发')
+    await expect(shell.page.locator('.send-receive .page-info')).toContainText('已关闭')
+    await expect(shell.page.locator('.tabbar .tab', { hasText: '收发' })).toBeVisible()
+  })
 })
 
 test.describe('冒烟：退出入口', () => {

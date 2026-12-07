@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
-import { Terminal } from '@xterm/xterm'
-import '@xterm/xterm/css/xterm.css'
+// 外壳骨架（票 18）：标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
+// 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice，
+// 触发源由 19/20 接）和「退出」入口（调 exit，核心收尾退出）。
+// 标签的交互语义（加号菜单、关闭确认、拖动、恢复）是票 19 的，这里是骨架。
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
 import type { PageInfo } from './generated/PageInfo'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
-import { choosePage, pageNumberOf } from './protocol/pages'
+import { NoticeSlot } from './shell/notice'
+import { pageKindOf, resolveSelection } from './shell/pageArea'
+import { TerminalPage } from './shell/TerminalPage'
+import { SendReceivePage } from './shell/SendReceivePage'
 import './App.css'
-
-// SSH 的伪终端现在是固定 80×24：界面跟着窗口改大小、再同步给核心是 M3 的事。
-const COLS = 80
-const ROWS = 24
 
 const STATUS_TEXT: Record<Status, string> = {
   connecting: '正在连接核心…',
@@ -18,79 +19,123 @@ const STATUS_TEXT: Record<Status, string> = {
 }
 
 export default function App() {
-  const host = useRef<HTMLDivElement>(null)
-  const [status, setStatus] = useState<Status>('connecting')
-  const [showing, setShowing] = useState('')
   // 地址的 `#` 片段里就是令牌，第一帧渲染前就知道了。
-  const [problem, setProblem] = useState<string | null>(() => {
-    const token = readToken(window.location.hash)
-    return token === null ? '地址里没有令牌。请从 debug-port 打印的那个地址进来。' : null
-  })
+  const token = readToken(window.location.hash)
 
+  const [status, setStatus] = useState<Status>('connecting')
+  const [pages, setPages] = useState<PageInfo[]>([])
+  const [selected, setSelected] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const notices = useMemo(() => {
+    const slot = new NoticeSlot()
+    slot.onChange = setNotice
+    return slot
+  }, [])
+  const connectionRef = useRef<CoreConnection | null>(null)
+
+  // 外壳自己的连接：调方法用（页面列表、退出）。每个终端页有它自己的连接
+  // （TerminalPage 里），M0 的键入路径就是这么跑通的，不动。
   useEffect(() => {
-    const token = readToken(window.location.hash)
     if (token === null) {
       return
     }
-
-    const terminal = new Terminal({
-      cols: COLS,
-      rows: ROWS,
-      fontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',
-      fontSize: 15,
-      scrollback: 5000,
-    })
-    terminal.open(host.current!)
-
     const connection = new CoreConnection({ host: window.location.host, token })
-    const encoder = new TextEncoder()
+    connectionRef.current = connection
     connection.onStatus = setStatus
-    // 核心来的字符直接交给终端：颜色、光标定位这些控制序列由它解释。
-    connection.onOutput = (text) => terminal.write(text)
-    // 键入的字符编成 UTF-8 发给页面，等同敲在板子的键盘上。
-    terminal.onData((data) => connection.send(encoder.encode(data)))
-
     const start = async () => {
       const answer: Response = await connection.call('pages', {})
       if (!answer.ok) {
         setProblem(`核心没有给出页面列表：${answer.error ?? '没说原因'}`)
         return
       }
-      const pages = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
-      const page = choosePage(pages)
-      if (page === undefined) {
-        setProblem('没有页面。启动 debug-port 时用 --ssh 或 --serial 开一个。')
-        return
-      }
-      const number = pageNumberOf(page.id)
-      if (number === null) {
-        setProblem(`页面的 id 看不懂：${page.id}`)
-        return
-      }
-      connection.watchPage(number)
-      setShowing(page.target)
-      terminal.focus()
+      const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+      setPages(list)
     }
     start().catch((error: unknown) => setProblem(`连不上核心：${String(error)}`))
 
     return () => {
+      connectionRef.current = null
       connection.close()
-      terminal.dispose()
     }
-  }, [])
+  }, [token])
+
+  // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
+  // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
+  // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
+  const current = resolveSelection(pages, selected)
+
+  if (token === null) {
+    return <p className="problem">地址里没有令牌。请从 debug-port 打印的那个地址进来。</p>
+  }
+
+  const exit = () => {
+    // 「退出」只有一条行为：调 exit，核心收尾退出（连接断开、记录文件写完整）。
+    // 回答到手（或者连接先断）就把自己的套接字关掉——核心收尾不替外壳关连接，
+    // 外壳如实落到已断开态靠的是这条。挂着的提示已经没有意义，顺手清掉。
+    notices.clear()
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    connection
+      .call('exit', {})
+      .then(() => connection.close())
+      .catch(() => connection.close())
+  }
+
+  const renderPage = (page: PageInfo, active: boolean) => {
+    switch (pageKindOf(page.plugin)) {
+      case 'terminal':
+        return <TerminalPage page={page} token={token} active={active} />
+      case 'send_receive':
+        return <SendReceivePage page={page} />
+      case 'unknown':
+        return <p className="problem">页面种类「{page.plugin}」没有界面。</p>
+    }
+  }
 
   return (
-    <main className="app">
-      <header className="bar">
-        <strong>debug-port</strong>
-        {showing !== '' && <span className="target">{showing}</span>}
-        <span className={`status status-${status}`}>{STATUS_TEXT[status]}</span>
+    <main className="shell">
+      <header className="tabbar">
+        {pages.map((page) => (
+          <button
+            key={page.id}
+            className={`tab${page.id === current ? ' tab-current' : ''}`}
+            onClick={() => setSelected(page.id)}
+          >
+            {page.title}
+          </button>
+        ))}
+        {/* 加号是占位：新建页面的种类菜单是票 19 的语义。 */}
+        <button className="tab-add" disabled title="新建页面（还没接上）" aria-label="新建页面">
+          +
+        </button>
       </header>
-      {problem === null ? (
-        <div ref={host} className="terminal" />
-      ) : (
-        <p className="problem">{problem}</p>
-      )}
+      <section className="page-area">
+        {current === null ? (
+          problem !== null ? (
+            <p className="problem">{problem}</p>
+          ) : (
+            <p className="problem">没有页面。启动 debug-port 时用 --ssh 或 --serial 开一个。</p>
+          )
+        ) : (
+          // 页面都挂着（没选中的隐藏）：终端页看过的画面不因切标签而丢。
+          pages.map((page) => (
+            <div key={page.id} className="page-slot" hidden={page.id !== current}>
+              {renderPage(page, page.id === current)}
+            </div>
+          ))
+        )}
+      </section>
+      <footer className="statusbar">
+        <span className={`status status-${status}`}>{STATUS_TEXT[status]}</span>
+        {notice !== null && <span className="notice">{notice}</span>}
+        <button className="exit" onClick={exit}>
+          退出
+        </button>
+      </footer>
     </main>
   )
 }

@@ -2,7 +2,8 @@
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
     "target": "es2023",
-    "lib": ["ES2023"],
+    // DOM 也在列：场景里有跑在页面上下文里的代码（page.evaluate 的 WebSocket），它用浏览器的全局名。
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "esnext",
     "types": ["node"],
     "skipLibCheck": true,

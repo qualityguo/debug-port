@@ -49,6 +49,8 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
 
     try {
       if (startup.kind === 'ssh') {
+        // --say-every 让板子每两秒报一次时：外壳加入之前的字节流不回放，
+        // 晚到的外壳靠它和新键入看得到数据在流。
         args.push('--ssh', `root@${await startFakeBoard(procs, env)}`)
         env.DEBUG_PORT_SSH_PASSWORD = 'secret'
       }
@@ -77,7 +79,10 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
 
 /** 起一块假板子（临时端口），把它的 ssh 地址要回来。 */
 async function startFakeBoard(procs: ChildProcess[], env: NodeJS.ProcessEnv): Promise<string> {
-  const board = spawn(FAKE_BOARD, ['--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const board = spawn(FAKE_BOARD, ['--port', '0', '--say-every', '2'], {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   procs.push(board)
   let printed = ''
   board.stdout?.on('data', (chunk: Buffer) => {
