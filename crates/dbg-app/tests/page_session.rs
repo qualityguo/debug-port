@@ -2092,6 +2092,65 @@ async fn text_send_walks_the_interface_escape_parsing() {
 }
 
 #[tokio::test]
+async fn hex_send_backfills_the_display_format_into_the_box() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+    // 日志模式关：AI 补行的正文就是发送框原文，正好拿来当发送框的观察点。
+    set_options(&client, options("gui:0", json!({ "log_mode": false }))).await;
+
+    // `0xaa,0xb 5`、单字符补零都能认（旧版 parse_hex_text 的输入自由度）；
+    // 发送框里回填的是显示格式 `AA 0B 05`。
+    let result = call(&client, "send", json!({ "page": "gui:0", "hex": "0xaa,0xb 5" })).await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, [0xAA, 0x0B, 0x05]);
+    let line = event_text(next_event(&mut ui).await);
+    assert!(
+        line.contains("] [TX][GBK]AA 0B 05"),
+        "补行正文是回填后的发送框：{line}"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn ai_sends_leave_exactly_one_tx_line_whether_log_mode_is_on_or_off() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 日志模式（默认开）：do_send 自己回显 TX 行，不重复补。
+    call(&client, "send", json!({ "page": "gui:0", "text": "hi" })).await;
+    assert_eq!(board.read(2).await, b"hi");
+    assert!(
+        event_text(next_event(&mut ui).await).contains("] [TX][GBK]hi\n"),
+        "日志模式的回显行"
+    );
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "日志模式开时不重复补行"
+    );
+
+    // 日志模式关：发送路径不回显，send 补一行（旧 _send 的补行规则），
+    // AI 的指令必须留在界面日志里供人核对。
+    set_options(&client, options("gui:0", json!({ "log_mode": false }))).await;
+    call(&client, "send", json!({ "page": "gui:0", "text": "yo" })).await;
+    assert_eq!(board.read(2).await, b"yo");
+    assert!(
+        event_text(next_event(&mut ui).await).contains("] [TX][GBK]yo\n"),
+        "日志模式关时补的 TX 行"
+    );
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "只补一行"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
 async fn send_on_a_disconnected_send_receive_page_reports_it() {
     let instance = start_empty().await;
     let client = LocalClient::connect(instance.addr(), instance.token())
