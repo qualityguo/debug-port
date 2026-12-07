@@ -701,15 +701,16 @@ impl PageSession {
         if let PageKind::Terminal { term, .. } = &mut self.kind {
             term.feed(data);
         }
-        if let Some(mut record) = self.terminal_record.take() {
-            let text = record.scrubber.feed(data);
-            if text.is_empty() {
-                self.terminal_record = Some(record);
-            } else if let Err(error) = record.file.write_text(&text) {
-                tracing::warn!(%error, "终端记录写不进去，停止记录");
+        if let Some(TerminalRecord { file, mut scrubber }) = self.terminal_record.take() {
+            let text = scrubber.feed(data);
+            self.terminal_record = if text.is_empty() {
+                // 没有可写的文本：记录原样放回（状态机已经吃进的字节在它肚子里）。
+                Some(TerminalRecord { file, scrubber })
             } else {
-                self.terminal_record = Some(record);
-            }
+                // 写不进去就停记录（record.rs 的一处收口）：只警告一次，句柄随记录丢掉。
+                file.write_text_or_stop(&text)
+                    .map(|file| TerminalRecord { file, scrubber })
+            };
         }
     }
 

@@ -35,4 +35,28 @@ impl RecordFile {
         self.file.write_all(text.as_bytes())?;
         self.file.flush()
     }
+
+    /// 写一行并冲盘；写不进去就停记录——整个记录就地丢掉（self 被吃掉），
+    /// 句柄随之关闭，只警告这一次，别反复报。收发页与终端页原先各抄一份
+    /// 这半边，收在文件自己这里。
+    pub(crate) fn write_line_or_stop(mut self, text: &str) -> Option<RecordFile> {
+        match self.write_line(text) {
+            Ok(()) => Some(self),
+            Err(error) => {
+                tracing::warn!(%error, "记录文件写不进去，停止记录");
+                None
+            }
+        }
+    }
+
+    /// 写一段文本，不补换行；同样写不进去就停记录。
+    pub(crate) fn write_text_or_stop(mut self, text: &str) -> Option<RecordFile> {
+        match self.write_text(text) {
+            Ok(()) => Some(self),
+            Err(error) => {
+                tracing::warn!(%error, "记录文件写不进去，停止记录");
+                None
+            }
+        }
+    }
 }

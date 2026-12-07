@@ -230,19 +230,19 @@ impl SendReceiveState {
         peer: &str,
         ts: Option<&jiff::ZonedDateTime>,
     ) {
-        let Some(mut record) = self.record.take() else {
+        let Some(record) = self.record.take() else {
             return;
         };
+        let SendReceiveRecord { file, kind } = record;
         let prefix = log_prefix(direction, charset, peer, ts);
-        let line = match record.kind {
+        let line = match kind {
             RecordKind::Data => raw.to_owned(),
             RecordKind::Log => format!("{prefix}{raw}"),
         };
-        if let Err(error) = record.file.write_line(&line) {
-            tracing::warn!(%error, "记录文件写不进去，停止记录");
-            return;
-        }
-        self.record = Some(record);
+        // 写不进去就停记录（record.rs 的一处收口）：只警告一次，句柄随记录丢掉。
+        self.record = file
+            .write_line_or_stop(&line)
+            .map(|file| SendReceiveRecord { file, kind });
     }
 
     /// 取走攒下的日志增量（推给订阅的外壳用）。
