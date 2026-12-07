@@ -50,6 +50,9 @@ export class CoreConnection {
   onStatus: (status: Status) => void = () => {}
   /** 核心推过来的事件（票 13 的 page_log 起步）。文本帧没有 `id`、带 `event` 字段的就是。 */
   onEvent: (event: CoreEvent) => void = () => {}
+  /** 核心广播的清屏帧到了（只有盯着的那页会喊）：这个页面的屏幕被清了，
+   *  字节流本身不动。界面（终端页）收到就清自己的画面。 */
+  onClear: (page: Page) => void = () => {}
   /** 盯着的页面的字节流统计；页面没选定时不动。 */
   readonly stats = new ByteStreamStats()
 
@@ -163,6 +166,11 @@ export class CoreConnection {
       return
     }
     if (frame.kind !== 'stream') {
+      // 清屏帧：核心里那半边的屏幕被清了（clear_screen 或换目标重开），
+      // 盯着这页的外壳同步清自己的画面；别的页不理。
+      if (frame.kind === 'clear' && frame.page === this.page) {
+        this.onClear(frame.page)
+      }
       return
     }
     if (this.page === null) {

@@ -96,7 +96,14 @@ export default function App() {
   const renderPage = (page: PageInfo, active: boolean) => {
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
-        return <TerminalPage page={page} token={token} active={active} />
+        return (
+          <TerminalPage
+            page={page}
+            token={token}
+            active={active}
+            notify={(text, durationMs) => notices.show(text, durationMs)}
+          />
+        )
       case 'send_receive':
         return <SendReceivePage page={page} token={token} active={active} notify={notify} />
       case 'unknown':

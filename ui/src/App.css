@@ -60,10 +60,183 @@
   flex-direction: column;
 }
 
+/* hidden 属性挡不住作者样式里的 display:flex，得自己把隐藏的槽位摁下去
+   （多个页面挂着、只显示选中的那一个）。 */
+.page-slot[hidden] {
+  display: none;
+}
+
 .terminal {
   padding: 0.4rem;
-  /* 终端自己定大小（80×24），不让它被父容器撑开。 */
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
+/* 终端页：左侧连接栏（固定宽度，变窄时压缩的是右侧终端区，照旧版）、
+   右侧「记录」挂点加黑色终端。 */
+.term-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  padding: 8px 12px 12px;
+}
+
+.term-side {
+  width: 230px;
   flex: none;
+  overflow-y: auto;
+}
+
+.term-conn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+
+.term-group-title {
+  font-weight: 600;
+  color: #9e9e9e;
+}
+
+.term-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.term-row > span {
+  flex: none;
+  width: 3.2em;
+  color: #9e9e9e;
+}
+
+.term-row > select,
+.term-row > input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.term-page select,
+.term-page input {
+  appearance: auto;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: #252526;
+  color: #d4d4d4;
+  font-size: 0.85rem;
+  padding: 0.15rem 0.3rem;
+}
+
+.term-page input[type='password'] {
+  appearance: none;
+}
+
+.term-state {
+  margin-top: 4px;
+}
+
+.term-state-open {
+  color: #6a9955;
+}
+
+.term-state-connecting,
+.term-state-closed {
+  color: #9e9e9e;
+}
+
+.term-reason {
+  color: #f48771;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.term-open {
+  appearance: none;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: #0e639c;
+  color: #ffffff;
+  font-size: 0.85rem;
+  padding: 0.3rem 0;
+  cursor: pointer;
+}
+
+.term-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 「记录」挂点在终端区右上（旧版 bar.addStretch + 记录）。 */
+.term-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding-bottom: 2px;
+  font-size: 0.85rem;
+}
+
+.term-record {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #9e9e9e;
+}
+
+.terminal-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #000000;
+  border: 1px solid #333;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+/* 空态提示：盖在终端上，不挡点击。 */
+.terminal-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: pre-line;
+  color: #9e9e9e;
+  pointer-events: none;
+  padding: 1rem;
+}
+
+/* 右键菜单：复制、粘贴、清屏。 */
+.term-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: #252526;
+  border: 1px solid #333;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  min-width: 96px;
+}
+
+.term-menu > button {
+  appearance: none;
+  border: none;
+  background: none;
+  color: #d4d4d4;
+  font-size: 0.85rem;
+  text-align: left;
+  padding: 0.3rem 0.9rem;
+  cursor: pointer;
+}
+
+.term-menu > button:hover {
+  background: #0e639c;
 }
 
 /* 状态栏：三态连接文案、临时提示、退出入口。 */

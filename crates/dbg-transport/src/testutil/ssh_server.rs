@@ -88,6 +88,11 @@ impl SshTestServer {
         Self::start_with(true, port).await
     }
 
+    /// 起一个拒收密码的服务器，监听给定的端口（假板子演认证失败用）。
+    pub async fn start_rejecting_on(port: u16) -> io::Result<Self> {
+        Self::start_with(false, port).await
+    }
+
     async fn start_with(accept_password: bool, port: u16) -> io::Result<Self> {
         let key =
             PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).map_err(io::Error::other)?;
@@ -146,6 +151,21 @@ impl SshTestServer {
     /// 服务器的地址。
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// 客户端现在的窗口大小：最近一次 window-change，没有就是初始申请的
+    /// 伪终端尺寸，还没申请过就按 80×24。给假板子的全屏程序（top 这类）用。
+    pub fn window_size(&self) -> (u32, u32) {
+        let changes = self.shared.window_changes.lock().unwrap();
+        if let Some(change) = changes.last() {
+            return (change.cols, change.rows);
+        }
+        drop(changes);
+        let pty = self.shared.pty_request.lock().unwrap();
+        match pty.as_ref() {
+            Some(request) => (request.cols, request.rows),
+            None => (80, 24),
+        }
     }
 
     /// 连到这台假板子的参数。用户名 `root`，密码 `secret`。
