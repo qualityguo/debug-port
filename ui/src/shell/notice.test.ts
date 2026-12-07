@@ -1,8 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NoticeSlot } from './notice'
+import type { PageInfo } from '../generated/PageInfo'
+import { connectionOpenNotices, NoticeSlot } from './notice'
 
 // 状态栏的临时提示机制（票 18）：单槽，新提示顶掉旧的，几秒后自动消失。
 // 触发源（连接开、记录中、出错）由后续票接入；这里只钉机制本身。
+
+function page(id: string, title: string, state: PageInfo['state']): PageInfo {
+  return {
+    id,
+    title,
+    plugin: 'terminal',
+    connected: state === 'open',
+    conn_type: 'ssh',
+    target: '',
+    charset: 'utf-8',
+    supported: [],
+    state,
+    clients: [],
+    rx_count: 0,
+    tx_count: 0,
+  }
+}
 describe('NoticeSlot', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -66,5 +84,30 @@ describe('NoticeSlot', () => {
     expect(slot.current).toBe('没给时长的提示')
     vi.advanceTimersByTime(1)
     expect(slot.current).toBeNull()
+  })
+})
+
+
+describe('connectionOpenNotices', () => {
+  it('announces a page whose connection just opened', () => {
+    const before = [page('gui:0', '终端', 'closed')]
+    const after = [page('gui:0', '终端', 'open')]
+    expect(connectionOpenNotices(before, after)).toEqual(['「终端」的连接已打开'])
+  })
+
+  it('announces the connecting to open step the same way, and never the reverse', () => {
+    const connecting = [page('gui:0', '终端', 'connecting')]
+    expect(connectionOpenNotices(connecting, [page('gui:0', '终端', 'open')])).toEqual([
+      '「终端」的连接已打开',
+    ])
+    expect(connectionOpenNotices([page('gui:0', '终端', 'open')], connecting)).toEqual([])
+    expect(connectionOpenNotices([page('gui:0', '终端', 'open')], [page('gui:0', '终端', 'closed')])).toEqual([])
+  })
+
+  it('stays quiet when nothing opened, and names pages that opened later in the list', () => {
+    const before = [page('gui:0', '终端', 'open'), page('gui:1', '终端 2', 'closed')]
+    const after = [page('gui:0', '终端', 'open'), page('gui:1', '终端 2', 'open')]
+    expect(connectionOpenNotices(before, after)).toEqual(['「终端 2」的连接已打开'])
+    expect(connectionOpenNotices(after, after)).toEqual([])
   })
 })

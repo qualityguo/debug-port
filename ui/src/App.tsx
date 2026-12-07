@@ -7,9 +7,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
 import type { PageInfo } from './generated/PageInfo'
 import type { CoreEvent } from './generated/CoreEvent'
+import type { Settings } from './generated/Settings'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
-import { NoticeSlot } from './shell/notice'
+import { connectionOpenNotices, NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
+import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/SendReceivePage'
 import './App.css'
@@ -32,6 +34,8 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
   const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
+  /** 第一份页面清单到手了：在这之前不写回设置，别把存着的 tabs 清成空。 */
+  const [ready, setReady] = useState(false)
 
   const notices = useMemo(() => {
     const slot = new NoticeSlot()
@@ -39,6 +43,15 @@ export default function App() {
     return slot
   }, [])
   const connectionRef = useRef<CoreConnection | null>(null)
+  /** 上一份页面清单：连接开的提示靠前后两份比出来。 */
+  const previousPages = useRef<PageInfo[]>([])
+
+  // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：随事件自己收起。
+  const dismissConfirmForGonePages = (list: PageInfo[]) => {
+    setConfirmClose((open) =>
+      open !== null && !list.some((page) => page.id === open.id) ? null : open,
+    )
+  }
 
   // 外壳自己的连接：调方法用（页面列表、新建、退出）。每个终端页有它自己的
   // 连接（TerminalPage 里），M0 的键入路径就是这么跑通的，不动。
@@ -51,10 +64,17 @@ export default function App() {
     connection.onStatus = setStatus
     // 页面清单跟着核心走（票 19）：新建、关闭、排序、连接三态的变化都从
     // pages_changed 事件来，MCP 远程关页也在其中——标签直接移除，不弹确认。
+    // 连接开的反馈在这里比出来，报给状态栏的提示槽。
     connection.onEvent = (event: CoreEvent) => {
-      if (event.event === 'pages_changed') {
-        setPages(event.pages)
+      if (event.event !== 'pages_changed') {
+        return
       }
+      for (const text of connectionOpenNotices(previousPages.current, event.pages)) {
+        notices.show(text)
+      }
+      previousPages.current = event.pages
+      setPages(event.pages)
+      dismissConfirmForGonePages(event.pages)
     }
     const start = async () => {
       const answer: Response = await connection.call('pages', {})
@@ -63,7 +83,19 @@ export default function App() {
         return
       }
       const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+      // 重启后的初始选中：存下的 tabs.current 落回现在的清单（页面归核心重建，
+      // 选中是外壳自己的事）。
+      const settings: Response = await connection.call('get_settings', {})
+      const tabs = settings.ok
+        ? ((settings.result as { settings?: Settings } | null)?.settings?.tabs ?? null)
+        : null
+      previousPages.current = list
       setPages(list)
+      dismissConfirmForGonePages(list)
+      if (tabs !== null) {
+        setSelected(list[initialSelectedIndex(list, tabs)]?.id ?? null)
+      }
+      setReady(true)
     }
     start().catch((error: unknown) => setProblem(`连不上核心：${String(error)}`))
 
@@ -71,7 +103,7 @@ export default function App() {
       connectionRef.current = null
       connection.close()
     }
-  }, [token])
+  }, [token, notices])
 
   // 菜单开着时点别处收起：菜单不是常驻控件，失焦就算放弃。
   useEffect(() => {
@@ -88,17 +120,38 @@ export default function App() {
     return () => document.removeEventListener('pointerdown', close)
   }, [menuOpen])
 
-  // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：框自己收起来。
-  useEffect(() => {
-    if (confirmClose !== null && !pages.some((page) => page.id === confirmClose.id)) {
-      setConfirmClose(null)
-    }
-  }, [pages, confirmClose])
-
   // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
   // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
   const current = resolveSelection(pages, selected)
+  const selectedIndex = pages.findIndex((page) => page.id === current)
+
+  // 设置写回（票 19）：新建、关闭、排序、选中变化都把 tabs 折算好写回
+  // `set_settings`——先读全量再改 tabs，别动别的键。写回时机：清单或选中
+  // 一变就写，经得起刷新与重启。恢复归核心（ADR 0002），外壳只做这一半。
+  useEffect(() => {
+    if (!ready || status !== 'connected') {
+      return
+    }
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    const write = async () => {
+      const answer: Response = await connection.call('get_settings', {})
+      if (!answer.ok) {
+        return
+      }
+      const settings = (answer.result as { settings?: Settings } | null)?.settings
+      if (settings === undefined) {
+        return
+      }
+      await connection.call('set_settings', {
+        settings: { ...settings, tabs: tabsFor(pages, selectedIndex) },
+      })
+    }
+    write().catch(() => {})
+  }, [ready, status, pages, selectedIndex])
 
   if (token === null) {
     return <p className="problem">地址里没有令牌。请从 debug-port 打印的那个地址进来。</p>

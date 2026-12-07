@@ -21,8 +21,74 @@ const FAKE_BOARD = join(REPO_ROOT, 'target', 'debug', 'examples', 'fake_board')
 
 const WAIT = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
-/** 场景要的启动页：不带页、带 --serial 启动页、带 --ssh 启动页（板子接假板子）。 */
+/** 一条场景要的启动页：不带页、带 --serial 启动页、带 --ssh 启动页（板子接假板子）。 */
 export type Startup = { kind: 'plain' } | { kind: 'serial' } | { kind: 'ssh' }
+
+/** 自己起一个实例的抓手：重启恢复的场景要连着起两回（票 19）。 */
+export interface ServeOptions {
+  /** 设置目录（XDG_CONFIG_HOME）：两回共用同一份，重启才恢复得出来。 */
+  configDir: string
+  instanceDir: string
+  startup: Startup
+}
+
+export interface ServeHandle {
+  /** 实例的带令牌地址（# 片段里是令牌）。 */
+  url: string
+  /** 假板子的 SSH 地址和密码（--ssh 启动才有）；界面经接口连它用。 */
+  ssh: { target: string; password: string } | null
+  /** 收尾：先 TERM 后 KILL，假板子跟着一起收。 */
+  stop: () => Promise<void>
+}
+
+/** 起一个真的 `serve` 实例：临时实例目录、地址和令牌从发现文件读。 */
+export async function startServe(options: ServeOptions): Promise<ServeHandle> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    DEBUG_PORT_INSTANCE_DIR: options.instanceDir,
+    XDG_CONFIG_HOME: options.configDir,
+    RUST_LOG: 'warn',
+  }
+  // 收尾先杀核心：它退了，假板子跟着没人管，一起收。
+  const procs: ChildProcess[] = []
+  const args = ['serve', '--listen', '127.0.0.1:0']
+  let sshTarget: string | null = null
+
+  if (options.startup.kind === 'ssh') {
+    // --say-every 让板子每两秒报一次时：外壳加入之前的字节流不回放，
+    // 晚到的外壳靠它和新键入看得到数据在流。
+    sshTarget = `root@${await startFakeBoard(procs, env)}`
+    args.push('--ssh', sshTarget)
+    env.DEBUG_PORT_SSH_PASSWORD = 'secret'
+  }
+  if (options.startup.kind === 'serial') {
+    // 设备路径是编的：启动页不挑设备在不在，页面照开、连接如实回已关闭。
+    args.push('--serial', '/dev/ttyNOSUCH9:115200')
+  }
+
+  const core = spawn(DEBUG_PORT, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
+  procs.unshift(core)
+  let stderrTail = ''
+  core.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString()).slice(-4000)
+  })
+
+  const info = await readDiscovery(options.instanceDir, core, stderrTail)
+  const url = `http://${info.addr}/#${info.token}`
+  return {
+    url,
+    ssh:
+      sshTarget === null
+        ? null
+        : {
+            target: sshTarget.replace(/^root@/, ''),
+            password: String(env.DEBUG_PORT_SSH_PASSWORD),
+          },
+    stop: async () => {
+      await stop(procs)
+    },
+  }
+}
 
 export interface Shell {
   /** 开到带令牌地址上的页面。 */
@@ -38,48 +104,17 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
 
   shell: async ({ startup, page }, use) => {
     const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-'))
-    const instanceDir = join(work, 'instances')
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      DEBUG_PORT_INSTANCE_DIR: instanceDir,
-      XDG_CONFIG_HOME: join(work, 'config'),
-      RUST_LOG: 'warn',
-    }
-    // 收尾先杀核心：它退了，假板子跟着没人管，一起收。
-    const procs: ChildProcess[] = []
-    const args = ['serve', '--listen', '127.0.0.1:0']
-    let sshTarget: string | null = null
-
+    let served: ServeHandle | null = null
     try {
-      if (startup.kind === 'ssh') {
-        // --say-every 让板子每两秒报一次时：外壳加入之前的字节流不回放，
-        // 晚到的外壳靠它和新键入看得到数据在流。
-        sshTarget = `root@${await startFakeBoard(procs, env)}`
-        args.push('--ssh', sshTarget)
-        env.DEBUG_PORT_SSH_PASSWORD = 'secret'
-      }
-      if (startup.kind === 'serial') {
-        // 设备路径是编的：启动页不挑设备在不在，页面照开、连接如实回已关闭。
-        args.push('--serial', '/dev/ttyNOSUCH9:115200')
-      }
-
-      const core = spawn(DEBUG_PORT, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
-      procs.unshift(core)
-      let stderrTail = ''
-      core.stderr?.on('data', (chunk: Buffer) => {
-        stderrTail = (stderrTail + chunk.toString()).slice(-4000)
+      served = await startServe({
+        configDir: join(work, 'config'),
+        instanceDir: join(work, 'instances'),
+        startup,
       })
-
-      const info = await readDiscovery(instanceDir, core, stderrTail)
-      const url = `http://${info.addr}/#${info.token}`
-      await page.goto(url)
-      const ssh =
-        sshTarget === null
-          ? null
-          : { target: sshTarget.replace(/^root@/, ''), password: String(env.DEBUG_PORT_SSH_PASSWORD) }
-      await use({ page, url, ssh })
+      await page.goto(served.url)
+      await use({ page, url: served.url, ssh: served.ssh })
     } finally {
-      await stop(procs)
+      await served?.stop()
       rmSync(work, { recursive: true, force: true })
     }
   },

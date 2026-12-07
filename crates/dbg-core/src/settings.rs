@@ -46,6 +46,7 @@ pub struct Settings {
     /// 没有任何外壳连着满这么多秒，实例自己退出；0 表示不退出。
     /// 测试把时长设到极短实测，不引入假时钟（spec Testing Decisions）。
     #[serde(default = "default_idle_exit_seconds")]
+    #[ts(type = "number")]
     pub idle_exit_seconds: u64,
 }
 

@@ -3,7 +3,10 @@
 // （crates/dbg-app/tests/tab_shell.rs），场景只断言界面上的表现。
 
 import { expect, type Page } from '@playwright/test'
-import { callMethod, test, waitPageState } from './harness'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { callMethod, startServe, test, waitPageState } from './harness'
 
 /** 标题恰好是这几个字的标签：标签块里还有个 ×，整块文本不是纯标题。 */
 const tabOf = (page: Page, title: string) =>
@@ -118,6 +121,85 @@ test.describe('标签可拖动排序', () => {
     // 再拖到末尾（落在收发 2 上）。
     await tabOf(page, '终端').dragTo(tabOf(page, '收发 2'))
     await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '收发 2', '终端'])
+  })
+})
+
+test.describe('首次启动默认开收发页和终端页两个标签', () => {
+  test('首次启动默认开收发页和终端页两个标签', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+    // 空白设置 + 不带 CLI 启动页：装好就能用，默认两页。
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
+    await expect(tabOf(page, '收发')).toHaveClass(/tab-current/)
+  })
+})
+
+test.describe('重启恢复上次的标签、标题和当前选中项', () => {
+  test('重启恢复上次的标签、标题和当前选中项', async ({ page }) => {
+    const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-restore-'))
+    const configDir = join(work, 'config')
+    try {
+      // 第一回：首启默认两页；选中「终端」，外壳把清单和选中写回设置。
+      const first = await startServe({
+        configDir,
+        instanceDir: join(work, 'instances-a'),
+        startup: { kind: 'plain' },
+      })
+      try {
+        await page.goto(first.url)
+        await expect(page.locator('.status')).toHaveText('已连接')
+        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
+        await tabOf(page, '终端').click()
+        await expect(tabOf(page, '终端')).toHaveClass(/tab-current/)
+        // 写回落盘才走（写回时机在外壳，轮设置文件等它）。
+        await expect
+          .poll(async () => {
+            try {
+              return readFileSync(join(configDir, 'debug-port', 'settings.json'), 'utf8')
+            } catch {
+              return ''
+            }
+          })
+          .toContain('"current": 1')
+      } finally {
+        await first.stop()
+      }
+
+      // 第二回：新实例、同一份设置目录。页面归核心按 keys/titles 重建
+      // （ADR 0002），选中项由外壳按存下的 current 落。
+      const second = await startServe({
+        configDir,
+        instanceDir: join(work, 'instances-b'),
+        startup: { kind: 'plain' },
+      })
+      try {
+        await page.goto(second.url)
+        await expect(page.locator('.status')).toHaveText('已连接')
+        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
+        await expect(tabOf(page, '终端')).toHaveClass(/tab-current/)
+      } finally {
+        await second.stop()
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+})
+
+test.describe('状态栏临时提示', () => {
+  test('状态栏临时提示：操作有反馈，几秒后自己消失', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 新建一条收发页（默认两页占了收发，新的是收发 2）：提示报出来。
+    await page.locator('.tab-add').click()
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+    const notice = page.locator('.notice')
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText('收发 2')
+
+    // 到点自己消失（提示槽默认 3000 毫秒），不挡视线。
+    await expect(notice).toBeHidden({ timeout: 6000 })
   })
 })
 
