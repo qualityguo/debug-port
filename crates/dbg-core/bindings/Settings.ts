@@ -18,4 +18,4 @@ terminal: Terminal,
  * 没有任何外壳连着满这么多秒，实例自己退出；0 表示不退出。
  * 测试把时长设到极短实测，不引入假时钟（spec Testing Decisions）。
  */
-idle_exit_seconds: bigint, };
+idle_exit_seconds: number, };
