@@ -22,9 +22,10 @@ use dbg_core::wire::{
     AddressesResult, ClearCountersParams, ClearScreenParams, ClosePageParams, ClosePageResult,
     ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
     ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PagesResult,
-    ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult, Request, Response,
-    ScreenParams, SelectPathParams, SendParams, SerialPortInfo, SerialPortsResult,
-    SetSettingsParams, SetTermSizeParams, SettingsResult, UpdateOptionsParams,
+    ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult, ReorderPagesParams,
+    ReorderPagesResult, Request, Response, ScreenParams, SelectPathParams, SendParams,
+    SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams, SettingsResult,
+    UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -298,6 +299,7 @@ const METHODS: &[&str] = &[
     "connect",
     "new_page",
     "close_page",
+    "reorder_pages",
     "read_at",
     "update_options",
     "clear_counters",
@@ -697,6 +699,7 @@ impl Core {
             "connect" => return self.connect(id, params, reply),
             "new_page" => self.new_page(id, params),
             "close_page" => self.close_page(id, params),
+            "reorder_pages" => self.reorder_pages(id, params),
             "read_at" => self.read_at(id, params),
             "update_options" => self.update_options(id, params),
             "clear_counters" => self.clear_counters(id, params),
@@ -1122,6 +1125,39 @@ impl Core {
             remaining: self.pages.len(),
         };
         to_response(id, result)
+    }
+
+    /// `reorder_pages`：把一个页面挪到目标位置（旧版拖动标签排序，页面随之移动）。
+    /// 引用按位置编（`gui:N`），挪动之后整体重算，回答里带挪完的清单；
+    /// 挪不动（页面不存在、目标位置出界）报错，页面不动。
+    fn reorder_pages(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ReorderPagesParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("reorder_pages 的参数不对：{error}")),
+        };
+        let from = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        if params.to >= self.pages.len() {
+            return Response::error(
+                id,
+                format!(
+                    "目标位置超出范围: {}(共 {} 个页面)",
+                    params.to,
+                    self.pages.len()
+                ),
+            );
+        }
+        let session = self.pages.remove(from);
+        self.pages.insert(params.to, session);
+        let pages = self
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(index, session)| session.info(page_ref(index)))
+            .collect();
+        to_response(id, ReorderPagesResult { pages })
     }
 
     /// `read_at`：从页面的字节流里按偏移补一段字节。外壳从流帧的偏移里发现缺口
