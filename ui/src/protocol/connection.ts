@@ -1,6 +1,8 @@
-// 界面连本地接口的那一层：握手、把流帧拼成字符、调方法。终端本身不在这里。
+// 界面连本地接口的那一层：握手、把流帧拼成字符、调方法、接核心推来的事件。
+// 终端本身不在这里。
 import type { Request } from '../generated/Request'
 import type { Response } from '../generated/Response'
+import type { CoreEvent } from '../generated/CoreEvent'
 import { decodeFrame, encodeWrite, type Page, type StreamFrame } from './frame'
 
 export type Status = 'connecting' | 'connected' | 'disconnected'
@@ -47,6 +49,8 @@ export class CoreConnection {
   /** 终端收到的字符。一帧可能只有半个字符，这里给的总是拼好的。 */
   onOutput: (text: string) => void = () => {}
   onStatus: (status: Status) => void = () => {}
+  /** 核心推来的事件（页面清单变化、显示日志增量）。不是方法回答。 */
+  onEvent: (event: CoreEvent) => void = () => {}
   /** 盯着的页面的字节流统计；页面没选定时不动。 */
   readonly stats = new ByteStreamStats()
 
@@ -127,13 +131,23 @@ export class CoreConnection {
 
   private onMessage(data: string | ArrayBuffer | ArrayBufferView) {
     if (typeof data === 'string') {
-      // 不是 JSON 的文本不会是回答。
-      let response: Response
+      // 文本帧要么是回答（带 id），要么是核心推来的事件（带 event 字段）。
+      let parsed: unknown
       try {
-        response = JSON.parse(data) as Response
+        parsed = JSON.parse(data)
       } catch {
         return
       }
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        'event' in parsed &&
+        typeof parsed.event === 'string'
+      ) {
+        this.onEvent(parsed as CoreEvent)
+        return
+      }
+      const response = parsed as Response
       if (response.id !== null) {
         this.waiting.get(response.id)?.resolve(response)
         this.waiting.delete(response.id)

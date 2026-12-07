@@ -63,9 +63,11 @@ test.describe('冒烟：收发页占位', () => {
     await shell.page.reload()
     await expect(shell.page.locator('.status')).toHaveText('已连接')
     // 占位亮的是页面信息：标题、连接类型、三态、计数。
-    await expect(shell.page.locator('.send-receive .page-info')).toContainText('收发')
-    await expect(shell.page.locator('.send-receive .page-info')).toContainText('已关闭')
-    await expect(shell.page.locator('.tabbar .tab', { hasText: '收发' })).toBeVisible()
+    // 首次默认两页在（票 19：收发、终端），经接口开的这条叫收发 2，认准它。
+    await expect(
+      shell.page.locator('.send-receive .page-info', { hasText: '收发 2' }),
+    ).toContainText('已关闭')
+    await expect(shell.page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
   })
 })
 

@@ -1,10 +1,12 @@
 // 外壳骨架（票 18）：标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
-// 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice，
-// 触发源由 19/20 接）和「退出」入口（调 exit，核心收尾退出）。
-// 标签的交互语义（加号菜单、关闭确认、拖动、恢复）是票 19 的，这里是骨架。
+// 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice）
+// 和「退出」入口（调 exit，核心收尾退出）。
+// 标签的交互语义是票 19 的：加号新建（种类菜单）、关闭确认、拖动排序、
+// 写回设置；页面清单跟着核心的 pages_changed 事件走。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
 import type { PageInfo } from './generated/PageInfo'
+import type { CoreEvent } from './generated/CoreEvent'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
@@ -27,6 +29,7 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
 
   const notices = useMemo(() => {
     const slot = new NoticeSlot()
@@ -35,8 +38,8 @@ export default function App() {
   }, [])
   const connectionRef = useRef<CoreConnection | null>(null)
 
-  // 外壳自己的连接：调方法用（页面列表、退出）。每个终端页有它自己的连接
-  // （TerminalPage 里），M0 的键入路径就是这么跑通的，不动。
+  // 外壳自己的连接：调方法用（页面列表、新建、退出）。每个终端页有它自己的
+  // 连接（TerminalPage 里），M0 的键入路径就是这么跑通的，不动。
   useEffect(() => {
     if (token === null) {
       return
@@ -44,6 +47,13 @@ export default function App() {
     const connection = new CoreConnection({ host: window.location.host, token })
     connectionRef.current = connection
     connection.onStatus = setStatus
+    // 页面清单跟着核心走（票 19）：新建、关闭、排序、连接三态的变化都从
+    // pages_changed 事件来，MCP 远程关页也在其中——标签直接移除，不弹确认。
+    connection.onEvent = (event: CoreEvent) => {
+      if (event.event === 'pages_changed') {
+        setPages(event.pages)
+      }
+    }
     const start = async () => {
       const answer: Response = await connection.call('pages', {})
       if (!answer.ok) {
@@ -60,6 +70,21 @@ export default function App() {
       connection.close()
     }
   }, [token])
+
+  // 菜单开着时点别处收起：菜单不是常驻控件，失焦就算放弃。
+  useEffect(() => {
+    if (!menuOpen) {
+      return
+    }
+    const close = (event: MouseEvent) => {
+      const target = event.target as Element | null
+      if (target?.closest('.tab-add') === null && target?.closest('.tab-menu') === null) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [menuOpen])
 
   // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
   // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
@@ -85,6 +110,32 @@ export default function App() {
       .catch(() => connection.close())
   }
 
+  // 加号新建：点选种类就 new_page，标签出现（pages_changed 事件带着来），
+  // 新页面成为当前页，状态栏提示一声。
+  const addPage = (plugin: 'send_receive' | 'terminal') => {
+    setMenuOpen(false)
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    connection
+      .call('new_page', { plugin })
+      .then((answer: Response) => {
+        if (!answer.ok) {
+          notices.show(`新建失败：${answer.error ?? '没说原因'}`)
+          return
+        }
+        const created = answer.result as { id?: string; title?: string } | null
+        if (created?.id !== undefined) {
+          setSelected(created.id)
+        }
+        if (created?.title !== undefined) {
+          notices.show(`已新建「${created.title}」`)
+        }
+      })
+      .catch(() => notices.show('新建失败：和核心的连接断了'))
+  }
+
   const renderPage = (page: PageInfo, active: boolean) => {
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
@@ -108,17 +159,34 @@ export default function App() {
             {page.title}
           </button>
         ))}
-        {/* 加号是占位：新建页面的种类菜单是票 19 的语义。 */}
-        <button className="tab-add" disabled title="新建页面（还没接上）" aria-label="新建页面">
+        <button
+          className="tab-add"
+          onClick={() => setMenuOpen((open) => !open)}
+          title="新建页面"
+          aria-label="新建页面"
+          aria-expanded={menuOpen}
+        >
           +
         </button>
+        {menuOpen && (
+          <div className="tab-menu" role="menu">
+            <button role="menuitem" onClick={() => addPage('send_receive')}>
+              收发页
+            </button>
+            <button role="menuitem" onClick={() => addPage('terminal')}>
+              终端页
+            </button>
+          </div>
+        )}
       </header>
       <section className="page-area">
         {current === null ? (
           problem !== null ? (
             <p className="problem">{problem}</p>
           ) : (
-            <p className="problem">没有页面。启动 debug-port 时用 --ssh 或 --serial 开一个。</p>
+            <p className="problem">
+              没有页面。点标签栏的加号新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
+            </p>
           )
         ) : (
           // 页面都挂着（没选中的隐藏）：终端页看过的画面不因切标签而丢。

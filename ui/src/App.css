@@ -9,8 +9,9 @@
   color: #d4d4d4;
 }
 
-/* 标签栏：一个标签一个页面，加号在末尾（占位，语义归 19）。 */
+/* 标签栏：一个标签一个页面，加号在末尾；种类菜单锚在这里。 */
 .tabbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -42,7 +43,34 @@
   color: #9e9e9e;
   font-size: 1rem;
   padding: 0.25rem 0.6rem;
-  cursor: not-allowed;
+  cursor: pointer;
+}
+
+/* 加号的种类菜单：收发页、终端页两项（指令页不在迁移范围，不出现在菜单）。 */
+.tab-menu {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  background: #2d2d2d;
+  border: 1px solid #333;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  z-index: 10;
+}
+
+.tab-menu button {
+  appearance: none;
+  border: none;
+  background: none;
+  color: #d4d4d4;
+  font-size: 0.85rem;
+  padding: 0.4rem 1.2rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tab-menu button:hover {
+  background: #3a3a3a;
 }
 
 /* 页面区：按页面种类挂组件的插槽。没选中的页面挂着但隐藏（终端的画面不丢）。 */
