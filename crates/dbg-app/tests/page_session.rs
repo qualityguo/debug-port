@@ -328,3 +328,29 @@ async fn an_unknown_method_error_lists_every_method_name() {
 
 #[allow(dead_code)]
 async fn unused(_: &TcpStream) {}
+
+// ---- 类型化命令按页面种类分发 ----
+
+#[tokio::test]
+async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
+    // 网络连接归收发页（旧版只有收发页有网络模式）。
+    let instance = start_with(vec![Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port: 0,
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    // 命令路由按种类分发：收发页的发送路径在票 14 落，给错命令报错而不是静默忽略。
+    let error = call_err(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:0", "text": "hi" }),
+    )
+    .await;
+    assert!(error.contains("收发页"), "{error}");
+
+    instance.shutdown().await;
+}
