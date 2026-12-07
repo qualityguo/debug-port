@@ -15,5 +15,5 @@ pub use methods::{
     ClearScreenParams, ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams,
     ConnectResult, DisconnectClientParams, DisconnectClientResult, NewPageParams, NewPageResult,
     PageInfo, PageRef, PageState, PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult,
-    ScreenParams, ScreenResult, SendParams, SendResult,
+    ScreenParams, ScreenResult, SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
 };

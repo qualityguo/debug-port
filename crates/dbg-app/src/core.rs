@@ -19,6 +19,7 @@ use dbg_core::wire::{
     ClearScreenParams, ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
     DisconnectClientResult, Frame, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
     ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams, SendParams,
+    SetTermSizeParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -325,6 +326,7 @@ impl Core {
             "recv" => self.recv(shell, id, params),
             "screen" => self.screen(id, params),
             "clear_screen" => self.clear_screen(id, params),
+            "set_term_size" => self.set_term_size(id, params),
             "connect" => return self.connect(id, params, reply),
             "new_page" => self.new_page(id, params),
             "close_page" => self.close_page(id, params),
@@ -333,7 +335,7 @@ impl Core {
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/connect/new_page/close_page/read_at/disconnect_client/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/disconnect_client/ping)"
                 ),
             ),
         };
@@ -422,6 +424,23 @@ impl Core {
                 }
                 Response::ok(id, result)
             }
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `set_term_size`：终端行列同步（界面把算好的行列报上来）。行列写进核心
+    /// 屏幕尺寸；SSH 连接经 08 的 resize 控制操作同步远端伪终端。
+    fn set_term_size(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: SetTermSizeParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("set_term_size 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::SetTermSize(params), &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
             Err(error) => Response::error(id, error),
         }
     }

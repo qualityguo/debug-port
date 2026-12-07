@@ -11,7 +11,7 @@ use dbg_core::hex::parse_hex_text;
 use dbg_core::tap::StreamLog;
 use dbg_core::wire::{
     ClearScreenParams, ClearScreenResult, ConnectParams, PageInfo, PageState, ScreenResult,
-    SendParams, SendResult,
+    SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
 };
 use dbg_transport::{
     DataBits, Event, FlowControl, NetSpec, Parity, Peer, SerialSpec, Spec, SshSpec, StopBits,
@@ -48,6 +48,12 @@ pub enum ConnMsg {
     Disconnect {
         peer: Option<String>,
     },
+    /// 终端行列同步给远端伪终端（SSH 的 window-change；串口没有行列，
+    /// 连接那边什么都不做）。
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
 }
 
 /// 页面上的类型化命令。每种页面种类各有一套，给错的报错。
@@ -58,6 +64,9 @@ pub enum PageCommand {
     Screen,
     /// `clear_screen`：清终端页的屏幕。已订阅外壳由核心广播清屏帧。
     ClearScreen(ClearScreenParams),
+    /// `set_term_size`：终端行列同步。行列写进核心屏幕尺寸，
+    /// SSH 连接再同步远端伪终端。
+    SetTermSize(SetTermSizeParams),
 }
 
 /// 页面种类。收发页、终端页各自实现自己的命令集与信息（旧版 `_page_info`
@@ -102,6 +111,14 @@ impl TermScreen {
     /// 不出乱码（终端字符集固定 UTF-8、增量解码）。
     fn feed(&mut self, data: &[u8]) {
         self.parser.process(data);
+    }
+
+    /// 行列写进屏幕尺寸（旧版 apply_term_size 的 `screen.resize(rows, cols)`）。
+    fn set_size(&mut self, cols: u16, rows: u16) {
+        self.parser.set_size(
+            NonZeroU16::new(rows).expect("行列已在上游校验过"),
+            NonZeroU16::new(cols).expect("行列已在上游校验过"),
+        );
     }
 
     /// 屏幕现在的行列。
@@ -403,6 +420,29 @@ impl PageSession {
             PageCommand::Send(params) => self.send(params, page_ref),
             PageCommand::Screen => self.screen(),
             PageCommand::ClearScreen(params) => self.clear_screen(params),
+            PageCommand::SetTermSize(params) => self.set_term_size(params),
+        }
+    }
+
+    /// `set_term_size`：终端行列同步（旧版 apply_term_size）。行列写进核心屏幕
+    /// 尺寸；连接开着就把行列交给连接守护，SSH 走 08 的 resize 控制操作同步远端
+    /// 伪终端（串口没有行列，远端什么都不做）。收发页没有终端屏幕。
+    fn set_term_size(&mut self, params: SetTermSizeParams) -> Result<Value, String> {
+        let SetTermSizeParams { cols, rows, .. } = params;
+        if cols == 0 || rows == 0 {
+            return Err("行列必须是正整数".to_owned());
+        }
+        match &mut self.kind {
+            PageKind::Terminal { term, .. } => {
+                term.set_size(cols, rows);
+                if let Phase::Open { writer } = &self.phase {
+                    let _ = writer.send(ConnMsg::Resize { cols, rows });
+                }
+                Ok(json!(SetTermSizeResult { cols, rows }))
+            }
+            PageKind::SendReceive { .. } => {
+                Err("只有终端页有行列，收发页没有 set_term_size".to_owned())
+            }
         }
     }
 
@@ -654,6 +694,12 @@ impl PageSession {
     pub fn note_open(&mut self, writer: mpsc::UnboundedSender<ConnMsg>) {
         // 连接刚守到就被人断开了（换设备/关页）：别把页面翻回已打开。
         if self.is_busy() {
+            // 旧版 on_ssh_established：连接期间窗口可能已变，建立后把最终行列
+            // 同步给远端伪终端（串口没有行列，连接那边什么都不做）。
+            if let PageKind::Terminal { term, .. } = &self.kind {
+                let (cols, rows) = term.size();
+                let _ = writer.send(ConnMsg::Resize { cols, rows });
+            }
             self.phase = Phase::Open { writer };
         }
     }
@@ -751,6 +797,11 @@ fn spawn_guard(key: PageKey, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
                         ConnMsg::Disconnect { peer } => {
                             let peer = peer.as_deref().map(Peer::new);
                             connection.disconnect_client(peer.as_ref());
+                        }
+                        ConnMsg::Resize { cols, rows } => {
+                            // 行列同步尽力而为（旧版 resize 吞错的语义）：串口没有行列，
+                            // 连接那边什么都不做。
+                            connection.resize(u32::from(cols), u32::from(rows)).await;
                         }
                     }
                 }

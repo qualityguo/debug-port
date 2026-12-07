@@ -1074,6 +1074,103 @@ async fn clear_screen_empties_the_core_screen_and_reaches_the_subscribed_shells(
     fixture.instance.shutdown().await;
 }
 
+// ---- 终端行列同步（票 12）：行列写进核心屏幕，SSH 同步远端 pty ----
+
+/// 行列同步：核心屏幕的尺寸真的变了；SSH 连接走 08 的 resize 控制操作，
+/// 测试服务器回读 winsize 确认真变了。
+#[tokio::test]
+async fn set_term_size_resizes_the_core_screen_and_the_remote_pty() {
+    use dbg_transport::testutil::WindowChange;
+
+    let fixture = start().await;
+    let client = fixture.client().await;
+    // 页面翻到已打开：连接建立时的那次行列同步已经发过，之后的同步都是 set_term_size 的。
+    wait_until_page(&client, "SSH 页已打开", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+
+    let result = call(
+        &client,
+        "set_term_size",
+        serde_json::json!({ "page": "gui:1", "cols": 120, "rows": 40 }),
+    )
+    .await;
+    assert_eq!(result["cols"], 120);
+    assert_eq!(result["rows"], 40);
+
+    // 核心屏幕的尺寸：screen 报新尺寸。
+    let (_, size) = screen(&client, "gui:1").await;
+    assert_eq!(size, "120x40");
+
+    // 远端伪终端：建立时同步过一次最终行列（80x24，旧版 on_ssh_established 的语义），
+    // 这次的 120x40 也真的到了板子那一头。
+    let changes = fixture.ssh_board.window_changes(2).await;
+    assert_eq!(
+        changes,
+        vec![
+            WindowChange { cols: 80, rows: 24 },
+            WindowChange {
+                cols: 120,
+                rows: 40
+            },
+        ]
+    );
+
+    fixture.instance.shutdown().await;
+}
+
+/// 串口没有行列：远端无事可做，核心屏幕的尺寸照变。
+#[tokio::test]
+async fn set_term_size_on_a_serial_terminal_page_resizes_the_core_screen() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    call(
+        &client,
+        "set_term_size",
+        serde_json::json!({ "page": "gui:0", "cols": 100, "rows": 30 }),
+    )
+    .await;
+    let (_, size) = screen(&client, "gui:0").await;
+    assert_eq!(size, "100x30");
+
+    fixture.instance.shutdown().await;
+}
+
+/// 行列必须是正整数；收发页没有终端屏幕，屏幕命令给错报错。
+#[tokio::test]
+async fn set_term_size_validates_its_arguments_and_screen_commands_reject_send_receive_pages() {
+    let instance = start_with(vec![Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port: 0,
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    let error = call_err(
+        &client,
+        "set_term_size",
+        serde_json::json!({ "page": "gui:0", "cols": 0, "rows": 24 }),
+    )
+    .await;
+    assert!(error.contains("行列"), "{error}");
+
+    for method in ["screen", "clear_screen", "set_term_size"] {
+        let error = call_err(
+            &client,
+            method,
+            serde_json::json!({ "page": "gui:0", "cols": 80, "rows": 24 }),
+        )
+        .await;
+        assert!(error.contains("收发页"), "{method}: {error}");
+    }
+
+    instance.shutdown().await;
+}
+
 #[tokio::test]
 async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
     // 网络连接归收发页（旧版只有收发页有网络模式）。

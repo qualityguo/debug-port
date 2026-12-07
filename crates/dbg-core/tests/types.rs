@@ -9,7 +9,7 @@ use dbg_core::wire::{
     ClearScreenParams, ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams,
     DisconnectClientParams, DisconnectClientResult, NewPageParams, NewPageResult, PageInfo,
     PageState, PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response,
-    ScreenParams, ScreenResult, SendParams, SendResult,
+    ScreenParams, ScreenResult, SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
 };
 use ts_rs::TS;
 
@@ -76,5 +76,7 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<ScreenResult>(generated("ScreenResult"));
     check::<ClearScreenParams>(generated("ClearScreenParams"));
     check::<ClearScreenResult>(generated("ClearScreenResult"));
+    check::<SetTermSizeParams>(generated("SetTermSizeParams"));
+    check::<SetTermSizeResult>(generated("SetTermSizeResult"));
     check::<serde_json::Value>(json_value_path());
 }
