@@ -1171,6 +1171,74 @@ async fn set_term_size_validates_its_arguments_and_screen_commands_reject_send_r
     instance.shutdown().await;
 }
 
+// ---- 重连语义（票 12）：同目标重连保留画面，换了目标才清屏重来 ----
+
+/// 旧 test_gui_ipc 的三条历史断言：断开画面保留；重连同串口保留；换串口才清屏重来
+/// （旧版 `_reset_terminal` 的触发条件：只在目标变化时清屏）。
+#[tokio::test]
+async fn reconnecting_keeps_the_screen_until_the_target_changes() {
+    let mut fixture = start().await;
+    let client = fixture.client().await;
+    let mut watcher = connect_ws(&fixture.instance).await;
+
+    // 画点内容：板子吐一段带颜色的提示符。
+    let prompt = b"\x1b[32mroot@board:~# \x1b[0m";
+    fixture.serial_board.write(prompt).unwrap();
+    wait_for_screen(&client, "gui:0", "提示符", |text| {
+        text.contains("root@board:~#")
+    })
+    .await;
+    let base = screen(&client, "gui:0").await.0;
+    assert!(!base.is_empty());
+
+    // 断开：画面保留（旧断言「终端断开后画面保留」）。
+    call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": false }),
+    )
+    .await;
+    wait_hung_up(&mut fixture.serial_board).await;
+    assert_eq!(screen(&client, "gui:0").await.0, base);
+
+    // 重连同目标：画面保留（旧断言「终端重连同串口保留历史」）。
+    call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": true }),
+    )
+    .await;
+    wait_until_page(&client, "重连回已打开", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+    assert_eq!(screen(&client, "gui:0").await.0, base);
+
+    // 换目标：清屏重来（旧断言「换串口重开才清屏重来」）。
+    let second = PtyPair::open().unwrap();
+    call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "open": true,
+            "device": second.slave_path().to_string_lossy(),
+        }),
+    )
+    .await;
+    let (text, _) = screen(&client, "gui:0").await;
+    assert_eq!(text, "");
+
+    // 换目标的清屏也通知已订阅外壳（人机共享屏幕：界面照着清）。
+    let frame = next_frame_of(&mut watcher, |frame| matches!(frame, Frame::Clear { .. })).await;
+    let Frame::Clear { page } = frame else {
+        panic!("该是清屏帧：{frame:?}");
+    };
+    assert_eq!(page.0, 1);
+
+    fixture.instance.shutdown().await;
+}
+
 #[tokio::test]
 async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
     // 网络连接归收发页（旧版只有收发页有网络模式）。

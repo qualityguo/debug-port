@@ -194,10 +194,12 @@ impl Core {
         let key = PageKey(self.next_key);
         self.next_key += 1;
         let mut session = PageSession::new(key, kind, title);
-        // 启动页一上来就连（旧版开窗即恢复各页面的连接）。
+        // 启动页一上来就连（旧版开窗即恢复各页面的连接）。第一次打开算换目标，
+        // 屏幕清过这件事看一眼摘掉：此刻还没有外壳，广播是空操作。
         if let Err(error) = session.open_connection(&self.handle) {
             tracing::warn!(page = key.0, %error, "页面的连接开不了");
         }
+        let _ = session.take_screen_cleared();
         self.pages.push(session);
     }
 
@@ -506,7 +508,13 @@ impl Core {
         };
         // 同一页面上还欠着的 connect 先按现状回答，别压着旧问题。
         self.settle_connects(self.pages[index].key());
-        match self.pages[index].connect(&params, &self.handle) {
+        let key = self.pages[index].key();
+        let opened = self.pages[index].connect(&params, &self.handle);
+        // 换目标重开清了屏幕的话，先广播清屏通知再回答（外壳先清再收到回话）。
+        if self.pages[index].take_screen_cleared() {
+            self.broadcast_screen_clear(key);
+        }
+        match opened {
             Err(error) => {
                 let _ = reply.send(Response::error(id, error));
             }
@@ -516,7 +524,6 @@ impl Core {
                 let _ = reply.send(Response::ok(id, serde_json::to_value(info).unwrap()));
             }
             Ok(true) => {
-                let key = self.pages[index].key();
                 self.pending_connects.push(PendingConnect {
                     key,
                     id,

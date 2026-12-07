@@ -595,7 +595,8 @@ async fn pages_lists_the_pages_with_the_ids_the_other_methods_take() {
     for page in &listed {
         assert!(page.connected, "{} 没连上", page.id);
         assert_eq!(page.charset, "utf-8");
-        assert_eq!(page.supported, ["send", "recv"]);
+        // screen 随票 12 落地：终端页报全量（旧版两页都报 send/recv/screen）。
+        assert_eq!(page.supported, ["send", "recv", "screen"]);
     }
 
     fixture.instance.shutdown().await;

@@ -132,7 +132,13 @@ impl TermScreen {
     /// 行间以换行相连；`size` 是 `列x行` 字符串。
     fn snapshot(&self) -> (String, String) {
         let (cols, rows) = self.size();
-        let mut lines: Vec<String> = self.parser.screen().rows(0, cols).collect();
+        // 行尾空白照旧版 rstrip：显式写进格子的空格也不留。
+        let mut lines: Vec<String> = self
+            .parser
+            .screen()
+            .rows(0, cols)
+            .map(|line| line.trim_end().to_owned())
+            .collect();
         while lines.last().is_some_and(|line| line.is_empty()) {
             lines.pop();
         }
@@ -327,6 +333,8 @@ pub struct PageSession {
     clients: Vec<String>,
     /// 屏幕清过没有（清屏接口、换目标重开），核心把清屏通知广播完就摘走。
     screen_cleared: bool,
+    /// 上次连接的目标（旧版 `_last_target`）：同目标重连保留画面，换了才清屏重来。
+    last_target: Option<String>,
 }
 
 impl PageSession {
@@ -340,6 +348,7 @@ impl PageSession {
             stream: StreamLog::new(),
             clients: Vec::new(),
             screen_cleared: false,
+            last_target: None,
         }
     }
 
@@ -638,6 +647,18 @@ impl PageSession {
             .connection_spec()
             .ok_or_else(|| "没有选择串口设备".to_owned())?;
         let waits_establishment = !matches!(spec, Spec::TcpClient(_));
+        // 旧版 open_port/open_ssh：只在目标变化时清屏重来，同目标重连保留画面
+        // （重连不丢上下文）。判定用页面的连接目标字符串，目标相同的重开不算换。
+        if matches!(self.kind, PageKind::Terminal { .. }) {
+            let target = self.current_device();
+            if self.last_target.as_deref() != target.as_deref() {
+                if let PageKind::Terminal { term, .. } = &mut self.kind {
+                    **term = TermScreen::default();
+                }
+                self.screen_cleared = true;
+            }
+            self.last_target = target;
+        }
         self.phase = Phase::Connecting;
         self.guard = Some(spawn_guard(self.key, spec, core.clone()));
         Ok(waits_establishment)
