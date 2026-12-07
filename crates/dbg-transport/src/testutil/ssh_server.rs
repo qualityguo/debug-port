@@ -88,6 +88,11 @@ impl SshTestServer {
         Self::start_with(true, port).await
     }
 
+    /// 起一个拒收密码的服务器，监听给定的端口（假板子演认证失败用）。
+    pub async fn start_rejecting_on(port: u16) -> io::Result<Self> {
+        Self::start_with(false, port).await
+    }
+
     async fn start_with(accept_password: bool, port: u16) -> io::Result<Self> {
         let key =
             PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).map_err(io::Error::other)?;

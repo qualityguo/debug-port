@@ -39,9 +39,13 @@ const KEY_NAMES: &[(&[u8], &[u8])] = &[
 ];
 
 /// ANSI 演示（--demo-ansi）：票 21 的仿真要点一样一份，可见文本都是中文词。
+/// 开头先清屏回原点：光标定位是绝对行列，清了才不管两头的滚屏位置差多少，
+/// 两边（vt100 和 xterm）画出来的是同一张版面。
 const ANSI_DEMO: &str = concat!(
+    "\x1b[2J\x1b[H",
     "\x1b[1m加粗\x1b[0m \x1b[3m斜体\x1b[0m \x1b[4m下划线\x1b[0m \x1b[7m反显\x1b[0m",
     " \x1b[31m16色红\x1b[0m \x1b[32m16色绿\x1b[0m \x1b[38;5;208m256色橙\x1b[0m\r\n",
+    "\r\n",
     "\x1b[3;5H定位在这\r\n",
     "宽字符：调试终端\r\n",
     "root@board:~# ",
@@ -54,6 +58,7 @@ async fn main() {
     let mut say_every = 0u64;
     let mut echo_keys = false;
     let mut demo_ansi = false;
+    let mut reject_passwords = false;
     let mut serve_file: Option<std::path::PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -81,6 +86,7 @@ async fn main() {
             }
             "--echo-keys" => echo_keys = true,
             "--demo-ansi" => demo_ansi = true,
+            "--reject-passwords" => reject_passwords = true,
             "--serve-file" => {
                 serve_file = Some(std::path::PathBuf::from(
                     args.next().expect("--serve-file 后面给文件路径"),
@@ -90,9 +96,12 @@ async fn main() {
         }
     }
 
-    let board = SshTestServer::start_on(port)
-        .await
-        .expect("起得来测试服务器");
+    let board = if reject_passwords {
+        SshTestServer::start_rejecting_on(port).await
+    } else {
+        SshTestServer::start_on(port).await
+    }
+    .expect("起得来测试服务器");
     println!(
         "假板子在 ssh://root@{} ，密码是 secret。Ctrl+C 退出。",
         board.addr()
@@ -145,25 +154,36 @@ async fn main() {
     }
 
     // 回显：测试服务器里没有伪终端的行规程，键盘回显由这里做。
-    // 敲进来的行也留一份，回车时看看是不是“cat”。
+    // 敲进来的行也留一份，回车时看看是哪条命令。
     let mut consumed = 0usize;
     let mut line = Vec::new();
     loop {
-        let got =
+        // 先等第一个字节，再把转眼就到的后续字节一并收进来：
+        // 转义序列（\x1b[A 这类）分几次到也别拆开回显。
+        let start = consumed;
+        let mut got =
             match tokio::time::timeout(Duration::from_millis(20), board.received(consumed + 1))
                 .await
             {
                 Ok(data) => data,
                 Err(_) => continue,
             };
-        let fresh = &got[consumed..];
         consumed = got.len();
+        while let Ok(data) =
+            tokio::time::timeout(Duration::from_millis(5), board.received(consumed + 1)).await
+        {
+            got = data;
+            consumed = got.len();
+        }
+        let fresh = &got[start..];
         let mut echo = Vec::new();
         let mut cursor = 0usize;
         while cursor < fresh.len() {
             // --echo-keys：已知控制序列先于单字节回显成可读名字。
-            if echo_keys && let Some((sequence, name)) =
-                KEY_NAMES.iter().find(|(sequence, _)| fresh[cursor..].starts_with(sequence))
+            if echo_keys
+                && let Some((sequence, name)) = KEY_NAMES
+                    .iter()
+                    .find(|(sequence, _)| fresh[cursor..].starts_with(sequence))
             {
                 echo.extend_from_slice(name);
                 cursor += sequence.len();
@@ -175,7 +195,7 @@ async fn main() {
                 b'\r' | b'\n' => {
                     if byte == b'\r' {
                         echo.extend_from_slice(b"\r\n");
-                        execute(&board, &line, &serve_file);
+                        echo.extend(execute(&board, &line, &serve_file));
                         line.clear();
                     }
                 }
@@ -205,50 +225,52 @@ async fn main() {
     }
 }
 
-/// 一条敲进来的命令（回车收到的 line）：cat 吐文件，lines N 吐 N 行编号行，
+/// 一条敲进来的命令（回车收到的 line）的回音：cat 吐文件，lines N 吐 N 行编号行，
 /// top 按当前伪终端行列铺满一屏，demo 重放 ANSI 演示。别的原样答一句。
-fn execute(board: &SshTestServer, line: &[u8], serve_file: &Option<std::path::PathBuf>) {
+/// 回的是字节，交给调用方按序拼进回显（旧假板子的顺序一字不差）。
+fn execute(board: &SshTestServer, line: &[u8], serve_file: &Option<std::path::PathBuf>) -> Vec<u8> {
+    let mut out = Vec::new();
     let text = String::from_utf8_lossy(line).to_string();
     if text == "cat" {
         match serve_file {
             Some(path) => match std::fs::read(path) {
                 Ok(content) => {
                     eprintln!("cat：吐 {} 字节", content.len());
-                    board.write(&content);
+                    out.extend_from_slice(&content);
                 }
-                Err(error) => board.write(format!("cat: {error}\r\n").into_bytes()),
+                Err(error) => out.extend_from_slice(format!("cat: {error}\r\n").as_bytes()),
             },
-            None => board.write("cat: 没给 --serve-file\r\n".as_bytes()),
+            None => out.extend_from_slice("cat: 没给 --serve-file\r\n".as_bytes()),
         }
-        board.write(b"root@board:~# ");
-        return;
+        out.extend_from_slice(b"root@board:~# ");
+        return out;
     }
-    if let Some(count) = text.strip_prefix("lines ").and_then(|count| count.trim().parse().ok()) {
-        let mut out = Vec::new();
+    if let Some(count) = text
+        .strip_prefix("lines ")
+        .and_then(|count| count.trim().parse().ok())
+    {
         for i in 1..=count {
             out.extend_from_slice(format!("{i:04} of {count}\r\n").as_bytes());
         }
         out.extend_from_slice(b"root@board:~# ");
-        board.write(&out);
-        return;
+        return out;
     }
     if text == "top" {
         // 行列同步的那半边：铺满用的行列就是远端伪终端自己的（界面 set_term_size
         // 同步过来的），铺满几行就是几行。
         let (cols, rows) = board.window_size();
-        let mut out = Vec::new();
         for row in 1..=rows {
             let label = format!("row {row}");
             let fill = "x".repeat((cols as usize).saturating_sub(label.len()));
             out.extend_from_slice(format!("\x1b[{row};1H{label}{fill}").as_bytes());
         }
         out.extend_from_slice(b"\x1b[1;1H");
-        board.write(&out);
-        return;
+        return out;
     }
     if text == "demo" {
-        board.write(ANSI_DEMO.as_bytes());
-        return;
+        out.extend_from_slice(ANSI_DEMO.as_bytes());
+        return out;
     }
-    board.write(b"you typed it.\r\nroot@board:~# ");
+    out.extend_from_slice(b"you typed it.\r\nroot@board:~# ");
+    out
 }

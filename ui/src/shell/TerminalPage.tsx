@@ -99,18 +99,21 @@ export function TerminalPage({ page, token, active, notify }: Props) {
   // props.page 只管初值（App 的页面列表还没有事件，见 poll）。
   const [info, setInfo] = useState(page)
   const infoRef = useRef(page)
-  const setAndNoteInfo = (next: PageInfo) => {
+  const setAndNoteInfo = (next: PageInfo, forceReason = false) => {
     const previous = infoRef.current
     infoRef.current = next
     setInfo(next)
     // 回到已关闭还带着原因（认证失败、远端断开、串口拔出）：照旧版的弹窗
     // 文案形状落到状态栏提示上，页面信息里也如实亮出来。只在原因「新」的
-    // 那一刻提示——按秒轮询拿到的同一份原因不重复报。
+    // 那一刻提示——按秒轮询拿到的同一份原因不重复报；connect 的回答走
+    // forceReason（人再试一次同样的错，也该再听到一次）。
     const freshClose =
       next.state === 'closed' &&
       next.reason !== null &&
       next.reason !== undefined &&
-      (previous.state !== 'closed' || previous.reason !== next.reason)
+      (forceReason ||
+        previous.state !== 'closed' ||
+        previous.reason !== next.reason)
     if (freshClose) {
       const title = next.conn_type === 'ssh' ? 'SSH 错误' : '串口错误'
       notifyRef.current(`${title}：${next.reason}`)
@@ -333,7 +336,8 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     }
   }, [active, everActive])
 
-  // 右键菜单开着时，点别处、再右键、Esc 都把它收掉。
+  // 右键菜单开着时，点别处（click，别用 mousedown——菜单按钮自己也是先按下
+  // 再抬起）、Esc 把它收掉；右键不收，免得和打开菜单的那次右键打架。
   useEffect(() => {
     if (menu === null) {
       return
@@ -344,12 +348,10 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         close()
       }
     }
-    window.addEventListener('mousedown', close)
-    window.addEventListener('contextmenu', close)
+    window.addEventListener('click', close)
     window.addEventListener('keydown', onKeyDown)
     return () => {
-      window.removeEventListener('mousedown', close)
-      window.removeEventListener('contextmenu', close)
+      window.removeEventListener('click', close)
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [menu])
@@ -372,7 +374,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       return
     }
     const next = answer.result as PageInfo
-    setAndNoteInfo(next)
+    setAndNoteInfo(next, true)
     if (next.state === 'open') {
       notifyRef.current(`已打开 ${next.target}`)
     }
