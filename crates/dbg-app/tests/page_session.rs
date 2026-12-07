@@ -1340,3 +1340,142 @@ async fn screen_returns_the_last_40_lines_of_the_receive_log() {
 
     instance.shutdown().await;
 }
+
+// ---- recv 的最终语义（票 13）// ---- recv 的最终语义（票 13）：异步等待、每读者增量解码、clean、hex/pending ----
+
+#[tokio::test]
+async fn recv_answers_the_moment_data_arrives_within_the_timeout() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+
+    // 没数据且 timeout 为 0：马上回答，不扣着（旧版 timeout<=0 不等）。
+    let started = tokio::time::Instant::now();
+    let recv = client.recv(recv_params("gui:0", 0.0)).await.unwrap();
+    assert_eq!(recv.bytes, 0);
+    assert!(started.elapsed() < Duration::from_millis(500), "空等不该挂住");
+
+    // 200 毫秒后才有数据：recv 等到它，数据一到就回来，不等满超时。
+    let mut board = Board::connect(addr).await;
+    let writer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        board.stream.write_all(b"wake").await.unwrap();
+    });
+    let started = tokio::time::Instant::now();
+    let recv = client.recv(recv_params("gui:0", 5.0)).await.unwrap();
+    let waited = started.elapsed();
+    writer.await.unwrap();
+    assert_eq!(recv.text, "wake", "等到的新数据");
+    assert!(
+        waited >= Duration::from_millis(180),
+        "数据 200 毫秒后才来，不该提前回来：{waited:?}"
+    );
+    assert!(
+        waited <= Duration::from_millis(1200),
+        "数据到了就该回答，不该等满超时：{waited:?}"
+    );
+
+    // 超时：安静页面等满 300 毫秒，回答是空的。
+    let started = tokio::time::Instant::now();
+    let recv = client.recv(recv_params("gui:0", 0.3)).await.unwrap();
+    assert_eq!(recv.bytes, 0);
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(280) && waited <= Duration::from_secs(2),
+        "该等满超时再答：{waited:?}"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_decodes_incrementally_per_reader_across_calls() {
+    let (instance, addr, client, _ui, probe) = start_sr().await;
+    set_options(&client, options("gui:0", json!({ "rx_charset": "utf-8" }))).await;
+    let mut board = Board::connect(addr).await;
+
+    // 附录 B.6 第一条：写入 board ready 加换行后读，文本正好是它；紧接着再读 0 字节。
+    board.write(&probe, b"board ready\n").await;
+    let recv = client.recv(recv_params("gui:0", 2.0)).await.unwrap();
+    assert_eq!(recv.text, "board ready\n");
+    let recv = client.recv(recv_params("gui:0", 0.2)).await.unwrap();
+    assert_eq!(recv.bytes, 0, "游标消费完应为空（旧断言）");
+
+    // GBK 半字符跨调用拼起来（附录 C 第 2 条的行为修正）。
+    set_options(&client, options("gui:0", json!({ "rx_charset": "gbk" }))).await;
+    board.write(&probe, &[0xBA]).await; // 「汉」的前一半
+    let recv = client.recv(recv_params("gui:0", 0.5)).await.unwrap();
+    assert_eq!((recv.bytes, recv.text.as_str()), (1, ""), "半个字符先不吐");
+    board.write(&probe, &[0xBA]).await; // 后一半
+    let recv = client.recv(recv_params("gui:0", 0.5)).await.unwrap();
+    assert_eq!(recv.text, "汉", "解码状态跨调用连续，两半拼成一字");
+
+    // 每读者一份：我的解码器先攒着半个 0xBA，后连的读者拿同样的 0x41，
+    // 解码结果按它自己的状态算。
+    board.write(&probe, &[0xBA]).await; // 又半个「汉」，攒在我的解码器里
+    let recv = client.recv(recv_params("gui:0", 0.5)).await.unwrap();
+    assert_eq!((recv.bytes, recv.text.as_str()), (1, ""));
+    let late = LocalClient::connect(instance.addr(), instance.token()).await.unwrap();
+    board.write(&probe, &[0x41]).await; // 0xBA 在 GBK 里是合法首字节
+    let mine = client.recv(recv_params("gui:0", 0.5)).await.unwrap();
+    let theirs = late.recv(recv_params("gui:0", 0.5)).await.unwrap();
+    assert_eq!(mine.text, "篈", "我的解码器记得前半个 0xBA（BA 41 = 篈）");
+    assert_eq!(theirs.text, "A", "新读者的解码器是自己的，从干净状态解");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_clean_uses_a_persistent_scrubber_for_take_and_a_fresh_one_for_peek() {
+    let (instance, addr, client, _ui, probe) = start_sr().await;
+    set_options(&client, options("gui:0", json!({ "rx_charset": "utf-8" }))).await;
+    let mut board = Board::connect(addr).await;
+
+    // 附录 B.6 第二条：只看不取并开清洗，文本含 RED plain、不含 ESC；
+    // 之后原样读取仍含 ESC——peek 没动游标，也没动清洗状态。
+    board.write(&probe, b"\x1b[31mRED \x1b[0mplain").await;
+    let mut clean_peek = recv_params("gui:0", 1.0);
+    clean_peek.peek = true;
+    clean_peek.clean = true;
+    let recv = client.recv(clean_peek.clone()).await.unwrap();
+    assert!(recv.text.contains("RED plain"), "{}", recv.text);
+    assert!(!recv.text.contains('\x1b'), "{}", recv.text);
+    let raw_peek = recv_params("gui:0", 0.2);
+    let recv = client.recv(raw_peek).await.unwrap();
+    assert!(recv.text.starts_with("\x1b[31m"), "原样读取仍含控制序列");
+
+    // 附录 B.6 第三条：OSC 长串分两次 take+clean，读者级清洗器跨调用连续，
+    // 长串不落一个字，CLEAN 完好。
+    board.write(&probe, b"\x1b]3008;start=abc").await;
+    let mut clean_take = recv_params("gui:0", 1.0);
+    clean_take.clean = true;
+    let recv = client.recv(clean_take.clone()).await.unwrap();
+    assert_eq!(recv.text, "", "长串前半被状态机吞着");
+    board.write(&probe, b";cwd=/home\x1b\\CLEAN\n").await;
+    let recv = client.recv(clean_take).await.unwrap();
+    assert_eq!(recv.text, "CLEAN\n");
+    assert!(!recv.text.contains("3008"));
+    assert!(!recv.text.contains("cwd="));
+    let _ = clean_peek;
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn recv_hex_is_always_the_raw_bytes_and_pending_is_whats_left() {
+    let (instance, addr, client, _ui, probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    board.write(&probe, b"abcdef").await;
+    let mut small = recv_params("gui:0", 1.0);
+    small.max_bytes = 4;
+    let recv = client.recv(small).await.unwrap();
+    assert_eq!(
+        (recv.text.as_str(), recv.hex.as_str(), recv.bytes),
+        ("abcd", "61 62 63 64", 4),
+        "hex 字段始终是原始字节"
+    );
+    assert_eq!(recv.pending, 2, "pending 是取完后剩的");
+    let recv = client.recv(recv_params("gui:0", 1.0)).await.unwrap();
+    assert_eq!((recv.text.as_str(), recv.pending), ("ef", 0));
+
+    instance.shutdown().await;
+}
