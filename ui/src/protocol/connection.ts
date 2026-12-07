@@ -1,7 +1,8 @@
-// 界面连本地接口的那一层：握手、把流帧拼成字符、调方法。终端本身不在这里。
-import type { CoreEvent } from '../generated/CoreEvent'
+// 界面连本地接口的那一层：握手、把流帧拼成字符、调方法、接核心推来的事件。
+// 终端本身不在这里。
 import type { Request } from '../generated/Request'
 import type { Response } from '../generated/Response'
+import type { CoreEvent } from '../generated/CoreEvent'
 import { decodeFrame, encodeWrite, type Page, type StreamFrame } from './frame'
 
 export type Status = 'connecting' | 'connected' | 'disconnected'
@@ -48,8 +49,11 @@ export class CoreConnection {
   /** 终端收到的字符。一帧可能只有半个字符，这里给的总是拼好的。 */
   onOutput: (text: string) => void = () => {}
   onStatus: (status: Status) => void = () => {}
-  /** 核心推过来的事件（票 13 的 page_log 起步）。文本帧没有 `id`、带 `event` 字段的就是。 */
+  /** 核心推来的事件（页面清单变化、显示日志增量）。不是方法回答。 */
   onEvent: (event: CoreEvent) => void = () => {}
+  /** 核心广播的清屏帧到了（只有盯着的那页会喊）：这个页面的屏幕被清了，
+   *  字节流本身不动。界面（终端页）收到就清自己的画面。 */
+  onClear: (page: Page) => void = () => {}
   /** 盯着的页面的字节流统计；页面没选定时不动。 */
   readonly stats = new ByteStreamStats()
 
@@ -163,6 +167,11 @@ export class CoreConnection {
       return
     }
     if (frame.kind !== 'stream') {
+      // 清屏帧：核心里那半边的屏幕被清了（clear_screen 或换目标重开），
+      // 盯着这页的外壳同步清自己的画面；别的页不理。
+      if (frame.kind === 'clear' && frame.page === this.page) {
+        this.onClear(frame.page)
+      }
       return
     }
     if (this.page === null) {

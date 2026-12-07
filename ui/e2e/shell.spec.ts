@@ -63,9 +63,11 @@ test.describe('冒烟：收发页占位', () => {
     await shell.page.reload()
     await expect(shell.page.locator('.status')).toHaveText('已连接')
     // 连接区亮出三态与类型，标签栏可见收发页。
-    await expect(shell.page.locator('.send-receive .conn-state')).toContainText('已关闭')
-    await expect(shell.page.locator('.send-receive .conn-type')).toHaveValue('serial')
-    await expect(shell.page.locator('.tabbar .tab', { hasText: '收发' })).toBeVisible()
+    // 首次默认两页在（票 19：收发、终端），经接口开的这条叫收发 2，认准它那份。
+    const created = shell.page.locator('.page-slot').nth(2)
+    await expect(created.locator('.conn-state')).toContainText('已关闭')
+    await expect(created.locator('.conn-type')).toHaveValue('serial')
+    await expect(shell.page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
   })
 })
 

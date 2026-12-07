@@ -579,8 +579,38 @@ impl PageSession {
         matches!(self.phase, Phase::Open { .. })
     }
 
+    /// 终端页 SSH 这侧的凭据（主机、端口、用户）。只有终端页且已在 SSH 模式才给，
+    /// 连接开好了之后由核心写进设置（票 21 的 SSH 记忆；密码不进设置）。
+    pub fn ssh_credentials(&self) -> Option<(String, u16, String)> {
+        match &self.kind {
+            PageKind::Terminal {
+                mode: TermMode::Ssh,
+                ssh,
+                ..
+            } => Some((ssh.host.clone(), ssh.port, ssh.user.clone())),
+            _ => None,
+        }
+    }
+
     fn is_busy(&self) -> bool {
         !matches!(self.phase, Phase::Closed { .. })
+    }
+
+    /// 连接的三态（[`PageInfo::state`] 的来源）。
+    pub fn state(&self) -> PageState {
+        match &self.phase {
+            Phase::Closed { .. } => PageState::Closed,
+            Phase::Connecting => PageState::Connecting,
+            Phase::Open { .. } => PageState::Open,
+        }
+    }
+
+    /// 回到已关闭的原因（串口拔出、远端断开）；主动关闭和开着的时候没有。
+    pub fn reason(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Closed { reason } => reason.as_deref(),
+            _ => None,
+        }
     }
 
     /// `pages` 里这个页面的样子。id 由调用方按位置编好带进来。

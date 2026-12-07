@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::frame::PageId;
+use crate::wire::methods::PageInfo;
 
 /// 推送事件。每页的显示日志追加是第一个，后面的界面需要的推送往枚举里加。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -25,5 +26,12 @@ pub enum CoreEvent {
         seq: u64,
         /// 追加的文本，行尾换行已含在内。
         text: String,
+    },
+    /// 页面清单变了（新建、关闭、排序、连接的三态变化）：整表推给外壳，
+    /// 外壳照单全收，不自己拼增量。页面的字节和计数不进来——它们一跳一跳地变，
+    /// 不值得为它们广播（票 19：标签壳靠这份清单跟着核心走，MCP 远程关页也在其中）。
+    PagesChanged {
+        /// 全量页面清单，次序就是标签的次序；`id` 已按位置重算。
+        pages: Vec<PageInfo>,
     },
 }

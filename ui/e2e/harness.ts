@@ -4,16 +4,17 @@
 //   临时端口；地址和令牌从实例发现文件读（DEBUG_PORT_INSTANCE_DIR 指临时目录），
 //   不靠进程打印的那行。
 // - 设置目录（XDG_CONFIG_HOME）也指临时目录：测试不碰真实的用户配置（spec 测试隔离）。
-// - 板子那一头用假板子充当（接缝 4）：--port 0 起在临时端口，地址从它的打印里读。
+// - 板子那一头用假板子充当（接缝 4）：--port 0 起在临时端口，地址从它的打印里读；
+//   串口场景用 PTY 回声板子。重启恢复的场景要连着起两回，起实例的抓手单独成函数。
 // - 导航地址带令牌 # 片段（ADR 0003）：从核心自己的地址进来，来源天然合法，
 //   不绕访问控制。
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { test as base, type Page } from '@playwright/test'
+import { expect, test as base, type Page } from '@playwright/test'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const DEBUG_PORT = join(REPO_ROOT, 'target', 'debug', 'debug-port')
@@ -21,12 +22,13 @@ const FAKE_BOARD = join(REPO_ROOT, 'target', 'debug', 'examples', 'fake_board')
 
 const WAIT = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
-/** 场景要的启动页：不带页、带 --serial 启动页、带 --ssh 启动页（板子接假板子）、
- * 收发页（票 20 的场景用；serve 还没有按种类开启动页的参数，夹具经接口开一页）。 */
+/** 场景要的启动页：不带页、带 --serial 启动页、带 --ssh 启动页（板子接假板子；
+ *  SSH 那格可选拒收密码，认证失败的场景用，默认来者不拒）、收发页（票 20 的场景用；
+ *  serve 还没有按种类开启动页的参数，夹具经接口开一页）。 */
 export type Startup =
   | { kind: 'plain' }
   | { kind: 'serial' }
-  | { kind: 'ssh' }
+  | { kind: 'ssh'; rejectPasswords?: boolean }
   | { kind: 'send-receive' }
   | { kind: 'send-receive-pty' }
 
@@ -38,11 +40,127 @@ export interface PtyBoard {
   unplug: () => void
 }
 
+/** 自己起一个实例的抓手：重启恢复的场景要连着起两回（票 19）。 */
+export interface ServeOptions {
+  /** 设置目录（XDG_CONFIG_HOME）：两回共用同一份，重启才恢复得出来。 */
+  configDir: string
+  instanceDir: string
+  startup: Startup
+}
+
+export interface ServeHandle {
+  /** 实例的带令牌地址（# 片段里是令牌）。 */
+  url: string
+  /** 假板子的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
+  ssh: { target: string; password: string } | null
+  /** 假板子的地址（ssh://root@host:port；serial 启动页没有板子，是 null）。 */
+  boardAddr: string | null
+  /** 挂断板子那一头（远端断开的场景用它）。 */
+  killBoard: () => void
+  /** 实例的临时配置目录（设置文件在 debug-port/settings.json）。 */
+  configDir: string
+  /** send-receive-pty 启动时的 PTY 回声板子。 */
+  board?: PtyBoard
+  /** 收尾：先 TERM 后 KILL，假板子跟着一起收。 */
+  stop: () => Promise<void>
+}
+
+/** 起一个真的 `serve` 实例：临时实例目录、地址和令牌从发现文件读。 */
+export async function startServe(options: ServeOptions): Promise<ServeHandle> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    DEBUG_PORT_INSTANCE_DIR: options.instanceDir,
+    XDG_CONFIG_HOME: options.configDir,
+    RUST_LOG: 'warn',
+  }
+  // 收尾先杀核心：它退了，假板子跟着没人管，一起收。
+  const procs: ChildProcess[] = []
+  let fakeBoardProc: ChildProcess | null = null
+  let boardAddr: string | null = null
+  let board: PtyBoard | undefined
+  const args = ['serve', '--listen', '127.0.0.1:0']
+
+  if (options.startup.kind === 'ssh') {
+    // --say-every 让板子每两秒报一次时：外壳加入之前的字节流不回放，
+    // 晚到的外壳靠它和新键入看得到数据在流。--echo-keys/--demo-ansi 是
+    // 票 21 场景要的回显与演示能力（键入路径的断言照样成立）。
+    const boardArgs = ['--port', '0', '--say-every', '2', '--echo-keys', '--demo-ansi']
+    if (options.startup.rejectPasswords === true) {
+      boardArgs.push('--reject-passwords')
+    }
+    const started = await startFakeBoard(procs, env, boardArgs)
+    fakeBoardProc = started.proc
+    boardAddr = started.addr
+    args.push('--ssh', `root@${started.addr}`)
+    env.DEBUG_PORT_SSH_PASSWORD = 'secret'
+  }
+  if (options.startup.kind === 'serial') {
+    // 设备路径是编的：启动页不挑设备在不在，页面照开、连接如实回已关闭。
+    args.push('--serial', '/dev/ttyNOSUCH9:115200')
+  }
+
+  if (options.startup.kind === 'send-receive' || options.startup.kind === 'send-receive-pty') {
+    // 收发页场景要一张空白的收发页当起点（票 20 的场景按单页写的定位器）。
+    // 首启默认两页（票 19）会让全局定位器撞上第二份，所以这里以「存下来的
+    // 标签」的方式起：恢复归核心（ADR 0002），重建出恰好一条收发页，
+    // 开在外壳进来之前，首屏就有。
+    const settingsDir = join(options.configDir, 'debug-port')
+    mkdirSync(settingsDir, { recursive: true })
+    writeFileSync(
+      join(settingsDir, 'settings.json'),
+      JSON.stringify({
+        tabs: { keys: ['send_receive'], titles: ['收发'], current: 0 },
+      }),
+    )
+    if (options.startup.kind === 'send-receive-pty') {
+      board = await startPtyBoard(procs)
+    }
+  }
+
+  const core = spawn(DEBUG_PORT, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
+  procs.unshift(core)
+  let stderrTail = ''
+  core.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString()).slice(-4000)
+  })
+
+  const info = await readDiscovery(options.instanceDir, core, stderrTail)
+
+  const url = `http://${info.addr}/#${info.token}`
+  return {
+    url,
+    ssh:
+      boardAddr === null
+        ? null
+        : { target: boardAddr, password: String(env.DEBUG_PORT_SSH_PASSWORD) },
+    boardAddr,
+    killBoard: () => {
+      if (fakeBoardProc === null) {
+        throw new Error('这个启动页没有假板子可挂断')
+      }
+      fakeBoardProc.kill('SIGKILL')
+    },
+    configDir: options.configDir,
+    board,
+    stop: async () => {
+      await stop(procs)
+    },
+  }
+}
+
 export interface Shell {
   /** 开到带令牌地址上的页面。 */
   page: Page
   /** 实例的带令牌地址（# 片段里是令牌）。 */
   url: string
+  /** 假板子的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
+  ssh: { target: string; password: string } | null
+  /** 假板子的地址（ssh://root@host:port；serial 启动页没有板子，是 null）。 */
+  boardAddr: string | null
+  /** 挂断板子那一头（远端断开的场景用它）。 */
+  killBoard: () => void
+  /** 实例的临时配置目录（设置文件在 debug-port/settings.json）。 */
+  configDir: string
   /** send-receive-pty 启动时的 PTY 回声板子。 */
   board?: PtyBoard
 }
@@ -52,81 +170,65 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
 
   shell: async ({ startup, page }, use) => {
     const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-'))
-    const instanceDir = join(work, 'instances')
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      DEBUG_PORT_INSTANCE_DIR: instanceDir,
-      XDG_CONFIG_HOME: join(work, 'config'),
-      RUST_LOG: 'warn',
-    }
-    // 收尾先杀核心：它退了，假板子跟着没人管，一起收。
-    const procs: ChildProcess[] = []
-    const args = ['serve', '--listen', '127.0.0.1:0']
-
+    let served: ServeHandle | null = null
     try {
-      if (startup.kind === 'ssh') {
-        // --say-every 让板子每两秒报一次时：外壳加入之前的字节流不回放，
-        // 晚到的外壳靠它和新键入看得到数据在流。
-        args.push('--ssh', `root@${await startFakeBoard(procs, env)}`)
-        env.DEBUG_PORT_SSH_PASSWORD = 'secret'
-      }
-      if (startup.kind === 'serial') {
-        // 设备路径是编的：启动页不挑设备在不在，页面照开、连接如实回已关闭。
-        args.push('--serial', '/dev/ttyNOSUCH9:115200')
-      }
-
-      const core = spawn(DEBUG_PORT, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
-      procs.unshift(core)
-      let stderrTail = ''
-      core.stderr?.on('data', (chunk: Buffer) => {
-        stderrTail = (stderrTail + chunk.toString()).slice(-4000)
+      served = await startServe({
+        configDir: join(work, 'config'),
+        instanceDir: join(work, 'instances'),
+        startup,
       })
-
-      const info = await readDiscovery(instanceDir, core, stderrTail)
-
-      let board: PtyBoard | undefined
-      if (startup.kind === 'send-receive' || startup.kind === 'send-receive-pty') {
-        // 收发页场景：serve 的启动页只有终端两种（M0 的 --serial/--ssh），收发页
-        // 经接口开（new_page 默认种类就是收发页），开在外壳进来之前，首屏就有。
-        await callMethod(info, 'new_page', { plugin: 'send_receive' })
-        if (startup.kind === 'send-receive-pty') {
-          board = await startPtyBoard(procs)
-        }
-      }
-
-      const url = `http://${info.addr}/#${info.token}`
-      await page.goto(url)
-      await use({ page, url, board })
+      await page.goto(served.url)
+      await use({
+        page,
+        url: served.url,
+        ssh: served.ssh,
+        boardAddr: served.boardAddr,
+        killBoard: served.killBoard,
+        configDir: served.configDir,
+        board: served.board,
+      })
     } finally {
-      await stop(procs)
+      await served?.stop()
       rmSync(work, { recursive: true, force: true })
     }
   },
 })
 
-/** 在实例上打一条方法调用并等回答（夹具自用：开收发页）。 */
-async function callMethod(
-  info: { addr: string; token: string },
+/** 经界面的页面调一个本地接口方法（另开一条 WebSocket，不碰外壳自己的那条）。 */
+export function callMethod<R = unknown>(
+  page: Page,
   method: string,
-  params: unknown,
-): Promise<void> {
-  const ws = new WebSocket(`ws://${info.addr}/ws?token=${info.token}`)
-  await new Promise<void>((resolve, reject) => {
-    ws.addEventListener('open', () => {
-      ws.send(JSON.stringify({ id: 1, method, params }))
-    })
-    ws.addEventListener('message', (event) => {
-      const answer = JSON.parse(String(event.data)) as { ok: boolean; error: string | null }
-      if (answer.ok) {
-        resolve()
-      } else {
-        reject(new Error(`${method} 没成功：${answer.error ?? '没说原因'}`))
-      }
-      ws.close()
-    })
-    ws.addEventListener('error', () => reject(new Error('接口连不上')))
-  })
+  params: Record<string, unknown>,
+): Promise<{ ok: boolean; error: string | null; result: R }> {
+  return page.evaluate(
+    ({ method, params }) =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://${location.host}/ws?token=${location.hash.slice(1)}`)
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
+        ws.onmessage = (event) => {
+          resolve(JSON.parse(String(event.data)))
+          ws.close()
+        }
+        ws.onerror = () => reject(new Error('接口连不上'))
+      }),
+    { method, params },
+  )
 }
+
+/** 轮询某个页面的连接三态，等它落到 `want`（开连接是异步的）。 */
+export async function waitPageState(page: Page, pageRef: string, want: string): Promise<void> {
+  await expect
+    .poll(async () => {
+      const answer = await callMethod<{ pages: { id: string; state: string }[] }>(
+        page,
+        'pages',
+        {},
+      )
+      return answer.result?.pages?.find((p) => p.id === pageRef)?.state
+    })
+    .toBe(want)
+}
+
 
 /**
  * 起一块 PTY 回声板子（接缝 4 的替身）：python3 开一对伪终端，从端路径打印出来
@@ -171,9 +273,13 @@ async function startPtyBoard(procs: ChildProcess[]): Promise<PtyBoard> {
   throw new Error(`PTY 板子 10 秒内没报出设备路径：${printed}`)
 }
 
-/** 起一块假板子（临时端口），把它的 ssh 地址要回来。 */
-async function startFakeBoard(procs: ChildProcess[], env: NodeJS.ProcessEnv): Promise<string> {
-  const board = spawn(FAKE_BOARD, ['--port', '0', '--say-every', '2'], {
+/** 起一块假板子（临时端口），把它的 ssh 地址和进程要回来。 */
+async function startFakeBoard(
+  procs: ChildProcess[],
+  env: NodeJS.ProcessEnv,
+  boardArgs: string[],
+): Promise<{ addr: string; proc: ChildProcess }> {
+  const board = spawn(FAKE_BOARD, boardArgs, {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -187,7 +293,7 @@ async function startFakeBoard(procs: ChildProcess[], env: NodeJS.ProcessEnv): Pr
   while (Date.now() < deadline) {
     const match = /ssh:\/\/root@(\d+\.\d+\.\d+\.\d+:\d+)/.exec(printed)
     if (match?.[1] !== undefined) {
-      return match[1]
+      return { addr: match[1], proc: board }
     }
     if (board.exitCode !== null || board.signalCode !== null) {
       throw new Error(`假板子退出了（code=${board.exitCode}, signal=${board.signalCode}）：${printed}`)

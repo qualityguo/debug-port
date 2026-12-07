@@ -100,7 +100,9 @@ async fn with_two_instances_alive_the_mcp_service_serves_the_first_and_falls_to_
     client.close().await.unwrap();
 
     // 关掉主槽位的实例，MCP 再连：自动落到存活的那个（旧断言：关掉主路径实例后
-    // MCP 仍可连）。它没有页面，同一个 gui:0 现在不存在——说这话的是 -2 的实例。
+    // MCP 仍可连）。它没给 CLI 启动页，首次默认开了收发页和终端页（票 19）：
+    // gui:0 是条没连的收发页，send 到它报「收发页未连接」；主槽位那条的 gui:0
+    // 是 SSH 终端页，报不出这句。说这话的是 -2 的实例。
     primary.shutdown().await;
     assert_eq!(dbg_app::discovery::find_alive(&dir).len(), 1);
 
@@ -109,8 +111,8 @@ async fn with_two_instances_alive_the_mcp_service_serves_the_first_and_falls_to_
         .await
         .unwrap_err();
     assert!(
-        error.contains("页面不存在: gui:0") && error.contains("共 0 个页面"),
-        "该是 -2 槽位的实例在回答：{error}"
+        error.contains("收发页未连接"),
+        "该是 -2 槽位的实例在回答（它的 gui:0 是首次默认的收发页）：{error}"
     );
 
     client.close().await.unwrap();

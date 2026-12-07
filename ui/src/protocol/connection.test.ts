@@ -58,14 +58,16 @@ function connect() {
   FakeSocket.sockets = []
   const output: string[] = []
   const statuses: Status[] = []
+  const events: { event: string }[] = []
   const connection = new CoreConnection(
     { host: '127.0.0.1:4321', token: 'abc' },
     (url) => new FakeSocket(url) as unknown as WebSocket,
   )
   connection.onOutput = (text) => output.push(text)
   connection.onStatus = (status) => statuses.push(status)
+  connection.onEvent = (event) => events.push(event)
   const socket = FakeSocket.sockets[0]!
-  return { connection, output, statuses, socket }
+  return { connection, output, statuses, events, socket }
 }
 
 describe('handshake', () => {
@@ -144,6 +146,23 @@ describe('output from the board', () => {
     socket.close()
 
     expect(statuses.at(-1)).toBe('disconnected')
+  })
+
+  it('announces a clear frame for the watched page only, without touching the byte counters', () => {
+    const { connection, socket } = connect()
+    socket.open()
+    connection.watchPage(1)
+    const cleared: number[] = []
+    connection.onClear = (page) => cleared.push(page)
+
+    // 清屏帧：种类 03，页号 1。字节流本身不动（偏移照旧往前走）。
+    socket.receive(Uint8Array.of(3, 1, 0, 0, 0))
+    socket.receive(Uint8Array.of(1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x68))
+    socket.receive(Uint8Array.of(3, 2, 0, 0, 0))
+
+    expect(cleared).toEqual([1])
+    expect(connection.stats.bytes).toBe(1)
+    expect(connection.stats.gaps).toBe(0)
   })
 })
 
@@ -244,6 +263,52 @@ describe('method calls', () => {
     socket.close()
 
     await expect(answer).rejects.toThrow(/断了/)
+  })
+})
+
+describe('events from the core', () => {
+  it('hands pages_changed events to onEvent so the tab bar follows the core', () => {
+    const { socket, events } = connect()
+    socket.open()
+
+    socket.receiveText(
+      JSON.stringify({
+        event: 'pages_changed',
+        pages: [
+          { id: 'gui:0', title: '收发', plugin: 'send_receive', state: 'closed' },
+          { id: 'gui:1', title: '终端', plugin: 'terminal', state: 'open' },
+        ],
+      }),
+    )
+
+    expect(events).toEqual([
+      {
+        event: 'pages_changed',
+        pages: [
+          expect.objectContaining({ id: 'gui:0', title: '收发' }),
+          expect.objectContaining({ id: 'gui:1', title: '终端' }),
+        ],
+      },
+    ])
+  })
+
+  it('hands events over while a call is waiting, then still resolves the answer', async () => {
+    // 核心把事件排在回答前面（票 19）：等回答的路上先见到的清单事件不许丢，
+    // 不然加号新建的标签要等下一次刷新才出现。
+    const { connection, socket, events } = connect()
+    socket.open()
+
+    const answer = connection.call('new_page', { plugin: 'terminal' })
+    await Promise.resolve()
+    socket.receiveText(
+      JSON.stringify({ event: 'pages_changed', pages: [{ id: 'gui:2', title: '终端' }] }),
+    )
+    socket.receiveText(JSON.stringify({ id: 1, ok: true, result: { id: 'gui:2' } }))
+
+    expect(await answer).toEqual({ id: 1, ok: true, result: { id: 'gui:2' } })
+    expect(events).toEqual([
+      { event: 'pages_changed', pages: [expect.objectContaining({ id: 'gui:2' })] },
+    ])
   })
 })
 

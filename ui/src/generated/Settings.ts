@@ -3,6 +3,7 @@ import type { Input } from "./Input";
 import type { Net } from "./Net";
 import type { Protocol } from "./Protocol";
 import type { Tabs } from "./Tabs";
+import type { Terminal } from "./Terminal";
 import type { Window } from "./Window";
 
 /**
@@ -10,7 +11,11 @@ import type { Window } from "./Window";
  */
 export type Settings = { tabs: Tabs, net: Net, input: Input, window: Window, protocol: Protocol, 
 /**
+ * 终端页的 SSH 记忆（旧键 `terminal/*`）；密码不建模，不落盘。
+ */
+terminal: Terminal, 
+/**
  * 没有任何外壳连着满这么多秒，实例自己退出；0 表示不退出。
  * 测试把时长设到极短实测，不引入假时钟（spec Testing Decisions）。
  */
-idle_exit_seconds: bigint, };
+idle_exit_seconds: number, };

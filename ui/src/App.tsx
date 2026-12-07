@@ -1,13 +1,17 @@
 // 外壳骨架（票 18）：标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
-// 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice，
-// 触发源由 19/20 接）和「退出」入口（调 exit，核心收尾退出）。
-// 标签的交互语义（加号菜单、关闭确认、拖动、恢复）是票 19 的，这里是骨架。
+// 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice）
+// 和「退出」入口（调 exit，核心收尾退出）。
+// 标签的交互语义是票 19 的：加号新建（种类菜单）、关闭确认、拖动排序、
+// 写回设置；页面清单跟着核心的 pages_changed 事件走。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
 import type { PageInfo } from './generated/PageInfo'
+import type { CoreEvent } from './generated/CoreEvent'
+import type { Settings } from './generated/Settings'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
+import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
@@ -27,6 +31,11 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
+  const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
+  /** 第一份页面清单到手了：在这之前不写回设置，别把存着的 tabs 清成空。 */
+  const [ready, setReady] = useState(false)
 
   const notices = useMemo(() => {
     const slot = new NoticeSlot()
@@ -37,8 +46,15 @@ export default function App() {
   const notify = useCallback((text: string) => notices.show(text), [notices])
   const connectionRef = useRef<CoreConnection | null>(null)
 
-  // 外壳自己的连接：调方法用（页面列表、退出）。每个终端页有它自己的连接
-  // （TerminalPage 里），M0 的键入路径就是这么跑通的，不动。
+  // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：随事件自己收起。
+  const dismissConfirmForGonePages = (list: PageInfo[]) => {
+    setConfirmClose((open) =>
+      open !== null && !list.some((page) => page.id === open.id) ? null : open,
+    )
+  }
+
+  // 外壳自己的连接：调方法用（页面列表、新建、退出）。每个终端页有它自己的
+  // 连接（TerminalPage 里），M0 的键入路径就是这么跑通的，不动。
   useEffect(() => {
     if (token === null) {
       return
@@ -46,6 +62,16 @@ export default function App() {
     const connection = new CoreConnection({ host: window.location.host, token })
     connectionRef.current = connection
     connection.onStatus = setStatus
+    // 页面清单跟着核心走（票 19）：新建、关闭、排序、连接三态的变化都从
+    // pages_changed 事件来，MCP 远程关页也在其中——标签直接移除，不弹确认。
+    // 连接开的反馈归页面自己（票 20：notify 带着目标报「已连接」），这里不抢。
+    connection.onEvent = (event: CoreEvent) => {
+      if (event.event !== 'pages_changed') {
+        return
+      }
+      setPages(event.pages)
+      dismissConfirmForGonePages(event.pages)
+    }
     const start = async () => {
       const answer: Response = await connection.call('pages', {})
       if (!answer.ok) {
@@ -53,13 +79,35 @@ export default function App() {
         return
       }
       const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+      // 重启后的初始选中：存下的 tabs.current 落回现在的清单（页面归核心重建，
+      // 选中是外壳自己的事）。
+      const settings: Response = await connection.call('get_settings', {})
+      const tabs = settings.ok
+        ? ((settings.result as { settings?: Settings } | null)?.settings?.tabs ?? null)
+        : null
       setPages(list)
+      dismissConfirmForGonePages(list)
+      if (tabs !== null) {
+        setSelected(list[initialSelectedIndex(list, tabs)]?.id ?? null)
+      }
+      setReady(true)
     }
     start().catch((error: unknown) => setProblem(`连不上核心：${String(error)}`))
-    // 页面状态核心里一直在变（连接三态、计数、客户端列表），接口还没有页面
-    // 列表事件（票 19 的重排一起落），外壳按旧版信号驱动的观感定时取：500 毫秒。
+    // 结构性的清单变化（增删、排序、连接三态）走 pages_changed 事件（票 19）；
+    // 计数这类高频数值不在事件里（字节一跳一跳地变，广播不起），按票 20 的
+    // 观感定时取一次清单——只刷数据，不动选中的页面。
     const poll = setInterval(() => {
-      start().catch(() => {})
+      connection
+        .call('pages', {})
+        .then((answer: Response) => {
+          if (!answer.ok) {
+            return
+          }
+          const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+          setPages(list)
+          dismissConfirmForGonePages(list)
+        })
+        .catch(() => {})
     }, 500)
 
     return () => {
@@ -67,12 +115,55 @@ export default function App() {
       connectionRef.current = null
       connection.close()
     }
-  }, [token])
+  }, [token, notices])
+
+  // 菜单开着时点别处收起：菜单不是常驻控件，失焦就算放弃。
+  useEffect(() => {
+    if (!menuOpen) {
+      return
+    }
+    const close = (event: MouseEvent) => {
+      const target = event.target as Element | null
+      if (target?.closest('.tab-add') === null && target?.closest('.tab-menu') === null) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [menuOpen])
 
   // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
   // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
   const current = resolveSelection(pages, selected)
+  const selectedIndex = pages.findIndex((page) => page.id === current)
+
+  // 设置写回（票 19）：新建、关闭、排序、选中变化都把 tabs 折算好写回
+  // `set_settings`——先读全量再改 tabs，别动别的键。写回时机：清单或选中
+  // 一变就写，经得起刷新与重启。恢复归核心（ADR 0002），外壳只做这一半。
+  useEffect(() => {
+    if (!ready || status !== 'connected') {
+      return
+    }
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    const write = async () => {
+      const answer: Response = await connection.call('get_settings', {})
+      if (!answer.ok) {
+        return
+      }
+      const settings = (answer.result as { settings?: Settings } | null)?.settings
+      if (settings === undefined) {
+        return
+      }
+      await connection.call('set_settings', {
+        settings: { ...settings, tabs: tabsFor(pages, selectedIndex) },
+      })
+    }
+    write().catch(() => {})
+  }, [ready, status, pages, selectedIndex])
 
   if (token === null) {
     return <p className="problem">地址里没有令牌。请从 debug-port 打印的那个地址进来。</p>
@@ -93,10 +184,90 @@ export default function App() {
       .catch(() => connection.close())
   }
 
+  // 加号新建：点选种类就 new_page，标签出现（pages_changed 事件带着来），
+  // 新页面成为当前页，状态栏提示一声。
+  const addPage = (plugin: 'send_receive' | 'terminal') => {
+    setMenuOpen(false)
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    connection
+      .call('new_page', { plugin })
+      .then((answer: Response) => {
+        if (!answer.ok) {
+          notices.show(`新建失败：${answer.error ?? '没说原因'}`)
+          return
+        }
+        const created = answer.result as { id?: string; title?: string } | null
+        if (created?.id !== undefined) {
+          setSelected(created.id)
+        }
+        if (created?.title !== undefined) {
+          notices.show(`已新建「${created.title}」`)
+        }
+      })
+      .catch(() => notices.show('新建失败：和核心的连接断了'))
+  }
+
+  // 关页：close_page 发出去，标签随 pages_changed 事件消失（MCP 远程关闭也是
+  // 这条事件路——不经外壳的 ×，自然不弹确认），状态栏提示一声。
+  const closePage = (page: PageInfo) => {
+    setConfirmClose(null)
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    connection
+      .call('close_page', { page: page.id })
+      .then((answer: Response) => {
+        if (!answer.ok) {
+          notices.show(`关闭失败：${answer.error ?? '没说原因'}`)
+          return
+        }
+        notices.show(`已关闭「${page.title}」`)
+      })
+      .catch(() => notices.show('关闭失败：和核心的连接断了'))
+  }
+
+  // 标签上的 ×：未连接直接关（少点一步）；连接还没断（已打开或在路上）先弹确认，
+  // 确认才断开并关，取消不动。
+  const requestClose = (page: PageInfo) => {
+    if (page.state !== 'closed') {
+      setConfirmClose(page)
+      return
+    }
+    closePage(page)
+  }
+
+  // 标签拖动排序（旧版 setMovable 的语义：标签可拖，页面随之移动）：拖起时记下
+  // 起手的位置，落在哪个标签上就挪到那个位置。真正动手的是核心的 reorder_pages
+  // ——引用按位置重算，标签次序随 pages_changed 事件回来。
+  const reorderPages = (from: number, to: number) => {
+    if (from === to) {
+      return
+    }
+    const connection = connectionRef.current
+    const page = pages[from]
+    if (connection === null || page === undefined) {
+      return
+    }
+    connection.call('reorder_pages', { page: page.id, to }).catch(() => {
+      notices.show('排序没成：和核心的连接断了')
+    })
+  }
+
   const renderPage = (page: PageInfo, active: boolean) => {
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
-        return <TerminalPage page={page} token={token} active={active} />
+        return (
+          <TerminalPage
+            page={page}
+            token={token}
+            active={active}
+            notify={(text, durationMs) => notices.show(text, durationMs)}
+          />
+        )
       case 'send_receive':
         return <SendReceivePage page={page} token={token} active={active} notify={notify} />
       case 'unknown':
@@ -107,26 +278,68 @@ export default function App() {
   return (
     <main className="shell">
       <header className="tabbar">
-        {pages.map((page) => (
-          <button
+        {pages.map((page, index) => (
+          // 标签是个容器（旧版 setTabsClosable + setMovable 的实物）：点它选页，
+          // 点 × 关页——两件事别叠在一起，× 自己停住冒泡；拖动排序也在这块上。
+          <div
             key={page.id}
             className={`tab${page.id === current ? ' tab-current' : ''}`}
             onClick={() => setSelected(page.id)}
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.setData('text/plain', String(index))
+              event.dataTransfer.effectAllowed = 'move'
+            }}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault()
+              const from = Number(event.dataTransfer.getData('text/plain'))
+              if (Number.isInteger(from)) {
+                reorderPages(from, index)
+              }
+            }}
           >
-            {page.title}
-          </button>
+            <span className="tab-title">{page.title}</span>
+            <button
+              className="tab-close"
+              aria-label={`关闭 ${page.title}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                requestClose(page)
+              }}
+            >
+              ×
+            </button>
+          </div>
         ))}
-        {/* 加号是占位：新建页面的种类菜单是票 19 的语义。 */}
-        <button className="tab-add" disabled title="新建页面（还没接上）" aria-label="新建页面">
+        <button
+          className="tab-add"
+          onClick={() => setMenuOpen((open) => !open)}
+          title="新建页面"
+          aria-label="新建页面"
+          aria-expanded={menuOpen}
+        >
           +
         </button>
+        {menuOpen && (
+          <div className="tab-menu" role="menu">
+            <button role="menuitem" onClick={() => addPage('send_receive')}>
+              收发页
+            </button>
+            <button role="menuitem" onClick={() => addPage('terminal')}>
+              终端页
+            </button>
+          </div>
+        )}
       </header>
       <section className="page-area">
         {current === null ? (
           problem !== null ? (
             <p className="problem">{problem}</p>
           ) : (
-            <p className="problem">没有页面。启动 debug-port 时用 --ssh 或 --serial 开一个。</p>
+            <p className="problem">
+              没有页面。点标签栏的加号新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
+            </p>
           )
         ) : (
           // 页面都挂着（没选中的隐藏）：终端页看过的画面不因切标签而丢。
@@ -144,6 +357,21 @@ export default function App() {
           退出
         </button>
       </footer>
+      {confirmClose !== null && (
+        <div className="confirm-backdrop">
+          <div className="confirm" role="dialog" aria-modal="true">
+            <p>该标签的连接尚未断开，确认关闭？</p>
+            <div className="confirm-actions">
+              <button className="confirm-yes" onClick={() => closePage(confirmClose)}>
+                确认
+              </button>
+              <button className="confirm-no" onClick={() => setConfirmClose(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

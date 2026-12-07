@@ -43,9 +43,13 @@ pub struct Settings {
     pub window: Window,
     #[serde(default)]
     pub protocol: Protocol,
+    /// 终端页的 SSH 记忆（旧键 `terminal/*`）；密码不建模，不落盘。
+    #[serde(default)]
+    pub terminal: Terminal,
     /// 没有任何外壳连着满这么多秒，实例自己退出；0 表示不退出。
     /// 测试把时长设到极短实测，不引入假时钟（spec Testing Decisions）。
     #[serde(default = "default_idle_exit_seconds")]
+    #[ts(type = "number")]
     pub idle_exit_seconds: u64,
 }
 
@@ -130,4 +134,38 @@ pub struct Protocol {
     /// 页内横向分隔条。
     #[serde(default)]
     pub hsplit: Vec<u32>,
+}
+
+/// 终端页（旧键 `terminal/*`）：SSH 凭据的记忆。
+///
+/// 密码故意不在模型里（票 21：密码不落盘）；文件里手塞的 password 字段当
+/// 未知字段忽略。缺省值照旧版 `_restore_ssh_settings`：127.0.0.1 / 22 / root。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[ts(export)]
+pub struct Terminal {
+    #[serde(default = "default_ssh_host")]
+    pub ssh_host: String,
+    #[serde(default = "default_ssh_port")]
+    pub ssh_port: u16,
+    #[serde(default = "default_ssh_user")]
+    pub ssh_user: String,
+}
+
+impl Default for Terminal {
+    /// `Default` 和缺字段一个样：走 serde 的字段默认值。
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("空 JSON 一定能反序列化成默认终端设置")
+    }
+}
+
+fn default_ssh_host() -> String {
+    "127.0.0.1".to_owned()
+}
+
+fn default_ssh_port() -> u16 {
+    22
+}
+
+fn default_ssh_user() -> String {
+    "root".to_owned()
 }

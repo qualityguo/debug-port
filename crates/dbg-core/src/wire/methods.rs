@@ -260,6 +260,23 @@ pub struct ClosePageResult {
     pub remaining: usize,
 }
 
+/// `reorder_pages` 的参数：把一个页面挪到目标位置（旧版标签拖动排序的语义，
+/// 页面随标签移动）。`to` 是挪过去之后应该在的位置，0 是最前。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReorderPagesParams {
+    pub page: PageRef,
+    pub to: usize,
+}
+
+/// `reorder_pages` 的回答：挪完之后的页面清单。引用按位置编（`gui:N`），
+/// 挪动之后整体重算，外壳整表照收。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReorderPagesResult {
+    pub pages: Vec<PageInfo>,
+}
+
 /// `read_at` 的参数：从页面的字节流里按偏移取一段。
 ///
 /// 外壳从流帧的偏移里发现缺口（帧丢了）就从这里补，不静默丢字节。
