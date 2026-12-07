@@ -1,16 +1,55 @@
-// 终端页占位组件（票 18）：M0 原型的 xterm 键入路径原样搬进来——watchPage、
-// 流帧、onData 一行没改，只是从「整个应用就是一个终端」变成「页面区里的一个
-// 页面组件」。连接表单、快捷键、行列同步是票 21 的。
+// 终端页的完整界面（票 21）：左侧连接表单（串口/SSH 双模式）、右侧 xterm 终端
+// 与「记录」挂点。M0 保住的键入路径原样在（watchPage、流帧、onData），这一版
+// 补上：连接语义走 connect（票 11 全语义，回答就是页面信息）、SSH 凭据记忆
+// （设置 terminal 键，密码不落盘，连接成功后核心写回）、逐键与快捷键
+// （Tab/Shift+Tab 由 xterm 送进板子不被焦点导航吃掉；Ctrl+Shift+C 复制、
+// Ctrl+V 粘贴换行统一转回车）、右键菜单（复制/粘贴/清屏）、行列随窗口变化
+// 同步 set_term_size、重连同目标不清屏（核心只广播清屏帧，界面照帧清）、
+// 空态提示。右键菜单的清屏走 clear_screen，人和 AI 看到同一份。
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { PageInfo } from '../generated/PageInfo'
+import type { RecordResult } from '../generated/RecordResult'
+import type { Response } from '../generated/Response'
+import type { SerialPortInfo } from '../generated/SerialPortInfo'
 import { CoreConnection } from '../protocol/connection'
 import { pageNumberOf } from '../protocol/pages'
+import {
+  BAUD_RATES,
+  DATA_BITS,
+  DEFAULT_BAUD,
+  DEFAULT_DATA_BITS,
+  DEFAULT_FLOW_CONTROL,
+  DEFAULT_PARITY,
+  DEFAULT_STOP_BITS,
+  FLOW_CONTROL,
+  PARITY,
+  STOP_BITS,
+  parseSshPort,
+  unifyNewlines,
+} from './terminalForm'
+import { gridFromViewport } from './termGrid'
 
-// SSH 的伪终端现在是固定 80×24：行列随窗口变化并同步给核心是票 21 的事。
-const COLS = 80
-const ROWS = 24
+// 和 xterm 实例一致的字体；行列换算、格子探针都用它。
+const FONT_FAMILY = 'Consolas, "Cascadia Mono", "Courier New", monospace'
+const FONT_SIZE = 15
+// 拖动窗口停下 150 毫秒后才重算行列（旧版 RESIZE_DELAY_MS）。
+const RESIZE_DELAY_MS = 150
+// 页面状态还没有事件广播（票 19）：已打开的页面按秒轮询 pages，
+// 远端断开、串口拔出这些「核心自己知道」的变化才能到界面上。
+const POLL_MS = 1000
+
+/** 空态提示，旧版 _screen_html 的原话。 */
+const EMPTY_HINT =
+  '未连接 —— 在左侧选择「串口 / SSH」并点击「打开」。\n连接后直接在黑框内键入：Enter 发送，Ctrl+C 中断，Ctrl+V 粘贴。'
+
+/** 连接三态的药丸文案（旧版 ● 已关闭 / ● 连接中… / ● 已打开）。 */
+const STATE_TEXT: Record<string, string> = {
+  closed: '● 已关闭',
+  connecting: '● 连接中…',
+  open: '● 已打开',
+}
 
 interface Props {
   page: PageInfo
@@ -18,11 +57,37 @@ interface Props {
   token: string
   /** 这个页面是不是当前选中的：选中时才挂连接、才抢焦点。 */
   active: boolean
+  /** 状态栏的临时提示（旧版 status_message 信号，槽在外壳）。 */
+  notify: (text: string, durationMs?: number) => void
 }
 
-export function TerminalPage({ page, token, active }: Props) {
+/** 量一个字符格子的尺寸：同字体的探针 span，量完就摘。 */
+function measureCell(): { width: number; height: number } {
+  const probe = document.createElement('span')
+  probe.style.position = 'absolute'
+  probe.style.visibility = 'hidden'
+  probe.style.whiteSpace = 'pre'
+  probe.style.font = `${FONT_SIZE}px ${FONT_FAMILY}`
+  probe.textContent = 'W'
+  document.body.appendChild(probe)
+  const width = probe.getBoundingClientRect().width
+  probe.textContent = 'W\nW'
+  const height = probe.getBoundingClientRect().height / 2
+  probe.remove()
+  return { width, height }
+}
+
+export function TerminalPage({ page, token, active, notify }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
+  const connectionRef = useRef<CoreConnection | null>(null)
+  const encoderRef = useRef(new TextEncoder())
+  // 通知的入口跟着最新的 props 走（效果里只抓 ref，不重挂连接）。
+  const notifyRef = useRef(notify)
+  useEffect(() => {
+    notifyRef.current = notify
+  })
+
   const [everActive, setEverActive] = useState(active)
   // 「看过」闩上就不放：切走再切回来，终端的画面和连接都还在。
   // 渲染期按条件调一次 setState 是 React 文档认可的「跟着 props 调状态」写法。
@@ -30,37 +95,235 @@ export function TerminalPage({ page, token, active }: Props) {
     setEverActive(true)
   }
 
+  // 页面信息自己留一份：connect 的回答、按秒轮询的 pages 都更新它。
+  // props.page 只管初值（App 的页面列表还没有事件，见 poll）。
+  const [info, setInfo] = useState(page)
+  const infoRef = useRef(page)
+  const setAndNoteInfo = (next: PageInfo) => {
+    const previous = infoRef.current
+    infoRef.current = next
+    setInfo(next)
+    // 回到已关闭还带着原因（认证失败、远端断开、串口拔出）：照旧版的弹窗
+    // 文案形状落到状态栏提示上，页面信息里也如实亮出来。只在原因「新」的
+    // 那一刻提示——按秒轮询拿到的同一份原因不重复报。
+    const freshClose =
+      next.state === 'closed' &&
+      next.reason !== null &&
+      next.reason !== undefined &&
+      (previous.state !== 'closed' || previous.reason !== next.reason)
+    if (freshClose) {
+      const title = next.conn_type === 'ssh' ? 'SSH 错误' : '串口错误'
+      notifyRef.current(`${title}：${next.reason}`)
+    }
+  }
+
+  // 表单状态：模式与两个子面板。初值从页面信息来（启动页带着连过的目标）。
+  const [mode, setMode] = useState<'serial' | 'ssh'>(page.conn_type === 'ssh' ? 'ssh' : 'serial')
+  const [ports, setPorts] = useState<SerialPortInfo[]>([])
+  const [device, setDevice] = useState(page.conn_type === 'serial' ? page.target : '')
+  const [baud, setBaud] = useState(DEFAULT_BAUD)
+  const [dataBits, setDataBits] = useState(DEFAULT_DATA_BITS)
+  const [stopBits, setStopBits] = useState(DEFAULT_STOP_BITS)
+  const [parity, setParity] = useState(DEFAULT_PARITY)
+  const [flow, setFlow] = useState(DEFAULT_FLOW_CONTROL)
+  // SSH 凭据：默认 127.0.0.1 / 22 / root / 空（旧版输入框的缺省），等设置读回来覆盖前三样。
+  const [sshHost, setSshHost] = useState('127.0.0.1')
+  const [sshPort, setSshPort] = useState('22')
+  const [sshUser, setSshUser] = useState('root')
+  const [sshPassword, setSshPassword] = useState('')
+  const [recording, setRecording] = useState(false)
+  // 收到过数据就没有空态；换目标清屏（清屏帧）之后空态回来，直到新数据。
+  const [everData, setEverData] = useState(false)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+
+  const closed = info.state === 'closed'
+
+  /** 本机串口枚举（旧版 refresh_ports）：页面挂上时来一遍，点开下拉框再来一遍。 */
+  const refreshPorts = async () => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    const answer = await connection.call('list_serial_ports', {})
+    if (answer.ok) {
+      setPorts(((answer.result as { ports?: SerialPortInfo[] } | null)?.ports ?? []) as SerialPortInfo[])
+    }
+  }
+
+  const clipboardOrExplain = (): Clipboard | null => {
+    if (navigator.clipboard === undefined) {
+      notifyRef.current('浏览器没有给剪贴板（要用 localhost 的地址打开）')
+      return null
+    }
+    return navigator.clipboard
+  }
+
+  /** 复制选中内容：没有选中就什么都不做（旧版 self.copy）。 */
+  const copySelection = () => {
+    const selected = terminalRef.current?.getSelection() ?? ''
+    if (selected === '') {
+      return
+    }
+    const clipboard = clipboardOrExplain()
+    if (clipboard !== null) {
+      void clipboard.writeText(selected)
+    }
+  }
+
+  /** 粘贴：换行统一转成回车再发（旧版 paste_to_device 的字节换算）。 */
+  const pasteFromClipboard = async () => {
+    const clipboard = clipboardOrExplain()
+    if (clipboard === null) {
+      return
+    }
+    let text: string
+    try {
+      text = await clipboard.readText()
+    } catch {
+      notifyRef.current('读不到剪贴板')
+      return
+    }
+    const data = unifyNewlines(text)
+    if (data !== '') {
+      connectionRef.current?.send(encoderRef.current.encode(data))
+    }
+  }
+
+  // 终端与连接的建立：只在这页第一次被选中时来一趟（看过闩），之后切标签不动它。
   useEffect(() => {
     if (!everActive) {
       return
     }
     const number = pageNumberOf(page.id)
-    if (number === null) {
+    if (number === null || host.current === null) {
       return
     }
+    const connection = new CoreConnection({ host: window.location.host, token })
+    connectionRef.current = connection
+
+    // 行列起步就是页面的真实大小（量不到的兜底 80×24），报给核心；
+    // SSH 时核心会把它同步给远端伪终端。
+    const cell = measureCell()
+    const startGrid =
+      host.current.clientWidth > 10 && host.current.clientHeight > 10
+        ? gridFromViewport(host.current.clientWidth, host.current.clientHeight, cell.width, cell.height)
+        : { cols: 80, rows: 24 }
     const terminal = new Terminal({
-      cols: COLS,
-      rows: ROWS,
-      fontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',
-      fontSize: 15,
+      cols: startGrid.cols,
+      rows: startGrid.rows,
+      fontFamily: FONT_FAMILY,
+      fontSize: FONT_SIZE,
       scrollback: 5000,
     })
-    terminal.open(host.current!)
+    terminal.open(host.current)
     terminalRef.current = terminal
+    void connection.call('set_term_size', { page: page.id, ...startGrid })
 
-    const connection = new CoreConnection({ host: window.location.host, token })
-    const encoder = new TextEncoder()
     // 核心来的字符直接交给终端：颜色、光标定位这些控制序列由它解释。
-    connection.onOutput = (text) => terminal.write(text)
-    // 键入的字符编成 UTF-8 发给页面，等同敲在板子的键盘上。
-    terminal.onData((data) => connection.send(encoder.encode(data)))
+    connection.onOutput = (text) => {
+      setEverData(true)
+      terminal.write(text)
+    }
+    // 清屏帧：核心那半边的屏幕被清了（clear_screen 或换目标重开），
+    // 界面这半边跟着清——人和 AI 看到同一份；重连同目标没有清屏帧，画面保留。
+    connection.onClear = () => {
+      terminal.clear()
+      setEverData(false)
+    }
+    // 键入的字符编成 UTF-8 发给页面，等同敲在板子的键盘上（M0 的路径，一字未改）。
+    // 每键即发：xterm 对每个按键当场给 onData（Tab、方向键、F1–F4、Ctrl 加字母
+    // 的对应字节也是它编的），这里只管发出去。
+    terminal.onData((data) => connection.send(encoderRef.current.encode(data)))
+    // 快捷键里属于剪贴板的两条拦在 xterm 之前：Ctrl+Shift+C 复制选中内容
+    // （Ctrl+C 仍是中断信号 \x03）、Ctrl+V 粘贴且换行统一转回车。
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (event.type !== 'keydown') {
+        return true
+      }
+      const key = event.key.toLowerCase()
+      if (event.ctrlKey && event.shiftKey && key === 'c') {
+        event.preventDefault()
+        copySelection()
+        return false
+      }
+      if (event.ctrlKey && key === 'v') {
+        event.preventDefault()
+        void pasteFromClipboard()
+        return false
+      }
+      return true
+    })
     connection.watchPage(number)
 
+    // SSH 记忆读回来（主机/端口/用户；密码从不落盘）与本机串口枚举。
+    void (async () => {
+      const answer = await connection.call('get_settings', {})
+      if (answer.ok) {
+        const settings = (answer.result as { settings?: { terminal?: { ssh_host?: string; ssh_port?: number; ssh_user?: string } } })
+          ?.settings
+        if (settings?.terminal !== undefined) {
+          setSshHost(settings.terminal.ssh_host ?? '127.0.0.1')
+          setSshPort(String(settings.terminal.ssh_port ?? 22))
+          setSshUser(settings.terminal.ssh_user ?? 'root')
+        }
+      }
+    })()
+    void refreshPorts()
+
+    // 页面状态按秒轮询（还没有事件广播，票 19）：远端断开、串口拔出、
+    // MCP 那头动的连接，都要在界面看到。
+    const poll = setInterval(() => {
+      void (async () => {
+        const answer = await connection.call('pages', {})
+        if (!answer.ok) {
+          return
+        }
+        const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+        const mine = list.find((candidate) => candidate.id === page.id)
+        if (mine !== undefined) {
+          setAndNoteInfo(mine)
+        }
+      })()
+    }, POLL_MS)
+
+    // 窗口大小变化：停下 150 毫秒重算行列，xterm 和核心各一份（SSH 时核心
+    // 再同步远端 pty）。行列没变就不动。
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null
+    const observer = new ResizeObserver(() => {
+      if (resizeTimer !== null) {
+        clearTimeout(resizeTimer)
+      }
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null
+        if (host.current === null) {
+          return
+        }
+        const next = gridFromViewport(
+          host.current.clientWidth,
+          host.current.clientHeight,
+          cell.width,
+          cell.height,
+        )
+        if (next.cols !== terminal.cols || next.rows !== terminal.rows) {
+          terminal.resize(next.cols, next.rows)
+          void connection.call('set_term_size', { page: page.id, ...next })
+        }
+      }, RESIZE_DELAY_MS)
+    })
+    observer.observe(host.current)
+
     return () => {
+      if (resizeTimer !== null) {
+        clearTimeout(resizeTimer)
+      }
+      observer.disconnect()
+      clearInterval(poll)
       terminalRef.current = null
+      connectionRef.current = null
       connection.close()
       terminal.dispose()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [everActive, page.id, token])
 
   // 选中了就抢焦点：键入路径从这里开始。
@@ -70,5 +333,315 @@ export function TerminalPage({ page, token, active }: Props) {
     }
   }, [active, everActive])
 
-  return <div ref={host} className="terminal" />
+  // 右键菜单开着时，点别处、再右键、Esc 都把它收掉。
+  useEffect(() => {
+    if (menu === null) {
+      return
+    }
+    const close = () => setMenu(null)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close()
+      }
+    }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('contextmenu', close)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('contextmenu', close)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [menu])
+
+  /** 清屏走接口：核心屏幕清空、广播清屏帧，界面照帧清自己的画面。 */
+  const clearScreen = async () => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    const answer = await connection.call('clear_screen', { page: page.id })
+    if (!answer.ok) {
+      notifyRef.current(answer.error ?? '清屏没成功')
+    }
+  }
+
+  const applyAnswer = (answer: Response) => {
+    if (!answer.ok) {
+      notifyRef.current(`打开失败：${answer.error ?? '没说原因'}`)
+      return
+    }
+    const next = answer.result as PageInfo
+    setAndNoteInfo(next)
+    if (next.state === 'open') {
+      notifyRef.current(`已打开 ${next.target}`)
+    }
+  }
+
+  /** 连接开关（旧版 toggle_conn）：开着就关，关着按当前模式开。 */
+  const toggleConnection = async () => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    if (!closed) {
+      applyAnswer(await connection.call('connect', { page: page.id, open: false }))
+      return
+    }
+    if (mode === 'serial') {
+      if (device === '') {
+        notifyRef.current('打开失败：未选择串口设备')
+        return
+      }
+      applyAnswer(
+        await connection.call('connect', {
+          page: page.id,
+          open: true,
+          conn_type: 'serial',
+          device,
+        }),
+      )
+      return
+    }
+    const host0 = sshHost.trim()
+    const port = parseSshPort(sshPort)
+    if (host0 === '') {
+      notifyRef.current('打开失败：请输入主机地址')
+      return
+    }
+    if (port === null) {
+      notifyRef.current('打开失败：请输入有效端口号(1~65535)')
+      return
+    }
+    notifyRef.current(`SSH 连接 ${host0}:${port} …`)
+    applyAnswer(
+      await connection.call('connect', {
+        page: page.id,
+        open: true,
+        conn_type: 'ssh',
+        host: host0,
+        port,
+        user: sshUser.trim(),
+        password: sshPassword,
+      }),
+    )
+  }
+
+  /** 「记录」勾选框：类型固定可读文本（kind 'log'）；选文件流程是票 22 的，
+   *  现在没选路径核心会拒，勾选如实弹回并说明。 */
+  const toggleRecord = async (on: boolean) => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    const answer = await connection.call('record', { page: page.id, on, kind: 'log' })
+    if (!answer.ok) {
+      notifyRef.current(answer.error ?? '记录没开成')
+      return
+    }
+    const result = answer.result as RecordResult
+    setRecording(result.recording)
+    notifyRef.current(result.recording ? `记录中：${result.path ?? ''}` : '已停止记录')
+  }
+
+  // 串口下拉：设备名加描述（旧版 f"{device}  {description}"）；
+  // 页面已经带着的目标（启动页）总在列表里。
+  const portOptions = [...ports]
+  if (device !== '' && !ports.some((candidate) => candidate.port === device)) {
+    portOptions.unshift({ port: device, description: null })
+  }
+
+  const reason = info.reason !== null && info.reason !== undefined ? info.reason : null
+
+  return (
+    <div className="term-page">
+      <aside className="term-side">
+        <section className="term-conn">
+          <div className="term-group-title">连接</div>
+          <label className="term-row">
+            <span>连接</span>
+            <select
+              className="term-mode"
+              value={mode}
+              disabled={!closed}
+              onChange={(event) => setMode(event.target.value as 'serial' | 'ssh')}
+            >
+              <option value="serial">串口</option>
+              <option value="ssh">SSH</option>
+            </select>
+          </label>
+          {mode === 'serial' ? (
+            <>
+              <select
+                className="term-port"
+                value={device}
+                disabled={!closed}
+                onFocus={() => void refreshPorts()}
+                onChange={(event) => setDevice(event.target.value)}
+              >
+                {portOptions.length === 0 && <option value="">(未检测到串口设备)</option>}
+                {portOptions.map((candidate) => (
+                  <option key={candidate.port} value={candidate.port}>
+                    {candidate.description === null
+                      ? candidate.port
+                      : `${candidate.port}  ${candidate.description}`}
+                  </option>
+                ))}
+              </select>
+              <label className="term-row">
+                <span>波特率</span>
+                <select value={baud} disabled={!closed} onChange={(event) => setBaud(event.target.value)}>
+                  {BAUD_RATES.map((rate) => (
+                    <option key={rate}>{rate}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="term-row">
+                <span>数据位</span>
+                <select
+                  value={dataBits}
+                  disabled={!closed}
+                  onChange={(event) => setDataBits(event.target.value)}
+                >
+                  {DATA_BITS.map((bits) => (
+                    <option key={bits}>{bits}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="term-row">
+                <span>停止位</span>
+                <select
+                  value={stopBits}
+                  disabled={!closed}
+                  onChange={(event) => setStopBits(event.target.value)}
+                >
+                  {STOP_BITS.map((bits) => (
+                    <option key={bits}>{bits}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="term-row">
+                <span>校验位</span>
+                <select
+                  value={parity}
+                  disabled={!closed}
+                  onChange={(event) => setParity(event.target.value)}
+                >
+                  {PARITY.map((choice) => (
+                    <option key={choice}>{choice}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="term-row">
+                <span>流控</span>
+                <select
+                  value={flow}
+                  disabled={!closed}
+                  onChange={(event) => setFlow(event.target.value)}
+                >
+                  {FLOW_CONTROL.map((choice) => (
+                    <option key={choice}>{choice}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="term-row">
+                <span>主机</span>
+                <input
+                  value={sshHost}
+                  disabled={!closed}
+                  onChange={(event) => setSshHost(event.target.value)}
+                />
+              </label>
+              <label className="term-row">
+                <span>端口</span>
+                <input
+                  value={sshPort}
+                  disabled={!closed}
+                  onChange={(event) => setSshPort(event.target.value)}
+                />
+              </label>
+              <label className="term-row">
+                <span>用户</span>
+                <input
+                  value={sshUser}
+                  disabled={!closed}
+                  onChange={(event) => setSshUser(event.target.value)}
+                />
+              </label>
+              <label className="term-row">
+                <span>密码</span>
+                <input
+                  type="password"
+                  value={sshPassword}
+                  placeholder="密码"
+                  disabled={!closed}
+                  onChange={(event) => setSshPassword(event.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <div className={`term-state term-state-${info.state}`}>
+            {STATE_TEXT[info.state] ?? info.state}
+          </div>
+          {reason !== null && <div className="term-reason">{reason}</div>}
+          <button className="term-open" onClick={() => void toggleConnection()}>
+            {closed ? '打开' : '关闭'}
+          </button>
+        </section>
+      </aside>
+      <div className="term-main">
+        <div className="term-bar">
+          <label className="term-record" title="把终端收到的输出整理成可读文本保存到文件（自动去除 ANSI 颜色/控制序列）">
+            <input
+              type="checkbox"
+              checked={recording}
+              onChange={(event) => void toggleRecord(event.target.checked)}
+            />
+            记录
+          </label>
+        </div>
+        <div
+          className="terminal-wrap"
+          onContextMenu={(event) => {
+            event.preventDefault()
+            setMenu({ x: event.clientX, y: event.clientY })
+          }}
+        >
+          <div ref={host} className="terminal" />
+          {!everData && <div className="terminal-empty">{EMPTY_HINT}</div>}
+          {menu !== null && (
+            <div className="term-menu" style={{ left: menu.x, top: menu.y }} role="menu">
+              <button
+                onClick={() => {
+                  copySelection()
+                  setMenu(null)
+                }}
+              >
+                复制
+              </button>
+              <button
+                onClick={() => {
+                  void pasteFromClipboard()
+                  setMenu(null)
+                }}
+              >
+                粘贴
+              </button>
+              <button
+                onClick={() => {
+                  void clearScreen()
+                  setMenu(null)
+                }}
+              >
+                清屏
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
