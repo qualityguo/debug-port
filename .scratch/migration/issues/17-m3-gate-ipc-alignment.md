@@ -119,3 +119,17 @@
 | 50 | 终端页 SSH 模式 target 为 ssh://user@host:port | `page_session::pages_reports_terminal_pages_truthfully`（ssh://root@127.0.0.1:port）+ `connect_switches_a_terminal_page_between_serial_and_ssh_with_credentials`（带着凭据切换）+ `local_interface::pages_lists_the_pages_with_the_ids_the_other_methods_take` |
 
 **分布**：直接对上 m3 测试 34 条；接口层等价已立、协议层本体 M5 复验 12 条（第 12–18、21、22、26–28 条）；去 M4 Playwright 对齐清单 1 条（第 6 条，接口层等价已立）；机制取代/无对等对象 3 条（第 1、38、39 条，原因见行内）。合计 50 条，无遗漏。设置（settings.rs 5 条）与记录文件（record_files.rs 12 条）的补测没有旧断言可对，不在本表。
+
+**2026-12-07 M3 双轴评审修复（子代理，工作区 wt-m3-fix，分支 m3-fix，基于 m3 顶端 65f6079）。** 双轴评审的问题清单逐条执行情况如下，每条一提交，信息以 `M3-fix` 开头：
+
+1. **GLOSSARY「插件」用词（硬违规，已修）**：`new_page` 报错改「未知页面种类: …(可选: ['send_receive', 'terminal'])」，`page_session` 的断言跟上；`methods.rs` 的参数注释同改，ts-rs 生成物重新入库；GLOSSARY「页面种类」条目照「连接/transport」先例补豁免——「本地接口字段名 `plugin` 是历史命名，保留不动」（wire 字段、前端与测试里的字段名都未动）。dbg-mcp 与前端没有同一文案。
+2. **方案 §4 与实际流程冲突（硬违规，已修）**：「只在 `main` 上开发，不设分支流程」改成如实的流程描述——里程碑在集成分支上推进、票分支并行，评审过关合回 `main` 并打 mN-gate 标签；注明 M0–M2 已是此流程（例：M2 评审修复经 `m2/review-fix` 合回，c14b3e8）。文档校准，不是新约定，提交信息写明。
+3. **量测口径（行为裁决待追认，已落档）**：方案第 10 节新增第 16 条，照第 15 条格式——M0 关卡数字原以 debug 构建量得；M3 加 vt100 屏幕仿真后 debug 口径 1.29–1.81 MB/s 不过关，release 对照 9.56 MB/s 与基线重合；提案关卡量测一律 release 构建、历史数字不重测，待维护者确认。本 Comments 关卡五的处置段补了一行指向第 10 节第 16 条。不改脚本、不改行为。
+4. **日志文件前缀偏离（未授权偏差，已落档 + 测试锁定）**：并进第 10 节，作第 17 条（与前一条分开，两件事互不相干）：旧版 `_write_log` 的前缀跟显示日志模式走、新版无条件带，票 15 按票面验收合同处理但未经第 10 节追认；两个选项写清（维持解耦恒带前缀 / 裁回旧版跟显示模式走），待确认。`record_files` 新增 `log_files_keep_the_prefix_even_when_display_log_mode_is_off` 锁定现状（显示模式关、记录选日志类型，落盘仍带前缀而屏幕无前缀），测试注明「行为待第 10 节第 17 条追认，若裁回旧版行为，改此测试与 write_record 一处」。实现未动。
+5. **dispatch 去重（已修）**：十一个「参数解析→找页面→执行→包装回答」的方法收进 `page_request` 泛型骨架（`PageParam` trait 宏登记十一个参数类型）；`clear_screen` 的清屏广播（只在真清了屏幕时）也收进骨架。未知方法报错的方法名清单收成 `METHODS` 常量、文案由它 join 生成，与 match 臂注释互指；既有的 `an_unknown_method_error_lists_every_method_name` 测试继续锁两边一致。`recv`/`connect`/`new_page`/`close_page`/`list_dir`/`set_settings` 形状不同，保持原样。
+6. **`sr.rs` 改名（已修）**：`sr.rs`→`send_receive.rs`、`SrState`→`SendReceiveState`、`SrMode`→`SendReceiveMode`、`SrRecord`→`SendReceiveRecord`。纯机械改名，行为不变。
+7. **RecordFile 收敛（已修）**：「写不进去就停记录」收进 `record.rs` 的 `write_line_or_stop`/`write_text_or_stop`，收发页 `write_record` 与终端页 `note_data` 只剩组行和放回，两处原先各抄一份的停止语义归文件自己。
+8. **settle_parked_recvs 家族（已修）**：能安全抽——「swap-过滤」半边抽成 `drain_where`，fire_due（按 deadline）、settle_parked_recvs、settle_parked_recvs_as_gone、settle_connects 四处共用；应答本体留在各处（要用整个 `self`，过滤与应答只能分两步）。放回与拿走的顺序不变，生命周期语义不牵动。
+9. **轻项（不修，接受）**：`PageCommand` 返回无类型 JSON（`Result<Value, String>`）、`write_record` 五参结伴——评审已知，接受，不在本次动。
+
+收尾：`CARGO_INCREMENTAL=0 just check` 全绿（fmt、clippy `-D warnings`、`cargo test --workspace`、`cargo deny --offline`、ui typecheck/lint/vitest/build）；全绿后合回 m3。
