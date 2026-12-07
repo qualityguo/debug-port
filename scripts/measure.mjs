@@ -39,9 +39,9 @@ process.on('SIGTERM', die)
 }
 
 // 2) 假板子 + 核心。
-board = spawn('./target/debug/examples/fake_board', ['--port', '2222', '--serve-file', dataFile, '--say-every', '2'], { stdio: 'ignore' })
+board = spawn('./target/release/examples/fake_board', ['--port', '2222', '--serve-file', dataFile, '--say-every', '2'], { stdio: 'ignore' })
 await WAIT(1500)
-core = spawn('./target/debug/debug-port', ['serve', '--listen', '127.0.0.1:8765', '--ssh', 'root@127.0.0.1:2222'], {
+core = spawn('./target/release/debug-port', ['serve', '--listen', '127.0.0.1:8765', '--ssh', 'root@127.0.0.1:2222'], {
   stdio: 'ignore',
   env: { ...process.env, DEBUG_PORT_SSH_PASSWORD: 'secret', DEBUG_PORT_INSTANCE_DIR: join(work, 'instances'), RUST_LOG: 'warn' },
 })

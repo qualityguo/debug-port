@@ -36,12 +36,18 @@ ui-build: ui-deps
     cd ui && npm run build
 
 # M0 关卡的量测：生成 20 MB 数据、起假板子和核心、经无头 Edge 真实键入，
-# 量缺口、吞吐和回显延迟。要先把两个二进制都 build 出来。
-measure: build build-fake-board
+# 量缺口、吞吐和回显延迟。口径自第 10 节第 16 条（2026-12-07 追认）用 release 构建。
+measure: build-release build-release-fake-board
     node scripts/measure.mjs
 
 build:
     cargo build
+
+build-release:
+    cargo build --release
+
+build-release-fake-board:
+    cargo build --release -p dbg-transport --features testutil --example fake_board
 
 build-fake-board:
     cargo build -p dbg-transport --features testutil --example fake_board

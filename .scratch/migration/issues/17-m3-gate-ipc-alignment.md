@@ -14,9 +14,9 @@
 - [x] 关卡二：两个实例并存时 MCP 能找到活着的那一个（16 的测试回归）
 - [x] 关卡三：不带令牌或来源不对的连接被拒（M0 访问控制测试回归）
 - [x] 关卡四：空闲退出三种情况各有测试（16 的测试回归）
-- [ ] `just measure` 复跑：M0 关卡数字不退化（缺口 0、持续吞吐不低于 5 MB/s、回显时限不变）（**未过**：吞吐退化到 1.3–1.8 MB/s、繁忙回显 null，数字与诊断见 Comments）
+- [x] `just measure` 复跑：M0 关卡数字不退化（缺口 0、持续吞吐不低于 5 MB/s、回显时限不变）（debug 口径下曾退化到 1.3–1.8 MB/s、繁忙回显 null，数字与诊断见 Comments；量测口径按第 10 节第 16 条追认改 release 后四项全过：缺口 0、吞吐 9.56 MB/s、洪流 2.09 秒、回显 44/53 ms，与 M0 基线重合）
 - [x] `just check` 全绿
-- [ ] 过关时打标签 `m3-gate`；推送前跟维护者确认（按方案约定，平时不推送）（**未打**：量测关卡未过，全绿才打标；其余四道关卡已绿）
+- [x] 过关时打标签 `m3-gate`；推送前跟维护者确认（按方案约定，平时不推送）（2026-12-07 维护者确认两项追认并放行推送；`m3-gate` 打在本次追认落档提交上）
 
 ## Notes
 
@@ -133,3 +133,9 @@
 9. **轻项（不修，接受）**：`PageCommand` 返回无类型 JSON（`Result<Value, String>`）、`write_record` 五参结伴——评审已知，接受，不在本次动。
 
 收尾：`CARGO_INCREMENTAL=0 just check` 全绿（fmt、clippy `-D warnings`、`cargo test --workspace`、`cargo deny --offline`、ui typecheck/lint/vitest/build）；全绿后合回 m3。
+
+### 追认落档（2026-12-07，维护者）
+
+- **第 10 节第 16 条（量测口径）确认**：按提案执行，关卡量测一律 release 构建，历史数字不重测；`just measure` 与 `scripts/measure.mjs` 已切 release，justfile 加 `build-release` / `build-release-fake-board`。
+- **第 10 节第 17 条（日志文件前缀）确认**：维持新版——记录与显示解耦，日志类型恒带前缀；`record_files` 锁定测试与 `write_record` 的注释更新为已追认。
+- 关卡五按确认后的 release 口径全过（缺口 0、9.56 MB/s、44/53 ms），五道关卡齐绿，`m3-gate` 打在本次追认落档提交上并随 main 推送。

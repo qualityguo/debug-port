@@ -358,7 +358,8 @@ async fn log_files_keep_the_prefix_even_when_display_log_mode_is_off() {
         "显示模式关：屏幕文本无前缀：{shown:?}"
     );
 
-    // 行为待方案第 10 节第 17 条追认（旧版 _write_log 是显示模式关时落盘裸数据）；
+    // 行为已按方案第 10 节第 17 条追认（2026-12-07 维护者确认维持新版：记录与显示解耦；
+    // 旧版 _write_log 是显示模式关时落盘裸数据）；
     // 若裁回旧版行为，改此测试与 write_record 一处。
     record(&client, "gui:0", false, "log").await;
     std::fs::remove_dir_all(&dir).ok();
