@@ -2341,7 +2341,7 @@ async fn an_illegal_loop_interval_falls_back_to_3000_not_the_old_200() {
 #[tokio::test]
 async fn loop_send_stops_by_itself_when_the_connection_drops() {
     // 串口收发页对着一块伪终端板子：拔掉板子（连接出错）循环必须自停。
-    let mut board = PtyPair::open().unwrap();
+    let board = PtyPair::open().unwrap();
     let instance = start_empty().await;
     let client = LocalClient::connect(instance.addr(), instance.token())
         .await
@@ -2396,7 +2396,7 @@ async fn loop_send_stops_by_itself_when_the_connection_drops() {
         page.state == PageState::Open
     })
     .await;
-    let mut fresh_board = fresh;
+    let fresh_board = fresh;
     // 300 毫秒里读不到一个字节才对：读到了就是循环没停。
     let quiet = fresh_board.read(1, Duration::from_millis(300)).await;
     assert!(
@@ -2501,6 +2501,46 @@ async fn the_file_source_sends_raw_bytes_and_gates_on_the_path() {
     assert_eq!(error, "请先选择数据源文件");
 
     // 数据源关了之后 send 回到发送框语义。
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "back" })).await;
+    assert_eq!(result["sent"], 4);
+    assert_eq!(board.read(4).await, b"back");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancelling_the_file_choice_unchecks_the_file_source() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    let dir = std::env::temp_dir().join(format!("dbg-port-t14-cancel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("payload.bin");
+    std::fs::write(&path, [0xAA, 0xBB]).unwrap();
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_file_path": path.to_string_lossy(), "send_file_source": true }),
+        ),
+    )
+    .await;
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "x" })).await;
+    assert_eq!(result["sent"], 2);
+    assert_eq!(board.read(2).await, [0xAA, 0xBB]);
+
+    // 界面上取消选文件（路径给空串）：勾跟着弹回、路径清掉，再开就要求重选。
+    set_options(&client, options("gui:0", json!({ "send_file_path": "" }))).await;
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": true }),
+    )
+    .await;
+    assert_eq!(error, "请先选择数据源文件");
+
+    // 数据源已回到未勾选：send 又走发送框。
     let result = call(&client, "send", json!({ "page": "gui:0", "text": "back" })).await;
     assert_eq!(result["sent"], 4);
     assert_eq!(board.read(4).await, b"back");
