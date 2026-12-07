@@ -163,6 +163,7 @@ pub struct NewPageParams {
 #[ts(export)]
 pub struct NewPageResult {
     #[ts(flatten)]
+    #[serde(flatten)]
     pub page: PageInfo,
     pub hint: String,
 }

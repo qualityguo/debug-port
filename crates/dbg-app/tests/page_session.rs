@@ -494,7 +494,124 @@ async fn send_on_a_disconnected_terminal_page_reports_it() {
     fixture.instance.shutdown().await;
 }
 
-// ---- `new_page`、`close_page`、TCP Server 客户端、`read_at` 补字节：
+// ---- `new_page`：默认种类、按种类依次命名、未知种类报错、指令页拒绝 ----
+
+/// 起一个没有页面的实例，new_page 的命名从零数起。
+async fn start_empty() -> dbg_app::Instance {
+    start_with(Vec::new()).await
+}
+
+#[tokio::test]
+async fn new_page_defaults_to_send_receive_and_names_by_kind() {
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    // 不给种类：旧版取第一个插件（收发页）。
+    let first = call(&client, "new_page", serde_json::json!({})).await;
+    assert_eq!(first["id"], "gui:0");
+    assert_eq!(first["title"], "收发");
+    assert_eq!(first["plugin"], "send_receive");
+    assert_eq!(first["connected"], false, "新页面不自动连（旧版 add_page）");
+    assert_eq!(
+        first["hint"],
+        "send/recv/wait_for/screen/log_export 都用这个 gui: id"
+    );
+
+    // 按种类依次命名：收发 2、终端、终端 2（旧版 add_page 的计数器）。
+    let second = call(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "send_receive" }),
+    )
+    .await;
+    assert_eq!(second["title"], "收发 2");
+    let terminal = call(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "terminal" }),
+    )
+    .await;
+    assert_eq!(terminal["title"], "终端");
+    let terminal2 = call(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "terminal" }),
+    )
+    .await;
+    assert_eq!(terminal2["title"], "终端 2");
+
+    // pages 里的编号跟着位置走。
+    let listed = pages(&client).await;
+    assert_eq!(
+        listed.iter().map(|page| page.id.as_str()).collect::<Vec<_>>(),
+        ["gui:0", "gui:1", "gui:2", "gui:3"]
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn new_page_continues_the_kind_counters_from_startup_pages() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 启动已开了两条终端页：再来一条终端页叫终端 3，收发页从「收发」起。
+    let terminal = call(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "terminal" }),
+    )
+    .await;
+    assert_eq!(terminal["title"], "终端 3");
+    let send_receive = call(&client, "new_page", serde_json::json!({})).await;
+    assert_eq!(send_receive["title"], "收发");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn new_page_rejects_unknown_kinds_and_lists_the_choices() {
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    let error = call_err(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "foo" }),
+    )
+    .await;
+    assert_eq!(
+        error,
+        "未知插件: 'foo'(可选: ['send_receive', 'terminal'])"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn new_page_rejects_the_instruction_page_explicitly() {
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    // 迁移范围不含指令页：明确拒绝，而不是当普通未知插件。
+    let error = call_err(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "protocol" }),
+    )
+    .await;
+    assert!(error.contains("指令页"), "{error}");
+
+    instance.shutdown().await;
+}
+
+// ---- `close_page`、TCP Server 客户端、`read_at` 补字节：
 //      留给后续小步。
 
 // ---- 类型化命令按页面种类分发 ----
