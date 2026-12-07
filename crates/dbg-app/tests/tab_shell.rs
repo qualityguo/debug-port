@@ -244,3 +244,124 @@ async fn page_list_changes_reach_the_shells_as_events() {
 
     fixture.instance.shutdown().await;
 }
+
+// ---- 恢复归核心：重启按 settings.tabs 重建页面（ADR 0002，票 19） ----
+
+/// 起一个不带 CLI 启动页、设置指向给定文件的实例。
+async fn start_with_settings(settings_path: std::path::PathBuf) -> dbg_app::Instance {
+    serve(Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(instance_dir("tab-shell")),
+        settings_path: Some(settings_path),
+        ui: Default::default(),
+        pages: Vec::new(),
+    })
+    .await
+    .unwrap()
+}
+
+/// 写一份设置文件：标签壳的键加空闲退出（测试别让空闲退出把实例收走）。
+fn write_tabs_settings(tabs: Value) -> std::path::PathBuf {
+    let path = instance_dir("tab-shell").join("settings.json");
+    std::fs::write(
+        &path,
+        serde_json::to_string(&json!({ "idle_exit_seconds": 0, "tabs": tabs })).unwrap(),
+    )
+    .unwrap();
+    path
+}
+
+#[tokio::test]
+async fn a_restart_rebuilds_the_pages_from_settings_tabs() {
+    // 上次开着：收发、终端、再一条收发（titles 是自动命名的结果，原样存档）。
+    let path = write_tabs_settings(json!({
+        "keys": ["send_receive", "terminal", "send_receive"],
+        "titles": ["收发", "终端", "收发 2"],
+        "current": 1,
+    }));
+    let instance = start_with_settings(path).await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(client.call("ping", json!({})).await.ok);
+
+    // 重启后 pages 如实：种类按 keys 重建，标题原样应用（旧版没有改名入口，
+    // tabs.titles 存的就是自动命名的结果）。
+    let listed = pages(&client).await;
+    assert_eq!(
+        sketch(&listed),
+        [
+            "收发(send_receive@closed)",
+            "终端(terminal@closed)",
+            "收发 2(send_receive@closed)"
+        ],
+        "恢复出的页面如实"
+    );
+
+    // 恢复只重建页面，不自动连：存下的只有种类和标题，连接目标归各页面的记忆。
+    assert!(
+        listed.iter().all(|page| page.state == PageState::Closed),
+        "恢复出来的页面不该自己连"
+    );
+
+    // 命名计数接着存下的标题走：再开一条终端页叫终端 2，不是终端。
+    let created = call(&client, "new_page", json!({ "plugin": "terminal" })).await;
+    assert_eq!(created["title"], "终端 2", "命名接着恢复的页面往下数");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_first_run_defaults_to_a_send_receive_and_a_terminal_page() {
+    // tabs.keys 为空（首次启动），也没有 CLI 启动页：默认开收发页和终端页两页。
+    let path = write_tabs_settings(json!({ "keys": [], "titles": [], "current": 0 }));
+    let instance = start_with_settings(path).await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(client.call("ping", json!({})).await.ok);
+
+    let listed = pages(&client).await;
+    assert_eq!(
+        sketch(&listed),
+        ["收发(send_receive@closed)", "终端(terminal@closed)"],
+        "user story 10：装好就能用，默认两页"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn cli_startup_pages_beat_the_saved_tabs() {
+    // --ssh/--serial 给了就不恢复（M0 语义）：开指定的页，存下的 tabs 不参与。
+    let board = PtyPair::open().unwrap();
+    let path = write_tabs_settings(json!({
+        "keys": ["send_receive", "send_receive"],
+        "titles": ["收发", "收发 2"],
+        "current": 0,
+    }));
+    let instance = serve(Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(instance_dir("tab-shell")),
+        settings_path: Some(path),
+        ui: Default::default(),
+        pages: vec![serial_spec(&board)],
+    })
+    .await
+    .unwrap();
+    board.wait_until_raw(WAIT).await.unwrap();
+
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(client.call("ping", json!({})).await.ok);
+
+    let listed = pages(&client).await;
+    assert_eq!(
+        sketch(&listed),
+        ["终端(terminal@open)"],
+        "CLI 启动页优先：一条串口页（种类按连接的样子定），存下的两条不出现"
+    );
+
+    instance.shutdown().await;
+}

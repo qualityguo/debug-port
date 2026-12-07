@@ -358,8 +358,18 @@ impl Core {
         handle: CoreHandle,
     ) -> Self {
         let mut core = Core::new(settings, settings_path, handle);
-        for spec in pages {
-            core.open_startup_page(spec);
+        // CLI 启动页优先（M0 语义）：--ssh/--serial 给了就不恢复。
+        // 没有才按存下的标签重建（重启恢复，ADR 0002：页面是核心状态，恢复归
+        // 核心，MCP 拉起的无头实例也要有页面可用）；再没有——tabs.keys 为空的
+        // 首次启动——默认开收发页和终端页两页（user story 10）。
+        if !pages.is_empty() {
+            for spec in pages {
+                core.open_startup_page(spec);
+            }
+        } else if !core.settings.tabs.keys.is_empty() {
+            core.restore_tabs();
+        } else {
+            core.open_default_pages();
         }
         core
     }
@@ -403,6 +413,68 @@ impl Core {
         }
         let _ = session.take_screen_cleared();
         self.pages.push(session);
+    }
+
+    /// 按 `settings.tabs` 重建页面（票 19）。keys 一格一个页面（页面种类的 key，
+    /// 同一种类可以开多个）；titles 是自动命名的结果，原样应用；未知种类跳过
+    /// （向前兼容）。恢复只建页面，不自动连——存下的只有种类和标题，连接目标
+    /// 归各页面自己的记忆（收发页的端口、SSH 的主机，票 20 接）。
+    /// `tabs.current` 是外壳的选中项，外壳启动时自己落（本地接口上没有「选中」
+    /// 的概念，核心表达不了它）。
+    fn restore_tabs(&mut self) {
+        let tabs = self.settings.tabs.clone();
+        for (index, key) in tabs.keys.iter().enumerate() {
+            let Some(kind) = kind_from_key(key) else {
+                continue;
+            };
+            let title = match tabs.titles.get(index) {
+                // 存下的标题原样应用；命名计数从它接着走（收发、收发 2 之后新建的
+                // 收发页叫收发 3）。
+                Some(title) => {
+                    self.note_restored_title(kind.key(), kind.title_root(), title);
+                    title.clone()
+                }
+                // 档案缺了标题（keys 比 titles 长）：按命名规则补一个。
+                None => self.next_title(kind.key(), kind.title_root()),
+            };
+            self.create_page(kind, title);
+        }
+    }
+
+    /// 首次启动的默认两页（user story 10）：收发页和终端页各一，不自动连。
+    fn open_default_pages(&mut self) {
+        for key in ["send_receive", "terminal"] {
+            let kind = kind_from_key(key).expect("默认两页的 key 一定认识");
+            let title = self.next_title(kind.key(), kind.title_root());
+            self.create_page(kind, title);
+        }
+    }
+
+    /// 开一个页面：分稳定键、进清单。`new_page`、恢复、首次默认三处共用。
+    fn create_page(&mut self, kind: PageKind, title: String) {
+        let key = PageKey(self.next_key);
+        self.next_key += 1;
+        self.pages.push(PageSession::new(key, kind, title));
+    }
+
+    /// 恢复的标题接回命名计数：精确的词根算 1，`词根 n`（n>1）算 n，
+    /// 别的形状不该有，不动计数。
+    fn note_restored_title(&mut self, key: &'static str, root: &str, title: &str) {
+        let n = if title == root {
+            Some(1)
+        } else {
+            title
+                .strip_prefix(root)
+                .and_then(|rest| rest.strip_prefix(' '))
+                .and_then(|n| n.parse::<usize>().ok())
+                .filter(|n| *n > 1)
+        };
+        if let Some(n) = n {
+            let counter = self.counters.entry(key).or_insert(0);
+            if n > *counter {
+                *counter = n;
+            }
+        }
     }
 
     /// 按种类依次命名：第一个叫词根，之后带序号（旧版 add_page：收发、收发 2、终端、终端 2）。
@@ -1113,19 +1185,10 @@ impl Core {
         if params.plugin.as_deref() == Some("protocol") {
             return Response::error(id, "指令页不在迁移范围（旧版的指令页不迁）");
         }
-        let kind = match params.plugin.as_deref().unwrap_or("send_receive") {
-            "send_receive" => PageKind::SendReceive {
-                mode: SendReceiveMode::Serial,
-                serial: Default::default(),
-                sr: Box::new(crate::send_receive::SendReceiveState::new()),
-            },
-            "terminal" => PageKind::Terminal {
-                serial: Default::default(),
-                ssh: Default::default(),
-                mode: TermMode::Serial,
-                term: Box::default(),
-            },
-            other => {
+        let kind = match kind_from_key(params.plugin.as_deref().unwrap_or("send_receive")) {
+            Some(kind) => kind,
+            None => {
+                let other = params.plugin.as_deref().unwrap_or_default();
                 return Response::error(
                     id,
                     format!("未知页面种类: '{other}'(可选: ['send_receive', 'terminal'])"),
@@ -1133,10 +1196,8 @@ impl Core {
             }
         };
         let title = self.next_title(kind.key(), kind.title_root());
-        let key = PageKey(self.next_key);
-        self.next_key += 1;
         // 新页面不自动连（旧版 add_page 也只是把页面开出来）。
-        self.pages.push(PageSession::new(key, kind, title));
+        self.create_page(kind, title);
         let index = self.pages.len() - 1;
         let result = NewPageResult {
             page: self.pages[index].info(page_ref(index)),
@@ -1399,6 +1460,25 @@ fn pages_signature(pages: &[PageSession]) -> Vec<(PageKey, PageState, Option<Str
             )
         })
         .collect()
+}
+
+/// 页面种类的 key 建出对应种类的页面：`new_page`、恢复、首次默认共用这一份
+/// 对照。未知 key 给不出页面（调用方各按自己的语义报错或跳过）。
+fn kind_from_key(key: &str) -> Option<PageKind> {
+    match key {
+        "send_receive" => Some(PageKind::SendReceive {
+            mode: SendReceiveMode::Serial,
+            serial: Default::default(),
+            sr: Box::new(crate::send_receive::SendReceiveState::new()),
+        }),
+        "terminal" => Some(PageKind::Terminal {
+            serial: Default::default(),
+            ssh: Default::default(),
+            mode: TermMode::Serial,
+            term: Box::default(),
+        }),
+        _ => None,
+    }
 }
 
 /// 文件选择对话框的起点：家目录；拿不到就当前目录。
