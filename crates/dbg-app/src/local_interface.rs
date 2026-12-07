@@ -30,6 +30,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::core::{CoreHandle, RunningCore, ShellId, ToCore, ToShell};
+use axum::serve::ListenerExt;
 
 /// 起一个实例时给的条件。
 pub struct Options {
@@ -140,6 +141,11 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
 
     let (shutdown, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(async move {
+        // 本地接口是小消息高频的通道（流帧、事件、回答）：关掉 Nagle，
+        // 别让回答粘在没确认的前一帧后面等 40 毫秒的延迟 ACK。
+        let listener = listener.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        });
         let serve = axum::serve(listener, app).with_graceful_shutdown(async move {
             let _ = shutdown_rx.await;
         });

@@ -199,7 +199,7 @@ impl SrState {
         } else {
             raw
         };
-        self.append_to_log(text);
+        self.append_frame(text);
     }
 
     /// 数据静默超过了自动换行间隔：日志模式关时补一个换行（旧 `_wrap_newline`）。
@@ -236,13 +236,19 @@ impl SrState {
         }
     }
 
-    /// 追加进显示日志；日志模式关且开着自动换行时，给换行定时器重新上弦
-    /// （旧版 `_append_receive` 的 `wrap_timer.start(ms)`）。
-    fn append_to_log(&mut self, text: String) {
-        if !self.log_mode && self.wrap {
-            self.wrap_deadline = Some(Instant::now() + Duration::from_millis(self.wrap_interval_ms as u64));
-        }
-        let append = self.log.append(&text);
+    /// 追加进显示日志（旧 `_append_receive` 的换行规则）：
+    /// 日志模式每帧补一个换行整行落；日志模式关且开着自动换行时不补
+    /// （静默超间隔由换行定时器补），并给定时器重新上弦；其余补一个换行。
+    fn append_frame(&mut self, text: String) {
+        let line = if self.wrap && !self.log_mode {
+            // 给换行定时器重新上弦（间隔此刻还合法，set_options 校验过）。
+            self.wrap_deadline =
+                Some(Instant::now() + Duration::from_millis(self.wrap_interval_ms as u64));
+            text
+        } else {
+            format!("{text}\n")
+        };
+        let append = self.log.append(&line);
         self.pending.push(append);
     }
 
@@ -396,7 +402,7 @@ mod tests {
         let mut state = wrapping_sr(Some(0));
         // 存下的是默认 200，不是出界的 0：观察点是下一次换行上弦的时长。
         let now = Instant::now();
-        state.append_to_log("a".into());
+        state.append_frame("a".into());
         let deadline = state.next_deadline().unwrap();
         let armed = deadline - now;
         assert!(
@@ -409,7 +415,7 @@ mod tests {
     fn wrap_interval_out_of_range_clamps_to_the_default_not_the_boundary() {
         let mut state = wrapping_sr(Some(9));
         let now = Instant::now();
-        state.append_to_log("a".into());
+        state.append_frame("a".into());
         let armed = state.next_deadline().unwrap() - now;
         assert!(
             armed >= Duration::from_millis(150) && armed <= Duration::from_millis(250),

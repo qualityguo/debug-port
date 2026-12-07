@@ -942,3 +942,401 @@ async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
 
     instance.shutdown().await;
 }
+
+// ---- 收发页的接收路径（票 13）：分片合并、显示日志、自动换行、暂停、计数 ----
+
+use dbg_core::wire::{
+    ClearCountersParams, CoreEvent, PageId, RecvParams, ScreenParams, ScreenResult,
+    UpdateOptionsParams,
+};
+use serde_json::json;
+use tokio::io::AsyncWriteExt;
+
+/// `recv` 的默认参数：取 4096 字节，最多等 `timeout` 秒。
+
+/// `recv` 的默认参数：取 4096 字节，最多等 `timeout` 秒。
+fn recv_params(page: &str, timeout: f64) -> RecvParams {
+    RecvParams {
+        page: page.into(),
+        max_bytes: 4096,
+        timeout,
+        peek: false,
+        clean: false,
+    }
+}
+
+/// 收发页的选项更新调用，回答是改完之后的页面信息。
+async fn set_options(client: &LocalClient, options: UpdateOptionsParams) -> PageInfo {
+    let page = options.page.clone();
+    let result = call(
+        client,
+        "update_options",
+        serde_json::to_value(options).unwrap(),
+    )
+    .await;
+    serde_json::from_value(result).unwrap()
+}
+
+/// 简写：给 gui:0 发几个选项。
+fn options(page: &str, fields: Value) -> UpdateOptionsParams {
+    let mut value = serde_json::json!({ "page": page });
+    if let (Value::Object(base), Value::Object(extra)) = (&mut value, fields) {
+        for (key, field) in extra {
+            base.insert(key, field);
+        }
+    }
+    serde_json::from_value(value).unwrap()
+}
+
+/// 读一个页面当下的画面（收发页：接收日志尾部）。
+async fn read_screen(client: &LocalClient, page: &str) -> ScreenResult {
+    let result = call(
+        client,
+        "screen",
+        serde_json::to_value(ScreenParams {
+            page: page.into(),
+        })
+        .unwrap(),
+    )
+    .await;
+    serde_json::from_value(result).unwrap()
+}
+
+/// 外壳收到的下一条推送事件（页面的显示日志增量）。
+async fn next_event(ws: &mut Ws) -> CoreEvent {
+    loop {
+        let message = tokio::time::timeout(WAIT, ws.next())
+            .await
+            .expect("等事件超时")
+            .expect("外壳断了")
+            .unwrap();
+        match message {
+            WsMessage::Text(text) => {
+                if let Ok(event) = serde_json::from_str::<CoreEvent>(&text) {
+                    return event;
+                }
+            }
+            WsMessage::Binary(_) => {} // 流帧另有 next_stream_frame 收
+            _ => {}
+        }
+    }
+}
+
+/// 一条日志事件的文本。
+fn event_text(event: CoreEvent) -> String {
+    let CoreEvent::PageLog { text, .. } = event else {
+        panic!("该是日志事件：{event:?}");
+    };
+    text
+}
+
+/// 有没有事件在 `within` 这段时间里来。
+async fn event_within(ws: &mut Ws, within: Duration) -> Option<CoreEvent> {
+    tokio::time::timeout(within, next_event(ws)).await.ok()
+}
+
+/// 板子那一头：一条连到收发页的 TCP 连接。
+struct Board {
+    stream: TcpStream,
+}
+
+impl Board {
+    async fn connect(addr: std::net::SocketAddr) -> Board {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        // 关掉 Nagle：1 字节的探路写入不吃 40 毫秒的延迟 ACK（测试要量分片间隔）。
+        stream.set_nodelay(true).unwrap();
+        Board { stream }
+    }
+
+    /// 写给页面，等核心的读游标确认页面读到了再回来（探子是另一个外壳，
+    /// 不动测试里那个读者的游标）。
+    async fn write(&mut self, probe: &LocalClient, data: &[u8]) {
+        self.stream.write_all(data).await.unwrap();
+        self.stream.flush().await.unwrap();
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            let recv = probe.recv(recv_params("gui:0", 1.0)).await.unwrap();
+            if recv.bytes > 0 {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "页面一直没读到板子写的字节：{}",
+                String::from_utf8_lossy(data)
+            );
+        }
+    }
+}
+
+/// 起一个 TCP Server 收发页，连一个 WebSocket 外壳和一个只当探子用的
+/// 本地接口客户端。返回实例、页面的监听地址和两个外壳。
+async fn start_sr() -> (
+    dbg_app::Instance,
+    std::net::SocketAddr,
+    LocalClient,
+    Ws,
+    LocalClient,
+) {
+    let (instance, addr, client) = start_tcp_server_page().await;
+    let ui = connect_ws(&instance).await;
+    let probe = LocalClient::connect(instance.addr(), instance.token()).await.unwrap();
+    (instance, addr, client, ui, probe)
+}
+
+#[tokio::test]
+async fn fragments_within_the_burst_window_merge_into_one_frame() {
+    let (instance, addr, _client, mut ui, probe) = start_sr().await;
+    set_options(&_client, options("gui:0", json!({ "log_mode": false, "wrap": false }))).await;
+    let mut board = Board::connect(addr).await;
+
+    // 两片字节背靠背到达（间隔远小于 50 毫秒窗口）：字节流上各是一帧，
+    // 显示日志里并成一帧。
+    board.write(&probe, b"hello ").await;
+    board.write(&probe, b"world").await;
+
+    let event = next_event(&mut ui).await;
+    let CoreEvent::PageLog { page, seq, text } = event;
+    assert_eq!(page, PageId(1), "页号和流帧同一套（位置 + 1）");
+    assert_eq!(seq, 1, "页面的第一条日志从 1 起");
+    assert_eq!(text, "hello world\n", "两片并成一帧，一行一个换行");
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300)).await.is_none(),
+        "合并窗口内的分片不该拆成多条日志"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn bytes_keep_arriving_defer_the_frame_end() {
+    let (instance, addr, client, mut ui, probe) = start_sr().await;
+    set_options(&client, options("gui:0", json!({ "log_mode": false, "wrap": false }))).await;
+    let mut board = Board::connect(addr).await;
+
+    // 每隔 10 毫秒来一片（窗口 50 毫秒，留足余量），一路顺延；停下来之后才落成一条。
+    let pieces = ["1", "2", "3", "4", "5", "6", "7", "8"];
+    for piece in pieces {
+        board.write(&probe, piece.as_bytes()).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        event_text(next_event(&mut ui).await),
+        format!("{}\n", pieces.concat()),
+        "持续到达的字节并进同一帧，空闲才算帧结束"
+    );
+    assert!(
+        event_within(&mut ui, Duration::from_millis(200)).await.is_none(),
+        "顺延之后只该有一条日志"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_peer_flushes_the_pending_frame_before_mixing() {
+    let (instance, addr, _client, mut ui, _probe) = start_sr().await;
+
+    // 两个对端；日志模式开着（默认），前缀里带对端。
+    let mut first = Board::connect(addr).await;
+    let mut second = Board::connect(addr).await;
+    let first_peer = format!("[{}] ", first.stream.local_addr().unwrap());
+    let second_peer = format!("[{}] ", second.stream.local_addr().unwrap());
+
+    // 先确认第一片被页面读到（探子的游标动了），再落第二片：
+    // 两片确实撞在同一个合并窗口里，而且顺序是 A 先到。
+    first.write(&_probe, b"A1").await;
+    second.stream.write_all(b"B1").await.unwrap();
+
+    let line_a = event_text(next_event(&mut ui).await);
+    let line_b = event_text(next_event(&mut ui).await);
+    assert!(line_a.contains("A1") && line_a.contains(&first_peer), "{line_a}");
+    assert!(line_b.contains("B1") && line_b.contains(&second_peer), "{line_b}");
+    assert!(
+        !line_a.contains("B1") && !line_b.contains("A1"),
+        "两个对端不许混成一行：{line_a} / {line_b}"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn log_mode_prefixes_every_frame_with_timestamp_direction_and_charset() {
+    let (instance, addr, _client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+    let peer = board.stream.local_addr().unwrap();
+
+    board.stream.write_all(b"hi").await.unwrap();
+    let line = event_text(next_event(&mut ui).await);
+
+    // 形状：[时:分:秒.毫秒] [RX][GBK][对端] 前缀（旧版 _log_prefix 原样，无空格）。
+    assert!(line.starts_with('['), "{line}");
+    assert!(
+        line.contains(&format!("] [RX][GBK][{peer}] hi\n")),
+        "日志行长这样：{line}"
+    );
+    // 时间戳是 HH:MM:SS.mmm：除冒号、点、方括号外全是数字，毫秒三位截断不进位。
+    let stamp = &line[1..line.find("] [RX]").unwrap()];
+    let digits = stamp.replace([':', '.'], "");
+    assert_eq!(stamp.len(), 12, "时:分:秒.毫秒 共 12 个字符：{line}");
+    assert!(
+        digits.bytes().all(|byte| byte.is_ascii_digit()),
+        "时间戳全是数字：{line}"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn log_mode_off_shows_ascii_and_hex_whole_frames() {
+    let (instance, addr, client, mut ui, probe) = start_sr().await;
+    set_options(&client, options("gui:0", json!({ "log_mode": false, "wrap": false }))).await;
+    let mut board = Board::connect(addr).await;
+
+    board.write(&probe, b"hi").await;
+    assert_eq!(event_text(next_event(&mut ui).await), "hi\n", "ASCII 原样");
+
+    set_options(&client, options("gui:0", json!({ "hex": true }))).await;
+    board.write(&probe, b"hi").await;
+    assert_eq!(
+        event_text(next_event(&mut ui).await),
+        "68 69\n",
+        "HEX 整帧一行 DE AD 01 格式"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn silence_past_the_wrap_interval_appends_a_newline_only_outside_log_mode() {
+    let (instance, addr, client, mut ui, probe) = start_sr().await;
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "log_mode": false, "wrap": true, "wrap_interval_ms": 10 }),
+        ),
+    )
+    .await;
+    let mut board = Board::connect(addr).await;
+
+    // 第一帧：文本先到，静默 10 毫秒后补一个换行。
+    board.write(&probe, b"abc").await;
+    assert_eq!(event_text(next_event(&mut ui).await), "abc", "不立即换行");
+    assert_eq!(
+        event_text(next_event(&mut ui).await),
+        "\n",
+        "静默超间隔补一个换行"
+    );
+
+    // 第二帧把换行定时器重新上弦，再来一次。
+    board.write(&probe, b"d").await;
+    assert_eq!(event_text(next_event(&mut ui).await), "d");
+    assert_eq!(event_text(next_event(&mut ui).await), "\n");
+
+    // 日志模式开时换行定时器不作数。
+    set_options(&client, options("gui:0", json!({ "log_mode": true }))).await;
+    board.write(&probe, b"e").await;
+    let line = event_text(next_event(&mut ui).await);
+    assert!(line.ends_with("e\n"), "日志模式每帧一整行：{line}");
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300)).await.is_none(),
+        "日志模式不补超时换行"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn pausing_freezes_display_and_counting_but_not_the_cursor_or_the_stream() {
+    let (instance, addr, client, mut ui, probe) = start_sr().await;
+    set_options(&client, options("gui:0", json!({ "paused": true }))).await;
+    let mut board = Board::connect(addr).await;
+
+    // 暂停期间到点的帧直接丢弃：显示、计数全停；游标和字节流照旧。
+    board.stream.write_all(b"X").await.unwrap();
+    let stream = next_stream_frame(&mut ui).await;
+    let Frame::Stream { data, .. } = stream else {
+        panic!("该是流帧");
+    };
+    assert_eq!(data.as_ref(), b"X", "字节流照常推");
+    let recv = client.recv(recv_params("gui:0", 2.0)).await.unwrap();
+    assert_eq!(recv.text, "X", "暂停期间 recv 照常读到数据");
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.rx_count, 0, "暂停期间计数停");
+    let screen = read_screen(&client, "gui:0").await;
+    assert_eq!((screen.size.as_str(), screen.text.as_str()), ("rx_tail", ""), "显示冻结");
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300)).await.is_none(),
+        "暂停期间不推日志事件"
+    );
+
+    // 取消暂停后恢复。
+    set_options(&client, options("gui:0", json!({ "paused": false }))).await;
+    board.write(&probe, b"Y").await;
+    let line = event_text(next_event(&mut ui).await);
+    assert!(line.contains("Y"), "取消暂停后显示恢复：{line}");
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.rx_count, 1, "只有恢复后的字节进了计数");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn counters_show_up_in_the_page_state_and_clear_counters_zeroes_them() {
+    let (instance, addr, client, _ui, probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    board.write(&probe, b"12345").await;
+    let page = wait_until_page(&client, "RX 计数", |page| page.rx_count == 5).await;
+    assert_eq!((page.rx_count, page.tx_count), (5, 0));
+
+    let page = call(
+        &client,
+        "clear_counters",
+        serde_json::to_value(ClearCountersParams {
+            page: "gui:0".into(),
+        })
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(page["rx_count"], 0);
+    assert_eq!(page["tx_count"], 0);
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!((page.rx_count, page.tx_count), (0, 0), "清零进了页面状态");
+
+    // 清零之后接着数。
+    board.write(&probe, b"ab").await;
+    let page = wait_until_page(&client, "清零后的 RX 计数", |page| page.rx_count == 2).await;
+    assert_eq!(page.rx_count, 2);
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn screen_returns_the_last_40_lines_of_the_receive_log() {
+    let (instance, addr, client, mut ui, probe) = start_sr().await;
+
+    // 空页面：空文本。
+    let screen = read_screen(&client, "gui:0").await;
+    assert_eq!(screen.size, "rx_tail");
+    assert_eq!(screen.text, "");
+
+    // 一帧 44 行（每行带换行），帧落日志时再补一个：接收日志 45 行，只留尾部 40 行。
+    let mut big = String::new();
+    for i in 0..44 {
+        big.push_str(&format!("line{i}\n"));
+    }
+    let mut board = Board::connect(addr).await;
+    board.write(&probe, big.as_bytes()).await;
+    let _ = event_text(next_event(&mut ui).await); // 帧落了日志
+
+    let screen = read_screen(&client, "gui:0").await;
+    assert_eq!(screen.size, "rx_tail");
+    // 44 行内容加帧尾那个换行（旧版 _append_receive 的补行）：45 行里掐掉最早的
+    // 5 行，剩下的 40 行里最后一行是补行带来的空行，行数按内容数是 39。
+    assert!(screen.text.starts_with("line5\n"), "{}", screen.text);
+    assert!(screen.text.ends_with("line43\n"), "{}", screen.text);
+    assert_eq!(screen.text.lines().count(), 39, "{}", screen.text);
+
+    instance.shutdown().await;
+}
