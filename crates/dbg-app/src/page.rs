@@ -212,7 +212,10 @@ impl SendReceiveMode {
     /// host 没给按 127.0.0.1（旧版 SSH 主机缺省的同一习惯）。
     fn of_type(kind: SendReceiveType, params: &ConnectParams) -> Self {
         let net = NetTarget {
-            host: params.host.clone().unwrap_or_else(|| "127.0.0.1".to_owned()),
+            host: params
+                .host
+                .clone()
+                .unwrap_or_else(|| "127.0.0.1".to_owned()),
             port: connect_net_port(params).expect("换型前已校验过端口"),
         };
         match kind {
@@ -256,19 +259,21 @@ impl NetTarget {
 /// 页面现在的连接方式是不是这个换型目标（同型不算换）。
 fn matches_kind(kind: &PageKind, want: SendReceiveType) -> bool {
     match kind {
-        PageKind::SendReceive { mode, .. } => matches!(
-            mode,
-            SendReceiveMode::Serial if want == SendReceiveType::Serial
-        ) || matches!(
-            mode,
-            SendReceiveMode::TcpClient(_) if want == SendReceiveType::TcpClient
-        ) || matches!(
-            mode,
-            SendReceiveMode::TcpServer(_) if want == SendReceiveType::TcpServer
-        ) || matches!(
-            mode,
-            SendReceiveMode::Udp(_) if want == SendReceiveType::Udp
-        ),
+        PageKind::SendReceive { mode, .. } => {
+            matches!(
+                mode,
+                SendReceiveMode::Serial if want == SendReceiveType::Serial
+            ) || matches!(
+                mode,
+                SendReceiveMode::TcpClient(_) if want == SendReceiveType::TcpClient
+            ) || matches!(
+                mode,
+                SendReceiveMode::TcpServer(_) if want == SendReceiveType::TcpServer
+            ) || matches!(
+                mode,
+                SendReceiveMode::Udp(_) if want == SendReceiveType::Udp
+            )
+        }
         PageKind::Terminal { .. } => false,
     }
 }
