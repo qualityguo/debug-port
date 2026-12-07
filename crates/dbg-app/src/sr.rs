@@ -125,6 +125,10 @@ pub struct SrState {
     autosend_interval_ms: u32,
     /// 循环发送的下一发时刻；停止即摘。
     autosend_deadline: Option<Instant>,
+    /// 文件数据源：勾上时发送内容取文件原始字节（旧 file_check）。
+    send_file: bool,
+    /// 数据源文件路径，界面选好后交给核心读（ADR 0005：文件由核心读写）。
+    send_file_path: Option<String>,
 
     // ---- 显示日志与它的定时器 ----
     log: DisplayLog,
@@ -164,6 +168,8 @@ impl SrState {
             autosend: false,
             autosend_interval_ms: AUTOSEND_INTERVAL_DEFAULT_MS,
             autosend_deadline: None,
+            send_file: false,
+            send_file_path: None,
             log: DisplayLog::default(),
             burst: BytesMut::new(),
             burst_peer: String::new(),
@@ -314,7 +320,20 @@ impl SrState {
     /// 发送的准备阶段（旧 do_send 的取内容、转义、编码、补回车、加校验）：回来
     /// 要写的字节和 TX 行用的显示文本。Err 是旧版状态栏提示的原话。
     pub(crate) fn prepare_payload(&mut self) -> Result<(Vec<u8>, String), String> {
-        let (mut data, display) = if self.tx_hex {
+        let (mut data, display) = if self.send_file {
+            // 文件数据源：直接发文件内容（旧 do_send 的文件分支，不走发送框）。
+            // 文件由核心读写（ADR 0005）；旧版在主线程上同步读，这里也一样。
+            let path = self
+                .send_file_path
+                .clone()
+                .ok_or_else(|| "请先选择数据源文件".to_owned())?;
+            let bytes = std::fs::read(&path).map_err(|error| format!("读取文件失败:{error}"))?;
+            if bytes.is_empty() {
+                return Err("文件内容为空".to_owned());
+            }
+            let display = to_hex_display(&bytes);
+            (bytes, display)
+        } else if self.tx_hex {
             let data = parse_hex_text(&self.send_edit)?;
             let display = to_hex_display(&data);
             (data, display)
@@ -434,6 +453,27 @@ impl SrState {
         }
         if let Some(text) = &options.send_text {
             self.send_edit = text.clone();
+        }
+        if let Some(path) = &options.send_file_path {
+            if path.is_empty() {
+                // 取消选择：路径清掉，数据源回到未勾选（旧版取消选文件则不勾选）。
+                self.send_file = false;
+                self.send_file_path = None;
+            } else {
+                self.send_file_path = Some(path.clone());
+            }
+        }
+        if let Some(on) = options.send_file_source {
+            if on {
+                if self.send_file_path.is_none() {
+                    return Err("请先选择数据源文件".to_owned());
+                }
+                self.send_file = true;
+            } else {
+                // 关掉连路径一起清（旧 on_send_file_toggled(False)：self._send_file_path = None）。
+                self.send_file = false;
+                self.send_file_path = None;
+            }
         }
         if let Some(ms) = options.autosend_interval_ms {
             // 周期非法回默认 3000（附录 C 第 4 条的行为修正，旧版回 200）。

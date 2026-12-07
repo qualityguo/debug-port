@@ -342,6 +342,14 @@ pub struct UpdateOptionsParams {
     /// （附录 C 第 4 条的行为修正，旧版回 200）。周期在开启那一刻定死（旧 QTimer）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autosend_interval_ms: Option<u32>,
+    /// 文件数据源：发送内容取文件原始字节。没选路径时开启被拒绝；关掉连路径
+    /// 一起清（旧 on_send_file_toggled(False) 的语义）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_file_source: Option<bool>,
+    /// 数据源文件路径，由界面（M4）选好后交给核心读。空串 = 取消选择：
+    /// 路径清掉，数据源回到未勾选。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_file_path: Option<String>,
     /// 自动校验方式（旧版发送设置的自动校验）。`off` 不追加；`custom` 勾了但不追加；
     /// 其余按所选方式在尾部补校验字节。
     #[serde(default, skip_serializing_if = "Option::is_none")]

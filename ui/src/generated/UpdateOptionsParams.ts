@@ -63,6 +63,16 @@ autosend?: boolean | null,
  */
 autosend_interval_ms?: number | null, 
 /**
+ * 文件数据源：发送内容取文件原始字节。没选路径时开启被拒绝；关掉连路径
+ * 一起清（旧 on_send_file_toggled(False) 的语义）。
+ */
+send_file_source?: boolean | null, 
+/**
+ * 数据源文件路径，由界面（M4）选好后交给核心读。空串 = 取消选择：
+ * 路径清掉，数据源回到未勾选。
+ */
+send_file_path?: string | null, 
+/**
  * 自动校验方式（旧版发送设置的自动校验）。`off` 不追加；`custom` 勾了但不追加；
  * 其余按所选方式在尾部补校验字节。
  */

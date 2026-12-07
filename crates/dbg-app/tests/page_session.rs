@@ -2428,6 +2428,88 @@ async fn enabling_loop_send_without_a_connection_is_rejected_with_the_reason() {
 }
 
 #[tokio::test]
+async fn the_file_source_sends_raw_bytes_and_gates_on_the_path() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 路径未选时开启被拒绝（旧版取消选文件则不勾选，这里接口层返回错误）。
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": true }),
+    )
+    .await;
+    assert_eq!(error, "请先选择数据源文件");
+
+    // 选一个二进制文件（临时目录），开启文件数据源：send 发文件原始字节，
+    // 发送框的 text 参数被盖过（旧 do_send 的文件分支不走发送框）。
+    let dir = std::env::temp_dir().join(format!("dbg-port-t14-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("payload.bin");
+    std::fs::write(&path, [0xFF, 0x00, b'H']).unwrap();
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_path": path.to_string_lossy() })),
+    )
+    .await;
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_source": true })),
+    )
+    .await;
+
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "被盖过" }),
+    )
+    .await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, [0xFF, 0x00, b'H']);
+
+    // TX 行的正文是文件的 HEX 显示（旧 do_send 对文件源 sent = to_hex_display(data)）。
+    let line = event_text(next_event(&mut ui).await);
+    assert!(line.contains("] [TX][GBK]FF 00 48\n"), "{line}");
+
+    // 空文件得到提示（旧版状态栏「文件内容为空」，接口这层返回错误）。
+    let empty = dir.join("empty.bin");
+    std::fs::write(&empty, b"").unwrap();
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_file_path": empty.to_string_lossy() }),
+        ),
+    )
+    .await;
+    let error = call_err(&client, "send", json!({ "page": "gui:0", "text": "x" })).await;
+    assert_eq!(error, "文件内容为空");
+
+    // 取消选择后数据源回到未勾选语义：关掉连路径一起清（旧 on_send_file_toggled(False)），
+    // 再开就被拒。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_source": false })),
+    )
+    .await;
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": true }),
+    )
+    .await;
+    assert_eq!(error, "请先选择数据源文件");
+
+    // 数据源关了之后 send 回到发送框语义。
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "back" })).await;
+    assert_eq!(result["sent"], 4);
+    assert_eq!(board.read(4).await, b"back");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
 async fn send_on_a_disconnected_send_receive_page_reports_it() {
     let instance = start_empty().await;
     let client = LocalClient::connect(instance.addr(), instance.token())
