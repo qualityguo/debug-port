@@ -15,8 +15,10 @@ use bytes::BytesMut;
 use dbg_core::charset::CharsetDecoder;
 use dbg_core::hex::to_hex_display;
 use dbg_core::log_prefix::log_prefix;
-use dbg_core::wire::UpdateOptionsParams;
+use dbg_core::wire::{RecordKind, UpdateOptionsParams};
 use tokio::time::Instant;
+
+use crate::record::RecordFile;
 
 /// 接收分片合并窗口：字节流空闲该时长才认定一帧结束（附录 A.3 的 `RX_BURST_MS`）。
 pub const RX_BURST: Duration = Duration::from_millis(50);
@@ -82,6 +84,17 @@ impl DisplayLog {
         let start = self.text.lines().count().saturating_sub(n);
         self.text.lines().skip(start).collect::<Vec<_>>().join("\n")
     }
+
+    /// 完整显示日志（旧版 `_log` 的 `page.receive_edit.toPlainText()`）。
+    fn full_text(&self) -> String {
+        self.text.clone()
+    }
+}
+
+/// 开着的记录：文件句柄和所选类型。停止记录或关页时整个丢掉，句柄随之关闭。
+struct SrRecord {
+    file: RecordFile,
+    kind: RecordKind,
 }
 
 /// 收发页的实体状态。归 [`crate::page::PageSession`] 所有，核心消息循环之外谁都不碰。
@@ -118,6 +131,9 @@ pub struct SrState {
     rx_count: u64,
     tx_count: u64,
 
+    /// 开着的记录文件。路径由页面存着，记录与数据源共用。
+    record: Option<SrRecord>,
+
     /// 待推送的日志增量：核心处理完手头这条消息后统一取走，推给订阅的外壳。
     pending: Vec<LogAppend>,
 }
@@ -141,8 +157,44 @@ impl SrState {
             wrap_deadline: None,
             rx_count: 0,
             tx_count: 0,
+            record: None,
             pending: Vec::new(),
         }
+    }
+
+    /// 开始记录：追加打开选中的路径。打不开就报错，状态不变。
+    pub fn start_record(&mut self, path: &str, kind: RecordKind) -> Result<(), String> {
+        if self.record.is_some() {
+            return Err("已在记录中，先停止记录".to_owned());
+        }
+        self.record = Some(SrRecord {
+            file: RecordFile::open(path)?,
+            kind,
+        });
+        Ok(())
+    }
+
+    /// 停止记录：句柄关掉。选中的路径留在页面上（刷新后还在）。
+    pub fn stop_record(&mut self) {
+        self.record = None;
+    }
+
+    /// 一条接收帧落记录文件（旧 `_write_log`）：数据文件只写原始数据，
+    /// 日志文件写带时间戳、方向、字符集的整行。写不进去就停下，别反复报。
+    fn write_record(&mut self, raw: &str, peer: &str, ts: Option<&jiff::ZonedDateTime>) {
+        let Some(mut record) = self.record.take() else {
+            return;
+        };
+        let prefix = log_prefix("RX", &self.rx_charset, peer, ts);
+        let line = match record.kind {
+            RecordKind::Data => raw.to_owned(),
+            RecordKind::Log => format!("{prefix}{raw}"),
+        };
+        if let Err(error) = record.file.write_line(&line) {
+            tracing::warn!(%error, "记录文件写不进去，停止记录");
+            return;
+        }
+        self.record = Some(record);
     }
 
     /// 取走攒下的日志增量（推给订阅的外壳用）。
@@ -191,6 +243,9 @@ impl SrState {
             // 增量解码，半字符留到下一帧（解码器每页面一份，跨帧连续）。
             self.rx_decoder.feed(&data)
         };
+        // 记录与显示解耦：暂停已经在上面挡掉，这里一律按所选类型落盘；
+        // 日志文件不跟显示模式走，每行都带前缀（本票的验收合同）。
+        self.write_record(&raw, &peer, ts.as_ref());
         let text = if self.log_mode {
             format!(
                 "{}{raw}",
@@ -255,6 +310,11 @@ impl SrState {
     /// `screen` 的收发页半边：接收日志的尾部 40 行。
     pub fn screen_tail(&self) -> String {
         self.log.tail_lines(40)
+    }
+
+    /// `log` 的收发页半边：完整显示日志（含 TX 回显行）。
+    pub fn log_text(&self) -> String {
+        self.log.full_text()
     }
 
     // ---- 选项与字符集 ----

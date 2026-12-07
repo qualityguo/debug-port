@@ -21,9 +21,10 @@ use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
     ClearCountersParams, ClearCountersResult, ClearScreenParams, ClosePageParams, ClosePageResult,
     ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
-    ListDirParams, ListDirResult, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
-    ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams, SelectPathParams,
-    SendParams, SetTermSizeParams, UpdateOptionsParams, UpdateOptionsResult,
+    ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PagesResult,
+    ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult, Request, Response,
+    ScreenParams, SelectPathParams, SendParams, SetTermSizeParams, UpdateOptionsParams,
+    UpdateOptionsResult,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -549,10 +550,12 @@ impl Core {
             "disconnect_client" => self.disconnect_client(id, params),
             "list_dir" => self.list_dir(id, params),
             "select_path" => self.select_path(id, params),
+            "record" => self.record(id, params),
+            "log" => self.log(id, params),
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/list_dir/select_path/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/list_dir/select_path/record/log/ping)"
                 ),
             ),
         };
@@ -999,10 +1002,7 @@ impl Core {
         let entries = match std::fs::read_dir(&path) {
             Ok(entries) => entries,
             Err(error) => {
-                return Response::error(
-                    id,
-                    format!("列目录失败:{}（{}）", path.display(), error),
-                );
+                return Response::error(id, format!("列目录失败:{}（{}）", path.display(), error));
             }
         };
         let mut listed = Vec::new();
@@ -1023,11 +1023,7 @@ impl Core {
                 is_dir,
             });
         }
-        listed.sort_by(|a, b| {
-            b.is_dir
-                .cmp(&a.is_dir)
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        listed.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
         // 实际列出的目录给绝对路径：界面拿它当下一层的起点，不用自己拼。
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         to_response(
@@ -1053,6 +1049,38 @@ impl Core {
         self.pages[index].select_path(params.path);
         let info = self.pages[index].info(params.page);
         to_response::<dbg_core::wire::SelectPathResult>(id, info)
+    }
+
+    /// `record`：开/关记录文件。开时路径取页面存着的选中路径，文件打不开报错带原因。
+    fn record(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: RecordParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("record 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::Record(params), &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `log`：收发页完整显示日志，终端页当前屏幕加旧版 note。
+    fn log(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: LogParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("log 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::Log, &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        }
     }
 
     /// `disconnect_client`：断开 TCP Server 页的客户端。空串 = 全部，

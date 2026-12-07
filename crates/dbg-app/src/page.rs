@@ -8,11 +8,15 @@ use std::num::NonZeroU16;
 
 use bytes::Bytes;
 use dbg_core::hex::parse_hex_text;
+use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::StreamLog;
 use dbg_core::wire::{
-    ClearScreenParams, ClearScreenResult, ConnectParams, PageInfo, PageState, ScreenResult,
-    SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
+    ClearScreenParams, ClearScreenResult, ConnectParams, LogResult, PageInfo, PageState,
+    RecordKind, RecordParams, RecordResult, ScreenResult, SendParams, SendResult,
+    SetTermSizeParams, SetTermSizeResult,
 };
+
+use crate::record::RecordFile;
 use dbg_transport::{
     DataBits, Event, FlowControl, NetSpec, Parity, Peer, SerialSpec, Spec, SshSpec, StopBits,
 };
@@ -72,6 +76,10 @@ pub enum PageCommand {
     /// `set_term_size`：终端行列同步。行列写进核心屏幕尺寸，
     /// SSH 连接再同步远端伪终端。
     SetTermSize(SetTermSizeParams),
+    /// `record`：开/关记录文件。路径取页面存着的选中路径。
+    Record(RecordParams),
+    /// `log`：完整日志（收发页）或当前屏幕加 note（终端页）。
+    Log,
 }
 
 /// 页面种类。收发页、终端页各自实现自己的命令集与信息（旧版 `_page_info`
@@ -329,6 +337,13 @@ impl From<&NetSpec> for NetTarget {
     }
 }
 
+/// 终端页的记录：清洗器从勾选那一刻起干净起步（旧版开记录时重建 `_LogScrubber`），
+/// 跨包的控制序列状态跟着记录走。
+struct TerminalRecord {
+    file: RecordFile,
+    scrubber: LogScrubber,
+}
+
 /// 一个页面会话。核心消息循环之外谁都不碰它。
 pub struct PageSession {
     key: PageKey,
@@ -347,6 +362,8 @@ pub struct PageSession {
     last_target: Option<String>,
     /// 选中的本地路径（旧版记录文件和数据源共用的那份）：存在核心里，外壳刷新后还在。
     selected_path: Option<String>,
+    /// 终端页开着的记录。收发页的记录在 [`SrState`] 里（接收/发送路径都要写）。
+    terminal_record: Option<TerminalRecord>,
 }
 
 impl PageSession {
@@ -362,6 +379,7 @@ impl PageSession {
             screen_cleared: false,
             last_target: None,
             selected_path: None,
+            terminal_record: None,
         }
     }
 
@@ -451,8 +469,76 @@ impl PageSession {
         self.selected_path = if path.is_empty() { None } else { Some(path) };
     }
 
-    pub fn selected_path(&self) -> Option<&str> {
-        self.selected_path.as_deref()
+    /// `record`：按勾选/取消开关记录。勾选时路径取页面存着的 `selected_path`；
+    /// 没收路径、文件打不开都报错带原因（界面照错误回弹勾选框）。
+    pub fn record(&mut self, params: &RecordParams) -> Result<RecordResult, String> {
+        if !params.on {
+            self.close_recording();
+            return Ok(RecordResult {
+                recording: false,
+                path: self.selected_path.clone(),
+                kind: None,
+            });
+        }
+        let path = self
+            .selected_path
+            .clone()
+            .ok_or_else(|| "请先选择记录文件".to_owned())?;
+        let kind = params.kind.unwrap_or(RecordKind::Log);
+        match &mut self.kind {
+            PageKind::SendReceive { sr, .. } => sr.start_record(&path, kind)?,
+            PageKind::Terminal { .. } => {
+                if kind == RecordKind::Data {
+                    return Err("终端页记录只能存洗掉控制序列的可读文本".to_owned());
+                }
+                if self.terminal_record.is_some() {
+                    return Err("已在记录中，先停止记录".to_owned());
+                }
+                self.terminal_record = Some(TerminalRecord {
+                    file: RecordFile::open(&path)?,
+                    // 终端页字符集固定 UTF-8（旧版 `_LogScrubber()` 的默认值）。
+                    scrubber: LogScrubber::new("utf-8").expect("终端页字符集固定 UTF-8"),
+                });
+                return Ok(RecordResult {
+                    recording: true,
+                    path: Some(path),
+                    kind: Some(RecordKind::Log),
+                });
+            }
+        }
+        Ok(RecordResult {
+            recording: true,
+            path: Some(path),
+            kind: Some(kind),
+        })
+    }
+
+    /// 关页或停止记录时的收尾：文件句柄关掉（写入在每条 flush 过，内容是完整的）。
+    pub fn close_recording(&mut self) {
+        self.terminal_record = None;
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.stop_record();
+        }
+    }
+
+    /// `log`：收发页是完整显示日志（含 TX 行）；终端页是当前屏幕加旧版 note 原话。
+    pub fn log(&self) -> Result<Value, String> {
+        match &self.kind {
+            PageKind::SendReceive { sr, .. } => Ok(json!(LogResult {
+                text: sr.log_text(),
+                note: None,
+            })),
+            PageKind::Terminal { term, .. } => {
+                let (text, _) = term.snapshot();
+                Ok(json!(LogResult {
+                    text,
+                    note: Some(
+                        "终端页没有滚动历史日志,以上为当前屏幕;持续留档请在界面勾选「记录」"
+                            .to_owned(),
+                    ),
+                }))
+            }
+        }
     }
 
     /// 页面的字符集标签，`recv` 的解码和清洗用它。
@@ -472,6 +558,8 @@ impl PageSession {
             PageCommand::Screen => self.screen(),
             PageCommand::ClearScreen(params) => self.clear_screen(params),
             PageCommand::SetTermSize(params) => self.set_term_size(params),
+            PageCommand::Record(params) => self.record(&params).map(|result| json!(result)),
+            PageCommand::Log => self.log(),
         }
     }
 
@@ -588,9 +676,20 @@ impl PageSession {
 
     /// 页面新到了字节：终端页的屏幕吃同一份字节流，屏幕状态不影响字节流本身
     /// （游标、read_at 补字节照常）。收发页的显示日志在 [`PageSession::receive`]。
+    /// 终端页开着记录时，同一片字节经清洗器落盘（旧 `_feed` 的顺序）。
     pub fn note_data(&mut self, data: &[u8]) {
         if let PageKind::Terminal { term, .. } = &mut self.kind {
             term.feed(data);
+        }
+        if let Some(mut record) = self.terminal_record.take() {
+            let text = record.scrubber.feed(data);
+            if text.is_empty() {
+                self.terminal_record = Some(record);
+            } else if let Err(error) = record.file.write_text(&text) {
+                tracing::warn!(%error, "终端记录写不进去，停止记录");
+            } else {
+                self.terminal_record = Some(record);
+            }
         }
     }
 
@@ -847,7 +946,8 @@ impl PageSession {
 
 impl Drop for PageSession {
     fn drop(&mut self) {
-        // 会话没了，连接跟着收尾。记录文件的收尾挂点在票 15 接上。
+        // 会话没了，连接和记录文件跟着收尾（关页、空闲退出、实例退出都走这里）。
+        self.close_recording();
         if let Some(guard) = self.guard.take() {
             guard.abort();
         }

@@ -17,10 +17,10 @@ pub use events::CoreEvent;
 pub use frame::{Frame, FrameError, PageId};
 pub use methods::{
     ClearCountersParams, ClearCountersResult, ClearScreenParams, ClearScreenResult,
-    ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DirEntry, DisconnectClientParams,
-    DisconnectClientResult, ListDirParams, ListDirResult, LogParams, LogResult, NewPageParams,
-    NewPageResult, PageInfo, PageRef, PageState, PagesResult, ReadAtParams, ReadAtResult,
-    RecordKind, RecordParams, RecordResult, RecvParams, RecvResult, ScreenParams, ScreenResult,
-    SelectPathParams, SelectPathResult, SendParams, SendResult, SetTermSizeParams,
-    SetTermSizeResult, UpdateOptionsParams, UpdateOptionsResult,
+    ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DirEntry,
+    DisconnectClientParams, DisconnectClientResult, ListDirParams, ListDirResult, LogParams,
+    LogResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState, PagesResult,
+    ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
+    ScreenParams, ScreenResult, SelectPathParams, SelectPathResult, SendParams, SendResult,
+    SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams, UpdateOptionsResult,
 };

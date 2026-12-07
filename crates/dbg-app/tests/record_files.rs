@@ -172,3 +172,375 @@ async fn select_path_is_stored_in_the_core_and_survives_a_shell_reconnect() {
     std::fs::remove_dir_all(&dir).ok();
     instance.shutdown().await;
 }
+
+// ---- 收发页记录：数据文件只存原始数据，日志文件每行带前缀 ----
+
+/// 起一个 TCP Client 收发页，板子那一头由测试拿着已接受的连接。
+async fn start_sr() -> (dbg_app::Instance, TcpStream, LocalClient) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let instance = start_with(vec![Spec::TcpClient(NetSpec {
+        host: addr.ip().to_string(),
+        port: addr.port(),
+    })])
+    .await;
+    let client = client(&instance).await;
+    wait_for_page_state(&client, "open").await;
+    let (board, _) = listener.accept().await.unwrap();
+    board.set_nodelay(true).unwrap();
+    (instance, board, client)
+}
+
+async fn wait_for_page_state(client: &LocalClient, state: &str) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let listed = pages(client).await;
+        if listed[0]["state"] == state {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "页面一直没到 {state}：{:?}",
+            listed[0]
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn record(client: &LocalClient, page: &str, on: bool, kind: &str) -> Value {
+    call(
+        client,
+        "record",
+        json!({ "page": page, "on": on, "kind": kind }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn data_files_store_raw_frames_and_log_files_prefix_every_line() {
+    let (instance, mut board, client) = start_sr().await;
+    let dir = temp_dir("two-kinds");
+    let log_path = dir.join("recv.log");
+    let data_path = dir.join("recv_data.log");
+
+    // 日志文件：每行带时间戳、方向、字符集。日志模式默认开，帧占一整行。
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": log_path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "log").await;
+    board.write_all(b"LOG1").await.unwrap();
+    let text = wait_for_file(&log_path, "LOG1 落盘", |text| text.contains("LOG1")).await;
+    record(&client, "gui:0", false, "log").await;
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "一帧一行：{text:?}");
+    let line = lines[0];
+    assert!(line.starts_with('['), "带时间戳：{line}");
+    assert!(line.contains("] [RX][GBK]LOG1"), "带方向与字符集：{line}");
+
+    // 数据文件：只存原始数据，没有前缀。
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": data_path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "data").await;
+    board.write_all(b"LOG2").await.unwrap();
+    wait_for_file(&data_path, "LOG2 落盘", |text| text.contains("LOG2")).await;
+    record(&client, "gui:0", false, "data").await;
+    assert_eq!(
+        std::fs::read_to_string(&data_path).unwrap(),
+        "LOG2\n",
+        "数据文件只有原始数据和行尾换行"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn paused_display_also_stops_recording_like_the_old_flush_branch() {
+    let (instance, mut board, client) = start_sr().await;
+    let dir = temp_dir("paused");
+    let path = dir.join("recv_data.log");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "data").await;
+
+    call(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "paused": true }),
+    )
+    .await;
+    board.write_all(b"PAUSED").await.unwrap();
+    // 暂停只冻显示/记录，游标照常喂：用 recv 确认字节真的到了核心。
+    let probe = client
+        .recv(dbg_core::wire::RecvParams {
+            page: "gui:0".into(),
+            max_bytes: 64,
+            timeout: 5.0,
+            peek: false,
+            clean: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(probe.text, "PAUSED");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap_or_default(),
+        "",
+        "暂停期间到点的帧不落盘（旧 _flush_rx_burst 的分支）"
+    );
+
+    call(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "paused": false }),
+    )
+    .await;
+    board.write_all(b"AFTER").await.unwrap();
+    let text = wait_for_file(&path, "恢复后落盘", |text| text.contains("AFTER")).await;
+    assert_eq!(text, "AFTER\n", "暂停期间的字节不会被补录");
+
+    record(&client, "gui:0", false, "data").await;
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn starting_a_record_without_a_path_or_with_an_unopenable_file_is_rejected() {
+    let (instance, _board, client) = start_sr().await;
+
+    let error = call_err(&client, "record", json!({ "page": "gui:0", "on": true })).await;
+    assert!(error.contains("选择记录文件"), "{error}");
+    assert_eq!(
+        record(&client, "gui:0", false, "log").await["recording"],
+        false
+    );
+
+    let dir = temp_dir("unopenable");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": dir.to_string_lossy() }),
+    )
+    .await;
+    let error = call_err(&client, "record", json!({ "page": "gui:0", "on": true })).await;
+    assert!(error.contains("打开记录文件失败"), "{error}");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn closing_the_page_finishes_the_record_file_and_closes_its_handle() {
+    let (instance, mut board, client) = start_sr().await;
+    let dir = temp_dir("close-page");
+    let path = dir.join("recv_data.log");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "data").await;
+    board.write_all(b"BYE").await.unwrap();
+    wait_for_file(&path, "关页前落盘", |text| text.contains("BYE")).await;
+
+    call(&client, "close_page", json!({ "page": "gui:0" })).await;
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "BYE\n");
+    assert!(
+        !open_fds_pointing_to(&path),
+        "关页后记录文件的句柄要关掉：{}",
+        path.display()
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+/// 本进程还有没有打开的文件描述符指向这个路径（Linux 的 /proc/self/fd）。
+fn open_fds_pointing_to(path: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        return false; // 没有 /proc 的平台不查这条。
+    };
+    entries.flatten().any(|entry| {
+        std::fs::read_link(entry.path())
+            .map(|target| target == path)
+            .unwrap_or(false)
+    })
+}
+
+#[tokio::test]
+async fn shutting_down_the_instance_finishes_the_record_file() {
+    let (instance, mut board, client) = start_sr().await;
+    let dir = temp_dir("shutdown");
+    let path = dir.join("recv_data.log");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "data").await;
+    board.write_all(b"SHUT").await.unwrap();
+    wait_for_file(&path, "退出前落盘", |text| text.contains("SHUT")).await;
+
+    instance.shutdown().await;
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "SHUT\n");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// ---- 终端页记录：洗掉控制序列的可读文本 ----
+
+#[tokio::test]
+async fn terminal_recording_writes_readable_text_and_keeps_osc_split_across_writes_out() {
+    let board = PtyPair::open().unwrap();
+    let instance = start_with(vec![Spec::Serial(SerialSpec {
+        port: board.slave_path().to_string_lossy().into_owned(),
+        baud: 115_200,
+        data_bits: dbg_transport::DataBits::Eight,
+        parity: dbg_transport::Parity::None,
+        stop_bits: dbg_transport::StopBits::One,
+        flow_control: dbg_transport::FlowControl::None,
+    })])
+    .await;
+    board.wait_until_raw(WAIT).await.unwrap();
+    let client = client(&instance).await;
+    let dir = temp_dir("terminal");
+    let path = dir.join("terminal.log");
+
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "log").await;
+
+    // 颜色码 + CRLF，再一条 OSC 跨两包到达（旧 test_debug_assistant 的终端记录向量）。
+    board.write(b"\x1b[7mRAW<LOG>\x1b[0m\r\n").unwrap();
+    board.write(b"\x1b]3008;start=abc").unwrap();
+    board.write(b";cwd=/home\x1b\\CLEAN\n").unwrap();
+
+    let text = wait_for_file(&path, "终端记录落盘", |text| text.contains("CLEAN")).await;
+    assert!(text.contains("RAW<LOG>"), "可见文字保留：{text:?}");
+    assert!(text.contains("CLEAN"), "OSC 之后的文字保留：{text:?}");
+    assert!(!text.contains('\x1b'), "控制序列洗掉：{text:?}");
+    assert!(!text.contains('\r'), "回车洗掉：{text:?}");
+    assert!(!text.contains("3008"), "OSC 长串不落盘：{text:?}");
+    assert!(!text.contains("cwd="), "OSC 长串不落盘：{text:?}");
+
+    record(&client, "gui:0", false, "log").await;
+    board.write(b"after stop\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("after stop"),
+        "取消记录后不再追加"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+// ---- `log`：收发页完整显示日志，终端页当前屏幕加旧版 note ----
+
+#[tokio::test]
+async fn log_returns_the_full_send_receive_log_not_just_the_screen_tail() {
+    let (instance, mut board, client) = start_sr().await;
+    let lines: Vec<String> = (0..50).map(|i| format!("line{i}")).collect();
+    board
+        .write_all(format!("{}\n", lines.join("\n")).as_bytes())
+        .await
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let text = loop {
+        let result = call(&client, "log", json!({ "page": "gui:0" })).await;
+        let text = result["text"].as_str().unwrap_or_default().to_owned();
+        if text.contains("line49") {
+            break text;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "完整日志一直没等到：{text:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+
+    assert!(text.contains("line0\n"), "完整日志含最早的帧：{text:?}");
+    assert!(text.contains("line49\n"), "完整日志含最新的帧：{text:?}");
+    assert!(text.contains("[RX]"), "日志模式的前缀照旧：{text:?}");
+    let result = call(&client, "log", json!({ "page": "gui:0" })).await;
+    assert!(
+        result.get("note").is_none() || result["note"].is_null(),
+        "收发页没有 note"
+    );
+
+    // `screen` 只有尾部 40 行：`log` 不是它的别名。
+    let screen = call(&client, "screen", json!({ "page": "gui:0" })).await;
+    let screen_text = screen["text"].as_str().unwrap_or_default();
+    assert!(
+        !screen_text.contains("line0\n"),
+        "screen 只给尾部：{screen_text:?}"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn log_returns_the_terminal_screen_with_the_old_note() {
+    let board = PtyPair::open().unwrap();
+    let instance = start_with(vec![Spec::Serial(SerialSpec {
+        port: board.slave_path().to_string_lossy().into_owned(),
+        baud: 115_200,
+        data_bits: dbg_transport::DataBits::Eight,
+        parity: dbg_transport::Parity::None,
+        stop_bits: dbg_transport::StopBits::One,
+        flow_control: dbg_transport::FlowControl::None,
+    })])
+    .await;
+    board.wait_until_raw(WAIT).await.unwrap();
+    let client = client(&instance).await;
+
+    board.write(b"\x1b[32mroot@board:~# \x1b[0m").unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let screen = call(&client, "screen", json!({ "page": "gui:0" })).await;
+        if screen["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("root@board:~#")
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "终端屏幕一直没等到提示符"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let result = call(&client, "log", json!({ "page": "gui:0" })).await;
+    let text = result["text"].as_str().unwrap();
+    assert!(text.contains("root@board:~#"), "{text:?}");
+    assert!(!text.contains('\x1b'), "屏幕文本没有控制序列：{text:?}");
+    assert_eq!(
+        result["note"].as_str(),
+        Some("终端页没有滚动历史日志,以上为当前屏幕;持续留档请在界面勾选「记录」")
+    );
+
+    instance.shutdown().await;
+}

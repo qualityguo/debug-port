@@ -5,6 +5,7 @@ pub(crate) mod core;
 pub mod discovery;
 pub mod local_interface;
 pub(crate) mod page;
+pub(crate) mod record;
 pub(crate) mod sr;
 pub mod ui;
 
