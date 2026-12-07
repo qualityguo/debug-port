@@ -495,20 +495,14 @@ impl Core {
         for session in &mut self.pages {
             session.fire_timers(now);
         }
-        let mut rest = Vec::new();
-        std::mem::swap(&mut rest, &mut self.parked_recvs);
-        for parked in rest {
-            if parked.deadline <= now {
-                // 超时了：按现状回答（多半是空的，旧版超时也这么答）。
-                let answer = self.read_recv(parked.shell, parked.key, &parked.params);
-                let response = match answer {
-                    Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
-                    Err(error) => Response::error(parked.id, error),
-                };
-                let _ = parked.reply.send(response);
-            } else {
-                self.parked_recvs.push(parked);
-            }
+        for parked in drain_where(&mut self.parked_recvs, |parked| parked.deadline <= now) {
+            // 超时了：按现状回答（多半是空的，旧版超时也这么答）。
+            let answer = self.read_recv(parked.shell, parked.key, &parked.params);
+            let response = match answer {
+                Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
+                Err(error) => Response::error(parked.id, error),
+            };
+            let _ = parked.reply.send(response);
         }
         self.flush_appends();
     }
@@ -639,13 +633,7 @@ impl Core {
 
     /// 新数据到了：欠在这个页面上的 recv 逐条回答。
     fn settle_parked_recvs(&mut self, key: PageKey) {
-        let mut rest = Vec::new();
-        std::mem::swap(&mut rest, &mut self.parked_recvs);
-        for parked in rest {
-            if parked.key != key {
-                self.parked_recvs.push(parked);
-                continue;
-            }
+        for parked in drain_where(&mut self.parked_recvs, |parked| parked.key == key) {
             let answer = self.read_recv(parked.shell, parked.key, &parked.params);
             let response = match answer {
                 Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
@@ -657,13 +645,7 @@ impl Core {
 
     /// 页面没了：欠在它上面的 recv 按「页面不存在」答掉，别让调用方白等。
     fn settle_parked_recvs_as_gone(&mut self, key: PageKey) {
-        let mut rest = Vec::new();
-        std::mem::swap(&mut rest, &mut self.parked_recvs);
-        for parked in rest {
-            if parked.key != key {
-                self.parked_recvs.push(parked);
-                continue;
-            }
+        for parked in drain_where(&mut self.parked_recvs, |parked| parked.key == key) {
             let _ = parked.reply.send(Response::error(
                 parked.id,
                 format!(
@@ -1048,13 +1030,7 @@ impl Core {
 
     /// 某个页面的连接事件到了，把它欠着的 connect 都答掉：拿着此刻的页面信息回答。
     fn settle_connects(&mut self, key: PageKey) {
-        let mut rest = Vec::new();
-        std::mem::swap(&mut rest, &mut self.pending_connects);
-        for pending in rest {
-            if pending.key != key {
-                self.pending_connects.push(pending);
-                continue;
-            }
+        for pending in drain_where(&mut self.pending_connects, |pending| pending.key == key) {
             let index = match self.find_page(&pending.page_ref) {
                 Ok(index) => index,
                 // 页面被关了：按现状如实回答。
@@ -1305,6 +1281,24 @@ impl Core {
             },
         )
     }
+}
+
+/// 挂起队列「swap-过滤-应答」的公共前半（fire_due、settle_parked_recvs、
+/// settle_parked_recvs_as_gone、settle_connects 四处同型）：按 `wanted` 把要
+/// 处理的条目整个拿走，其余原样放回、先后顺序不变。应答的那一半留在调用方——
+/// 回答要用到整个 `self`，过滤和应答只能分两步。
+fn drain_where<T>(queue: &mut Vec<T>, mut wanted: impl FnMut(&T) -> bool) -> Vec<T> {
+    let mut rest = Vec::new();
+    std::mem::swap(&mut rest, queue);
+    let mut taken = Vec::new();
+    for item in rest {
+        if wanted(&item) {
+            taken.push(item);
+        } else {
+            queue.push(item);
+        }
+    }
+    taken
 }
 
 /// 第 `index` 个页面在方法参数里的写法。
