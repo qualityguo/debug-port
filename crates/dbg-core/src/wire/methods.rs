@@ -196,7 +196,8 @@ fn default_true() -> bool {
 /// `connect` 的回答：切完之后的页面信息，`id` 照参数里的写法带回。
 pub type ConnectResult = PageInfo;
 
-/// `new_page` 的参数：不给 `plugin` 就开默认种类（收发页，旧版取第一个插件）。
+/// `new_page` 的参数：不给 `plugin` 字段就开默认种类（收发页；字段名是历史命名，
+/// 旧版按第一个页面种类取默认）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct NewPageParams {

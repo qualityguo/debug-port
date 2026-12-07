@@ -1022,7 +1022,7 @@ impl Core {
         }
     }
 
-    /// `new_page`：开一个新页面。默认种类是收发页（旧版取第一个插件），
+    /// `new_page`：开一个新页面。默认种类是收发页（旧版按第一个页面种类取默认），
     /// 按种类依次命名；指令页不在迁移范围，明确拒绝。
     fn new_page(&mut self, id: Option<u64>, params: Value) -> Response {
         let params: NewPageParams = match serde_json::from_value(params) {
@@ -1047,7 +1047,7 @@ impl Core {
             other => {
                 return Response::error(
                     id,
-                    format!("未知插件: '{other}'(可选: ['send_receive', 'terminal'])"),
+                    format!("未知页面种类: '{other}'(可选: ['send_receive', 'terminal'])"),
                 );
             }
         };

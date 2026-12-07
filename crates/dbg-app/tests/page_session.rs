@@ -524,7 +524,7 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
         .await
         .unwrap();
 
-    // 不给种类：旧版取第一个插件（收发页）。
+    // 不给种类：旧版按第一个页面种类取默认（收发页）。
     let first = call(&client, "new_page", serde_json::json!({})).await;
     assert_eq!(first["id"], "gui:0");
     assert_eq!(first["title"], "收发");
@@ -598,7 +598,10 @@ async fn new_page_rejects_unknown_kinds_and_lists_the_choices() {
         .unwrap();
 
     let error = call_err(&client, "new_page", serde_json::json!({ "plugin": "foo" })).await;
-    assert_eq!(error, "未知插件: 'foo'(可选: ['send_receive', 'terminal'])");
+    assert_eq!(
+        error,
+        "未知页面种类: 'foo'(可选: ['send_receive', 'terminal'])"
+    );
 
     instance.shutdown().await;
 }
@@ -610,7 +613,7 @@ async fn new_page_rejects_the_instruction_page_explicitly() {
         .await
         .unwrap();
 
-    // 迁移范围不含指令页：明确拒绝，而不是当普通未知插件。
+    // 迁移范围不含指令页：明确拒绝，而不是当普通未知页面种类。
     let error = call_err(
         &client,
         "new_page",

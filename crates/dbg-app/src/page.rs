@@ -319,7 +319,7 @@ impl PageKind {
         }
     }
 
-    /// 默认标题的词根（旧版插件的 title）。
+    /// 默认标题的词根（旧版页面种类的 title）。
     pub fn title_root(&self) -> &'static str {
         match self {
             PageKind::SendReceive { .. } => "收发",
