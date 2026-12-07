@@ -1479,3 +1479,196 @@ async fn recv_hex_is_always_the_raw_bytes_and_pending_is_whats_left() {
 
     instance.shutdown().await;
 }
+
+// ---- 字符集、两百万字符裁剪、选项的报错面（票 13） ----
+
+#[tokio::test]
+async fn charset_defaults_to_gbk_switches_to_utf8_and_existing_content_stays() {
+    let (instance, addr, client, mut ui, probe) = start_sr().await;
+    set_options(&client, options("gui:0", json!({ "log_mode": false, "wrap": false }))).await;
+    let mut board = Board::connect(addr).await;
+
+    // 默认 GBK：「汉字」的 GBK 编码解出来。
+    board.write(&probe, &[0xBA, 0xBA, 0xD7, 0xD6]).await;
+    assert_eq!(event_text(next_event(&mut ui).await), "汉字\n");
+
+    // 切到 UTF-8：新字节用新字符集解码；已有内容保持原样。
+    let info = set_options(&client, options("gui:0", json!({ "rx_charset": "utf-8" }))).await;
+    assert_eq!(info.charset, "utf-8", "回答里的字符集跟着变");
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.charset, "utf-8");
+    board.write(&probe, "汉字".as_bytes()).await;
+    assert_eq!(event_text(next_event(&mut ui).await), "汉字\n");
+
+    let screen = read_screen(&client, "gui:0").await;
+    // 尾部按行取（旧版 splitlines 再 join），行尾的换行不带回来。
+    assert_eq!(screen.text, "汉字\n汉字", "两种字符集的两行都在，谁也没动谁的");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_page_decoder_carries_a_half_character_across_frames() {
+    let (instance, addr, client, mut ui, probe) = start_sr().await;
+    set_options(
+        &client,
+        options("gui:0", json!({ "log_mode": false, "wrap": false })),
+    )
+    .await;
+    let mut board = Board::connect(addr).await;
+
+    // 「汉」的 GBK 编码是 BA BA：劈成两帧（间隔超过合并窗口），解码器每页面一份，
+    // 半字符留在解码器里等下一帧。
+    board.write(&probe, &[0xBA]).await;
+    tokio::time::sleep(Duration::from_millis(80)).await; // 第一帧落日志
+    board.write(&probe, &[0xBA]).await;
+    assert_eq!(event_text(next_event(&mut ui).await), "\n", "半字符先不吐");
+    assert_eq!(
+        event_text(next_event(&mut ui).await),
+        "汉\n",
+        "后一半到了拼成整字"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_serial_send_receive_page_logs_without_a_peer() {
+    // 串口没有对端的概念：日志前缀不带 [对端]（旧版 on_rx 的 peer 是空串）。
+    let board = PtyPair::open().unwrap();
+    let instance = start_with(Vec::new()).await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", json!({})).await;
+    call(
+        &client,
+        "connect",
+        json!({
+            "page": "gui:0",
+            "device": board.slave_path().to_string_lossy(),
+            "open": true,
+        }),
+    )
+    .await;
+    let page = wait_until_page(&client, "串口收发页连上", |page| {
+        page.state == PageState::Open && page.conn_type == "serial"
+    })
+    .await;
+    assert_eq!(page.plugin, "send_receive");
+    let mut ui = connect_ws(&instance).await;
+
+    board.write(b"hi").unwrap();
+    let line = event_text(next_event(&mut ui).await);
+    assert!(line.ends_with("] [RX][GBK]hi\n"), "串口日志行长这样：{line}");
+    assert!(
+        !line.contains("[127.0.0.1"),
+        "串口不带对端：{line}"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn options_reject_the_wrong_page_kind_and_unknown_charset_labels() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    let (sr_instance, sr_addr, sr_client, _ui, _probe) = start_sr().await;
+
+    // 终端页没有这套选项（类型化命令给错就报错）。
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "paused": true }),
+    )
+    .await;
+    assert!(error.contains("终端页"), "{error}");
+    let error = call_err(
+        &client,
+        "clear_counters",
+        serde_json::to_value(ClearCountersParams {
+            page: "gui:0".into(),
+        })
+        .unwrap(),
+    )
+    .await;
+    assert!(error.contains("终端页"), "{error}");
+
+    // 不认识的字符集标签报错，页面状态不动。
+    let error = call_err(
+        &sr_client,
+        "update_options",
+        json!({ "page": "gui:0", "rx_charset": "ebcdic" }),
+    )
+    .await;
+    assert!(error.contains("不认识的字符集"), "{error}");
+    let page = pages(&sr_client).await.into_iter().next().unwrap();
+    assert_eq!(page.charset, "gbk", "切换失败就保持原样");
+    let _ = sr_addr;
+
+    sr_instance.shutdown().await;
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    // 日志模式关 + 自动换行开（间隔给到上限，测试期间不补换行）：
+    // 这样每条事件的文本就是帧内容本身，拼起来逐字节可比。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "log_mode": false, "wrap": true, "wrap_interval_ms": 3_600_000, "rx_charset": "utf-8" }),
+        ),
+    )
+    .await;
+    let mut board = Board::connect(addr).await;
+
+    // 25 万段 × 10 字节 = 250 万字符，超过两百万的上限。整块大写快灌。
+    let segments = 250_000;
+    let mut expected = String::with_capacity(segments * 10);
+    for i in 0..segments {
+        expected.push_str(&format!("seg{i:06}\n"));
+    }
+    let bytes = expected.as_bytes();
+    for chunk in bytes.chunks(64 * 1024) {
+        board.stream.write_all(chunk).await.unwrap();
+    }
+    board.stream.flush().await.unwrap();
+
+    // 等页面把字节全收下（按计数看，游标语义不掺和）。
+    let page = wait_until_page(&client, "250 万字符收完", |page| {
+        page.rx_count == bytes.len() as u64
+    })
+    .await;
+    assert_eq!(page.rx_count, bytes.len() as u64);
+
+    // 收事件直到安静下来：这期间日志一路裁剪，推送不许重复、不许跳字。
+    let mut concat = String::new();
+    let mut seqs = Vec::new();
+    loop {
+        match event_within(&mut ui, Duration::from_millis(300)).await {
+            Some(CoreEvent::PageLog { seq, text, .. }) => {
+                seqs.push(seq);
+                concat.push_str(&text);
+            }
+            Some(other) => panic!("该是日志事件：{other:?}"),
+            None => break,
+        }
+    }
+    assert_eq!(
+        seqs.iter().enumerate().map(|(i, seq)| i as u64 + 1 == *seq).all(|ok| ok),
+        true,
+        "序号从 1 起连续不缺口：{:?}..{:?}（{} 条）",
+        seqs.first(),
+        seqs.last(),
+        seqs.len()
+    );
+    assert_eq!(
+        concat, expected,
+        "250 万字符一条不少、一处不重（裁剪只裁核心自己留的那份）"
+    );
+
+    instance.shutdown().await;
+}
