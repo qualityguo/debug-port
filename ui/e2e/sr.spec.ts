@@ -10,7 +10,10 @@
 //   端到端构造不值得，规则归 vitest（trimDisplay 的向量）。
 // 另有一处接口侧的观察记在票面 Comments：核心的暂停只挡接收路径（显示、计数、
 // 记录的 RX 半边），TX 行在暂停期间照旧落显示——场景按接口现状断言 RX 半边。
+// 票 25 落地后，收发页的 connect 换型/串口全参数/网络目标都是接口语义了，
+// 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。
 
+import net from 'node:net'
 import { expect, type Page } from '@playwright/test'
 import { test } from './harness'
 
@@ -54,14 +57,15 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 串口表单：设备 + 全参数（connect 现只带设备路径，参数控件如实显示核心
-    // 生效值并禁用——票面 Notes 的「不要新增接口」，参数传导是接口的缺口）。
+    // 串口表单：设备 + 全参数（票 25：五样控件解锁，参数进 connect）。
     await expect(page.locator('[data-conn-form="serial"]')).toBeVisible()
-    await expect(page.locator('.serial-baud')).toBeDisabled()
-    await expect(page.locator('.serial-data-bits')).toBeDisabled()
-    await expect(page.locator('.serial-stop-bits')).toBeDisabled()
-    await expect(page.locator('.serial-parity')).toBeDisabled()
-    await expect(page.locator('.serial-flow-control')).toBeDisabled()
+    await expect(page.locator('.serial-baud')).toBeEnabled()
+    await expect(page.locator('.serial-baud')).toHaveValue('115200')
+    await expect(page.locator('.serial-data-bits')).toBeEnabled()
+    await expect(page.locator('.serial-data-bits')).toHaveValue('8')
+    await expect(page.locator('.serial-stop-bits')).toBeEnabled()
+    await expect(page.locator('.serial-parity')).toBeEnabled()
+    await expect(page.locator('.serial-flow-control')).toBeEnabled()
 
     // 切到 TCP Client：远程主机 + 端口。
     await page.locator('.conn-type').selectOption('tcp-client')
@@ -73,6 +77,26 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await page.locator('.conn-port').fill('99999')
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.notice')).toContainText('端口非法')
+
+    // 表单驱动 connect 的端到端（票 25）：本机起一个真 TCP 服务填进表单，
+    // 点打开核心按表单换型连上来，发送框的字节经网络到得了对面。
+    const received: string[] = []
+    const server = net.createServer((socket) => {
+      socket.on('data', (data) => received.push(data.toString()))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const serverPort = String((server.address() as net.AddressInfo).port)
+    await page.locator('.conn-port').fill(serverPort)
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
+    await page.locator('.send-text').fill('form-to-core')
+    await page.locator('.send-button').click()
+    await expect.poll(() => received.join(''), { timeout: 10_000 }).toContain('form-to-core')
+
+    // 关得掉：回已关闭，对面的服务那头也收尾。
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
+    server.close()
 
     // TCP Server：本机地址 + 端口 + 客户端栏。
     await page.locator('.conn-type').selectOption('tcp-server')
@@ -143,7 +167,7 @@ test.describe('连接三态显示与板子拔出', () => {
 test.describe('TCP Server 客户端栏', () => {
   test.use({ startup: { kind: 'send-receive' } })
 
-  test('TCP Server 客户端栏：客户端列表（PageInfo.clients）、选一个或「全部」断开；断开不存在的对端不出错（界面这一半；真客户端的列表变化归接缝 1，serve 还开不出 TCP 启动页）', async ({
+  test('TCP Server 客户端栏：客户端列表（PageInfo.clients）、选一个或「全部」断开；断开不存在的对端不出错（真客户端连入的端到端另见票 25 的场景）', async ({
     shell,
   }) => {
     const { page } = shell
@@ -158,6 +182,52 @@ test.describe('TCP Server 客户端栏', () => {
     await page.locator('.client-disconnect').click()
     await expect(page.locator('.notice')).toContainText('已断开全部客户端')
     await expect(page.locator('.conn-state')).toContainText('已关闭')
+  })
+})
+
+test.describe('TCP Server 端到端（票 25）', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('TCP Server 端到端：起 TCP Server 页，本机 client 连入，客户端栏可见、选断生效', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 占一个端口再放手，表单切 TCP Server 填进去点打开（监听打开即建立）。
+    // 本机地址下拉默认选第一个枚举地址（回环排最后），这里明确选 127.0.0.1，
+    // 让本机 client 照同一个地址连入。
+    const probe = net.createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const serverPort = (probe.address() as net.AddressInfo).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+    await page.locator('.conn-type').selectOption('tcp-server')
+    await page.locator('.conn-listen').selectOption('127.0.0.1')
+    await page.locator('.conn-port').fill(String(serverPort))
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
+
+    // 本机 client 连入：客户端栏看得见它（列表随轮询的 PageInfo.clients 来）。
+    const client = net.connect(serverPort, '127.0.0.1')
+    let kicked = false
+    client.on('close', () => {
+      kicked = true
+    })
+    await new Promise<void>((resolve, reject) => {
+      client.once('connect', resolve)
+      client.once('error', reject)
+    })
+    const peer = `127.0.0.1:${client.localPort}`
+    await expect(page.locator('.client-select')).toContainText(peer, { timeout: 10_000 })
+
+    // 选中它断开：真断（client 那头看到连接关了），列表也少它。
+    await page.locator('.client-select').selectOption(peer)
+    await page.locator('.client-disconnect').click()
+    await expect(page.locator('.notice')).toContainText(`已断开 ${peer}`)
+    await expect.poll(() => kicked, { timeout: 10_000 }).toBe(true)
+    await expect(page.locator('.client-select option')).toHaveCount(1, { timeout: 10_000 })
+
+    client.destroy()
   })
 })
 
@@ -542,12 +612,13 @@ test.describe('各项记忆', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // TCP Client：填主机和端口点打开（这一页连不上网——接口连接类型没给收发页
-    // 换型的路——记忆在打开动作时就写回，这是「输入记忆」要钉的事）。
+    // TCP Client：填主机和端口点打开（票 25 起表单真的驱动 connect——本机保留
+    // 端口连不上马上被拒，等页面回已关闭再做下一样，别让「连接中」抢走按钮）。
     await page.locator('.conn-type').selectOption('tcp-client')
-    await page.locator('.conn-host').fill('192.0.2.9')
-    await page.locator('.conn-port').fill('5600')
+    await page.locator('.conn-host').fill('127.0.0.1')
+    await page.locator('.conn-port').fill('1')
     await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
 
     // UDP 远程历史。
     await page.locator('.conn-type').selectOption('udp')
@@ -564,10 +635,10 @@ test.describe('各项记忆', () => {
     await page.reload()
     await expect(page.locator('.status')).toHaveText('已连接')
     await page.locator('.conn-type').selectOption('tcp-client')
-    await expect(page.locator('.conn-port')).toHaveValue('5600')
+    await expect(page.locator('.conn-port')).toHaveValue('1')
     await expect(page.locator('#remote-host-list option').first()).toHaveAttribute(
       'value',
-      '192.0.2.9',
+      '127.0.0.1',
     )
     await page.locator('.conn-type').selectOption('udp')
     await expect(page.locator('#udp-remote-list option').first()).toHaveAttribute(
@@ -582,7 +653,7 @@ test.describe('各项记忆', () => {
 test.describe('人机共享屏幕（票 17 留给 M4 的一条）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('AI 经接口发送后界面发送框可见原文（接口层等价已立：send_text 即发送框页面状态）', async ({
+  test('AI 经接口发送后界面发送框可见原文（票 17 映射表第 6 条；票 25 起发送框绑定页面状态，send_text 经轮询读回）', async ({
     shell,
   }) => {
     const { page, board } = shell
