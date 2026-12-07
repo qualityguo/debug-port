@@ -702,7 +702,7 @@ async fn tcp_server_clients_show_up_in_the_page_state_and_can_be_disconnected() 
 
     // 两个客户端连进来：客户端列表变化进页面状态，pages 里看得见。
     let mut first = TcpStream::connect(addr).await.unwrap();
-    let mut second = TcpStream::connect(addr).await.unwrap();
+    let second = TcpStream::connect(addr).await.unwrap();
     let deadline = tokio::time::Instant::now() + WAIT;
     let listed = loop {
         let listed = pages(&client).await;
@@ -743,9 +743,8 @@ async fn tcp_server_clients_show_up_in_the_page_state_and_can_be_disconnected() 
     }
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        match first.write(b"x").await {
-            Err(_) => break,
-            Ok(_) => {}
+        if first.write(b"x").await.is_err() {
+            break;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -789,7 +788,7 @@ async fn tcp_server_clients_show_up_in_the_page_state_and_can_be_disconnected() 
 // ---- 字节流订阅定稿：按偏移补字节、界面和 MCP 走同一份订阅 ----
 
 use dbg_core::wire::Frame;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
@@ -833,7 +832,9 @@ async fn a_shell_can_refill_missed_bytes_by_offset() {
     assert_eq!(early.recv(recv.clone()).await.unwrap().text, "0123456789");
     let mut late = connect_ws(&fixture.instance).await;
     assert!(
-        matches!(tokio::time::timeout(WAIT, late.next()).await, Err(_)),
+        tokio::time::timeout(Duration::from_millis(300), late.next())
+            .await
+            .is_err(),
         "晚来的外壳不该收到订阅之前的数据"
     );
 
