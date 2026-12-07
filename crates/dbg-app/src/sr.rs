@@ -294,10 +294,6 @@ impl SrState {
         self.send_newline = on;
     }
 
-    pub fn tx_count(&self) -> u64 {
-        self.tx_count
-    }
-
     /// 发送的准备阶段（旧 do_send 的取内容、转义、编码）：回来要写的字节和
     /// TX 行用的显示文本。Err 是旧版状态栏提示的原话。
     pub(crate) fn prepare_payload(&mut self) -> Result<(Vec<u8>, String), String> {

@@ -693,10 +693,8 @@ impl PageSession {
         };
         let sent = payload.len();
         let wrote = deliverable && writer.send(ConnMsg::Data(Bytes::from(payload))).is_ok();
-        if wrote {
-            if let PageKind::SendReceive { sr, .. } = &mut self.kind {
-                sr.note_sent(sent, &display, &peer);
-            }
+        if wrote && let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.note_sent(sent, &display, &peer);
         }
         Ok(if wrote { sent } else { 0 })
     }
