@@ -13,7 +13,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { test as base, type Page } from '@playwright/test'
+import { expect, test as base, type Page } from '@playwright/test'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const DEBUG_PORT = join(REPO_ROOT, 'target', 'debug', 'debug-port')
@@ -29,6 +29,8 @@ export interface Shell {
   page: Page
   /** 实例的带令牌地址（# 片段里是令牌）。 */
   url: string
+  /** 假板子的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
+  ssh: { target: string; password: string } | null
 }
 
 export const test = base.extend<{ startup: Startup; shell: Shell }>({
@@ -46,12 +48,14 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
     // 收尾先杀核心：它退了，假板子跟着没人管，一起收。
     const procs: ChildProcess[] = []
     const args = ['serve', '--listen', '127.0.0.1:0']
+    let sshTarget: string | null = null
 
     try {
       if (startup.kind === 'ssh') {
         // --say-every 让板子每两秒报一次时：外壳加入之前的字节流不回放，
         // 晚到的外壳靠它和新键入看得到数据在流。
-        args.push('--ssh', `root@${await startFakeBoard(procs, env)}`)
+        sshTarget = `root@${await startFakeBoard(procs, env)}`
+        args.push('--ssh', sshTarget)
         env.DEBUG_PORT_SSH_PASSWORD = 'secret'
       }
       if (startup.kind === 'serial') {
@@ -69,13 +73,56 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
       const info = await readDiscovery(instanceDir, core, stderrTail)
       const url = `http://${info.addr}/#${info.token}`
       await page.goto(url)
-      await use({ page, url })
+      const ssh =
+        sshTarget === null
+          ? null
+          : { target: sshTarget.replace(/^root@/, ''), password: String(env.DEBUG_PORT_SSH_PASSWORD) }
+      await use({ page, url, ssh })
     } finally {
       await stop(procs)
       rmSync(work, { recursive: true, force: true })
     }
   },
 })
+
+/** 经界面的页面调一个本地接口方法（另开一条 WebSocket，不碰外壳自己的那条）。 */
+export function callMethod<R = unknown>(
+  page: Page,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<{ ok: boolean; error: string | null; result: R }> {
+  return page.evaluate(
+    ({ method, params }) =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://${location.host}/ws?token=${location.hash.slice(1)}`)
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
+        ws.onmessage = (event) => {
+          resolve(JSON.parse(String(event.data)))
+          ws.close()
+        }
+        ws.onerror = () => reject(new Error('接口连不上'))
+      }),
+    { method, params },
+  )
+}
+
+/** 轮询某个页面的连接三态，等它落到 `want`（开连接是异步的）。 */
+export async function waitPageState(
+  page: Page,
+  pageRef: string,
+  want: string,
+): Promise<void> {
+  await expect
+    .poll(async () => {
+      const answer = await callMethod<{ pages: { id: string; state: string }[] }>(
+        page,
+        'pages',
+        {},
+      )
+      return answer.result?.pages?.find((p) => p.id === pageRef)?.state
+    })
+    .toBe(want)
+}
 
 /** 起一块假板子（临时端口），把它的 ssh 地址要回来。 */
 async function startFakeBoard(procs: ChildProcess[], env: NodeJS.ProcessEnv): Promise<string> {

@@ -30,6 +30,8 @@ export default function App() {
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
+  const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
 
   const notices = useMemo(() => {
     const slot = new NoticeSlot()
@@ -86,6 +88,13 @@ export default function App() {
     return () => document.removeEventListener('pointerdown', close)
   }, [menuOpen])
 
+  // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：框自己收起来。
+  useEffect(() => {
+    if (confirmClose !== null && !pages.some((page) => page.id === confirmClose.id)) {
+      setConfirmClose(null)
+    }
+  }, [pages, confirmClose])
+
   // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
   // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
@@ -136,6 +145,36 @@ export default function App() {
       .catch(() => notices.show('新建失败：和核心的连接断了'))
   }
 
+  // 关页：close_page 发出去，标签随 pages_changed 事件消失（MCP 远程关闭也是
+  // 这条事件路——不经外壳的 ×，自然不弹确认），状态栏提示一声。
+  const closePage = (page: PageInfo) => {
+    setConfirmClose(null)
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    connection
+      .call('close_page', { page: page.id })
+      .then((answer: Response) => {
+        if (!answer.ok) {
+          notices.show(`关闭失败：${answer.error ?? '没说原因'}`)
+          return
+        }
+        notices.show(`已关闭「${page.title}」`)
+      })
+      .catch(() => notices.show('关闭失败：和核心的连接断了'))
+  }
+
+  // 标签上的 ×：未连接直接关（少点一步）；连接还没断（已打开或在路上）先弹确认，
+  // 确认才断开并关，取消不动。
+  const requestClose = (page: PageInfo) => {
+    if (page.state !== 'closed') {
+      setConfirmClose(page)
+      return
+    }
+    closePage(page)
+  }
+
   const renderPage = (page: PageInfo, active: boolean) => {
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
@@ -151,13 +190,25 @@ export default function App() {
     <main className="shell">
       <header className="tabbar">
         {pages.map((page) => (
-          <button
+          // 标签是个容器（旧版 setTabsClosable + setMovable 的实物）：点它选页，
+          // 点 × 关页——两件事别叠在一起，× 自己停住冒泡。
+          <div
             key={page.id}
             className={`tab${page.id === current ? ' tab-current' : ''}`}
             onClick={() => setSelected(page.id)}
           >
-            {page.title}
-          </button>
+            <span className="tab-title">{page.title}</span>
+            <button
+              className="tab-close"
+              aria-label={`关闭 ${page.title}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                requestClose(page)
+              }}
+            >
+              ×
+            </button>
+          </div>
         ))}
         <button
           className="tab-add"
@@ -204,6 +255,21 @@ export default function App() {
           退出
         </button>
       </footer>
+      {confirmClose !== null && (
+        <div className="confirm-backdrop">
+          <div className="confirm" role="dialog" aria-modal="true">
+            <p>该标签的连接尚未断开，确认关闭？</p>
+            <div className="confirm-actions">
+              <button className="confirm-yes" onClick={() => closePage(confirmClose)}>
+                确认
+              </button>
+              <button className="confirm-no" onClick={() => setConfirmClose(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

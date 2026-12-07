@@ -2,8 +2,12 @@
 // 段一条非纯外观要点 = 一条场景，名字贴清单原文。接口层的断言归接缝 1
 // （crates/dbg-app/tests/tab_shell.rs），场景只断言界面上的表现。
 
-import { expect } from '@playwright/test'
-import { test } from './harness'
+import { expect, type Page } from '@playwright/test'
+import { callMethod, test, waitPageState } from './harness'
+
+/** 标题恰好是这几个字的标签：标签块里还有个 ×，整块文本不是纯标题。 */
+const tabOf = (page: Page, title: string) =>
+  page.locator(`.tab:has(.tab-title:text-is("${title}"))`)
 
 test.describe('加号新建，弹出页面种类菜单', () => {
   test('加号新建，弹出页面种类菜单，点选后标签按核心命名出现', async ({ shell }) => {
@@ -28,6 +32,87 @@ test.describe('加号新建，弹出页面种类菜单', () => {
     await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
     await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
     // 标签的次序就是页面的次序：新建的接在后面。
-    await expect(page.locator('.tabbar .tab')).toHaveText(['收发', '终端', '终端 2', '收发 2'])
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText([
+      '收发',
+      '终端',
+      '终端 2',
+      '收发 2',
+    ])
+  })
+})
+
+test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('关闭已连接的标签先弹确认；MCP 远程关闭不弹', async ({ shell }) => {
+    const { page, ssh } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // SSH 启动页一上来就连（板子是假板子）：一条已连接的标签。
+    const connected = tabOf(page, '终端')
+    await expect(connected).toBeVisible()
+
+    // 未连接直接关：新开一条不连的终端页（gui:1），点它的 × 不弹确认，标签直接没了。
+    await page.locator('.tab-add').click()
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    const idle = page.locator('.tabbar .tab', { hasText: '终端 2' })
+    await expect(idle).toBeVisible()
+    await idle.locator('.tab-close').click()
+    await expect(idle).toHaveCount(0)
+    await expect(page.locator('.confirm')).toHaveCount(0)
+
+    // 已连接先弹确认：点 × 弹确认，取消不动。
+    await connected.locator('.tab-close').click()
+    const confirm = page.locator('.confirm')
+    await expect(confirm).toBeVisible()
+    await expect(confirm).toContainText('该标签的连接尚未断开，确认关闭？')
+    await confirm.getByRole('button', { name: '取消' }).click()
+    await expect(confirm).toBeHidden()
+    await expect(connected).toBeVisible()
+
+    // 确认才断开并关。命名计数不回收：再开的终端页叫终端 3（旧版 add_page 语义）。
+    await connected.locator('.tab-close').click()
+    await confirm.getByRole('button', { name: '确认' }).click()
+    await expect(connected).toHaveCount(0)
+
+    // MCP 远程关闭不弹：新开一条终端页，界面经接口把它连上板子（表单归 21），
+    // 等它到已打开，点 × 弹出确认，再经接口远程关页——标签直接移除，
+    // 确认框从头到尾没替远程关闭弹过。
+    await page.locator('.tab-add').click()
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    const fresh = page.locator('.tabbar .tab', { hasText: '终端 3' })
+    await expect(fresh).toBeVisible()
+    await callMethod(page, 'connect', {
+      page: 'gui:0',
+      conn_type: 'ssh',
+      host: ssh?.target.split(':')[0],
+      port: Number(ssh?.target.split(':')[1]),
+      user: 'root',
+      password: ssh?.password,
+    })
+    await waitPageState(page, 'gui:0', 'open')
+    await fresh.locator('.tab-close').click()
+    await expect(page.locator('.confirm')).toBeVisible()
+    // 远程关闭：不经过外壳的确认框，事件到了标签就没了；开着确认框也自己收起。
+    await callMethod(page, 'close_page', { page: 'gui:0' })
+    await expect(fresh).toHaveCount(0)
+    await expect(page.locator('.confirm')).toHaveCount(0)
+  })
+})
+
+test.describe('把标签全部关掉，空壳不被拦', () => {
+  test('把标签全部关掉不被拦，外壳显示空壳态', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 首次默认两页都没连：逐个 × 直接关，没有确认框拦着。
+    await tabOf(page, '收发').locator('.tab-close').click()
+    await expect(tabOf(page, '收发')).toHaveCount(0)
+    await tabOf(page, '终端').locator('.tab-close').click()
+    await expect(page.locator('.tabbar .tab')).toHaveCount(0)
+    await expect(page.locator('.confirm')).toHaveCount(0)
+
+    // 空壳态：页面区说怎么开始。
+    await expect(page.locator('.page-area')).toContainText('没有页面')
   })
 })
