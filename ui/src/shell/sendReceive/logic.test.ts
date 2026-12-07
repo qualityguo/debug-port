@@ -10,7 +10,6 @@ import {
   rememberHistory,
   serialScanNotice,
   trimDisplay,
-  txBodyOf,
   parsePort,
 } from './logic'
 
@@ -147,14 +146,5 @@ describe('receiveSendText（发送框绑定页面状态的读回判定：核心�
   })
 })
 
-describe('txBodyOf（从 TX 日志行剥掉前缀拿正文：AI 发的原文在补行里，界面发送框照它回显）', () => {
-  it('strips timestamp, direction, charset and optional peer', () => {
-    expect(txBodyOf('[12:00:00.001] [TX][GBK]AT+TEST')).toBe('AT+TEST')
-    expect(txBodyOf('[12:00:00.001] [TX][UTF8][1.2.3.4:5] hello')).toBe('hello')
-  })
-
-  it('keeps lines that are not TX log lines whole', () => {
-    expect(txBodyOf('[12:00:00.001] [RX][GBK]board ready')).toBeNull()
-    expect(txBodyOf('plain text')).toBeNull()
-  })
-})
+// txBodyOf 已随票 25 退役：发送框改绑页面状态的 send_text 读回（receiveSendText），
+// TX 行反推的近似整段换掉了。

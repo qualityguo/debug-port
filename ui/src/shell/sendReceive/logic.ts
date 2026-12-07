@@ -125,16 +125,3 @@ export function receiveSendText(echo: SendBoxEcho, incoming: string): SendBoxEch
   }
   return { box: incoming, known: incoming, pending: null }
 }
-
-/**
- * 从一条 TX 日志行剥掉前缀拿正文。前缀形状（log_prefix.rs）：
- * `[时:分:秒.毫秒] [TX][GBK]`，网络连接再加 `[对端] `。不是 TX 行返回 null
- * （接收行、换行这类不能当发送原文用）。
- */
-export function txBodyOf(line: string): string | null {
-  const match = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[TX\]\[(?:GBK|UTF8)\](?:\[[^\]]*\] )?/.exec(line)
-  return match === null ? null : line.slice(match[0].length)
-}
-
-/** 日志行前缀的形状（剥正文用），接收行同样适用。 */
-export const LOG_LINE_PREFIX = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[(?:RX|TX)\]\[(?:GBK|UTF8)\](?:\[[^\]]*\] )?/
