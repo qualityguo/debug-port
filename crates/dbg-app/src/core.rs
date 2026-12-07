@@ -19,13 +19,12 @@ use dbg_core::hex::to_hex_display;
 use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams, ClosePageParams,
-    ClosePageResult, ConnectParams, CoreEvent, DirEntry, DisconnectClientParams,
-    DisconnectClientResult, Frame, ListDirParams, ListDirResult, LogParams, NewPageParams,
-    NewPageResult, PageId, PagesResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams,
-    RecvResult, Request, Response, ScreenParams, SelectPathParams, SendParams, SerialPortInfo,
-    SerialPortsResult, SetSettingsParams, SetTermSizeParams, SettingsResult, UpdateOptionsParams,
-    UpdateOptionsResult,
+    AddressesResult, ClearCountersParams, ClearScreenParams, ClosePageParams, ClosePageResult,
+    ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
+    ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PagesResult,
+    ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult, Request, Response,
+    ScreenParams, SelectPathParams, SendParams, SerialPortInfo, SerialPortsResult,
+    SetSettingsParams, SetTermSizeParams, SettingsResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -284,6 +283,67 @@ struct Core {
     /// 自己的把手，`connect` 要用它开连接。
     handle: CoreHandle,
 }
+
+/// 本地接口的方法名总表。`dispatch` 的 match 臂与它一一对应（见那边的注释），
+/// 未知方法的报错文案由它生成——名单是唯一的一份，别在文案里再抄一遍。
+const METHODS: &[&str] = &[
+    "pages",
+    "send",
+    "recv",
+    "screen",
+    "clear_screen",
+    "set_term_size",
+    "connect",
+    "new_page",
+    "close_page",
+    "read_at",
+    "update_options",
+    "clear_counters",
+    "disconnect_client",
+    "list_dir",
+    "select_path",
+    "record",
+    "log",
+    "get_settings",
+    "set_settings",
+    "list_serial_ports",
+    "list_addresses",
+    "quit",
+    "ping",
+];
+
+/// 参数里带页面写法（`page` 字段）的类型共有的一个读法：
+/// 「解析→找页面→执行」的骨架 [`Core::page_request`] 靠它取页面写法。
+trait PageParam {
+    fn page_param(&self) -> &str;
+}
+
+/// 带页面写法的参数类型在这里一一登记；它们的字段名都叫 `page`。
+macro_rules! page_params {
+    ($($kind:ty),* $(,)?) => {
+        $(
+            impl PageParam for $kind {
+                fn page_param(&self) -> &str {
+                    &self.page
+                }
+            }
+        )*
+    };
+}
+
+page_params!(
+    SendParams,
+    ScreenParams,
+    ClearScreenParams,
+    SetTermSizeParams,
+    ReadAtParams,
+    UpdateOptionsParams,
+    ClearCountersParams,
+    DisconnectClientParams,
+    SelectPathParams,
+    RecordParams,
+    LogParams,
+);
 
 impl Core {
     /// 起核心，并让每个页面去连板子。
@@ -627,6 +687,9 @@ impl Core {
     }
 
     /// 外壳调用的方法。名字和语义沿用旧版 `ipc.py`。
+    ///
+    /// match 臂与下面的 [`METHODS`] 一一对应；未知方法的报错文案由 [`METHODS`]
+    /// 生成，加方法时两处一起动（文案这半边不会自己跟上新臂）。
     fn dispatch(&mut self, shell: ShellId, request: Request, reply: oneshot::Sender<Response>) {
         // 没给参数按空对象对待。
         let params = if request.params.is_null() {
@@ -678,12 +741,7 @@ impl Core {
                 self.exiting = true;
                 Response::ok(id, json!({ "quitting": true }))
             }
-            other => Response::error(
-                id,
-                format!(
-                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/list_dir/select_path/record/log/get_settings/set_settings/list_serial_ports/list_addresses/quit/ping)"
-                ),
-            ),
+            other => Response::error(id, format!("未知方法: '{other}'({})", METHODS.join("/"))),
         };
         let _ = reply.send(answer);
     }
@@ -707,6 +765,44 @@ impl Core {
         Ok(index)
     }
 
+    /// 页面方法的公共骨架——旧版每个方法各抄一遍的「参数解析→找页面→执行→
+    /// 包装回答」。`method` 只进参数报错的文案；`run` 在找到的页面上办事，
+    /// 返回的 `Value` 包成 ok、`Err` 的原因包成 error。命令真清了屏幕的
+    /// （只有 `clear_screen`）在这里广播清屏通知，通知走在回答前面；
+    /// 其余命令从不清屏，这一眼是空操作。
+    fn page_request<P, F>(
+        &mut self,
+        id: Option<u64>,
+        method: &str,
+        params: Value,
+        run: F,
+    ) -> Response
+    where
+        P: serde::de::DeserializeOwned + PageParam,
+        F: FnOnce(&mut PageSession, P, &str) -> Result<Value, String>,
+    {
+        let params: P = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("{method} 的参数不对：{error}")),
+        };
+        let index = match self.find_page(params.page_param()) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let page_ref = params.page_param().to_owned();
+        let answer = run(&mut self.pages[index], params, &page_ref);
+        match answer {
+            Ok(value) => {
+                if self.pages[index].take_screen_cleared() {
+                    let key = self.pages[index].key();
+                    self.broadcast_screen_clear(key);
+                }
+                Response::ok(id, value)
+            }
+            Err(error) => Response::error(id, error),
+        }
+    }
+
     fn list_pages(&self, id: Option<u64>) -> Response {
         let pages = self
             .pages
@@ -719,76 +815,52 @@ impl Core {
 
     /// `send`：类型化命令，按页面种类分发（终端页是键入；收发页给错就报错）。
     fn send(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: SendParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("send 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        match self.pages[index].command(PageCommand::Send(params), &page_ref(index)) {
-            Ok(result) => Response::ok(id, result),
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(
+            id,
+            "send",
+            params,
+            |session, params: SendParams, page_ref| {
+                session.command(PageCommand::Send(params), page_ref)
+            },
+        )
     }
 
     /// `screen`：读页面当前的画面。终端页是核心里的仿真屏幕，收发页是接收日志
     /// 的尾部（票 13 的半边）。都走类型化命令，按页面种类分发。
     fn screen(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: ScreenParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("screen 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        match self.pages[index].command(PageCommand::Screen, &page_ref(index)) {
-            Ok(result) => Response::ok(id, result),
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(
+            id,
+            "screen",
+            params,
+            |session, _: ScreenParams, page_ref| session.command(PageCommand::Screen, page_ref),
+        )
     }
 
     /// `clear_screen`：清空终端页的核心屏幕。已订阅外壳同步收到清屏帧
     /// （界面照着清自己的显示，人和 AI 看到同一份）；字节流不动。
+    /// 清屏通知由 [`Core::page_request`] 在回答前广播；收发页没有屏幕。
     fn clear_screen(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: ClearScreenParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("clear_screen 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        let key = self.pages[index].key();
-        match self.pages[index].command(PageCommand::ClearScreen(params), &page_ref(index)) {
-            Ok(result) => {
-                // 命令真清了屏幕才广播；通知走在回答前面，外壳先清再收到回话。
-                if self.pages[index].take_screen_cleared() {
-                    self.broadcast_screen_clear(key);
-                }
-                Response::ok(id, result)
-            }
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(
+            id,
+            "clear_screen",
+            params,
+            |session, params: ClearScreenParams, page_ref| {
+                session.command(PageCommand::ClearScreen(params), page_ref)
+            },
+        )
     }
 
     /// `set_term_size`：终端行列同步（界面把算好的行列报上来）。行列写进核心
     /// 屏幕尺寸；SSH 连接经 08 的 resize 控制操作同步远端伪终端。
     fn set_term_size(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: SetTermSizeParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("set_term_size 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        match self.pages[index].command(PageCommand::SetTermSize(params), &page_ref(index)) {
-            Ok(result) => Response::ok(id, result),
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(
+            id,
+            "set_term_size",
+            params,
+            |session, params: SetTermSizeParams, page_ref| {
+                session.command(PageCommand::SetTermSize(params), page_ref)
+            },
+        )
     }
 
     fn recv(
@@ -897,45 +969,30 @@ impl Core {
 
     /// `update_options`：收发页的选项更新。回答是改完之后的页面信息。
     fn update_options(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: UpdateOptionsParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return Response::error(id, format!("update_options 的参数不对：{error}"));
-            }
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        let page_ref = params.page.clone();
-        match self.pages[index].command(PageCommand::UpdateOptions(params), &page_ref) {
-            Ok(_) => {
-                let info = self.pages[index].info(page_ref);
-                to_response::<UpdateOptionsResult>(id, info)
-            }
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(
+            id,
+            "update_options",
+            params,
+            |session, params: UpdateOptionsParams, page_ref| {
+                session.command(PageCommand::UpdateOptions(params), page_ref)?;
+                let info = session.info(page_ref.to_owned());
+                Ok(json!(info))
+            },
+        )
     }
 
     /// `clear_counters`：把页面的 RX/TX 计数归零（旧版界面的清零按钮）。
     fn clear_counters(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: ClearCountersParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return Response::error(id, format!("clear_counters 的参数不对：{error}"));
-            }
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        match self.pages[index].command(PageCommand::ClearCounters, &page_ref(index)) {
-            Ok(_) => {
-                let info = self.pages[index].info(params.page.clone());
-                to_response::<ClearCountersResult>(id, info)
-            }
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(
+            id,
+            "clear_counters",
+            params,
+            |session, params: ClearCountersParams, page_ref| {
+                session.command(PageCommand::ClearCounters, page_ref)?;
+                let info = session.info(params.page);
+                Ok(json!(info))
+            },
+        )
     }
 
     /// `connect`：连接开关的全语义。返回切完之后的页面信息，`id` 照参数的写法。
@@ -1092,26 +1149,15 @@ impl Core {
     /// `read_at`：从页面的字节流里按偏移补一段字节。外壳从流帧的偏移里发现缺口
     /// 就从这里补，不静默丢字节。
     fn read_at(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: ReadAtParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("read_at 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        let (offset, bytes) = self.pages[index]
-            .stream
-            .read_at(params.offset, params.max_bytes);
-        to_response(
-            id,
-            ReadAtResult {
+        self.page_request(id, "read_at", params, |session, params: ReadAtParams, _| {
+            let (offset, bytes) = session.stream.read_at(params.offset, params.max_bytes);
+            Ok(json!(ReadAtResult {
                 offset,
                 text: String::from_utf8_lossy(bytes).into_owned(),
                 hex: to_hex_display(bytes),
                 bytes: bytes.len(),
-            },
-        )
+            }))
+        })
     }
 
     /// `list_dir`：列一个目录的条目，供界面做自己的文件选择对话框（ADR 0005）。
@@ -1164,70 +1210,49 @@ impl Core {
     /// `select_path`：把界面选的本地路径存进页面（记录文件和数据源共用）。
     /// 空串 = 取消选择。路径不要求此刻存在：记录文件可以新建。
     fn select_path(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: SelectPathParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("select_path 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        self.pages[index].select_path(params.path);
-        let info = self.pages[index].info(params.page);
-        to_response::<dbg_core::wire::SelectPathResult>(id, info)
+        self.page_request(
+            id,
+            "select_path",
+            params,
+            |session, params: SelectPathParams, _| {
+                session.select_path(params.path);
+                let info = session.info(params.page);
+                Ok(json!(info))
+            },
+        )
     }
 
     /// `record`：开/关记录文件。开时路径取页面存着的选中路径，文件打不开报错带原因。
     fn record(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: RecordParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("record 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        match self.pages[index].command(PageCommand::Record(params), &page_ref(index)) {
-            Ok(result) => Response::ok(id, result),
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(
+            id,
+            "record",
+            params,
+            |session, params: RecordParams, page_ref| {
+                session.command(PageCommand::Record(params), page_ref)
+            },
+        )
     }
 
     /// `log`：收发页完整显示日志，终端页当前屏幕加旧版 note。
     fn log(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: LogParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => return Response::error(id, format!("log 的参数不对：{error}")),
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        match self.pages[index].command(PageCommand::Log, &page_ref(index)) {
-            Ok(result) => Response::ok(id, result),
-            Err(error) => Response::error(id, error),
-        }
+        self.page_request(id, "log", params, |session, _: LogParams, page_ref| {
+            session.command(PageCommand::Log, page_ref)
+        })
     }
 
     /// `disconnect_client`：断开 TCP Server 页的客户端。空串 = 全部，
     /// 断不存在的对端不出错。
     fn disconnect_client(&mut self, id: Option<u64>, params: Value) -> Response {
-        let params: DisconnectClientParams = match serde_json::from_value(params) {
-            Ok(params) => params,
-            Err(error) => {
-                return Response::error(id, format!("disconnect_client 的参数不对：{error}"));
-            }
-        };
-        let index = match self.find_page(&params.page) {
-            Ok(index) => index,
-            Err(error) => return Response::error(id, error),
-        };
-        let session = &mut self.pages[index];
-        session.disconnect_client(&params.peer);
-        to_response(
+        self.page_request(
             id,
-            DisconnectClientResult {
-                clients: session.clients().to_vec(),
+            "disconnect_client",
+            params,
+            |session, params: DisconnectClientParams, _| {
+                session.disconnect_client(&params.peer);
+                Ok(json!(DisconnectClientResult {
+                    clients: session.clients().to_vec(),
+                }))
             },
         )
     }
