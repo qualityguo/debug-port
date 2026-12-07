@@ -9,7 +9,7 @@ use dbg_app::{
     Options, serve,
     testutil::{instance_dir, settings_file},
 };
-use dbg_core::wire::PageInfo;
+use dbg_core::wire::{CoreEvent, PageInfo, PageState};
 use dbg_transport::testutil::PtyPair;
 use dbg_transport::{SerialSpec, Spec};
 use serde_json::{Value, json};
@@ -173,6 +173,74 @@ async fn reorder_pages_rejects_a_bad_target_and_a_missing_page() {
     // 报错之后页面一张不少、次序不动。
     let listed = pages(&client).await;
     assert_eq!(listed.len(), 2);
+
+    fixture.instance.shutdown().await;
+}
+
+// ---- 页面清单事件：新建、关闭、排序、连接三态的变化整表推给外壳 ----
+
+/// 等核心推来的下一个事件。
+async fn next_event(client: &LocalClient) -> CoreEvent {
+    tokio::time::timeout(WAIT, client.next_event())
+        .await
+        .expect("等不到事件")
+        .expect("事件通道断了")
+}
+
+#[tokio::test]
+async fn page_list_changes_reach_the_shells_as_events() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+    // 事件从另一个不调方法的外壳看：改动方自己的回答和事件谁先谁后都不漏。
+    let watcher = fixture.client().await;
+
+    // 新建：清单多一张，事件带全量（外壳照单全收，不自己拼增量）。
+    call(&client, "new_page", json!({ "plugin": "send_receive" })).await;
+    match next_event(&watcher).await {
+        CoreEvent::PagesChanged { pages } => {
+            assert_eq!(pages.len(), 3, "新建之后整表三张：{pages:?}");
+            assert_eq!(pages[2].title, "收发");
+        }
+        other => panic!("等的是 pages_changed，来的是 {other:?}"),
+    }
+
+    // 排序：事件的清单次序跟着变。
+    call(
+        &client,
+        "reorder_pages",
+        json!({ "page": "gui:2", "to": 0 }),
+    )
+    .await;
+    match next_event(&watcher).await {
+        CoreEvent::PagesChanged { pages } => {
+            assert_eq!(pages[0].title, "收发", "挪到最前的事件清单：{pages:?}");
+            assert_eq!(pages[0].id, "gui:0", "引用按新位置重算");
+        }
+        other => panic!("等的是 pages_changed，来的是 {other:?}"),
+    }
+
+    // 连接的三态也算清单的模样：关掉 gui:1（串口页，此刻开着）的连接，事件里的状态如实。
+    call(
+        &client,
+        "connect",
+        json!({ "page": "gui:1", "open": false }),
+    )
+    .await;
+    match next_event(&watcher).await {
+        CoreEvent::PagesChanged { pages } => {
+            assert_eq!(pages[1].state, PageState::Closed, "关掉之后事件里是已关闭");
+        }
+        other => panic!("等的是 pages_changed，来的是 {other:?}"),
+    }
+
+    // 关页：清单少一张。
+    call(&client, "close_page", json!({ "page": "gui:1" })).await;
+    match next_event(&watcher).await {
+        CoreEvent::PagesChanged { pages } => {
+            assert_eq!(pages.len(), 2, "关掉之后整表两张：{pages:?}");
+        }
+        other => panic!("等的是 pages_changed，来的是 {other:?}"),
+    }
 
     fixture.instance.shutdown().await;
 }

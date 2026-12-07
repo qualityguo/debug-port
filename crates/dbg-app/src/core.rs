@@ -21,11 +21,11 @@ use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
     AddressesResult, ClearCountersParams, ClearScreenParams, ClosePageParams, ClosePageResult,
     ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
-    ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PagesResult,
-    ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult, ReorderPagesParams,
-    ReorderPagesResult, Request, Response, ScreenParams, SelectPathParams, SendParams,
-    SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams, SettingsResult,
-    UpdateOptionsParams,
+    ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PageState,
+    PagesResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult,
+    ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams, SelectPathParams,
+    SendParams, SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams,
+    SettingsResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -535,6 +535,15 @@ impl Core {
     }
 
     fn handle_message(&mut self, message: ToCore) {
+        // 这几种消息可能改页面清单的模样（连接的三态变化在这里；新建、关闭、
+        // 排序在 Request 的 dispatch 里，那边自己看着广播）。前后指纹一比，变了
+        // 就整表广播 pages_changed，外壳的标签栏跟着核心走。页面的字节和计数
+        // 不在指纹里：它们一跳一跳地变，广播不起。
+        let watched = matches!(
+            message,
+            ToCore::BoardOpen { .. } | ToCore::BoardError { .. } | ToCore::BoardClients { .. }
+        );
+        let before = watched.then(|| pages_signature(&self.pages));
         match message {
             ToCore::BoardOpen { page, writer } => {
                 if let Some(session) = self.session_mut(page) {
@@ -597,6 +606,23 @@ impl Core {
         }
         // 这条消息可能让显示日志长了几个字：统一推给订阅的外壳。
         self.flush_appends();
+        // 页面清单的模样变了就整表广播（连接开、断这类三态变化）。
+        if watched && before != Some(pages_signature(&self.pages)) {
+            self.broadcast_pages();
+        }
+    }
+
+    /// 整表广播页面清单（票 19）：新建、关闭、排序、连接三态的变化都从这条走。
+    fn broadcast_pages(&mut self) {
+        let pages = self
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(index, session)| session.info(page_ref(index)))
+            .collect();
+        let event = CoreEvent::PagesChanged { pages };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
     }
 
     fn session_mut(&mut self, key: PageKey) -> Option<&mut PageSession> {
@@ -684,6 +710,9 @@ impl Core {
             request.params
         };
         let id = request.id;
+        // 进门时的清单指纹：出门时变了（新建、关闭、排序、connect 的三态）
+        // 就广播 pages_changed。
+        let before = pages_signature(&self.pages);
         let answer = match request.method.as_str() {
             "ping" => Response::ok(id, json!({ "pong": true, "gui": true })),
             "pages" => self.list_pages(id),
@@ -696,7 +725,16 @@ impl Core {
             "screen" => self.screen(id, params),
             "clear_screen" => self.clear_screen(id, params),
             "set_term_size" => self.set_term_size(id, params),
-            "connect" => return self.connect(id, params, reply),
+            "connect" => {
+                // connect 可能要等连接事件才有答案，回答由它自己发（同步路当场
+                // 发，异步路扣到连接事件）。三态在这里变完，按现状广播；
+                // 外壳两头都认，次序不打架。
+                self.connect(id, params, reply);
+                if pages_signature(&self.pages) != before {
+                    self.broadcast_pages();
+                }
+                return;
+            }
             "new_page" => self.new_page(id, params),
             "close_page" => self.close_page(id, params),
             "reorder_pages" => self.reorder_pages(id, params),
@@ -730,6 +768,11 @@ impl Core {
             }
             other => Response::error(id, format!("未知方法: '{other}'({})", METHODS.join("/"))),
         };
+        // 页面清单的模样变了就先广播事件再回答：外壳两头都认，但清单以事件为准，
+        // 让它走在引起它的回答前面，次序就定死了。
+        if pages_signature(&self.pages) != before {
+            self.broadcast_pages();
+        }
         let _ = reply.send(answer);
     }
 
@@ -1340,6 +1383,22 @@ fn drain_where<T>(queue: &mut Vec<T>, mut wanted: impl FnMut(&T) -> bool) -> Vec
 /// 第 `index` 个页面在方法参数里的写法。
 fn page_ref(index: usize) -> String {
     format!("gui:{index}")
+}
+
+/// 页面清单的便宜指纹：位置、稳定键、三态、回到已关闭的原因、客户端个数。
+/// [`Core::handle_message`] 前后各算一遍，指纹变了才广播 [`CoreEvent::PagesChanged`]。
+fn pages_signature(pages: &[PageSession]) -> Vec<(PageKey, PageState, Option<String>, usize)> {
+    pages
+        .iter()
+        .map(|session| {
+            (
+                session.key(),
+                session.state(),
+                session.reason().map(str::to_owned),
+                session.clients().len(),
+            )
+        })
+        .collect()
 }
 
 /// 文件选择对话框的起点：家目录；拿不到就当前目录。

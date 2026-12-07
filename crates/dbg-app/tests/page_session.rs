@@ -1311,7 +1311,8 @@ async fn read_screen(client: &LocalClient, page: &str) -> ScreenResult {
     serde_json::from_value(result).unwrap()
 }
 
-/// 外壳收到的下一条推送事件（页面的显示日志增量）。
+/// 外壳收到的下一条推送事件（页面的显示日志增量）。页面清单事件
+/// （[`CoreEvent::PagesChanged`]，票 19 起有）不是日志：跳过，别接错道。
 async fn next_event(ws: &mut Ws) -> CoreEvent {
     loop {
         let message = tokio::time::timeout(WAIT, ws.next())
@@ -1321,7 +1322,7 @@ async fn next_event(ws: &mut Ws) -> CoreEvent {
             .unwrap();
         match message {
             WsMessage::Text(text) => {
-                if let Ok(event) = serde_json::from_str::<CoreEvent>(&text) {
+                if let Ok(event @ CoreEvent::PageLog { .. }) = serde_json::from_str(&text) {
                     return event;
                 }
             }
@@ -1333,8 +1334,11 @@ async fn next_event(ws: &mut Ws) -> CoreEvent {
 
 /// 一条日志事件的文本。
 fn event_text(event: CoreEvent) -> String {
-    let CoreEvent::PageLog { text, .. } = event;
-    text
+    match event {
+        CoreEvent::PageLog { text, .. } => text,
+        // 页面清单事件另有人接；这里等的是日志。
+        CoreEvent::PagesChanged { .. } => String::new(),
+    }
 }
 
 /// 有没有事件在 `within` 这段时间里来。
@@ -1408,7 +1412,10 @@ async fn fragments_within_the_burst_window_merge_into_one_frame() {
     board.write(&probe, b"world").await;
 
     let event = next_event(&mut ui).await;
-    let CoreEvent::PageLog { page, seq, text } = event;
+    let (page, seq, text) = match event {
+        CoreEvent::PageLog { page, seq, text } => (page, seq, text),
+        other => panic!("等的是日志事件，来的是 {other:?}"),
+    };
     assert_eq!(page, PageId(1), "页号和流帧同一套（位置 + 1）");
     assert_eq!(seq, 1, "页面的第一条日志从 1 起");
     assert_eq!(text, "hello world\n", "两片并成一帧，一行一个换行");
