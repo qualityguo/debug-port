@@ -205,6 +205,157 @@ test.describe('终端页记录', () => {
   })
 })
 
+test.describe('落盘内容', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('落盘内容场景：数据文件只存原始数据；日志文件每行带时间戳、方向、字符集（不跟显示日志模式走——方案第 10 节第 17 条的追认语义）', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    // 显示日志模式关掉：记录照旧带前缀，不跟显示模式走。
+    await vis(page, '.opt-log-mode').uncheck()
+
+    await withFiles({}, async (dir) => {
+      // 数据文件：只存原始数据（TX 原文一行、RX 回显一行，没有时间戳前缀）。
+      const dataFile = join(dir, 'record-data.bin')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-data').click()
+      await vis(page, '.file-dialog-name').fill(dataFile)
+      await vis(page, '.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.send-text').fill('one')
+      await vis(page, '.send-button').click()
+      await expect
+        .poll(() => {
+          try {
+            return readFileSync(dataFile, 'utf8')
+          } catch {
+            return ''
+          }
+        }, { timeout: 10_000 })
+        .toBe('one\none\n')
+
+      // 日志文件：每行带时间戳、方向、字符集；显示日志模式关着也一样带。
+      await vis(page, '.opt-record').uncheck()
+      const logFile = join(dir, 'record-log.log')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await vis(page, '.file-dialog-name').fill(logFile)
+      await vis(page, '.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.send-text').fill('two')
+      await vis(page, '.send-button').click()
+      await expect
+        .poll(() => {
+          try {
+            return readFileSync(logFile, 'utf8')
+          } catch {
+            return ''
+          }
+        }, { timeout: 10_000 })
+        .toContain('[RX][GBK]two')
+      const saved = readFileSync(logFile, 'utf8')
+      expect(saved).toContain('[TX][GBK]two')
+      expect(saved).toContain('[RX][GBK]two')
+      const lines = saved.trim().split('\n')
+      expect(lines.length).toBeGreaterThanOrEqual(2)
+      for (const line of lines) {
+        expect(line).toMatch(/^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[(TX|RX)\]\[GBK\]two$/)
+      }
+    })
+  })
+})
+
+test.describe('暂停期间的记录', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('暂停期间记录语义：暂停显示时到点的帧不落盘、恢复后继续（票 15 核心语义的界面侧验证；TX 半边核心不挡，见票 20 Comments）', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    await withFiles({}, async (dir) => {
+      const target = join(dir, 'pause-record.log')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await vis(page, '.file-dialog-name').fill(target)
+      await vis(page, '.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+
+      // 暂停前：RX 帧照常落盘。
+      await vis(page, '.send-text').fill('one')
+      await vis(page, '.send-button').click()
+      await expect
+        .poll(() => readFileSync(target, 'utf8'), { timeout: 10_000 })
+        .toContain('[RX][GBK]one')
+
+      // 暂停：TX 行照旧落盘（核心只挡接收路径），但到点的 RX 帧（回显）不落。
+      await vis(page, '.opt-paused').check()
+      await vis(page, '.send-text').fill('two')
+      await vis(page, '.send-button').click()
+      await page.waitForTimeout(700)
+      const during = readFileSync(target, 'utf8')
+      expect(during).toContain('[TX][GBK]two')
+      expect(during).not.toContain('[RX][GBK]two')
+
+      // 恢复：新的 RX 帧接着落盘，暂停期间那句不会补上来。
+      await vis(page, '.opt-paused').uncheck()
+      await vis(page, '.send-text').fill('three')
+      await vis(page, '.send-button').click()
+      await expect
+        .poll(() => readFileSync(target, 'utf8'), { timeout: 10_000 })
+        .toContain('[RX][GBK]three')
+      expect(readFileSync(target, 'utf8')).not.toContain('[RX][GBK]two')
+    })
+  })
+})
+
+test.describe('路径保留', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('路径保留：记录文件路径与数据源路径刷新网页后还在（核心 selected_path 随 pages 回来；两种用途在核心是同一份选中状态）', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    await withFiles({}, async (dir) => {
+      // 先用记录流程把路径选进去（选到一半就够：路径存核心）。
+      const target = join(dir, 'kept-path.log')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await vis(page, '.file-dialog-name').fill(target)
+      await vis(page, '.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.opt-record').uncheck()
+
+      // 刷新网页（外壳重开，核心还在）：勾记录再走到对话框，路径还在文件框里。
+      await page.reload()
+      await expect(page.locator('.status')).toHaveText('已连接')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await expect(vis(page, '.file-dialog-name')).toHaveValue(target, { timeout: 10_000 })
+      await vis(page, '.file-dialog-cancel').click()
+
+      // 数据源用同一份路径：对话框里也是它。
+      await vis(page, '.opt-send-file').click()
+      await expect(vis(page, '.file-dialog-name')).toHaveValue(target)
+      await vis(page, '.file-dialog-cancel').click()
+      await expect(vis(page, '.opt-send-file')).not.toBeChecked()
+    })
+  })
+})
+
 test.describe('发送文件数据源', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
