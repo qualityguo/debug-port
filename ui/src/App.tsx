@@ -9,7 +9,7 @@ import type { PageInfo } from './generated/PageInfo'
 import type { CoreEvent } from './generated/CoreEvent'
 import type { Settings } from './generated/Settings'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
-import { connectionOpenNotices, NoticeSlot } from './shell/notice'
+import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { TerminalPage } from './shell/TerminalPage'
@@ -45,8 +45,6 @@ export default function App() {
   // 页面（收发页、终端页）往状态栏送的临时提示都走这一个槽：新提示顶掉旧的。
   const notify = useCallback((text: string) => notices.show(text), [notices])
   const connectionRef = useRef<CoreConnection | null>(null)
-  /** 上一份页面清单：连接开的提示靠前后两份比出来。 */
-  const previousPages = useRef<PageInfo[]>([])
 
   // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：随事件自己收起。
   const dismissConfirmForGonePages = (list: PageInfo[]) => {
@@ -66,15 +64,11 @@ export default function App() {
     connection.onStatus = setStatus
     // 页面清单跟着核心走（票 19）：新建、关闭、排序、连接三态的变化都从
     // pages_changed 事件来，MCP 远程关页也在其中——标签直接移除，不弹确认。
-    // 连接开的反馈在这里比出来，报给状态栏的提示槽。
+    // 连接开的反馈归页面自己（票 20：notify 带着目标报「已连接」），这里不抢。
     connection.onEvent = (event: CoreEvent) => {
       if (event.event !== 'pages_changed') {
         return
       }
-      for (const text of connectionOpenNotices(previousPages.current, event.pages)) {
-        notices.show(text)
-      }
-      previousPages.current = event.pages
       setPages(event.pages)
       dismissConfirmForGonePages(event.pages)
     }
@@ -91,7 +85,6 @@ export default function App() {
       const tabs = settings.ok
         ? ((settings.result as { settings?: Settings } | null)?.settings?.tabs ?? null)
         : null
-      previousPages.current = list
       setPages(list)
       dismissConfirmForGonePages(list)
       if (tabs !== null) {
@@ -100,10 +93,25 @@ export default function App() {
       setReady(true)
     }
     start().catch((error: unknown) => setProblem(`连不上核心：${String(error)}`))
-    // 页面状态的变化（连接三态、清单增删、排序）走 pages_changed 事件（票 19），
-    // 事件到不了的情况只剩外壳自己断线——不需要定时轮询兜底。
+    // 结构性的清单变化（增删、排序、连接三态）走 pages_changed 事件（票 19）；
+    // 计数这类高频数值不在事件里（字节一跳一跳地变，广播不起），按票 20 的
+    // 观感定时取一次清单——只刷数据，不动选中的页面。
+    const poll = setInterval(() => {
+      connection
+        .call('pages', {})
+        .then((answer: Response) => {
+          if (!answer.ok) {
+            return
+          }
+          const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+          setPages(list)
+          dismissConfirmForGonePages(list)
+        })
+        .catch(() => {})
+    }, 500)
 
     return () => {
+      clearInterval(poll)
       connectionRef.current = null
       connection.close()
     }

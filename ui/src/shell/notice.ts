@@ -1,7 +1,6 @@
 // 状态栏的临时提示机制（票 18）。旧版的语义：页面发 `status_message`(消息, 毫秒)
 // 信号，壳转发给 `statusBar().showMessage`——状态栏只有一个槽，新消息顶掉旧的，
-// 到时自动消失。触发源（连接开、记录中、出错）由后续票接入，这里只立机制。
-import type { PageInfo } from '../generated/PageInfo'
+// 到时自动消失。触发源由后续票接入（页面自己送、外壳的建/关页也送）。
 
 /** 状态栏的临时提示槽：单槽，新提示顶掉旧的，几秒后自动消失。 */
 export class NoticeSlot {
@@ -43,24 +42,3 @@ export class NoticeSlot {
   }
 }
 
-/**
- * 连接开的反馈（票 19 把它接进提示槽）：拿上一份页面清单和这一份比，
- * 哪个页面的连接从没断/连接中走到了已打开，就报一声。其他方向（关掉、
- * 拔出报错）不在这里报——关页有自己的提示，报错归页面上显示的原因。
- */
-export function connectionOpenNotices(
-  before: ReadonlyArray<PageInfo>,
-  after: ReadonlyArray<PageInfo>,
-): string[] {
-  const notices: string[] = []
-  for (const page of after) {
-    const was = before.find((old) => old.id === page.id)
-    if (was === undefined || was.state === 'open') {
-      continue
-    }
-    if (page.state === 'open') {
-      notices.push(`「${page.title}」的连接已打开`)
-    }
-  }
-  return notices
-}

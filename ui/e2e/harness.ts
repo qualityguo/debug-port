@@ -10,7 +10,7 @@
 //   不绕访问控制。
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,6 +99,24 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
     args.push('--serial', '/dev/ttyNOSUCH9:115200')
   }
 
+  if (options.startup.kind === 'send-receive' || options.startup.kind === 'send-receive-pty') {
+    // 收发页场景要一张空白的收发页当起点（票 20 的场景按单页写的定位器）。
+    // 首启默认两页（票 19）会让全局定位器撞上第二份，所以这里以「存下来的
+    // 标签」的方式起：恢复归核心（ADR 0002），重建出恰好一条收发页，
+    // 开在外壳进来之前，首屏就有。
+    const settingsDir = join(options.configDir, 'debug-port')
+    mkdirSync(settingsDir, { recursive: true })
+    writeFileSync(
+      join(settingsDir, 'settings.json'),
+      JSON.stringify({
+        tabs: { keys: ['send_receive'], titles: ['收发'], current: 0 },
+      }),
+    )
+    if (options.startup.kind === 'send-receive-pty') {
+      board = await startPtyBoard(procs)
+    }
+  }
+
   const core = spawn(DEBUG_PORT, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
   procs.unshift(core)
   let stderrTail = ''
@@ -107,15 +125,6 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
   })
 
   const info = await readDiscovery(options.instanceDir, core, stderrTail)
-
-  if (options.startup.kind === 'send-receive' || options.startup.kind === 'send-receive-pty') {
-    // 收发页场景：serve 的启动页只有终端两种（M0 的 --serial/--ssh），收发页
-    // 经接口开（new_page 默认种类就是收发页），开在外壳进来之前，首屏就有。
-    await callOnInstance(info, 'new_page', { plugin: 'send_receive' })
-    if (options.startup.kind === 'send-receive-pty') {
-      board = await startPtyBoard(procs)
-    }
-  }
 
   const url = `http://${info.addr}/#${info.token}`
   return {
@@ -220,29 +229,6 @@ export async function waitPageState(page: Page, pageRef: string, want: string): 
     .toBe(want)
 }
 
-/** 在实例上打一条方法调用并等回答（起实例的抓手自用：开收发页）。 */
-async function callOnInstance(
-  info: { addr: string; token: string },
-  method: string,
-  params: unknown,
-): Promise<void> {
-  const ws = new WebSocket(`ws://${info.addr}/ws?token=${info.token}`)
-  await new Promise<void>((resolve, reject) => {
-    ws.addEventListener('open', () => {
-      ws.send(JSON.stringify({ id: 1, method, params }))
-    })
-    ws.addEventListener('message', (event) => {
-      const answer = JSON.parse(String(event.data)) as { ok: boolean; error: string | null }
-      if (answer.ok) {
-        resolve()
-      } else {
-        reject(new Error(`${method} 没成功：${answer.error ?? '没说原因'}`))
-      }
-      ws.close()
-    })
-    ws.addEventListener('error', () => reject(new Error('接口连不上')))
-  })
-}
 
 /**
  * 起一块 PTY 回声板子（接缝 4 的替身）：python3 开一对伪终端，从端路径打印出来
