@@ -15,7 +15,7 @@ use dbg_core::wire::{
     ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams, ScreenResult,
     SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo,
     SerialPortsResult, SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult,
-    UpdateOptionsParams, UpdateOptionsResult,
+    Theme, ThemeResult, UpdateOptionsParams, UpdateOptionsResult,
 };
 use ts_rs::TS;
 
@@ -115,5 +115,7 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<Terminal>(generated("Terminal"));
     check::<SettingsResult>(generated("SettingsResult"));
     check::<SetSettingsParams>(generated("SetSettingsParams"));
+    check::<Theme>(generated("Theme"));
+    check::<ThemeResult>(generated("ThemeResult"));
     check::<serde_json::Value>(json_value_path());
 }

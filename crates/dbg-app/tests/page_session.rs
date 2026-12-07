@@ -33,6 +33,7 @@ async fn start() -> Fixture {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
         settings_path: Some(settings_file("page-session")),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         pages: vec![
             Spec::Serial(SerialSpec {
@@ -66,6 +67,7 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
         settings_path: Some(settings_file("page-session")),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
         pages,
     })

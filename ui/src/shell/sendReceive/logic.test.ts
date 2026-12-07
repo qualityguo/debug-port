@@ -4,13 +4,18 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  clampSplitter,
   escapeForCore,
   intervalOr,
+  parsePort,
   receiveSendText,
   rememberHistory,
   serialScanNotice,
+  splitterFromSettings,
+  splitterToSettings,
+  SPLITTER_MIN_RECV_PX,
+  SPLITTER_MIN_SEND_PX,
   trimDisplay,
-  parsePort,
 } from './logic'
 
 describe('rememberHistory（旧版 hosts[:8] 的规则：去重、新的排最前、最多 8 条）', () => {
@@ -143,6 +148,50 @@ describe('receiveSendText（发送框绑定页面状态的读回判定：核心�
       known: 'AA BB',
       pending: null,
     })
+  })
+})
+
+describe('clampSplitter（票 23：分隔条拖出来的接收区高度，夹在两边最小高度里）', () => {
+  it('keeps a position inside the range as is', () => {
+    expect(clampSplitter(300, 800)).toBe(300)
+  })
+
+  it('clamps to the receive-area minimum', () => {
+    expect(clampSplitter(10, 800)).toBe(SPLITTER_MIN_RECV_PX)
+  })
+
+  it('clamps so the send area keeps its minimum', () => {
+    expect(clampSplitter(700, 800)).toBe(800 - SPLITTER_MIN_SEND_PX)
+  })
+
+  it('falls back to the receive minimum when the container is tiny', () => {
+    expect(clampSplitter(300, 150)).toBe(SPLITTER_MIN_RECV_PX)
+  })
+
+  it('rounds fractional positions to whole pixels', () => {
+    expect(clampSplitter(300.7, 800)).toBe(301)
+  })
+})
+
+describe('splitterHeights（设置里的 window/splitter：读、写各半边）', () => {
+  it('reads the stored receive height when it is usable', () => {
+    expect(splitterFromSettings([320, 240])).toEqual({ recv: 320, send: 240 })
+  })
+
+  it('accepts a list that only has the receive height', () => {
+    expect(splitterFromSettings([320])).toEqual({ recv: 320, send: null })
+  })
+
+  it('rejects empty, non-positive and non-integer entries', () => {
+    expect(splitterFromSettings([])).toBeNull()
+    expect(splitterFromSettings([0, 100])).toBeNull()
+    expect(splitterFromSettings([-20, 100])).toBeNull()
+    expect(splitterFromSettings([1.5, 100])).toBeNull()
+    expect(splitterFromSettings(undefined)).toBeNull()
+  })
+
+  it('writes the pair for the settings file', () => {
+    expect(splitterToSettings(320, 240)).toEqual([320, 240])
   })
 })
 

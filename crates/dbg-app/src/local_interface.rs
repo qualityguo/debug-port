@@ -22,7 +22,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response as HttpResponse};
 use axum::routing::get;
 use dbg_core::access::{check_handshake, token_matches};
-use dbg_core::wire::{Frame, Request, Response};
+use dbg_core::wire::{Frame, Request, Response, Theme};
 use dbg_transport::Spec;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
@@ -43,6 +43,10 @@ pub struct Options {
     pub settings_path: Option<PathBuf>,
     /// 内嵌的界面，在本地接口自己的地址上提供。没有构建产物就是空的。
     pub ui: UiAssets,
+    /// 进程定下的主题偏好（票 23）。serve 进程拥有环境：入口读
+    /// `DEBUG_ASSISTANT_THEME`（dbg_core::wire::Theme::from_env_value 的解析），
+    /// 从这里交给核心，`theme` 方法再给外壳——浏览器读不到进程环境变量。
+    pub theme: Theme,
 }
 
 /// 一个跑起来的实例：核心加本地接口。
@@ -116,7 +120,7 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
             dbg_core::settings::Settings::default()
         }
     };
-    let mut core = RunningCore::start(options.pages, settings, settings_path);
+    let mut core = RunningCore::start(options.pages, settings, settings_path, options.theme);
 
     let token = new_token();
     let instance_dir = match &options.instance_dir {

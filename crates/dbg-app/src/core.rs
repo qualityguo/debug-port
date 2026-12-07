@@ -25,7 +25,7 @@ use dbg_core::wire::{
     PagesResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult,
     ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams, SelectPathParams,
     SendParams, SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams,
-    SettingsResult, UpdateOptionsParams,
+    SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -158,15 +158,16 @@ pub struct RunningCore {
 
 impl RunningCore {
     /// 起核心，并让每个页面去连板子。设置从 `settings` 起，`set_settings` 写回
-    /// `settings_path`（没有就只留内存）。
+    /// `settings_path`（没有就只留内存）。`theme` 是进程定下的主题偏好（票 23）。
     pub fn start(
         pages: Vec<Spec>,
         settings: dbg_core::settings::Settings,
         settings_path: Option<std::path::PathBuf>,
+        theme: Theme,
     ) -> Self {
         let (tx, rx) = mpsc::channel(TO_CORE_CAPACITY);
         let handle = CoreHandle { tx };
-        let core = Core::with_startup_pages(pages, settings, settings_path, handle.clone());
+        let core = Core::with_startup_pages(pages, settings, settings_path, handle.clone(), theme);
         let task = tokio::spawn(core.run(rx));
         RunningCore {
             handle,
@@ -291,6 +292,9 @@ struct Core {
     idle_deadline: Option<tokio::time::Instant>,
     /// `exit` 方法叫的退出：把手头的消息办完就收。
     exiting: bool,
+    /// 进程定下的主题偏好（票 23）：serve 入口读环境变量交进来，
+    /// `theme` 方法原样给外壳。它是进程强制不是持久偏好，不进设置文件。
+    theme: Theme,
     /// 自己的把手，`connect` 要用它开连接。
     handle: CoreHandle,
 }
@@ -318,6 +322,7 @@ const METHODS: &[&str] = &[
     "log",
     "get_settings",
     "set_settings",
+    "theme",
     "list_serial_ports",
     "list_addresses",
     "exit",
@@ -364,8 +369,9 @@ impl Core {
         settings: dbg_core::settings::Settings,
         settings_path: Option<std::path::PathBuf>,
         handle: CoreHandle,
+        theme: Theme,
     ) -> Self {
-        let mut core = Core::new(settings, settings_path, handle);
+        let mut core = Core::new(settings, settings_path, handle, theme);
         // CLI 启动页优先（M0 语义）：--ssh/--serial 给了就不恢复。
         // 没有才按存下的标签重建（重启恢复，ADR 0002：页面是核心状态，恢复归
         // 核心，MCP 拉起的无头实例也要有页面可用）；再没有——tabs.keys 为空的
@@ -386,6 +392,7 @@ impl Core {
         settings: dbg_core::settings::Settings,
         settings_path: Option<std::path::PathBuf>,
         handle: CoreHandle,
+        theme: Theme,
     ) -> Self {
         // 空闲退出时长可配（行为变化第 12 条）：0 = 不退出，不引入假时钟，到点实测。
         let idle_timeout = (settings.idle_exit_seconds > 0)
@@ -403,6 +410,7 @@ impl Core {
             // 开张就一个外壳都没有：空闲计时从这一刻起算。
             idle_deadline: idle_timeout.map(|timeout| tokio::time::Instant::now() + timeout),
             exiting: false,
+            theme,
             handle,
         }
     }
@@ -841,6 +849,11 @@ impl Core {
                 },
             ),
             "set_settings" => self.set_settings(id, params),
+            "theme" => {
+                // 主题偏好（票 23）：核心启动时从进程环境定下的那一份，原样给
+                // 外壳。system 时外壳自己跟系统深浅色，light/dark 是进程强制。
+                to_response(id, ThemeResult { theme: self.theme })
+            }
             "list_serial_ports" => self.list_serial_ports(id),
             "list_addresses" => to_response(
                 id,

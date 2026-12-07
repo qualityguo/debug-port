@@ -11,6 +11,7 @@ async fn start_in(dir: &std::path::Path) -> dbg_app::Instance {
         pages: Vec::new(),
         instance_dir: Some(dir.to_path_buf()),
         settings_path: Some(settings_file("discovery")),
+        theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
     })
     .await

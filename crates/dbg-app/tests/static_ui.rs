@@ -12,6 +12,7 @@ async fn start(ui: UiAssets) -> dbg_app::Instance {
         pages: Vec::new(),
         instance_dir: Some(instance_dir("static-ui")),
         settings_path: Some(settings_file("static-ui")),
+        theme: dbg_core::wire::Theme::System,
         ui,
     })
     .await
