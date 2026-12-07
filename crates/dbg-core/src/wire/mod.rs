@@ -20,6 +20,6 @@ pub use methods::{
     ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DisconnectClientParams,
     DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState,
     PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult, ScreenParams, ScreenResult,
-    SendParams, SendResult, SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams,
-    UpdateOptionsResult,
+    SendChecksum, SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
+    UpdateOptionsParams, UpdateOptionsResult,
 };

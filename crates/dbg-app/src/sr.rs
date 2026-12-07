@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use bytes::BytesMut;
 use dbg_core::charset::{CharsetDecoder, encode};
-use dbg_core::hex::{parse_escapes, to_hex_display};
+use dbg_core::hex::{checksum_bytes, parse_escapes, parse_hex_text, to_hex_display};
 use dbg_core::log_prefix::log_prefix;
-use dbg_core::wire::UpdateOptionsParams;
+use dbg_core::wire::{SendChecksum, UpdateOptionsParams};
 use tokio::time::Instant;
 
 /// 接收分片合并窗口：字节流空闲该时长才认定一帧结束（附录 A.3 的 `RX_BURST_MS`）。
@@ -108,6 +108,8 @@ pub struct SrState {
     tx_hex: bool,
     /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
     send_escape: bool,
+    /// 自动校验方式（旧版发送设置的自动校验），默认不校验。
+    send_checksum: SendChecksum,
     /// 自动回车：发送末尾补 `\r\n`（收发页的回车；终端页的 Enter 是 `\r`）。
     send_newline: bool,
     /// 发送框内容。人打字由界面（M4）经选项命令同步，send 命令也写它。
@@ -145,6 +147,7 @@ impl SrState {
             rx_decoder: CharsetDecoder::new(DEFAULT_CHARSET).expect("默认字符集一定认识"),
             tx_hex: false,
             send_escape: false,
+            send_checksum: SendChecksum::Off,
             send_newline: false,
             send_edit: String::new(),
             log: DisplayLog::default(),
@@ -294,29 +297,35 @@ impl SrState {
         self.send_newline = on;
     }
 
-    /// 发送的准备阶段（旧 do_send 的取内容、转义、编码）：回来要写的字节和
-    /// TX 行用的显示文本。Err 是旧版状态栏提示的原话。
+    /// 发送的准备阶段（旧 do_send 的取内容、转义、编码、补回车、加校验）：回来
+    /// 要写的字节和 TX 行用的显示文本。Err 是旧版状态栏提示的原话。
     pub(crate) fn prepare_payload(&mut self) -> Result<(Vec<u8>, String), String> {
-        let text = self.send_edit.clone();
-        if text.is_empty() {
-            return Err("发送内容为空".to_owned());
-        }
-        if self.tx_hex {
-            let data = dbg_core::hex::parse_hex_text(&text)?;
+        let (mut data, display) = if self.tx_hex {
+            let data = parse_hex_text(&self.send_edit)?;
             let display = to_hex_display(&data);
-            return Ok((data, display));
-        }
-        let text = if self.send_escape {
-            parse_escapes(&text) // 转义符解析成对应字符再编码（旧 do_send）
+            (data, display)
         } else {
-            text
+            let text = self.send_edit.clone();
+            if text.is_empty() {
+                return Err("发送内容为空".to_owned());
+            }
+            let text = if self.send_escape {
+                parse_escapes(&text) // 转义符解析成对应字符再编码（旧 do_send）
+            } else {
+                text
+            };
+            let data = encode(&self.tx_charset, &text)?;
+            (data, text)
         };
-        let mut data = encode(&self.tx_charset, &text)?;
         if self.send_newline {
             // 收发页的自动回车补 \r\n（终端页的 Enter 才是 \r）。
             data.extend_from_slice(b"\r\n");
         }
-        Ok((data, text))
+        if let Some(method) = self.send_checksum.method_name() {
+            // 自动校验在补完回车之后追加（旧 do_send 的顺序：校验盖住回车字节）。
+            data = checksum_bytes(&data, method);
+        }
+        Ok((data, display))
     }
 
     /// 发送成功后的记账（旧 do_send 的 `n > 0` 分支）：TX 计数加实发字节；
@@ -374,6 +383,9 @@ impl SrState {
         }
         if let Some(on) = options.send_escape {
             self.send_escape = on;
+        }
+        if let Some(method) = options.send_checksum {
+            self.send_checksum = method;
         }
         Ok(())
     }

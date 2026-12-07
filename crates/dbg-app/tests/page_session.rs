@@ -2100,7 +2100,12 @@ async fn hex_send_backfills_the_display_format_into_the_box() {
 
     // `0xaa,0xb 5`、单字符补零都能认（旧版 parse_hex_text 的输入自由度）；
     // 发送框里回填的是显示格式 `AA 0B 05`。
-    let result = call(&client, "send", json!({ "page": "gui:0", "hex": "0xaa,0xb 5" })).await;
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "hex": "0xaa,0xb 5" }),
+    )
+    .await;
     assert_eq!(result["sent"], 3);
     assert_eq!(board.read(3).await, [0xAA, 0x0B, 0x05]);
     let line = event_text(next_event(&mut ui).await);
@@ -2146,6 +2151,55 @@ async fn ai_sends_leave_exactly_one_tx_line_whether_log_mode_is_on_or_off() {
             .is_none(),
         "只补一行"
     );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn checksum_options_append_into_the_send_path() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 累加和：`41 42` 出去带 `83`（04 的 SUM8 向量接进发送路径）。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_checksum": "sum8" })),
+    )
+    .await;
+    let result = call(&client, "send", json!({ "page": "gui:0", "hex": "41 42" })).await;
+    assert_eq!(result["sent"], 3, "校验字节也算进实发");
+    assert_eq!(board.read(3).await, [0x41, 0x42, 0x83]);
+
+    // CRC16 Modbus，低字节在前（04 的向量）。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_checksum": "crc16-modbus" })),
+    )
+    .await;
+    call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "hex": "01 03 00 00 00 02" }),
+    )
+    .await;
+    assert_eq!(
+        board.read(8).await,
+        [0x01, 0x03, 0x00, 0x00, 0x00, 0x02, 0xC4, 0x0B]
+    );
+
+    // 选自定义：勾了校验但不追加。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_checksum": "custom" })),
+    )
+    .await;
+    call(&client, "send", json!({ "page": "gui:0", "hex": "41 42" })).await;
+    assert_eq!(board.read(2).await, [0x41, 0x42]);
+
+    // 关掉校验回到原样。
+    set_options(&client, options("gui:0", json!({ "send_checksum": "off" }))).await;
+    call(&client, "send", json!({ "page": "gui:0", "hex": "41" })).await;
+    assert_eq!(board.read(1).await, [0x41]);
 
     instance.shutdown().await;
 }

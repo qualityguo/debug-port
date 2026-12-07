@@ -85,6 +85,40 @@ pub struct SendResult {
     pub note: String,
 }
 
+/// 发送的校验方式（旧版发送设置里的自动校验下拉框）。
+///
+/// `Off` 是没勾自动校验；`Custom` 是勾了校验但选「自定义」，不追加
+/// （旧版 `checksum_bytes` 对自定义原样返回）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "kebab-case")]
+pub enum SendChecksum {
+    #[default]
+    Off,
+    /// 累加和（SUM8），尾部补一个字节。
+    Sum8,
+    /// 异或，尾部补一个字节。
+    Xor,
+    /// CRC16 Modbus，低字节在前，尾部补两个字节。
+    Crc16Modbus,
+    /// 自定义：勾了校验但不追加。
+    Custom,
+}
+
+impl SendChecksum {
+    /// [`dbg_core::hex::checksum_bytes`] 按旧版下拉框的原文分发，枚举对回原文。
+    /// `Off` 不追加，不给名字（调用方先排除）。
+    pub fn method_name(self) -> Option<&'static str> {
+        match self {
+            SendChecksum::Off => None,
+            SendChecksum::Sum8 => Some("累加和(SUM8)"),
+            SendChecksum::Xor => Some("异或(XOR)"),
+            SendChecksum::Crc16Modbus => Some("CRC16(Modbus)"),
+            SendChecksum::Custom => Some("自定义"),
+        }
+    }
+}
+
 /// `recv` 的参数。游标语义：只返回这个读者上次没读过的。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -290,6 +324,10 @@ pub struct UpdateOptionsParams {
     /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_escape: Option<bool>,
+    /// 自动校验方式（旧版发送设置的自动校验）。`off` 不追加；`custom` 勾了但不追加；
+    /// 其余按所选方式在尾部补校验字节。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_checksum: Option<SendChecksum>,
 }
 
 /// `update_options` 的回答：改完之后的页面信息，`id` 照参数里的写法带回。

@@ -10,7 +10,7 @@ use dbg_core::wire::{
     ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DisconnectClientParams,
     DisconnectClientResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState, PagesResult,
     ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams,
-    ScreenResult, SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
+    ScreenResult, SendChecksum, SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
     UpdateOptionsParams, UpdateOptionsResult,
 };
 use ts_rs::TS;
@@ -64,6 +64,7 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<PagesResult>(generated("PagesResult"));
     check::<SendParams>(generated("SendParams"));
     check::<SendResult>(generated("SendResult"));
+    check::<SendChecksum>(generated("SendChecksum"));
     check::<RecvParams>(generated("RecvParams"));
     check::<RecvResult>(generated("RecvResult"));
     check::<ConnectParams>(generated("ConnectParams"));
