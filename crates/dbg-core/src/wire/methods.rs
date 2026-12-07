@@ -58,6 +58,9 @@ pub struct PageInfo {
     #[serde(default)]
     #[ts(type = "number")]
     pub tx_count: u64,
+    /// 页面选中的本地路径（记录文件和数据源共用一份）。存在核心里，刷新网页后还在。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -333,4 +336,93 @@ pub struct SetTermSizeParams {
 pub struct SetTermSizeResult {
     pub cols: u16,
     pub rows: u16,
+}
+
+/// `list_dir` 的参数：列一个目录的条目，供界面做自己的文件选择对话框。
+/// 不给路径就从家目录开始。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ListDirParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// 目录里的一项。`path` 是拼好的完整路径，界面拿去再列下一层或当选中结果。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DirEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// `list_dir` 的回答。`path` 是实际列出的目录（绝对路径）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ListDirResult {
+    pub path: String,
+    pub entries: Vec<DirEntry>,
+}
+
+/// `select_path` 的参数：把选中的本地路径存进页面。空串 = 取消选择。
+///
+/// 记录文件和数据源共用这一份路径状态；文件本身由核心读写（ADR 0005）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SelectPathParams {
+    pub page: PageRef,
+    pub path: String,
+}
+
+/// `select_path` 的回答：选完之后的页面信息（`selected_path` 里是存下的路径）。
+pub type SelectPathResult = PageInfo;
+
+/// 记录文件的两种类型（旧版 `on_record_toggled` 的「数据文件 / 日志文件」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordKind {
+    /// 数据文件：只存原始数据，每帧一行。
+    Data,
+    /// 日志文件：每行带时间戳、方向、字符集（网络连接带对端）。
+    Log,
+}
+
+/// `record` 的参数：勾选或取消「记录」。勾选时路径取页面存着的 `selected_path`。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RecordParams {
+    pub page: PageRef,
+    pub on: bool,
+    /// 记录类型，默认日志文件。终端页的记录总是洗掉控制序列的可读文本。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<RecordKind>,
+}
+
+/// `record` 的回答：记录开没开、写的是哪个文件、哪种类型。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RecordResult {
+    pub recording: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<RecordKind>,
+}
+
+/// `log` 的参数。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LogParams {
+    pub page: PageRef,
+}
+
+/// `log` 的回答。收发页是完整显示日志（含 TX 行）；终端页是当前屏幕，
+/// `note` 是旧版原话（终端页没有滚动历史日志）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LogResult {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }

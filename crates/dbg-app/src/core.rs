@@ -20,10 +20,10 @@ use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
     ClearCountersParams, ClearCountersResult, ClearScreenParams, ClosePageParams, ClosePageResult,
-    ConnectParams, CoreEvent, DisconnectClientParams, DisconnectClientResult, Frame, NewPageParams,
-    NewPageResult, PageId, PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult,
-    Request, Response, ScreenParams, SendParams, SetTermSizeParams, UpdateOptionsParams,
-    UpdateOptionsResult,
+    ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
+    ListDirParams, ListDirResult, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
+    ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams, SelectPathParams,
+    SendParams, SetTermSizeParams, UpdateOptionsParams, UpdateOptionsResult,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -547,10 +547,12 @@ impl Core {
             "update_options" => self.update_options(id, params),
             "clear_counters" => self.clear_counters(id, params),
             "disconnect_client" => self.disconnect_client(id, params),
+            "list_dir" => self.list_dir(id, params),
+            "select_path" => self.select_path(id, params),
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/list_dir/select_path/ping)"
                 ),
             ),
         };
@@ -983,6 +985,76 @@ impl Core {
         )
     }
 
+    /// `list_dir`：列一个目录的条目，供界面做自己的文件选择对话框（ADR 0005）。
+    /// 不给路径从家目录开始；目录在前、同类按名字排，界面不用再排。
+    fn list_dir(&self, id: Option<u64>, params: Value) -> Response {
+        let params: ListDirParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("list_dir 的参数不对：{error}")),
+        };
+        let path = match params.path.filter(|path| !path.is_empty()) {
+            Some(path) => std::path::PathBuf::from(path),
+            None => home_dir(),
+        };
+        let entries = match std::fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) => {
+                return Response::error(
+                    id,
+                    format!("列目录失败:{}（{}）", path.display(), error),
+                );
+            }
+        };
+        let mut listed = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    return Response::error(
+                        id,
+                        format!("列目录失败:{}（{}）", path.display(), error),
+                    );
+                }
+            };
+            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            listed.push(DirEntry {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                path: entry.path().to_string_lossy().into_owned(),
+                is_dir,
+            });
+        }
+        listed.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        // 实际列出的目录给绝对路径：界面拿它当下一层的起点，不用自己拼。
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        to_response(
+            id,
+            ListDirResult {
+                path: path.to_string_lossy().into_owned(),
+                entries: listed,
+            },
+        )
+    }
+
+    /// `select_path`：把界面选的本地路径存进页面（记录文件和数据源共用）。
+    /// 空串 = 取消选择。路径不要求此刻存在：记录文件可以新建。
+    fn select_path(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: SelectPathParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("select_path 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        self.pages[index].select_path(params.path);
+        let info = self.pages[index].info(params.page);
+        to_response::<dbg_core::wire::SelectPathResult>(id, info)
+    }
+
     /// `disconnect_client`：断开 TCP Server 页的客户端。空串 = 全部，
     /// 断不存在的对端不出错。
     fn disconnect_client(&mut self, id: Option<u64>, params: Value) -> Response {
@@ -1010,6 +1082,14 @@ impl Core {
 /// 第 `index` 个页面在方法参数里的写法。
 fn page_ref(index: usize) -> String {
     format!("gui:{index}")
+}
+
+/// 文件选择对话框的起点：家目录；拿不到就当前目录。
+fn home_dir() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
 }
 
 /// 结果能转成 JSON 就包成回答。

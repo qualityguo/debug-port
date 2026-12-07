@@ -7,11 +7,12 @@ use std::sync::OnceLock;
 
 use dbg_core::wire::{
     ClearCountersParams, ClearCountersResult, ClearScreenParams, ClearScreenResult,
-    ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DisconnectClientParams,
-    DisconnectClientResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState, PagesResult,
-    ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams,
-    ScreenResult, SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
-    UpdateOptionsParams, UpdateOptionsResult,
+    ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DirEntry, DisconnectClientParams,
+    DisconnectClientResult, ListDirParams, ListDirResult, LogParams, LogResult, NewPageParams,
+    NewPageResult, PageId, PageInfo, PageState, PagesResult, ReadAtParams, ReadAtResult,
+    RecordKind, RecordParams, RecordResult, RecvParams, RecvResult, Request, Response,
+    ScreenParams, ScreenResult, SelectPathParams, SelectPathResult, SendParams, SendResult,
+    SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams, UpdateOptionsResult,
 };
 use ts_rs::TS;
 
@@ -86,5 +87,15 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<ClearScreenResult>(generated("ClearScreenResult"));
     check::<SetTermSizeParams>(generated("SetTermSizeParams"));
     check::<SetTermSizeResult>(generated("SetTermSizeResult"));
+    check::<ListDirParams>(generated("ListDirParams"));
+    check::<DirEntry>(generated("DirEntry"));
+    check::<ListDirResult>(generated("ListDirResult"));
+    check::<SelectPathParams>(generated("SelectPathParams"));
+    check::<SelectPathResult>(generated("SelectPathResult"));
+    check::<RecordKind>(generated("RecordKind"));
+    check::<RecordParams>(generated("RecordParams"));
+    check::<RecordResult>(generated("RecordResult"));
+    check::<LogParams>(generated("LogParams"));
+    check::<LogResult>(generated("LogResult"));
     check::<serde_json::Value>(json_value_path());
 }

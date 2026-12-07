@@ -345,6 +345,8 @@ pub struct PageSession {
     screen_cleared: bool,
     /// 上次连接的目标（旧版 `_last_target`）：同目标重连保留画面，换了才清屏重来。
     last_target: Option<String>,
+    /// 选中的本地路径（旧版记录文件和数据源共用的那份）：存在核心里，外壳刷新后还在。
+    selected_path: Option<String>,
 }
 
 impl PageSession {
@@ -359,6 +361,7 @@ impl PageSession {
             clients: Vec::new(),
             screen_cleared: false,
             last_target: None,
+            selected_path: None,
         }
     }
 
@@ -439,7 +442,17 @@ impl PageSession {
             clients: self.clients.clone(),
             rx_count,
             tx_count,
+            selected_path: self.selected_path.clone(),
         }
+    }
+
+    /// 选中一个本地路径（空串 = 取消选择）。记录文件和数据源共用它。
+    pub fn select_path(&mut self, path: String) {
+        self.selected_path = if path.is_empty() { None } else { Some(path) };
+    }
+
+    pub fn selected_path(&self) -> Option<&str> {
+        self.selected_path.as_deref()
     }
 
     /// 页面的字符集标签，`recv` 的解码和清洗用它。
