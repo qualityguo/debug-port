@@ -2262,6 +2262,42 @@ async fn hex_send_backfills_the_display_format_into_the_box() {
 }
 
 #[tokio::test]
+async fn send_text_is_page_state_readable_back_after_an_ai_send() {
+    // 发送框是页面状态（票 25）：AI send 之后 `pages` 和 `update_options` 的回答
+    // 都带得回发送框原文，界面绑定它就不再靠 TX 行反推。
+    let (instance, _addr, client, _ui, _probe) = start_sr().await;
+
+    // 文本发送：页面状态带着原文。
+    call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "AT+TEST" }),
+    )
+    .await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.send_text, "AT+TEST");
+
+    // hex 发送回填显示格式（M3 的 `hex_send_backfills_the_display_format_into_the_box`
+    // 不回归）：读回来的就是回填后的发送框。
+    call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "hex": "0xaa,0xb 5" }),
+    )
+    .await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.send_text, "AA 0B 05");
+
+    // update_options 写发送框也是页面状态；回答本身可取回。
+    let info = set_options(&client, options("gui:0", json!({ "send_text": "typed" }))).await;
+    assert_eq!(info.send_text, "typed");
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.send_text, "typed");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
 async fn ai_sends_leave_exactly_one_tx_line_whether_log_mode_is_on_or_off() {
     let (instance, addr, client, mut ui, _probe) = start_sr().await;
     let mut board = Board::connect(addr).await;

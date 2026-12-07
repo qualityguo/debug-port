@@ -630,6 +630,10 @@ impl PageSession {
             Phase::Open { .. } => (PageState::Open, None, true),
         };
         let (rx_count, tx_count) = counts.unwrap_or((0, 0));
+        let send_text = match &self.kind {
+            PageKind::SendReceive { sr, .. } => sr.send_edit().to_owned(),
+            PageKind::Terminal { .. } => String::new(),
+        };
         PageInfo {
             id,
             title: self.title.clone(),
@@ -645,6 +649,7 @@ impl PageSession {
             rx_count,
             tx_count,
             selected_path: self.selected_path.clone(),
+            send_text,
         }
     }
 

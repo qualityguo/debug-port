@@ -63,6 +63,10 @@ pub struct PageInfo {
     /// 页面选中的本地路径（记录文件和数据源共用一份）。存在核心里，刷新网页后还在。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_path: Option<String>,
+    /// 收发页发送框的内容（人机共享屏幕的读回半边）：send 命令填的是它，
+    /// 循环发送按它发，界面（M4）的发送框绑定它。终端页没有发送框，一直是空串。
+    #[serde(default)]
+    pub send_text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
