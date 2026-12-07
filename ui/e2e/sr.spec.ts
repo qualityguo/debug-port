@@ -194,9 +194,10 @@ test.describe('接收区六项', () => {
       .toContain('[RX][GBK]68 69')
     await page.locator('.opt-hex').uncheck()
 
-    // 记录：没选路径，勾选被核心拒绝，勾弹回并提示（弹回是同步的，用点击）。
+    // 记录：勾选先弹类型选择（票 22 的流程），取消则勾弹回（弹回是同步的，用点击）。
     await page.locator('.opt-record').click()
-    await expect(page.locator('.notice')).toContainText('请先选择记录文件')
+    await expect(page.locator('.record-kind-dialog')).toBeVisible()
+    await page.locator('.record-kind-cancel').click()
     await expect(page.locator('.opt-record')).not.toBeChecked()
 
     // 暂停显示：显示与计数停住；取消后恢复（板子持续说话的替身见 D6 场景，

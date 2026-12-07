@@ -6,7 +6,7 @@
 // 选文件走对话框的文件名框手敲绝对路径（旧版 QFileDialog 的常用路径之一），
 // 目录导航的点击路线在场景 1 里单独钉。
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
@@ -66,6 +66,89 @@ test.describe('文件选择对话框', () => {
     await dialog.locator('.file-dialog-cancel').click()
     await expect(dialog).not.toBeVisible()
     await expect(vis(page, '.opt-send-file')).not.toBeChecked()
+  })
+})
+
+test.describe('记录类型选择', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('记录类型选择照旧版：勾选「记录」后弹类型选择（两个按钮：数据文件/日志文件），选完进对话框挑位置', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    await withFiles({}, async (dir) => {
+      // 勾「记录」：先弹类型选择，两个按钮（旧版 send_receive.py 的弹窗语义）。
+      await vis(page, '.opt-record').click()
+      const kindDialog = vis(page, '.record-kind-dialog')
+      await expect(kindDialog).toBeVisible()
+      await expect(kindDialog.locator('.record-kind-data')).toBeVisible()
+      await expect(kindDialog.locator('.record-kind-log')).toBeVisible()
+
+      // 选「日志文件」：类型弹窗收起，进文件对话框挑位置（界面建议 recv.log）。
+      await kindDialog.locator('.record-kind-log').click()
+      await expect(kindDialog).not.toBeVisible()
+      const dialog = vis(page, '.file-dialog')
+      await expect(dialog).toBeVisible()
+      await expect(dialog.locator('.file-dialog-name')).toHaveValue('recv.log')
+
+      // 挑好位置：记录开起来（勾保持勾着），核心按这个路径建了文件（追加打开
+      // 就建；没有板子，内容先空着）。
+      const target = join(dir, 'record-a.log')
+      await dialog.locator('.file-dialog-name').fill(target)
+      await dialog.locator('.file-dialog-ok').click()
+      await expect(dialog).not.toBeVisible()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await expect(page.locator('.notice')).toContainText('记录中')
+      await expect.poll(() => existsSync(target)).toBe(true)
+    })
+  })
+})
+
+test.describe('收发页记录流程', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('收发页记录流程：选好路径后核心实时落盘；取消选择则「记录」自动取消勾选；再勾选重新选', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    await withFiles({}, async (dir) => {
+      // 取消选择：类型弹窗点取消，勾弹回；再勾选重新选，文件对话框点取消，勾也弹回。
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-cancel').click()
+      await expect(vis(page, '.opt-record')).not.toBeChecked()
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await vis(page, '.file-dialog-cancel').click()
+      await expect(vis(page, '.file-dialog')).not.toBeVisible()
+      await expect(vis(page, '.opt-record')).not.toBeChecked()
+
+      // 再勾选重新选：这次选到底，发一段，核心实时落盘。
+      const target = join(dir, 'record-b.log')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await vis(page, '.file-dialog-name').fill(target)
+      await vis(page, '.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.send-text').fill('live-one')
+      await vis(page, '.send-button').click()
+      await expect
+        .poll(() => {
+          try {
+            return readFileSync(target, 'utf8')
+          } catch {
+            return ''
+          }
+        }, { timeout: 10_000 })
+        .toContain('live-one')
+    })
   })
 })
 

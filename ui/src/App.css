@@ -543,6 +543,37 @@
   background: #37373d;
 }
 
+/* 记录类型选择弹窗（票 22：旧版 send_receive.py 的「数据文件/日志文件」）。 */
+.record-kind-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: #252526;
+  border: 1px solid #444;
+  border-radius: 4px;
+  padding: 0.8rem;
+}
+
+.record-kind-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.record-kind-row button {
+  appearance: none;
+  border: 1px solid #444;
+  border-radius: 4px;
+  background: none;
+  color: #d4d4d4;
+  padding: 0.2rem 0.9rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.record-kind-row button:hover {
+  background: #37373d;
+}
+
 .problem {
   margin: 2rem;
   line-height: 1.6;
