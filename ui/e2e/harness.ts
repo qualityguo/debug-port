@@ -107,15 +107,19 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
     // 收发页场景要一张空白的收发页当起点（票 20 的场景按单页写的定位器）。
     // 首启默认两页（票 19）会让全局定位器撞上第二份，所以这里以「存下来的
     // 标签」的方式起：恢复归核心（ADR 0002），重建出恰好一条收发页，
-    // 开在外壳进来之前，首屏就有。
+    // 开在外壳进来之前，首屏就有。已有的档案不盖（票 23 的分隔条场景连起
+    // 两回：第二回的档案带着第一回落盘的 window.splitter，盖掉就不叫重启了）。
     const settingsDir = join(options.configDir, 'debug-port')
     mkdirSync(settingsDir, { recursive: true })
-    writeFileSync(
-      join(settingsDir, 'settings.json'),
-      JSON.stringify({
-        tabs: { keys: ['send_receive'], titles: ['收发'], current: 0 },
-      }),
-    )
+    const settingsFile = join(settingsDir, 'settings.json')
+    if (!existsSync(settingsFile)) {
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          tabs: { keys: ['send_receive'], titles: ['收发'], current: 0 },
+        }),
+      )
+    }
     if (options.startup.kind === 'send-receive-pty') {
       board = await startPtyBoard(procs)
     }

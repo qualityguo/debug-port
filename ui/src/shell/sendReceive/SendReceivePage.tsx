@@ -15,10 +15,13 @@ import { CoreConnection } from '../../protocol/connection'
 import { pageNumberOf } from '../../protocol/pages'
 import { FileDialog } from '../FileDialog'
 import {
+  clampSplitter,
   escapeForCore,
   intervalOr,
   rememberHistory,
   serialScanNotice,
+  splitterFromSettings,
+  splitterToSettings,
   trimDisplay,
   txBodyOf,
 } from './logic'
@@ -69,6 +72,8 @@ interface SerialPort {
 interface SettingsShape {
   net: { port: string; remote_hosts: string[]; udp_remotes: string[] }
   input: { wrap_interval: string; loop_interval: string }
+  /** 分隔条的位置（票 23）：[接收区高度, 发送区高度]，像素。全局一份，所有收发页共用。 */
+  window?: { splitter?: number[] }
   [key: string]: unknown
 }
 
@@ -119,6 +124,20 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
   // ---- 右键菜单 ----
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'rx' | 'tx' } | null>(null)
+
+  // ---- 分隔条（票 23）：接收区/发送区之间的高度，全局一份记忆 ----
+  // null 是没调过（接收区吃掉剩下的空间，照旧布局）；存了就按像素钉住。
+  const [recvHeight, setRecvHeight] = useState<number | null>(null)
+  const recvHeightRef = useRef<number | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ startY: number; startHeight: number } | null>(null)
+  const pageRootRef = useRef<HTMLDivElement | null>(null)
+  const receiveAreaRef = useRef<HTMLElement | null>(null)
+  const sendAreaRef = useRef<HTMLElement | null>(null)
+  const applyRecvHeight = (height: number) => {
+    recvHeightRef.current = height
+    setRecvHeight(height)
+  }
 
   // ---- 设置快照（get_settings 的回答；写回用全量，写回的回答再当新快照） ----
   const settings = useRef<SettingsShape | null>(null)
@@ -280,6 +299,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       if (value.input.loop_interval !== '') {
         setAutosendInterval(value.input.loop_interval)
       }
+      // 分隔条（票 23）：所有收发页共用 window/splitter 的最后一份，页面起来就落。
+      const stored = splitterFromSettings(value.window?.splitter)
+      if (stored !== null) {
+        applyRecvHeight(stored.recv)
+      }
     }
     load()
     return () => {
@@ -305,6 +329,99 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     },
     [call],
   )
+
+  // ---- 分隔条（票 23）：拖动与记忆 ----
+  // 拖完存一份全新的读改写（get_settings → 改 window.splitter → set_settings），
+  // 不走 settings.current 的快照——外壳的 tabs 写回随时可能动过全量，陈旧快照
+  // 会把别的键顶回去。窗口 resizing 到一半的量法：move 里现量容器。
+  const saveSplitter = useCallback(async () => {
+    const recv = recvHeightRef.current
+    const sendRect = sendAreaRef.current?.getBoundingClientRect()
+    if (recv === null || sendRect === undefined) {
+      return
+    }
+    const answer = await call('get_settings', {})
+    if (!answer.ok) {
+      return
+    }
+    const value = (answer.result as { settings?: SettingsShape } | null)?.settings
+    if (value === undefined) {
+      return
+    }
+    settings.current = value
+    const draft = structuredClone(value)
+    draft.window = { ...draft.window, splitter: splitterToSettings(recv, sendRect.height) }
+    const saved = await call('set_settings', { settings: draft })
+    if (saved.ok) {
+      const result = saved.result as { settings?: SettingsShape } | null
+      if (result?.settings !== undefined) {
+        settings.current = result.settings
+      }
+    }
+  }, [call])
+
+  const onSplitterDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const area = receiveAreaRef.current
+    if (area === null) {
+      return
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = {
+      startY: event.clientY,
+      startHeight: area.getBoundingClientRect().height,
+    }
+    setDragging(true)
+  }
+
+  const onSplitterMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (drag === null) {
+      return
+    }
+    const containerHeight = pageRootRef.current?.getBoundingClientRect().height ?? 0
+    applyRecvHeight(
+      clampSplitter(drag.startHeight + (event.clientY - drag.startY), containerHeight),
+    )
+  }
+
+  const onSplitterUp = () => {
+    if (dragRef.current === null) {
+      return
+    }
+    dragRef.current = null
+    setDragging(false)
+    void saveSplitter()
+  }
+
+  // 所有页面共用最后调的那一次（票 23）：别的页面调过分隔条，这条页面的设置快照
+  // 还是旧的——被选中时重读一遍，落最新的那份位置。只在「没选中 → 选中」的沿上
+  // 读，不跟正在拖的把手打架。
+  const lastActive = useRef(active)
+  useEffect(() => {
+    if (lastActive.current === active) {
+      return
+    }
+    lastActive.current = active
+    if (!active) {
+      return
+    }
+    const load = async () => {
+      const answer = await call('get_settings', {})
+      if (!answer.ok) {
+        return
+      }
+      const value = (answer.result as { settings?: SettingsShape } | null)?.settings
+      if (value === undefined) {
+        return
+      }
+      settings.current = value
+      const stored = splitterFromSettings(value.window?.splitter)
+      if (stored !== null && recvHeightRef.current !== stored.recv) {
+        applyRecvHeight(stored.recv)
+      }
+    }
+    void load()
+  }, [active, call])
 
   // ---- 串口扫描：启动、点开下拉框、定时轮询；数量变化送状态栏 ----
   const scannedCount = useRef<number | null>(null)
@@ -704,6 +821,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
   return (
     <div
+      ref={pageRootRef}
       className="send-receive"
       onKeyDown={(event) => {
         // Ctrl+Enter 只作用当前页：焦点在这个页面里、页面选中、连接开着才发。
@@ -887,8 +1005,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         )}
       </section>
 
-      {/* ---- 接收区 ---- */}
-      <section className="receive-area" aria-label="接收区">
+      {/* ---- 接收区（分隔条调过就按记下的高度钉住，没调过吃掉剩下的空间） ---- */}
+      <section
+        ref={receiveAreaRef}
+        className="receive-area"
+        aria-label="接收区"
+        style={recvHeight !== null ? { flex: 'none', height: recvHeight } : undefined}
+      >
         <div className="options-row">
           <label>
             <input
@@ -1005,8 +1128,24 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         />
       </section>
 
-      {/* ---- 发送区 ---- */}
-      <section className="send-area" aria-label="发送区">
+      {/* ---- 分隔条（票 23）：拖动调接收区的高度，松手记进设置全局共用 ---- */}
+      <div
+        className={`splitter${dragging ? ' splitter-dragging' : ''}`}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="收发区分隔条"
+        onPointerDown={onSplitterDown}
+        onPointerMove={onSplitterMove}
+        onPointerUp={onSplitterUp}
+      />
+
+      {/* ---- 发送区（接收区钉住高度时，剩下的空间归它） ---- */}
+      <section
+        ref={sendAreaRef}
+        className="send-area"
+        aria-label="发送区"
+        style={recvHeight !== null ? { flex: 1, minHeight: 0 } : undefined}
+      >
         <div className="options-row">
           <label>
             <input
