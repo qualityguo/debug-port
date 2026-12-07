@@ -4,7 +4,7 @@
 
 **Blocked by:** 11 (页面会话骨架).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M3 一节；实例生命周期与访问控制是 spec 的 Implementation Decisions（ADR 0003 的令牌与来源校验 M0 已落，这里只回归）。测试走接缝 1。
 

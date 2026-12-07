@@ -4,7 +4,7 @@
 
 **Blocked by:** 11 (页面会话骨架).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M3 一节；「终端屏幕在核心里也有一份」是 spec 的 Implementation Decisions。测试走接缝 1，板子那头用接缝 4 充当。
 

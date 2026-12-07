@@ -4,7 +4,7 @@
 
 **Blocked by:** 11 (页面会话骨架), 12 (终端页会话), 13 (收发页会话：接收路径与 recv 语义), 14 (收发页会话：发送路径与发送选项), 15 (记录文件、log 导出与本地文件选择), 16 (设置落盘、枚举接口与实例生命周期).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M3 一节的关卡；测试分流的去处见方案第 7 节（`test_gui_ipc.py` 进 `dbg-app` 接口集成测试，进程内起服务）。
 

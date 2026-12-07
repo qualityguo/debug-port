@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M3 一节；测试走接缝 1（板子那头用接缝 4 充当：伪终端对、本机回环、进程内 SSH 测试服务器）。
 
