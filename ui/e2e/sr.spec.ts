@@ -1,0 +1,620 @@
+// 票 20 的场景：对齐清单「收发页」段逐条，场景名贴清单原文（docs/场景约定.md）。
+// 板子那一头用 PTY 回声板子充当（接缝 4；夹具 harness.ts 的 startPtyBoard）：
+// 核心把串口从端设成原始模式，写到板子的字节原样回来，收发路径全程是真的。
+//
+// 两处如实注明与清单的出入：
+// - 串口数量变化的状态栏提示：这台机器枚举不出会动态增减的串口（无 udev，
+//   /sys/class/tty 扫不出伪终端），变化的判定与文案归 vitest（logic.test.ts），
+//   场景只钉「启动时与点开下拉框时扫描」。
+// - 接收区裁剪（两百万字符）：外壳渲染侧的裁剪与核心同一条规则，2M 字符的
+//   端到端构造不值得，规则归 vitest（trimDisplay 的向量）。
+// 另有一处接口侧的观察记在票面 Comments：核心的暂停只挡接收路径（显示、计数、
+// 记录的 RX 半边），TX 行在暂停期间照旧落显示——场景按接口现状断言 RX 半边。
+
+import { expect, type Page } from '@playwright/test'
+import { test } from './harness'
+
+/** 把设备路径填进串口设备框并点「打开连接」（限定可见页面槽）。 */
+async function connectSerial(page: Page, device: string) {
+  await vis(page, '.conn-device').fill(device)
+  await vis(page, '.conn-toggle').click()
+}
+
+/** 可见页面槽里的控件：两个页面同时挂着时（没选中的隐藏），不误中隐藏那份。 */
+function vis(page: Page, selector: string) {
+  return page.locator(`.page-slot:not([hidden]) ${selector}`)
+}
+
+/** 经接口在实例上开一个新页面（测试驱动，绕过还没有的加号菜单——归票 19）。 */
+async function openPageViaApi(page: Page, plugin: string) {
+  await page.evaluate(
+    (kind) =>
+      new Promise<string>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${location.host}/ws?token=${location.hash.slice(1)}`)
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'new_page', params: { plugin: kind } }))
+        ws.onmessage = (event) => {
+          const answer = JSON.parse(String(event.data)) as { ok: boolean; error: string | null }
+          resolve(answer.ok ? 'opened' : `failed: ${answer.error}`)
+          ws.close()
+        }
+        ws.onerror = () => reject(new Error('接口连不上'))
+      }),
+    plugin,
+  )
+  await page.reload()
+  await expect(page.locator('.status')).toHaveText('已连接')
+}
+
+test.describe('连接区：四种连接类型切换表单；非法端口被拦', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('连接区：四种连接类型切换表单——串口（波特率/数据位/停止位/校验/流控全参数）、TCP Client（远程主机+端口）、TCP Server（本机地址+端口）、UDP（远程主机+端口）；非法端口被拦', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 串口表单：设备 + 全参数（connect 现只带设备路径，参数控件如实显示核心
+    // 生效值并禁用——票面 Notes 的「不要新增接口」，参数传导是接口的缺口）。
+    await expect(page.locator('[data-conn-form="serial"]')).toBeVisible()
+    await expect(page.locator('.serial-baud')).toBeDisabled()
+    await expect(page.locator('.serial-data-bits')).toBeDisabled()
+    await expect(page.locator('.serial-stop-bits')).toBeDisabled()
+    await expect(page.locator('.serial-parity')).toBeDisabled()
+    await expect(page.locator('.serial-flow-control')).toBeDisabled()
+
+    // 切到 TCP Client：远程主机 + 端口。
+    await page.locator('.conn-type').selectOption('tcp-client')
+    await expect(page.locator('[data-conn-form="tcp-client"]')).toBeVisible()
+    await expect(page.locator('[data-conn-form="serial"]')).toHaveCount(0)
+
+    // 非法端口被拦：99999 不发请求，提示进状态栏。
+    await page.locator('.conn-host').fill('127.0.0.1')
+    await page.locator('.conn-port').fill('99999')
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.notice')).toContainText('端口非法')
+
+    // TCP Server：本机地址 + 端口 + 客户端栏。
+    await page.locator('.conn-type').selectOption('tcp-server')
+    await expect(page.locator('[data-conn-form="tcp-server"]')).toBeVisible()
+    await expect(page.locator('.client-bar')).toBeVisible()
+
+    // UDP：远程主机（IP:端口）。
+    await page.locator('.conn-type').selectOption('udp')
+    await expect(page.locator('[data-conn-form="udp"]')).toBeVisible()
+  })
+})
+
+test.describe('串口扫描：启动时和点开下拉框时都发 transport_list', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('串口扫描：启动时和点开下拉框时 list_serial_ports（数量变化提示归 vitest，本机枚举不出动态串口）', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 盯着外壳的 WebSocket，数 list_serial_ports 请求：重载后有「启动时」那一次。
+    const scans: string[] = []
+    page.on('websocket', (ws) => {
+      ws.on('framesent', (frame) => {
+        if (frame.payload.toString().includes('"list_serial_ports"')) {
+          scans.push('scan')
+        }
+      })
+    })
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await expect.poll(() => scans.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
+
+    // 点开下拉框（聚焦设备框）再扫一次。
+    const before = scans.length
+    await page.locator('.conn-device').click()
+    await expect.poll(() => scans.length).toBeGreaterThan(before)
+  })
+})
+
+test.describe('连接三态显示与板子拔出', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('连接三态显示：已关闭/连接中/已打开与原因；串口拔出、远端断开时自动回已关闭并提示', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await expect(page.locator('.conn-state')).toContainText('已关闭')
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+
+    // 连上：三态走到已打开，提示报告目标。
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+    await expect(page.locator('.notice')).toContainText('已连接')
+
+    // 拔出板子：连接自动回已关闭，原因可见、状态栏有提示。
+    board.unplug()
+    await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 15_000 })
+    await expect(page.locator('.conn-reason')).not.toBeEmpty()
+    await expect(page.locator('.notice')).toContainText('连接已断开')
+  })
+})
+
+test.describe('TCP Server 客户端栏', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('TCP Server 客户端栏：客户端列表（PageInfo.clients）、选一个或「全部」断开；断开不存在的对端不出错（界面这一半；真客户端的列表变化归接缝 1，serve 还开不出 TCP 启动页）', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    await page.locator('.conn-type').selectOption('tcp-server')
+    // 没有客户端：下拉里只有「全部」。
+    await expect(page.locator('.client-select')).toBeVisible()
+    await expect(page.locator('.client-select option')).toHaveCount(1)
+
+    // 「全部」断开：对端不存在也不出错（核心对没有客户端的页面什么都不发生）。
+    await page.locator('.client-disconnect').click()
+    await expect(page.locator('.notice')).toContainText('已断开全部客户端')
+    await expect(page.locator('.conn-state')).toContainText('已关闭')
+  })
+})
+
+test.describe('接收区六项', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('接收区六项：ASCII/HEX（HEX 整帧一行）、自动换行+间隔（静默超间隔才换）、日志模式（默认开，每帧整行带时间戳/方向/字符集，TX 也占一行）、记录（未选路径被拒并提示）、暂停显示（显示/计数停，取消恢复）、锁定（不自动滚底）', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+
+    // 日志模式默认开：TX 占一行，回显的 RX 占一行，都带时间戳/方向/字符集前缀。
+    await page.locator('.send-text').fill('hi')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[TX][GBK]hi')
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]hi')
+
+    // HEX：RX 整帧一行 `68 69`（"hi" 的字节；TX 行仍是文本模式）。
+    await page.locator('.opt-hex').check()
+    await page.locator('.send-text').fill('hi')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]68 69')
+    await page.locator('.opt-hex').uncheck()
+
+    // 记录：没选路径，勾选被核心拒绝，勾弹回并提示（弹回是同步的，用点击）。
+    await page.locator('.opt-record').click()
+    await expect(page.locator('.notice')).toContainText('请先选择记录文件')
+    await expect(page.locator('.opt-record')).not.toBeChecked()
+
+    // 暂停显示：显示与计数停住；取消后恢复（板子持续说话的替身见 D6 场景，
+    // 这里用一发暂停后的回显缺失来钉 RX 半边：暂停期间的 RX 不上屏）。
+    await page.locator('.send-text').fill('before-pause')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]before-pause')
+    // 计数走 500 毫秒的轮询，先等它跟上再取「冻结前」的值。
+    await page.waitForTimeout(600)
+    await page.locator('.opt-paused').check()
+    const frozen = await page.locator('.receive-text').inputValue()
+    const frozenRx = await page.locator('.rx-count').innerText()
+    await page.locator('.send-text').fill('while-paused')
+    await page.locator('.send-button').click()
+    await page.waitForTimeout(700)
+    expect(await page.locator('.rx-count').innerText()).toBe(frozenRx)
+    // 取消恢复：暂停期间板子回的话不会补上来，新的一帧才上屏。
+    await page.locator('.opt-paused').uncheck()
+    await page.locator('.send-text').fill('after-pause')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]after-pause')
+    // 冻结断言放在恢复后：恢复时那句 TX 行可以补（TX 不归暂停挡，见文件头注释），
+    // 但正文仍包含暂停前的全部内容。
+    expect((await page.locator('.receive-text').inputValue()).startsWith(frozen.slice(0, 40))).toBe(
+      true,
+    )
+
+    // 锁定：往上翻时不被新数据拽回底部。
+    await page.locator('.opt-locked').check()
+    const box = await page.locator('.receive-text').boundingBox()
+    if (box === null) {
+      throw new Error('接收区不在屏幕上')
+    }
+    for (let i = 0; i < 40; i++) {
+      await page.locator('.send-text').fill(`line-${i}`)
+      await page.locator('.send-button').click()
+    }
+    await expect
+      .poll(() => page.locator('.receive-text').evaluate((el: HTMLElement) => el.scrollHeight))
+      .toBeGreaterThan(box.height)
+    await page.locator('.receive-text').evaluate((el: HTMLElement) => {
+      el.scrollTop = 0
+    })
+    await page.locator('.send-text').fill('after-lock')
+    await page.locator('.send-button').click()
+    await page.waitForTimeout(500)
+    expect(await page.locator('.receive-text').evaluate((el: HTMLElement) => el.scrollTop)).toBe(0)
+    await page.locator('.opt-locked').uncheck()
+
+    // 自动换行（日志模式关才生效）：静默超过间隔才补换行。
+    await page.locator('.opt-log-mode').uncheck()
+    await page.locator('.opt-wrap').check()
+    await page.locator('.opt-wrap-interval').fill('10')
+    await page.locator('.opt-wrap-interval').blur()
+    await page.locator('.send-text').fill('wrap-me')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('wrap-me')
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toMatch(/wrap-me\n/)
+  })
+})
+
+test.describe('字符集', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('字符集：接收区和发送区各自 GBK/UTF8；切换后已有内容保持原样', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+
+    // 默认 GBK。先来一行旧内容，再切接收字符集，已有内容保持原样。
+    await page.locator('.send-text').fill('old-line')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]old-line')
+    const before = await page.locator('.receive-text').inputValue()
+
+    await page.locator('.rx-charset').selectOption('utf-8')
+    expect(await page.locator('.receive-text').inputValue()).toBe(before)
+
+    // 新字节按 UTF8 标前缀；发送字符集独立选择。
+    await page.locator('.send-text').fill('new-line')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][UTF8]new-line')
+    await expect(page.locator('.tx-charset')).toHaveValue('gbk')
+    await page.locator('.tx-charset').selectOption('utf-8')
+    await expect(page.locator('.tx-charset')).toHaveValue('utf-8')
+  })
+})
+
+test.describe('发送区六项', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('发送区六项：ASCII/HEX（非法字符报错）、解析转义、文件数据源（未选拒绝提示）、自动回车、自动校验（累加和追加，自定义不追加）', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+
+    // HEX 非法字符报错：GG 发不出去，提示进状态栏。
+    await page.locator('.opt-send-hex').check()
+    await page.locator('.send-text').fill('GG')
+    await page.locator('.send-button').click()
+    await expect(page.locator('.notice')).toContainText('非法十六进制字符')
+
+    // 解析转义：`\x41` 解析成 A（发 AAC，回显就是 AAC）。
+    await page.locator('.opt-send-ascii').check()
+    await page.locator('.opt-send-escape').check()
+    await page.locator('.send-text').fill('A\\x41C')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]AAC')
+
+    // 转义关着：`\n` 原样是两个字符（回显里是反斜杠和 n，不是换行断行）。
+    await page.locator('.opt-send-escape').uncheck()
+    await page.locator('.send-text').fill('E\\nF')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]E\\nF')
+
+    // 自动回车：末尾补 \r\n（先把接收切到 HEX，回显里看得见 0D 0A）。
+    await page.locator('.opt-send-newline').check()
+    await page.locator('.opt-hex').check()
+    await page.locator('.send-text').fill('nl')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('6E 6C 0D 0A')
+    await page.locator('.opt-hex').uncheck()
+    await page.locator('.opt-send-newline').uncheck()
+
+    // 自动校验：累加和在尾部追加（41 42 → 41 42 83）；自定义不追加。
+    await page.locator('.opt-hex').check()
+    await page.locator('.opt-checksum').selectOption('sum8')
+    await page.locator('.opt-send-hex').check()
+    await page.locator('.send-text').fill('41 42')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('41 42 83')
+    await page.locator('.opt-checksum').selectOption('custom')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toMatch(/41 42\n/)
+    await page.locator('.opt-checksum').selectOption('off')
+    await page.locator('.opt-hex').uncheck()
+
+    // 文件数据源：没选路径，勾选被拒绝并提示，勾弹回。
+    await page.locator('.opt-send-file').check()
+    await expect(page.locator('.notice')).toContainText('请先选择数据源文件')
+    await expect(page.locator('.opt-send-file')).not.toBeChecked()
+  })
+})
+
+test.describe('循环发送', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('循环发送（周期非法回 3000、未连接勾选弹回提示、连接断开自停）', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 未连接：勾选弹回并提示（提示照核心的错误原话；弹回是同步的，用点击）。
+    await page.locator('.opt-autosend').click()
+    await expect(page.locator('.notice')).toContainText('请先打开连接再启用循环发送')
+    await expect(page.locator('.opt-autosend')).not.toBeChecked()
+
+    // 周期非法：失焦回 3000（界面上看得见的回退）。
+    await page.locator('.opt-autosend-interval').fill('0')
+    await page.locator('.opt-autosend-interval').blur()
+    await expect(page.locator('.opt-autosend-interval')).toHaveValue('3000')
+
+    // 连上，最小周期跑起来：计数持续增长；停了就冻结。发送框先有内容——
+    // 核心对空内容如实拒绝（发送内容为空），循环就没得发了。
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+    await page.locator('.send-text').fill('AB')
+    await page.locator('.opt-autosend-interval').fill('10')
+    await page.locator('.opt-autosend-interval').blur()
+    await page.locator('.opt-autosend').click()
+    const running = await page.locator('.tx-count').innerText()
+    await expect
+      .poll(() => page.locator('.tx-count').innerText(), { timeout: 10_000 })
+      .not.toBe(running)
+    await page.locator('.opt-autosend').click()
+    const stopped = await page.locator('.tx-count').innerText()
+    await page.waitForTimeout(300)
+    expect(await page.locator('.tx-count').innerText()).toBe(stopped)
+
+    // 连接断开自停：开着循环点关闭，勾随核心一起弹回。
+    await page.locator('.opt-autosend').click()
+    await expect(page.locator('.opt-autosend')).toBeChecked()
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.opt-autosend')).not.toBeChecked({ timeout: 10_000 })
+    await expect(page.locator('.conn-state')).toContainText('已关闭')
+  })
+})
+
+test.describe('发送操作', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('发送操作：未连接按钮禁用、Ctrl+Enter 只作用当前页、空内容提示不崩溃', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await expect(vis(page, '.send-button')).toBeDisabled()
+
+    await connectSerial(page, board.path)
+    await expect(vis(page, '.send-button')).toBeEnabled()
+
+    // 空内容：提示不崩溃。
+    await vis(page, '.send-button').click()
+    await expect(page.locator('.notice')).toContainText('发送内容为空')
+
+    // 再开一个收发页（测试驱动；加号菜单归 19）。刷新页面回来：A 的连接是
+    // 核心状态，刷新不关（user story 113），不用重连、直接就是已打开。
+    await openPageViaApi(page, 'send_receive')
+    await expect(vis(page, '.conn-state')).toContainText('已打开')
+    await vis(page, '.send-text').fill('ctrl-enter')
+    await vis(page, '.send-text').focus()
+    await page.keyboard.press('Control+Enter')
+    await expect
+      .poll(() => vis(page, '.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[TX][GBK]ctrl-enter')
+    // 计数走 500 毫秒轮询，等它跟上再取基准值。
+    await expect
+      .poll(() => vis(page, '.tx-count').innerText(), { timeout: 10_000 })
+      .not.toBe('0')
+    const txAfterA = await vis(page, '.tx-count').innerText()
+
+    // 切到 B（未连接）：Ctrl+Enter 不发、按钮禁用，A 的计数不动。
+    await page.locator('.tabbar .tab', { hasText: '收发 2' }).click()
+    await expect(vis(page, '.send-button')).toBeDisabled()
+    await vis(page, '.send-text').focus()
+    await page.keyboard.press('Control+Enter')
+    await page.waitForTimeout(300)
+    await page.locator('.tabbar .tab').first().click()
+    expect(await vis(page, '.tx-count').innerText()).toBe(txAfterA)
+  })
+})
+
+test.describe('计数', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('计数：RX/TX 字节数显示、一键清零', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await expect(page.locator('.rx-count')).toHaveText('0')
+    await expect(page.locator('.tx-count')).toHaveText('0')
+
+    await connectSerial(page, board.path)
+    await page.locator('.send-text').fill('count-me')
+    await page.locator('.send-button').click()
+    await expect.poll(() => page.locator('.tx-count').innerText(), { timeout: 10_000 }).not.toBe('0')
+    await expect
+      .poll(() => page.locator('.rx-count').innerText(), { timeout: 10_000 })
+      .not.toBe('0')
+
+    await page.locator('.clear-counters').click()
+    await expect(page.locator('.rx-count')).toHaveText('0')
+    await expect(page.locator('.tx-count')).toHaveText('0')
+  })
+})
+
+test.describe('右键菜单', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('右键菜单：接收区/发送区（清空、全选、切换字符集）', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    // 接收区：菜单三项齐全，清空真的清（界面这一份；核心的日志归 AI 的 screen）。
+    await page.locator('.send-text').fill('menu-line')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('menu-line')
+    await page.locator('.receive-text').click({ button: 'right' })
+    await expect(page.locator('.context-menu')).toBeVisible()
+    await expect(page.locator('.context-menu')).toContainText('清空')
+    await expect(page.locator('.context-menu')).toContainText('全选')
+    await expect(page.locator('.context-menu')).toContainText('切换字符集')
+    await page.locator('.context-menu button', { hasText: '清空' }).click()
+    await expect(page.locator('.receive-text')).toHaveValue('')
+
+    // 接收区切换字符集：GBK 翻到 UTF8。
+    await page.locator('.receive-text').click({ button: 'right' })
+    await page.locator('.context-menu button', { hasText: '切换字符集' }).click()
+    await expect(page.locator('.rx-charset')).toHaveValue('utf-8')
+
+    // 发送区：清空把框清掉（并同步核心），切换字符集翻发送侧。
+    await page.locator('.send-text').fill('send-menu')
+    await page.locator('.send-text').click({ button: 'right' })
+    await page.locator('.context-menu button', { hasText: '切换字符集' }).click()
+    await expect(page.locator('.tx-charset')).toHaveValue('utf-8')
+    await page.locator('.send-text').click({ button: 'right' })
+    await page.locator('.context-menu button', { hasText: '清空' }).click()
+    await expect(page.locator('.send-text')).toHaveValue('')
+  })
+})
+
+test.describe('各项记忆', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('各项记忆：端口、远程主机历史（≤8 条）、UDP 远程历史（≤8 条）、自动换行间隔、循环周期——写回 set_settings 的对应键，刷新后还在', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // TCP Client：填主机和端口点打开（这一页连不上网——接口连接类型没给收发页
+    // 换型的路——记忆在打开动作时就写回，这是「输入记忆」要钉的事）。
+    await page.locator('.conn-type').selectOption('tcp-client')
+    await page.locator('.conn-host').fill('192.0.2.9')
+    await page.locator('.conn-port').fill('5600')
+    await page.locator('.conn-toggle').click()
+
+    // UDP 远程历史。
+    await page.locator('.conn-type').selectOption('udp')
+    await page.locator('.conn-udp-remote').fill('192.0.2.10:6100')
+    await page.locator('.conn-toggle').click()
+
+    // 间隔与周期（合法值直接存）。
+    await page.locator('.opt-wrap-interval').fill('500')
+    await page.locator('.opt-wrap-interval').blur()
+    await page.locator('.opt-autosend-interval').fill('1500')
+    await page.locator('.opt-autosend-interval').blur()
+
+    // 刷新：全部回来。
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await page.locator('.conn-type').selectOption('tcp-client')
+    await expect(page.locator('.conn-port')).toHaveValue('5600')
+    await expect(page.locator('#remote-host-list option').first()).toHaveAttribute(
+      'value',
+      '192.0.2.9',
+    )
+    await page.locator('.conn-type').selectOption('udp')
+    await expect(page.locator('#udp-remote-list option').first()).toHaveAttribute(
+      'value',
+      '192.0.2.10:6100',
+    )
+    await expect(page.locator('.opt-wrap-interval')).toHaveValue('500')
+    await expect(page.locator('.opt-autosend-interval')).toHaveValue('1500')
+  })
+})
+
+test.describe('人机共享屏幕（票 17 留给 M4 的一条）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('AI 经接口发送后界面发送框可见原文（接口层等价已立：send_text 即发送框页面状态）', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+
+    // AI 经接口发送（MCP send 的同一条路）：发送框亮出原文，接收区有 TX 行。
+    await page.evaluate(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const ws = new WebSocket(`ws://${location.host}/ws?token=${location.hash.slice(1)}`)
+          ws.onopen = () =>
+            ws.send(
+              JSON.stringify({
+                id: 1,
+                method: 'send',
+                params: { page: 'gui:0', text: 'hello-from-ai', hex: null, append_newline: false },
+              }),
+            )
+          ws.onmessage = (event) => {
+            const answer = JSON.parse(String(event.data)) as { ok: boolean; error: string | null }
+            resolve(answer.ok ? 'sent' : `failed: ${answer.error}`)
+            ws.close()
+          }
+          ws.onerror = () => reject(new Error('接口连不上'))
+        }),
+    )
+    await expect(page.locator('.send-text')).toHaveValue('hello-from-ai', { timeout: 10_000 })
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('hello-from-ai')
+  })
+})

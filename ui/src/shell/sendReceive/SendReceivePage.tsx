@@ -1,0 +1,1132 @@
+// 收发页（票 20）：连接区、接收区、发送区。界面只做两件事：显示状态、发送
+// 操作意图（ADR 0002）——语义都在核心（分片合并、日志模式、HEX、校验、循环
+// 发送），界面经 `connect`/`update_options`/`record`/`clear_counters`/
+// `disconnect_client` 表达意图，显示日志的增量经 page_log 事件进来。
+//
+// 连接区的四种类型表单是本地表单状态：核心侧的页面连接类型由启动参数/接口定
+// （M3 的 connect 只带 device/host/port），这里如实按所选类型发 connect。
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PageInfo } from '../../generated/PageInfo'
+import type { CoreEvent } from '../../generated/CoreEvent'
+import type { RecordKind } from '../../generated/RecordKind'
+import type { SendChecksum } from '../../generated/SendChecksum'
+import { CoreConnection } from '../../protocol/connection'
+import { pageNumberOf } from '../../protocol/pages'
+import {
+  escapeForCore,
+  intervalOr,
+  rememberHistory,
+  serialScanNotice,
+  trimDisplay,
+  txBodyOf,
+} from './logic'
+
+/** 连接三态的文案（照核心 PageInfo.state 的三个值）。 */
+const STATE_TEXT: Record<string, string> = {
+  closed: '已关闭',
+  connecting: '连接中',
+  open: '已打开',
+}
+
+/** 连接类型下拉的四个值（旧版 conn_type_combo 的四格）。 */
+type ConnType = 'serial' | 'tcp-client' | 'tcp-server' | 'udp'
+
+const CONN_TYPE_TEXT: Record<ConnType, string> = {
+  serial: '串口',
+  'tcp-client': 'TCP Client',
+  'tcp-server': 'TCP Server',
+  udp: 'UDP',
+}
+
+/** 自动换行间隔：默认 200 毫秒，范围 10..=3,600,000（附录 A.3）。 */
+const WRAP_INTERVAL = { min: 10, max: 3_600_000, fallback: 200 }
+/** 循环周期：默认 3000 毫秒（附录 C 第 4 条的行为修正），范围同上。 */
+const LOOP_INTERVAL = { min: 10, max: 3_600_000, fallback: 3000 }
+/** 显示文本上限（附录 A.3 的 MAX_TEXT_LEN），界面那份同样裁。 */
+const MAX_TEXT_LEN = 2_000_000
+/** 串口扫描的定时轮询节奏（旧版就是定时轮询，数值旧码查不到，按 2 秒落地）。 */
+const SERIAL_SCAN_MS = 2000
+/** 发送框内容同步进核心的节流：人打字不必每键一调。 */
+const SEND_TEXT_SYNC_MS = 300
+
+interface Props {
+  page: PageInfo
+  /** 地址 `#` 片段里的令牌，App 那里已经验过不是 null。 */
+  token: string
+  /** 这个页面是不是当前选中的：Ctrl+Enter 只作用当前页就看它。 */
+  active: boolean
+  /** 状态栏的临时提示（App 的 NoticeSlot，新提示顶掉旧的）。 */
+  notify: (text: string) => void
+}
+
+interface SerialPort {
+  port: string
+  description: string | null
+}
+
+interface SettingsShape {
+  net: { port: string; remote_hosts: string[]; udp_remotes: string[] }
+  input: { wrap_interval: string; loop_interval: string }
+  [key: string]: unknown
+}
+
+export function SendReceivePage({ page, token, active, notify }: Props) {
+  // ---- 页面信息（核心所有，随 App 的轮询进来） ----
+  const connected = page.state === 'open'
+
+  // ---- 连接区的表单状态 ----
+  const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
+  const [device, setDevice] = useState('')
+  const [remoteHost, setRemoteHost] = useState('')
+  const [port, setPort] = useState('')
+  const [udpRemote, setUdpRemote] = useState('')
+  const [listenAddr, setListenAddr] = useState('')
+  const [serialPorts, setSerialPorts] = useState<SerialPort[]>([])
+  const [addresses, setAddresses] = useState<string[]>([])
+
+  // ---- 接收区 ----
+  const [receiveText, setReceiveText] = useState('')
+  const [hex, setHex] = useState(false)
+  const [logMode, setLogMode] = useState(true)
+  const [wrap, setWrap] = useState(false)
+  const [wrapInterval, setWrapInterval] = useState('200')
+  const [paused, setPaused] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const [rxCharset, setRxCharset] = useState('gbk')
+  const [recordOn, setRecordOn] = useState(false)
+  const [recordKind, setRecordKind] = useState<RecordKind>('log')
+  const receiveRef = useRef<HTMLTextAreaElement | null>(null)
+
+  // ---- 发送区 ----
+  const [sendText, setSendText] = useState('')
+  const [sendHex, setSendHex] = useState(false)
+  const [sendEscape, setSendEscape] = useState(false)
+  const [sendFile, setSendFile] = useState(false)
+  const [sendNewline, setSendNewline] = useState(false)
+  const [checksum, setChecksum] = useState<SendChecksum>('off')
+  const [autosend, setAutosend] = useState(false)
+  const [autosendInterval, setAutosendInterval] = useState('3000')
+  const [txCharset, setTxCharset] = useState('gbk')
+  const sendRef = useRef<HTMLTextAreaElement | null>(null)
+  const sendTextRef = useRef('')
+  /** 自己点了发送的记号：下一条 TX 行是自己发的，不回显进发送框。 */
+  const selfSend = useRef(false)
+
+  // ---- 右键菜单 ----
+  const [menu, setMenu] = useState<{ x: number; y: number; target: 'rx' | 'tx' } | null>(null)
+
+  // ---- 设置快照（get_settings 的回答；写回用全量，写回的回答再当新快照） ----
+  const settings = useRef<SettingsShape | null>(null)
+  const [hostHistory, setHostHistory] = useState<string[]>([])
+  const [udpHistory, setUdpHistory] = useState<string[]>([])
+
+  // ---- 显示日志的接续：序号、种子期的缓冲、自己连接的句柄 ----
+  const logRef = useRef({ seeded: false, lastSeq: 0, pending: [] as CoreEvent[] })
+  const pageNumber = pageNumberOf(page.id)
+  const connectionRef = useRef<CoreConnection | null>(null)
+
+  const call = useCallback(
+    async (method: string, params: unknown): Promise<{ ok: boolean; error: string | null; result: unknown }> => {
+      const connection = connectionRef.current
+      if (connection === null) {
+        return { ok: false, error: '页面的连接还没开', result: null }
+      }
+      const answer = await connection.call(method, params as never)
+      return { ok: answer.ok, error: answer.error, result: answer.result }
+    },
+    [],
+  )
+
+  /** 选项更新：错误如实送状态栏（旧版弹窗的提示都在核心的错误文案里）。 */
+  const updateOptions = useCallback(
+    async (patch: Record<string, unknown>): Promise<boolean> => {
+      const answer = await call('update_options', { page: page.id, ...patch })
+      if (!answer.ok && answer.error !== null) {
+        notify(answer.error)
+      }
+      return answer.ok
+    },
+    [call, notify, page.id],
+  )
+
+  // ---- 发送框内容同步进核心（节流）：循环发送按核心那份发 ----
+  const sendSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const adoptSendText = useCallback(
+    (text: string) => {
+      setSendText(text)
+      sendTextRef.current = text
+      if (sendSyncTimer.current !== null) {
+        clearTimeout(sendSyncTimer.current)
+      }
+      sendSyncTimer.current = setTimeout(() => {
+        sendSyncTimer.current = null
+        void updateOptions({ send_text: sendTextRef.current })
+      }, SEND_TEXT_SYNC_MS)
+    },
+    [updateOptions],
+  )
+
+  // ---- 页面自己的连接：page_log 事件与这个页面的方法调用都走它 ----
+  useEffect(() => {
+    if (pageNumber === null) {
+      return
+    }
+    const connection = new CoreConnection({ host: window.location.host, token })
+    connectionRef.current = connection
+    // 二进制流帧不是收发页的显示路（显示日志走 page_log 事件），但得认领下来，
+    // 不然连接层把它们当「早到的帧」攒着不放。
+    connection.watchPage(pageNumber)
+
+    const applyAppend = (text: string) => {
+      setReceiveText((prev) => trimDisplay(prev + text, MAX_TEXT_LEN))
+      // TX 行回显发送框（人机共享屏幕）：AI 经接口发的原文，人在发送框里核对。
+      // 自己点的发送不回显——框里本来就是那份内容。
+      if (selfSend.current) {
+        selfSend.current = false
+        return
+      }
+      const lines = text.split('\n')
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const body = txBodyOf(lines[i] ?? '')
+        if (body !== null) {
+          adoptSendText(body)
+          return
+        }
+      }
+    }
+
+    const resync = async () => {
+      const answer = await connection.call('log', { page: page.id })
+      const state = logRef.current
+      if (!answer.ok) {
+        // 一次性重试：seed 失败多半是连接刚断，轮询那边会如实亮出来。
+        return
+      }
+      const result = answer.result as { text?: string } | null
+      setReceiveText(trimDisplay(result?.text ?? '', MAX_TEXT_LEN))
+      // 种子（log 的快照）盖住它之前的一切增量：快照的回答在核心那一侧排在
+      // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取最大。
+      const maxSeq = state.pending.reduce((max, event) => Math.max(max, event.seq), 0)
+      state.pending = []
+      state.lastSeq = maxSeq
+      state.seeded = true
+    }
+
+    connection.onEvent = (event: CoreEvent) => {
+      if (event.event !== 'page_log' || event.page !== pageNumber) {
+        return
+      }
+      const state = logRef.current
+      if (!state.seeded) {
+        state.pending.push(event)
+        return
+      }
+      if (event.seq !== state.lastSeq + 1) {
+        // 序号有缺口：对账重来（wire/events.rs 的约定）。
+        state.seeded = false
+        state.pending = [event]
+        resync()
+        return
+      }
+      state.lastSeq = event.seq
+      applyAppend(event.text)
+    }
+
+    resync()
+    return () => {
+      connectionRef.current = null
+      connection.close()
+      // 节流器里攒着的发送框同步别再往已关的连接上打。
+      if (sendSyncTimer.current !== null) {
+        clearTimeout(sendSyncTimer.current)
+        sendSyncTimer.current = null
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page.id, token])
+
+  // ---- 设置：启动读一次播种表单，改了写回 set_settings（历史类记忆的通路） ----
+  useEffect(() => {
+    let alive = true
+    const load = async () => {
+      const answer = await call('get_settings', {})
+      if (!alive || !answer.ok) {
+        return
+      }
+      const loaded = answer.result as { settings?: SettingsShape } | null
+      const value = loaded?.settings
+      if (value === undefined) {
+        return
+      }
+      settings.current = value
+      setHostHistory(value.net.remote_hosts ?? [])
+      setUdpHistory(value.net.udp_remotes ?? [])
+      if (value.net.port !== '') {
+        setPort(value.net.port)
+      }
+      if (value.input.wrap_interval !== '') {
+        setWrapInterval(value.input.wrap_interval)
+      }
+      if (value.input.loop_interval !== '') {
+        setAutosendInterval(value.input.loop_interval)
+      }
+    }
+    load()
+    return () => {
+      alive = false
+    }
+  }, [call])
+
+  const saveSettings = useCallback(
+    async (mutate: (value: SettingsShape) => void) => {
+      const current = settings.current
+      if (current === null) {
+        return // 设置还没读到：这次改动没有全量可写，跳过（下次改动带上）
+      }
+      const draft = structuredClone(current)
+      mutate(draft)
+      const answer = await call('set_settings', { settings: draft })
+      if (answer.ok) {
+        const result = answer.result as { settings?: SettingsShape } | null
+        if (result?.settings !== undefined) {
+          settings.current = result.settings // 回答是落盘后的全量，当新快照
+        }
+      }
+    },
+    [call],
+  )
+
+  // ---- 串口扫描：启动、点开下拉框、定时轮询；数量变化送状态栏 ----
+  const scannedCount = useRef<number | null>(null)
+  const scanSerial = useCallback(async () => {
+    const answer = await call('list_serial_ports', {})
+    if (!answer.ok) {
+      return
+    }
+    const result = answer.result as { ports?: SerialPort[] } | null
+    const ports = result?.ports ?? []
+    setSerialPorts(ports)
+    const notice = serialScanNotice(scannedCount.current, ports.length)
+    scannedCount.current = ports.length
+    if (notice !== null) {
+      notify(notice)
+    }
+  }, [call, notify])
+
+  useEffect(() => {
+    if (connType !== 'serial') {
+      return
+    }
+    // 启动时先扫一遍（清单要求）。setState 在 WebSocket 回答回来的异步回调里，
+    // 不是同步级联渲染；规则的静态分析够不到那么远，这里明示豁免。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void scanSerial()
+    const timer = setInterval(scanSerial, SERIAL_SCAN_MS)
+    return () => clearInterval(timer)
+  }, [connType, scanSerial])
+
+  // ---- TCP Server 的本机地址：进这个表单时枚举一次 ----
+  useEffect(() => {
+    if (connType !== 'tcp-server') {
+      return
+    }
+    const load = async () => {
+      const answer = await call('list_addresses', {})
+      if (!answer.ok) {
+        return
+      }
+      const result = answer.result as { addresses?: string[] } | null
+      const list = result?.addresses ?? []
+      setAddresses(list)
+      setListenAddr((prev) => (prev === '' ? (list[0] ?? '') : prev))
+    }
+    load()
+  }, [connType, call])
+
+  // ---- 连接断开的界面侧弹回：循环发送的勾随核心一起停 ----
+  const prevState = useRef(page.state)
+  useEffect(() => {
+    if (prevState.current === 'open' && page.state === 'closed') {
+      setAutosend(false)
+      if (page.reason !== null && page.reason !== undefined && page.reason !== '') {
+        notify(`连接已断开：${page.reason}`)
+      }
+    }
+    prevState.current = page.state
+  }, [page.state, page.reason, notify])
+
+  // ---- 连接开关（旧版 toggle_port） ----
+  const toggleConnection = async () => {
+    if (connected || page.state === 'connecting') {
+      const answer = await call('connect', { page: page.id, open: false })
+      if (answer.ok) {
+        notify('连接已关闭')
+      } else if (answer.error !== null) {
+        notify(answer.error)
+      }
+      return
+    }
+    // 打开之前先拦非法端口（「非法端口被拦」），拦下的不发请求。串口没有端口。
+    let host = remoteHost
+    let portValue: number | null = null
+    if (connType === 'udp') {
+      const split = splitRemote(udpRemote)
+      if (split === null) {
+        notify('远程主机要填成 IP:端口')
+        return
+      }
+      host = split.host
+      portValue = split.port
+    } else if (connType !== 'serial') {
+      portValue = parsePortText(port)
+    }
+    if (connType !== 'serial' && portValue === null) {
+      notify('端口非法：端口必须是 1..65535 的整数')
+      return
+    }
+    // 记忆写回：主机进历史（≤8 条）、端口记着，下次启动表单还是它们。
+    // 端口是 TCP 三种的输入（串口没有端口）；UDP 的端口长在远程主机字段里，
+    // 不动共享的 net/port。
+    void saveSettings((value) => {
+      if (connType === 'tcp-client' || connType === 'tcp-server') {
+        value.net.port = String(portValue)
+      }
+      if (connType === 'tcp-client' && host !== '') {
+        value.net.remote_hosts = rememberHistory(value.net.remote_hosts, host)
+        setHostHistory(value.net.remote_hosts)
+      }
+      if (connType === 'udp' && udpRemote !== '') {
+        value.net.udp_remotes = rememberHistory(value.net.udp_remotes, udpRemote)
+        setUdpHistory(value.net.udp_remotes)
+      }
+    })
+    const params: Record<string, unknown> = { page: page.id, open: true }
+    if (connType === 'serial' && device !== '') {
+      params.device = device
+    }
+    if (connType !== 'serial') {
+      params.host = connType === 'tcp-server' ? listenAddr : host
+      params.port = portValue
+    }
+    const answer = await call('connect', params)
+    if (answer.ok) {
+      // 回答是切完之后的页面信息：串口这类打开即建立的，此刻就已打开。
+      const info = answer.result as { state?: string } | null
+      notify(info?.state === 'open' ? `已连接 ${describeTarget()}` : `正在打开 ${describeTarget()}`)
+    } else if (answer.error !== null) {
+      notify(answer.error)
+    }
+  }
+
+  const describeTarget = (): string => {
+    switch (connType) {
+      case 'serial':
+        return device === '' ? '串口' : device
+      case 'tcp-client':
+        return `${remoteHost}:${port}`
+      case 'tcp-server':
+        return `${listenAddr}:${port}`
+      case 'udp':
+        return udpRemote
+    }
+  }
+
+  // ---- 发送（人点按钮 / Ctrl+Enter）：与人工点击同一条接口路（send 命令） ----
+  const doSend = async () => {
+    selfSend.current = true
+    const text = sendTextRef.current
+    const params: Record<string, unknown> = {
+      page: page.id,
+      text: sendHex ? null : escapeForCore(text, sendEscape),
+      hex: sendHex ? text : null,
+      append_newline: sendNewline,
+    }
+    const answer = await call('send', params)
+    if (!answer.ok) {
+      selfSend.current = false // 没发出去，下一条 TX 行不是自己的
+      if (answer.error !== null) {
+        notify(answer.error)
+      }
+      return
+    }
+    const result = answer.result as { sent?: number } | null
+    notify(`已发送 ${result?.sent ?? 0} 字节`)
+  }
+
+  // ---- 循环发送：没连接勾选弹回（提示照核心的错误原话） ----
+  const toggleAutosend = async (on: boolean) => {
+    if (on && !connected) {
+      setAutosend(false)
+      notify('请先打开连接再启用循环发送')
+      return
+    }
+    setAutosend(on)
+    await updateOptions({ autosend: on })
+  }
+
+  // ---- 文件数据源：没选路径开启被拒绝（勾弹回并提示，提示是核心的原话） ----
+  const toggleSendFile = async (on: boolean) => {
+    setSendFile(on)
+    const ok = await updateOptions({ send_file_source: on })
+    if (on && !ok) {
+      setSendFile(false)
+    }
+  }
+
+  // ---- 记录：勾选与类型挂点；没选路径核心拒绝，勾弹回并提示 ----
+  const toggleRecord = async (on: boolean) => {
+    if (!on) {
+      setRecordOn(false)
+      await call('record', { page: page.id, on: false })
+      notify('记录已停止')
+      return
+    }
+    const answer = await call('record', { page: page.id, on: true, kind: recordKind })
+    if (!answer.ok) {
+      setRecordOn(false)
+      notify(answer.error ?? '记录没开成')
+      return
+    }
+    const result = answer.result as { path?: string | null } | null
+    setRecordOn(true)
+    notify(`记录中：${result?.path ?? ''}`)
+  }
+
+  const changeRecordKind = async (kind: RecordKind) => {
+    setRecordKind(kind)
+    if (recordOn) {
+      // 记录中换类型：停了按新类型重开（旧版弹窗语义的界面侧等价）。
+      await call('record', { page: page.id, on: false })
+      await toggleRecord(true)
+    }
+  }
+
+  // ---- TCP Server 客户端栏：选一个或「全部」断开；断不存在的对端核心不出错 ----
+  const [selectedClient, setSelectedClient] = useState('__all__')
+  const disconnectClient = async () => {
+    const peer = selectedClient === '__all__' ? '' : selectedClient
+    const answer = await call('disconnect_client', { page: page.id, peer })
+    if (answer.ok) {
+      notify(peer === '' ? '已断开全部客户端' : `已断开 ${peer}`)
+    } else if (answer.error !== null) {
+      notify(answer.error)
+    }
+  }
+
+  // ---- 间隔输入落定：非法回默认且输入框 visibly 回去（旧版的行为） ----
+  const settleInterval = (which: 'wrap' | 'loop') => {
+    if (which === 'wrap') {
+      const value = intervalOr(wrapInterval, WRAP_INTERVAL)
+      setWrapInterval(String(value))
+      void updateOptions({ wrap_interval_ms: value })
+      void saveSettings((draft) => {
+        draft.input.wrap_interval = String(value)
+      })
+    } else {
+      const value = intervalOr(autosendInterval, LOOP_INTERVAL)
+      setAutosendInterval(String(value))
+      void updateOptions({ autosend_interval_ms: value })
+      void saveSettings((draft) => {
+        draft.input.loop_interval = String(value)
+      })
+    }
+  }
+
+  // ---- 显示跟着新内容滚底，锁定（不自动滚底）时不拽 ----
+  useEffect(() => {
+    const el = receiveRef.current
+    if (el === null || locked) {
+      return
+    }
+    el.scrollTop = el.scrollHeight
+  }, [receiveText, locked])
+
+  // ---- 右键菜单：点别处、Esc 收起 ----
+  useEffect(() => {
+    if (menu === null) {
+      return
+    }
+    const close = () => setMenu(null)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close()
+      }
+    }
+    document.addEventListener('click', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
+
+  // ---- 右键菜单的三件事（清空、全选、切换字符集），接收区/发送区各一套 ----
+  const clearReceive = useCallback(() => setReceiveText(''), [])
+  const selectAllReceive = useCallback(() => receiveRef.current?.select(), [])
+  const flipRxCharset = useCallback(() => {
+    setRxCharset((prev) => {
+      const next = prev === 'gbk' ? 'utf-8' : 'gbk'
+      void updateOptions({ rx_charset: next })
+      return next
+    })
+  }, [updateOptions])
+  const clearSend = useCallback(() => {
+    adoptSendText('')
+    void updateOptions({ send_text: '' })
+  }, [adoptSendText, updateOptions])
+  const selectAllSend = useCallback(() => sendRef.current?.select(), [])
+  const flipTxCharset = useCallback(() => {
+    setTxCharset((prev) => {
+      const next = prev === 'gbk' ? 'utf-8' : 'gbk'
+      void updateOptions({ tx_charset: next })
+      return next
+    })
+  }, [updateOptions])
+
+  const charsetLabel = (value: string) => (value === 'gbk' ? 'GBK' : 'UTF8')
+
+  const renderMenu = () => {
+    if (menu === null) {
+      return null
+    }
+    const isRx = menu.target === 'rx'
+    const charset = charsetLabel(isRx ? rxCharset : txCharset)
+    return (
+      <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            if (isRx) {
+              clearReceive()
+            } else {
+              clearSend()
+            }
+            setMenu(null)
+          }}
+        >
+          清空
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            if (isRx) {
+              selectAllReceive()
+            } else {
+              selectAllSend()
+            }
+            setMenu(null)
+          }}
+        >
+          全选
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            if (isRx) {
+              flipRxCharset()
+            } else {
+              flipTxCharset()
+            }
+            setMenu(null)
+          }}
+        >
+          切换字符集（当前 {charset}）
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className="send-receive"
+      onKeyDown={(event) => {
+        // Ctrl+Enter 只作用当前页：焦点在这个页面里、页面选中、连接开着才发。
+        if (event.ctrlKey && event.key === 'Enter' && active && connected) {
+          event.preventDefault()
+          void doSend()
+        }
+      }}
+    >
+      {/* ---- 连接区 ---- */}
+      <section className="conn-area" aria-label="连接区">
+        <div className="conn-row">
+          <label>
+            类型{' '}
+            <select
+              className="conn-type"
+              value={connType}
+              onChange={(event) => setConnType(asConnType(event.target.value))}
+            >
+              {(Object.keys(CONN_TYPE_TEXT) as ConnType[]).map((value) => (
+                <option key={value} value={value}>
+                  {CONN_TYPE_TEXT[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className={`conn-state conn-state-${page.state}`}>
+            {STATE_TEXT[page.state] ?? page.state}
+            {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
+              <span className="conn-reason">：{page.reason}</span>
+            )}
+          </span>
+          <button className="conn-toggle" onClick={() => void toggleConnection()}>
+            {connected || page.state === 'connecting' ? '关闭连接' : '打开连接'}
+          </button>
+        </div>
+
+        {connType === 'serial' && (
+          <div className="conn-row" data-conn-form="serial">
+            <label>
+              设备{' '}
+              <input
+                className="conn-device"
+                list="serial-port-list"
+                value={device}
+                placeholder="扫描列表里选，或直接填设备路径"
+                onChange={(event) => setDevice(event.target.value)}
+                onFocus={() => void scanSerial()}
+                onClick={() => void scanSerial()}
+              />
+              <datalist id="serial-port-list">
+                {serialPorts.map((info) => (
+                  <option key={info.port} value={info.port}>
+                    {info.description ?? ''}
+                  </option>
+                ))}
+              </datalist>
+            </label>
+            {/* 全参数表单。M3 的 connect 现在只带设备路径（波特率等无处可传），
+                连接按核心默认参数建立，控件如实显示生效值并禁用：接口补上参数
+                字段后解锁，表单结构先立在这里。 */}
+            <span className="conn-serial-params" title="connect 接口现只带设备路径，连接按核心默认参数建立；参数字段进接口后解锁">
+              <label>
+                波特率 <input className="serial-baud" value="115200" readOnly disabled />
+              </label>
+              <label>
+                数据位{' '}
+                <select className="serial-data-bits" disabled value="8">
+                  <option>8</option>
+                </select>
+              </label>
+              <label>
+                停止位{' '}
+                <select className="serial-stop-bits" disabled value="1">
+                  <option>1</option>
+                </select>
+              </label>
+              <label>
+                校验{' '}
+                <select className="serial-parity" disabled value="无">
+                  <option>无</option>
+                </select>
+              </label>
+              <label>
+                流控{' '}
+                <select className="serial-flow-control" disabled value="无">
+                  <option>无</option>
+                </select>
+              </label>
+            </span>
+          </div>
+        )}
+        {connType === 'tcp-client' && (
+          <div className="conn-row" data-conn-form="tcp-client">
+            <label>
+              远程主机{' '}
+              <input
+                className="conn-host"
+                list="remote-host-list"
+                value={remoteHost}
+                onChange={(event) => setRemoteHost(event.target.value)}
+              />
+              <datalist id="remote-host-list">
+                {hostHistory.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+            </label>
+            <label>
+              端口{' '}
+              <input
+                className="conn-port"
+                value={port}
+                onChange={(event) => setPort(event.target.value)}
+              />
+            </label>
+          </div>
+        )}
+        {connType === 'tcp-server' && (
+          <div className="conn-row" data-conn-form="tcp-server">
+            <label>
+              本机地址{' '}
+              <select
+                className="conn-listen"
+                value={listenAddr}
+                onChange={(event) => setListenAddr(event.target.value)}
+              >
+                {addresses.map((addr) => (
+                  <option key={addr} value={addr}>
+                    {addr}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              端口{' '}
+              <input
+                className="conn-port"
+                value={port}
+                onChange={(event) => setPort(event.target.value)}
+              />
+            </label>
+            {/* 客户端栏：列表随轮询的 PageInfo.clients 来，选一个或「全部」断开。 */}
+            <span className="client-bar">
+              客户端{' '}
+              <select
+                className="client-select"
+                value={selectedClient}
+                onChange={(event) => setSelectedClient(event.target.value)}
+              >
+                <option value="__all__">全部</option>
+                {page.clients.map((peer) => (
+                  <option key={peer} value={peer}>
+                    {peer}
+                  </option>
+                ))}
+              </select>
+              <button className="client-disconnect" onClick={() => void disconnectClient()}>
+                断开
+              </button>
+            </span>
+          </div>
+        )}
+        {connType === 'udp' && (
+          <div className="conn-row" data-conn-form="udp">
+            <label>
+              远程主机（IP:端口）{' '}
+              <input
+                className="conn-udp-remote"
+                list="udp-remote-list"
+                value={udpRemote}
+                onChange={(event) => setUdpRemote(event.target.value)}
+              />
+              <datalist id="udp-remote-list">
+                {udpHistory.map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
+            </label>
+          </div>
+        )}
+      </section>
+
+      {/* ---- 接收区 ---- */}
+      <section className="receive-area" aria-label="接收区">
+        <div className="options-row">
+          <label>
+            <input
+              type="checkbox"
+              className="opt-hex"
+              checked={hex}
+              onChange={(event) => {
+                setHex(event.target.checked)
+                void updateOptions({ hex: event.target.checked })
+              }}
+            />
+            HEX
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-log-mode"
+              checked={logMode}
+              onChange={(event) => {
+                setLogMode(event.target.checked)
+                void updateOptions({ log_mode: event.target.checked })
+              }}
+            />
+            日志模式
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-wrap"
+              checked={wrap}
+              onChange={(event) => {
+                setWrap(event.target.checked)
+                void updateOptions({ wrap: event.target.checked })
+              }}
+            />
+            自动换行
+          </label>
+          <label>
+            间隔{' '}
+            <input
+              className="opt-wrap-interval"
+              value={wrapInterval}
+              onChange={(event) => setWrapInterval(event.target.value)}
+              onBlur={() => settleInterval('wrap')}
+            />
+            毫秒
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-record"
+              checked={recordOn}
+              onChange={(event) => void toggleRecord(event.target.checked)}
+            />
+            记录
+          </label>
+          <label>
+            <input
+              type="radio"
+              name={`record-kind-${page.id}`}
+              className="opt-record-data"
+              checked={recordKind === 'data'}
+              onChange={() => void changeRecordKind('data')}
+            />
+            数据文件
+          </label>
+          <label>
+            <input
+              type="radio"
+              name={`record-kind-${page.id}`}
+              className="opt-record-log"
+              checked={recordKind === 'log'}
+              onChange={() => void changeRecordKind('log')}
+            />
+            日志文件
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-paused"
+              checked={paused}
+              onChange={(event) => {
+                setPaused(event.target.checked)
+                void updateOptions({ paused: event.target.checked })
+              }}
+            />
+            暂停显示
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-locked"
+              checked={locked}
+              onChange={(event) => setLocked(event.target.checked)}
+            />
+            锁定
+          </label>
+          <label>
+            字符集{' '}
+            <select
+              className="rx-charset"
+              value={rxCharset}
+              onChange={(event) => {
+                setRxCharset(event.target.value)
+                void updateOptions({ rx_charset: event.target.value })
+              }}
+            >
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          <span className="counters">
+            接收 <span className="rx-count">{page.rx_count}</span> 字节 · 发送{' '}
+            <span className="tx-count">{page.tx_count}</span> 字节
+            <button
+              className="clear-counters"
+              onClick={async () => {
+                await call('clear_counters', { page: page.id })
+              }}
+            >
+              清零
+            </button>
+          </span>
+        </div>
+        <textarea
+          ref={receiveRef}
+          className="receive-text"
+          readOnly
+          value={receiveText}
+          onContextMenu={(event) => {
+            event.preventDefault()
+            setMenu({ x: event.clientX, y: event.clientY, target: 'rx' })
+          }}
+        />
+      </section>
+
+      {/* ---- 发送区 ---- */}
+      <section className="send-area" aria-label="发送区">
+        <div className="options-row">
+          <label>
+            <input
+              type="radio"
+              name={`send-mode-${page.id}`}
+              className="opt-send-ascii"
+              checked={!sendHex}
+              onChange={() => {
+                setSendHex(false)
+                void updateOptions({ send_hex: false })
+              }}
+            />
+            ASCII
+          </label>
+          <label>
+            <input
+              type="radio"
+              name={`send-mode-${page.id}`}
+              className="opt-send-hex"
+              checked={sendHex}
+              onChange={() => {
+                setSendHex(true)
+                void updateOptions({ send_hex: true })
+              }}
+            />
+            HEX
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-send-escape"
+              checked={sendEscape}
+              onChange={(event) => {
+                setSendEscape(event.target.checked)
+                void updateOptions({ send_escape: event.target.checked })
+              }}
+            />
+            解析转义
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-send-file"
+              checked={sendFile}
+              onChange={(event) => void toggleSendFile(event.target.checked)}
+            />
+            文件数据源
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-send-newline"
+              checked={sendNewline}
+              onChange={(event) => {
+                setSendNewline(event.target.checked)
+                void updateOptions({ send_newline: event.target.checked })
+              }}
+            />
+            自动回车
+          </label>
+          <label>
+            自动校验{' '}
+            <select
+              className="opt-checksum"
+              value={checksum}
+              onChange={(event) => {
+                const value = event.target.value as SendChecksum
+                setChecksum(value)
+                void updateOptions({ send_checksum: value })
+              }}
+            >
+              <option value="off">不校验</option>
+              <option value="sum8">累加和</option>
+              <option value="xor">异或</option>
+              <option value="crc16-modbus">CRC16</option>
+              <option value="custom">自定义</option>
+            </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-autosend"
+              checked={autosend}
+              onChange={(event) => void toggleAutosend(event.target.checked)}
+            />
+            循环发送
+          </label>
+          <label>
+            周期{' '}
+            <input
+              className="opt-autosend-interval"
+              value={autosendInterval}
+              onChange={(event) => setAutosendInterval(event.target.value)}
+              onBlur={() => settleInterval('loop')}
+            />
+            毫秒
+          </label>
+          <label>
+            字符集{' '}
+            <select
+              className="tx-charset"
+              value={txCharset}
+              onChange={(event) => {
+                setTxCharset(event.target.value)
+                void updateOptions({ tx_charset: event.target.value })
+              }}
+            >
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          <button
+            className="send-button"
+            disabled={!connected}
+            onClick={() => void doSend()}
+          >
+            发送
+          </button>
+        </div>
+        <textarea
+          ref={sendRef}
+          className="send-text"
+          value={sendText}
+          placeholder="要发送的内容（Ctrl+Enter 发送）"
+          onChange={(event) => adoptSendText(event.target.value)}
+          onContextMenu={(event) => {
+            event.preventDefault()
+            setMenu({ x: event.clientX, y: event.clientY, target: 'tx' })
+          }}
+        />
+      </section>
+      {renderMenu()}
+    </div>
+  )
+}
+
+/** 旧接口的 conn_type 标签换成表单的四个值；不认识的落回串口。 */
+function asConnType(label: string): ConnType {
+  if (label === 'tcp-client' || label === 'tcp-server' || label === 'udp') {
+    return label
+  }
+  return 'serial'
+}
+
+/** 端口输入的拦法（1..=65535）。 */
+function parsePortText(text: string): number | null {
+  if (!/^\d+$/.test(text)) {
+    return null
+  }
+  const value = Number(text)
+  return value >= 1 && value <= 65535 ? value : null
+}
+
+/** UDP 远程主机字段：`IP:端口` 拆开；拆不出是 null。 */
+function splitRemote(text: string): { host: string; port: number } | null {
+  const at = text.lastIndexOf(':')
+  if (at <= 0) {
+    return null
+  }
+  const host = text.slice(0, at)
+  const port = parsePortText(text.slice(at + 1))
+  if (host === '' || port === null) {
+    return null
+  }
+  return { host, port }
+}
