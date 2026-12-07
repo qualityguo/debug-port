@@ -977,7 +977,35 @@ async fn the_terminal_screen_shows_the_prompt_with_ansi_stripped_and_reports_its
     fixture.instance.shutdown().await;
 }
 
-// ---- 类型化命令按页面种类分发 ----
+// 终端字符集固定 UTF-8、增量解码：跨片的半个字符不出乱码（旧版
+// codecs.getincrementaldecoder 的语义）。
+#[tokio::test]
+async fn a_utf8_character_split_across_chunks_is_not_mojibake_on_the_screen() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 「你」= E4 BD A0，「好」= E5 A5 BD。半个字符先到，下一片才凑齐。
+    fixture.ssh_board.write(b"\xe4\xbd");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    fixture.ssh_board.write(b"\xa0\xe5\xa5\xbd");
+
+    let text = wait_for_screen(&client, "gui:1", "跨片的中文", |text| {
+        text.contains("你好")
+    })
+    .await;
+    assert!(!text.contains('\u{fffd}'), "半个字符不该变成替换符：{text:?}");
+
+    // 字节流这边还是原始字节：两个分片按到达顺序原样在流上。
+    let head = call(
+        &client,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 0, "max_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(head["bytes"], 6);
+
+    fixture.instance.shutdown().await;
+}
 
 #[tokio::test]
 async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
