@@ -412,6 +412,23 @@ impl PageSession {
         !matches!(self.phase, Phase::Closed { .. })
     }
 
+    /// 连接的三态（[`PageInfo::state`] 的来源）。
+    pub fn state(&self) -> PageState {
+        match &self.phase {
+            Phase::Closed { .. } => PageState::Closed,
+            Phase::Connecting => PageState::Connecting,
+            Phase::Open { .. } => PageState::Open,
+        }
+    }
+
+    /// 回到已关闭的原因（串口拔出、远端断开）；主动关闭和开着的时候没有。
+    pub fn reason(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Closed { reason } => reason.as_deref(),
+            _ => None,
+        }
+    }
+
     /// `pages` 里这个页面的样子。id 由调用方按位置编好带进来。
     pub fn info(&self, id: String) -> PageInfo {
         let (plugin, conn_type, target, supported, charset, counts) = match &self.kind {

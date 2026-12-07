@@ -12,9 +12,10 @@ use dbg_core::wire::{
     DisconnectClientParams, DisconnectClientResult, ListDirParams, ListDirResult, LogParams,
     LogResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState, PagesResult,
     ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
-    Request, Response, ScreenParams, ScreenResult, SelectPathParams, SelectPathResult,
-    SendChecksum, SendParams, SendResult, SerialPortInfo, SerialPortsResult, SetSettingsParams,
-    SetTermSizeParams, SetTermSizeResult, SettingsResult, UpdateOptionsParams, UpdateOptionsResult,
+    ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams, ScreenResult,
+    SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo,
+    SerialPortsResult, SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult,
+    UpdateOptionsParams, UpdateOptionsResult,
 };
 use ts_rs::TS;
 
@@ -75,6 +76,8 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<NewPageResult>(generated("NewPageResult"));
     check::<ClosePageParams>(generated("ClosePageParams"));
     check::<ClosePageResult>(generated("ClosePageResult"));
+    check::<ReorderPagesParams>(generated("ReorderPagesParams"));
+    check::<ReorderPagesResult>(generated("ReorderPagesResult"));
     check::<ReadAtParams>(generated("ReadAtParams"));
     check::<ReadAtResult>(generated("ReadAtResult"));
     check::<DisconnectClientParams>(generated("DisconnectClientParams"));

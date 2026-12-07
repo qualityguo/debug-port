@@ -172,16 +172,19 @@ async fn a_successful_ssh_connection_remembers_host_port_user_but_never_the_pass
     .unwrap();
     let shell = client(&instance).await;
 
-    // 开一条终端页，带凭据连上测试服务器。
+    // 开一条终端页，带凭据连上测试服务器（首次启动的默认两页在，新页面认它
+    // 自己的 id，别数位置）。
     let opened = shell
         .call("new_page", serde_json::json!({ "plugin": "terminal" }))
         .await;
     assert!(opened.ok, "终端页开不出来：{:?}", opened.error);
+    let created = opened.result.unwrap();
+    let page = created["id"].as_str().expect("新页面带 id").to_owned();
     let answer = shell
         .call(
             "connect",
             serde_json::json!({
-                "page": "gui:0",
+                "page": page,
                 "open": true,
                 "conn_type": "ssh",
                 "host": "127.0.0.1",

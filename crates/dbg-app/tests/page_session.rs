@@ -512,7 +512,8 @@ async fn send_on_a_disconnected_terminal_page_reports_it() {
 
 // ---- `new_page`：默认种类、按种类依次命名、未知种类报错、指令页拒绝 ----
 
-/// 起一个没有页面的实例，new_page 的命名从零数起。
+/// 起一个不带 CLI 启动页的实例：首次启动的默认两页（收发、终端）在，
+/// new_page 的命名计数接着它们走。
 async fn start_empty() -> dbg_app::Instance {
     start_with(Vec::new()).await
 }
@@ -524,10 +525,11 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
         .await
         .unwrap();
 
+    // 首次启动的默认两页在（收发、终端），命名计数从它们接着走。
     // 不给种类：旧版按第一个页面种类取默认（收发页）。
     let first = call(&client, "new_page", serde_json::json!({})).await;
-    assert_eq!(first["id"], "gui:0");
-    assert_eq!(first["title"], "收发");
+    assert_eq!(first["id"], "gui:2");
+    assert_eq!(first["title"], "收发 2");
     assert_eq!(first["plugin"], "send_receive");
     assert_eq!(first["connected"], false, "新页面不自动连（旧版 add_page）");
     assert_eq!(
@@ -535,28 +537,28 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
         "send/recv/wait_for/screen/log_export 都用这个 gui: id"
     );
 
-    // 按种类依次命名：收发 2、终端、终端 2（旧版 add_page 的计数器）。
+    // 按种类依次命名：收发 3、终端 2、终端 3（旧版 add_page 的计数器）。
     let second = call(
         &client,
         "new_page",
         serde_json::json!({ "plugin": "send_receive" }),
     )
     .await;
-    assert_eq!(second["title"], "收发 2");
+    assert_eq!(second["title"], "收发 3");
     let terminal = call(
         &client,
         "new_page",
         serde_json::json!({ "plugin": "terminal" }),
     )
     .await;
-    assert_eq!(terminal["title"], "终端");
+    assert_eq!(terminal["title"], "终端 2");
     let terminal2 = call(
         &client,
         "new_page",
         serde_json::json!({ "plugin": "terminal" }),
     )
     .await;
-    assert_eq!(terminal2["title"], "终端 2");
+    assert_eq!(terminal2["title"], "终端 3");
 
     // pages 里的编号跟着位置走。
     let listed = pages(&client).await;
@@ -565,7 +567,7 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
             .iter()
             .map(|page| page.id.as_str())
             .collect::<Vec<_>>(),
-        ["gui:0", "gui:1", "gui:2", "gui:3"]
+        ["gui:0", "gui:1", "gui:2", "gui:3", "gui:4", "gui:5"]
     );
 
     instance.shutdown().await;
@@ -1311,7 +1313,8 @@ async fn read_screen(client: &LocalClient, page: &str) -> ScreenResult {
     serde_json::from_value(result).unwrap()
 }
 
-/// 外壳收到的下一条推送事件（页面的显示日志增量）。
+/// 外壳收到的下一条推送事件（页面的显示日志增量）。页面清单事件
+/// （[`CoreEvent::PagesChanged`]，票 19 起有）不是日志：跳过，别接错道。
 async fn next_event(ws: &mut Ws) -> CoreEvent {
     loop {
         let message = tokio::time::timeout(WAIT, ws.next())
@@ -1321,7 +1324,7 @@ async fn next_event(ws: &mut Ws) -> CoreEvent {
             .unwrap();
         match message {
             WsMessage::Text(text) => {
-                if let Ok(event) = serde_json::from_str::<CoreEvent>(&text) {
+                if let Ok(event @ CoreEvent::PageLog { .. }) = serde_json::from_str(&text) {
                     return event;
                 }
             }
@@ -1333,8 +1336,11 @@ async fn next_event(ws: &mut Ws) -> CoreEvent {
 
 /// 一条日志事件的文本。
 fn event_text(event: CoreEvent) -> String {
-    let CoreEvent::PageLog { text, .. } = event;
-    text
+    match event {
+        CoreEvent::PageLog { text, .. } => text,
+        // 页面清单事件另有人接；这里等的是日志。
+        CoreEvent::PagesChanged { .. } => String::new(),
+    }
 }
 
 /// 有没有事件在 `within` 这段时间里来。
@@ -1408,7 +1414,10 @@ async fn fragments_within_the_burst_window_merge_into_one_frame() {
     board.write(&probe, b"world").await;
 
     let event = next_event(&mut ui).await;
-    let CoreEvent::PageLog { page, seq, text } = event;
+    let (page, seq, text) = match event {
+        CoreEvent::PageLog { page, seq, text } => (page, seq, text),
+        other => panic!("等的是日志事件，来的是 {other:?}"),
+    };
     assert_eq!(page, PageId(1), "页号和流帧同一套（位置 + 1）");
     assert_eq!(seq, 1, "页面的第一条日志从 1 起");
     assert_eq!(text, "hello world\n", "两片并成一帧，一行一个换行");

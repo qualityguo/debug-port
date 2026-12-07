@@ -21,7 +21,8 @@ pub use methods::{
     DisconnectClientParams, DisconnectClientResult, ListDirParams, ListDirResult, LogParams,
     LogResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState, PagesResult,
     ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
-    ScreenParams, ScreenResult, SelectPathParams, SelectPathResult, SendChecksum, SendParams,
-    SendResult, SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams,
-    SetTermSizeResult, SettingsResult, UpdateOptionsParams, UpdateOptionsResult,
+    ReorderPagesParams, ReorderPagesResult, ScreenParams, ScreenResult, SelectPathParams,
+    SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo, SerialPortsResult,
+    SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult, UpdateOptionsParams,
+    UpdateOptionsResult,
 };

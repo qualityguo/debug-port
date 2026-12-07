@@ -126,7 +126,12 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [udpHistory, setUdpHistory] = useState<string[]>([])
 
   // ---- 显示日志的接续：序号、种子期的缓冲、自己连接的句柄 ----
-  const logRef = useRef({ seeded: false, lastSeq: 0, pending: [] as CoreEvent[] })
+  const logRef = useRef({
+    seeded: false,
+    lastSeq: 0,
+    // 攒着的显示日志增量：只有 page_log 一种（清单事件在连接层就分流了）。
+    pending: [] as Extract<CoreEvent, { event: 'page_log' }>[],
+  })
   const pageNumber = pageNumberOf(page.id)
   const connectionRef = useRef<CoreConnection | null>(null)
 

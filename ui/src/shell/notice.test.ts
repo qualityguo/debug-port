@@ -3,6 +3,7 @@ import { NoticeSlot } from './notice'
 
 // 状态栏的临时提示机制（票 18）：单槽，新提示顶掉旧的，几秒后自动消失。
 // 触发源（连接开、记录中、出错）由后续票接入；这里只钉机制本身。
+
 describe('NoticeSlot', () => {
   beforeEach(() => {
     vi.useFakeTimers()
