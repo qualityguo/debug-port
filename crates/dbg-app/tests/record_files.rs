@@ -318,6 +318,54 @@ async fn paused_display_also_stops_recording_like_the_old_flush_branch() {
 }
 
 #[tokio::test]
+async fn log_files_keep_the_prefix_even_when_display_log_mode_is_off() {
+    let (instance, mut board, client) = start_sr().await;
+    let dir = temp_dir("prefix-off");
+    let path = dir.join("recv.log");
+
+    // 显示日志模式关：屏幕路径不再有前缀。
+    call(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "log_mode": false }),
+    )
+    .await;
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "log").await;
+    board.write_all(b"NOPREFIX").await.unwrap();
+    let text = wait_for_file(&path, "落盘", |text| text.contains("NOPREFIX")).await;
+    let line = text.lines().next().unwrap_or_default();
+    assert!(
+        line.starts_with('['),
+        "显示模式关着，日志文件仍带前缀：{line}"
+    );
+    assert!(
+        line.contains("] [RX][GBK]NOPREFIX"),
+        "方向与字符集照旧：{line}"
+    );
+
+    // 同一刻的显示路径确实没有前缀：记录与显示解耦，这才是要锁的现状。
+    let shown = call(&client, "log", json!({ "page": "gui:0" })).await;
+    let shown = shown["text"].as_str().unwrap();
+    assert!(shown.contains("NOPREFIX"), "{shown:?}");
+    assert!(
+        !shown.contains('['),
+        "显示模式关：屏幕文本无前缀：{shown:?}"
+    );
+
+    // 行为待方案第 10 节第 17 条追认（旧版 _write_log 是显示模式关时落盘裸数据）；
+    // 若裁回旧版行为，改此测试与 write_record 一处。
+    record(&client, "gui:0", false, "log").await;
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
 async fn starting_a_record_without_a_path_or_with_an_unopenable_file_is_rejected() {
     let (instance, _board, client) = start_sr().await;
 
