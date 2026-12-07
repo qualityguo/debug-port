@@ -488,6 +488,138 @@ async fn connect_switches_a_terminal_page_between_serial_and_ssh_with_credential
 }
 
 #[tokio::test]
+async fn connect_switches_a_send_receive_page_between_the_four_types_breaking_the_old_connection() {
+    // 收发页换型（票 25）：`_connect` 的全语义对收发页生效——四种类型都开得出，
+    // 换型先断旧连接；页面信息里的标签照 PageInfo 的写法（连字符）。
+    let mut board = PtyPair::open().unwrap();
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", serde_json::json!({})).await;
+
+    // TCP Client：对本机监听端口开（异步建立，握手成功才转已打开）。
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client_port = listener.local_addr().unwrap().port();
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "conn_type": "tcp_client",
+            "host": "127.0.0.1",
+            "port": client_port,
+            "open": true,
+        }),
+    )
+    .await;
+    assert_eq!(info["conn_type"], "tcp-client");
+    wait_until_page(&client, "TCP Client 连上", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+    let (mut accepted, _) = listener.accept().await.unwrap();
+
+    // TCP Server：换型，旧连接先断（accept 到的那头看到 EOF）；监听打开即建立。
+    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "conn_type": "tcp-server",
+            "host": "127.0.0.1",
+            "port": server_port,
+            "open": true,
+        }),
+    )
+    .await;
+    assert_eq!(info["conn_type"], "tcp-server");
+    assert_eq!(info["state"], "open", "TCP Server 打开即建立");
+    use tokio::io::AsyncReadExt;
+    let mut eof = Vec::new();
+    tokio::time::timeout(WAIT, accepted.read_to_end(&mut eof))
+        .await
+        .expect("换型后旧的 client 连接该断")
+        .unwrap();
+
+    // 本机 client 连入 server 页：客户端列表进页面状态。
+    let mut incoming = TcpStream::connect(format!("127.0.0.1:{server_port}"))
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while pages(&client).await[0].clients.is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "连入的客户端一直没进页面状态"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // UDP：换型，server 断掉（连入的 client 看到 EOF），绑定打开即建立。
+    let probe = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let udp_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "conn_type": "udp",
+            "host": "127.0.0.1",
+            "port": udp_port,
+            "open": true,
+        }),
+    )
+    .await;
+    assert_eq!(info["conn_type"], "udp");
+    assert_eq!(info["state"], "open");
+    let mut eof = Vec::new();
+    tokio::time::timeout(WAIT, incoming.read_to_end(&mut eof))
+        .await
+        .expect("换型后 server 断开，连入的 client 该看到 EOF")
+        .unwrap();
+
+    // 串口：换到伪终端板子，字节两个方向都通。
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "conn_type": "serial",
+            "device": board.slave_path().to_string_lossy(),
+            "open": true,
+        }),
+    )
+    .await;
+    assert_eq!(info["conn_type"], "serial");
+    assert_eq!(info["state"], "open");
+    board.write(b"ping").unwrap();
+    let recv = dbg_core::wire::RecvParams {
+        page: "gui:0".into(),
+        max_bytes: 64,
+        timeout: 5.0,
+        peek: false,
+        clean: false,
+    };
+    assert_eq!(client.recv(recv).await.unwrap().text, "ping");
+
+    // 关得掉：连接关闭，板子那一头看到挂断。
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": false }),
+    )
+    .await;
+    assert_eq!(info["state"], "closed");
+    wait_hung_up(&mut board).await;
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
 async fn send_on_a_disconnected_terminal_page_reports_it() {
     let fixture = start().await;
     let client = fixture.client().await;

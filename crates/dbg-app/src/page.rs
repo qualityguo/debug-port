@@ -176,6 +176,54 @@ pub enum TermMode {
     Ssh,
 }
 
+/// 收发页 `connect` 的换型目标（旧版 conn_type_combo 的四格）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendReceiveType {
+    Serial,
+    TcpClient,
+    TcpServer,
+    Udp,
+}
+
+/// `connect` 的 conn_type 标签换成换型目标。页面信息里的标签是连字符
+/// （`tcp-client`），票面与旧版写法是下划线（`tcp_client`），两种都认。
+fn send_receive_type(label: &str) -> Result<SendReceiveType, String> {
+    match label.to_ascii_lowercase().replace('-', "_").as_str() {
+        "serial" => Ok(SendReceiveType::Serial),
+        "tcp_client" => Ok(SendReceiveType::TcpClient),
+        "tcp_server" => Ok(SendReceiveType::TcpServer),
+        "udp" => Ok(SendReceiveType::Udp),
+        other => Err(format!(
+            "不认识的连接类型: '{other}'(收发页可选: serial/tcp_client/tcp_server/udp)"
+        )),
+    }
+}
+
+/// `connect` 里网络目标的端口：必填，0 不算端口（旧版界面拦非法端口的接口侧等价）。
+fn connect_net_port(params: &ConnectParams) -> Result<u16, String> {
+    match params.port {
+        Some(0) | None => Err("端口非法：端口必须是 1..65535 的整数".to_owned()),
+        Some(port) => Ok(port),
+    }
+}
+
+impl SendReceiveMode {
+    /// 换型用的构造：网络三种的目标从 `connect` 的 host/port 来（旧版表单的值），
+    /// host 没给按 127.0.0.1（旧版 SSH 主机缺省的同一习惯）。
+    fn of_type(kind: SendReceiveType, params: &ConnectParams) -> Self {
+        let net = NetTarget {
+            host: params.host.clone().unwrap_or_else(|| "127.0.0.1".to_owned()),
+            port: connect_net_port(params).expect("换型前已校验过端口"),
+        };
+        match kind {
+            SendReceiveType::TcpClient => Self::TcpClient(net),
+            SendReceiveType::TcpServer => Self::TcpServer(net),
+            SendReceiveType::Udp => Self::Udp(net),
+            SendReceiveType::Serial => unreachable!("网络三型才走这里"),
+        }
+    }
+}
+
 /// 收发页的连接方式（旧版 conn_type_combo 的四格：串口 + 三种网络）。
 #[derive(Debug, Clone)]
 pub enum SendReceiveMode {
@@ -202,6 +250,26 @@ impl NetTarget {
             host: self.host.clone(),
             port: self.port,
         }
+    }
+}
+
+/// 页面现在的连接方式是不是这个换型目标（同型不算换）。
+fn matches_kind(kind: &PageKind, want: SendReceiveType) -> bool {
+    match kind {
+        PageKind::SendReceive { mode, .. } => matches!(
+            mode,
+            SendReceiveMode::Serial if want == SendReceiveType::Serial
+        ) || matches!(
+            mode,
+            SendReceiveMode::TcpClient(_) if want == SendReceiveType::TcpClient
+        ) || matches!(
+            mode,
+            SendReceiveMode::TcpServer(_) if want == SendReceiveType::TcpServer
+        ) || matches!(
+            mode,
+            SendReceiveMode::Udp(_) if want == SendReceiveType::Udp
+        ),
+        PageKind::Terminal { .. } => false,
     }
 }
 
@@ -833,27 +901,33 @@ impl PageSession {
     }
 
     /// `connect` 的全语义（旧版 ipc.py `_connect`，一步步照搬）：
+    /// 收发页按 conn_type 切四型（换型先断旧连接）、填网络目标与串口参数；
     /// 终端页先切 serial/ssh 并填凭据；指定设备时不在列表里就补进去再选，
-    /// 换设备或换模式先断旧连接；最后按 `open` 开关连接。
+    /// 换设备或换目标先断旧连接；最后按 `open` 开关连接。
     pub fn connect(&mut self, params: &ConnectParams, core: &CoreHandle) -> Result<bool, String> {
-        // 终端页：远程切换串口/SSH 模式（换模式先断开旧连接），
-        // 再填 SSH 凭据（等同人在界面上选择与输入）。
+        // 这次调用动手前的目标：收发页用它判断目标/参数动没动（动了且开着，旧连接先断）。
+        let before = self.current_device();
+        // conn_type：收发页切四型，终端页切串口/SSH（换型都先断开旧连接）。
         if let Some(conn_type) = &params.conn_type {
-            let want = if conn_type.eq_ignore_ascii_case("ssh") {
-                TermMode::Ssh
+            if matches!(self.kind, PageKind::SendReceive { .. }) {
+                self.switch_send_receive(conn_type, params)?;
             } else {
-                TermMode::Serial
-            };
-            let switching = matches!(
-                &self.kind,
-                PageKind::Terminal { mode, .. } if *mode != want
-            );
-            if switching {
-                if self.is_busy() {
-                    self.disconnect(); // 换模式先断开旧连接
-                }
-                if let PageKind::Terminal { mode, .. } = &mut self.kind {
-                    *mode = want;
+                let want = if conn_type.eq_ignore_ascii_case("ssh") {
+                    TermMode::Ssh
+                } else {
+                    TermMode::Serial
+                };
+                let switching = matches!(
+                    &self.kind,
+                    PageKind::Terminal { mode, .. } if *mode != want
+                );
+                if switching {
+                    if self.is_busy() {
+                        self.disconnect(); // 换模式先断开旧连接
+                    }
+                    if let PageKind::Terminal { mode, .. } = &mut self.kind {
+                        *mode = want;
+                    }
                 }
             }
         }
@@ -876,14 +950,19 @@ impl PageSession {
                 ssh.password = password.clone();
             }
         }
+        // 收发页：网络目标与串口参数（等同人在界面上填写），换型没带的目标从这里补。
+        self.refill_send_receive(params)?;
 
         let current = self.current_device();
         let need_switch = params
             .device
             .as_ref()
             .is_some_and(|device| Some(device.as_str()) != current.as_deref());
-        if self.is_open() && need_switch {
-            self.disconnect(); // 换设备先断开旧连接
+        // 收发页的目标或参数在这次调用里变了也算换（旧版「换设备或换模式先断旧连接」）；
+        // 终端页的凭据改动不算换（M0 起的语义，下次打开才生效）。
+        let changed = matches!(self.kind, PageKind::SendReceive { .. }) && current != before;
+        if self.is_open() && (need_switch || changed) {
+            self.disconnect(); // 换设备/换目标先断开旧连接
         }
         if need_switch {
             let serial = match &mut self.kind {
@@ -898,6 +977,55 @@ impl PageSession {
         }
         // 连接开关翻完之后连接在不在路上，调用方据此决定马上回答还是等事件。
         Ok(waits)
+    }
+
+    /// 收发页的 conn_type 换型（旧版 `_connect` 的切换对收发页这一半）：
+    /// 换型先断旧连接，网络三种的目标从 host/port 来（端口必填，等同旧版
+    /// 打开前拦非法端口）。
+    fn switch_send_receive(&mut self, label: &str, params: &ConnectParams) -> Result<(), String> {
+        let want = send_receive_type(label)?;
+        let switching = !matches_kind(&self.kind, want);
+        if !switching {
+            return Ok(());
+        }
+        // 网络三型的目标端口先校验：缺了或非法就报错，页面状态一个不动。
+        if want != SendReceiveType::Serial {
+            connect_net_port(params)?;
+        }
+        if self.is_busy() {
+            self.disconnect(); // 换型先断开旧连接
+        }
+        let PageKind::SendReceive { mode, .. } = &mut self.kind else {
+            unreachable!("调用方查过是收发页")
+        };
+        *mode = match want {
+            SendReceiveType::Serial => SendReceiveMode::Serial,
+            other => SendReceiveMode::of_type(other, params),
+        };
+        Ok(())
+    }
+
+    /// 收发页在同型下补填目标与串口参数：给了 host/port 就换网络目标，
+    /// 给了波特率等就换串口参数（等同人在界面上填写）。终端页没有这些。
+    fn refill_send_receive(&mut self, params: &ConnectParams) -> Result<(), String> {
+        let PageKind::SendReceive { mode, .. } = &mut self.kind else {
+            return Ok(());
+        };
+        if let SendReceiveMode::TcpClient(net)
+        | SendReceiveMode::TcpServer(net)
+        | SendReceiveMode::Udp(net) = mode
+        {
+            if let Some(host) = &params.host {
+                net.host = host.clone();
+            }
+            if let Some(port) = params.port {
+                if port == 0 {
+                    return Err("端口非法：端口必须是 1..65535 的整数".to_owned());
+                }
+                net.port = port;
+            }
+        }
+        Ok(())
     }
 
     /// 当前连的是什么（旧版 `current_device`）：串口设备路径，SSH 是 ssh:// 形状。
