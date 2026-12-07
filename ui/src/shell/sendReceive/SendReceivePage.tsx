@@ -8,10 +8,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PageInfo } from '../../generated/PageInfo'
 import type { CoreEvent } from '../../generated/CoreEvent'
+import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
 import type { SendChecksum } from '../../generated/SendChecksum'
 import { CoreConnection } from '../../protocol/connection'
 import { pageNumberOf } from '../../protocol/pages'
+import { FileDialog } from '../FileDialog'
 import {
   escapeForCore,
   intervalOr,
@@ -94,7 +96,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [locked, setLocked] = useState(false)
   const [rxCharset, setRxCharset] = useState('gbk')
   const [recordOn, setRecordOn] = useState(false)
-  const [recordKind, setRecordKind] = useState<RecordKind>('log')
+  /** 类型选择弹窗开着没有（旧版 send_receive.py：勾「记录」先弹这个）。 */
+  const [kindDialog, setKindDialog] = useState(false)
+  /** 弹窗里选下的类型，进文件对话框后用它开记录。 */
+  const [pendingKind, setPendingKind] = useState<RecordKind>('log')
   const receiveRef = useRef<HTMLTextAreaElement | null>(null)
 
   // ---- 发送区 ----
@@ -464,41 +469,94 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     await updateOptions({ autosend: on })
   }
 
-  // ---- 文件数据源：没选路径开启被拒绝（勾弹回并提示，提示是核心的原话） ----
-  const toggleSendFile = async (on: boolean) => {
-    setSendFile(on)
-    const ok = await updateOptions({ send_file_source: on })
-    if (on && !ok) {
-      setSendFile(false)
-    }
-  }
+  // ---- 文件选择对话框（票 22）：'source' = 数据源在挑文件，'record' = 记录在挑 ----
+  const [fileDialog, setFileDialog] = useState<null | 'record' | 'source'>(null)
 
-  // ---- 记录：勾选与类型挂点；没选路径核心拒绝，勾弹回并提示 ----
-  const toggleRecord = async (on: boolean) => {
+  /** 列目录的通路：对话框用页面自己的连接调 list_dir（ADR 0005）。 */
+  const listDir = useCallback(async (path?: string): Promise<ListDirResult> => {
+    const answer = await call('list_dir', { path: path ?? null })
+    if (!answer.ok) {
+      throw new Error(answer.error ?? '列目录失败')
+    }
+    return answer.result as ListDirResult
+  }, [call])
+
+  // ---- 文件数据源：勾选先开对话框挑文件（票 22 的流程）；取消勾选连路径一起 ----
+  // 清（旧 on_send_file_toggled(False) 的语义，send_file_path: '' 让核心两份状态
+  // 同步清掉）。保存 = select_path 存进核心，再开数据源。勾着开对话框：保存成功
+  // 才勾上，取消就还是没勾（界面状态和实际一致）。
+  const toggleSendFile = (on: boolean) => {
     if (!on) {
-      setRecordOn(false)
-      await call('record', { page: page.id, on: false })
-      notify('记录已停止')
+      setSendFile(false)
+      void updateOptions({ send_file_path: '', send_file_source: false })
       return
     }
-    const answer = await call('record', { page: page.id, on: true, kind: recordKind })
+    setFileDialog('source')
+  }
+
+  const pickSourceFile = async (path: string) => {
+    setFileDialog(null)
+    await call('select_path', { page: page.id, path })
+    const ok = await updateOptions({ send_file_source: true })
+    setSendFile(ok)
+  }
+
+  const cancelSourceFile = () => {
+    // 取消选择：什么都不选，勾保持没勾上（路径留在核心不动——记录可能用着）。
+    setFileDialog(null)
+  }
+
+  // 核心那头的选中路径被清（AI 经 update_options 给空路径、或别的入口
+  // select_path 空串）时数据源的勾跟着取消——路径与数据源是同一份状态的双向
+  // 同步（票 15 的语义）。只在「从有到无」的变化沿上取消：路径本来就没有不算。
+  // setState 挪到微任务里（效果里同步 setState 会级联渲染，lint 也拦）。
+  const lastPath = useRef<string | null | undefined>(page.selected_path)
+  useEffect(() => {
+    const previous = lastPath.current
+    lastPath.current = page.selected_path
+    if (previous != null && page.selected_path == null) {
+      void Promise.resolve().then(() => setSendFile(false))
+    }
+  }, [page.selected_path])
+
+  // ---- 记录：勾选先弹类型选择（旧版 on_record_toggled 的弹窗语义：数据文件/
+  // 日志文件两个按钮），选完进文件对话框挑位置；保存 = select_path 存进核心再
+  // 开记录。取消选择（类型弹窗或文件对话框）则「记录」自动取消勾选——界面状态
+  // 和实际一致；再勾选重新选。路径留在核心不动（数据源可能还用着它）。
+  const toggleRecord = (on: boolean) => {
+    if (!on) {
+      setRecordOn(false)
+      void call('record', { page: page.id, on: false }).then(() => notify('记录已停止'))
+      return
+    }
+    setKindDialog(true)
+  }
+
+  const chooseRecordKind = (kind: RecordKind) => {
+    setPendingKind(kind)
+    setKindDialog(false)
+    setFileDialog('record')
+  }
+
+  const cancelRecordKind = () => {
+    setKindDialog(false)
+  }
+
+  const pickRecordFile = async (path: string) => {
+    setFileDialog(null)
+    await call('select_path', { page: page.id, path })
+    const answer = await call('record', { page: page.id, on: true, kind: pendingKind })
     if (!answer.ok) {
       setRecordOn(false)
       notify(answer.error ?? '记录没开成')
       return
     }
-    const result = answer.result as { path?: string | null } | null
     setRecordOn(true)
-    notify(`记录中：${result?.path ?? ''}`)
+    notify(`记录中：${path}`)
   }
 
-  const changeRecordKind = async (kind: RecordKind) => {
-    setRecordKind(kind)
-    if (recordOn) {
-      // 记录中换类型：停了按新类型重开（旧版弹窗语义的界面侧等价）。
-      await call('record', { page: page.id, on: false })
-      await toggleRecord(true)
-    }
+  const cancelRecordFile = () => {
+    setFileDialog(null)
   }
 
   // ---- TCP Server 客户端栏：选一个或「全部」断开；断不存在的对端核心不出错 ----
@@ -878,29 +936,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               type="checkbox"
               className="opt-record"
               checked={recordOn}
-              onChange={(event) => void toggleRecord(event.target.checked)}
+              onChange={(event) => toggleRecord(event.target.checked)}
             />
             记录
-          </label>
-          <label>
-            <input
-              type="radio"
-              name={`record-kind-${page.id}`}
-              className="opt-record-data"
-              checked={recordKind === 'data'}
-              onChange={() => void changeRecordKind('data')}
-            />
-            数据文件
-          </label>
-          <label>
-            <input
-              type="radio"
-              name={`record-kind-${page.id}`}
-              className="opt-record-log"
-              checked={recordKind === 'log'}
-              onChange={() => void changeRecordKind('log')}
-            />
-            日志文件
           </label>
           <label>
             <input
@@ -1008,7 +1046,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               type="checkbox"
               className="opt-send-file"
               checked={sendFile}
-              onChange={(event) => void toggleSendFile(event.target.checked)}
+              onChange={(event) => toggleSendFile(event.target.checked)}
             />
             文件数据源
           </label>
@@ -1096,6 +1134,50 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         />
       </section>
       {renderMenu()}
+      {kindDialog && (
+        <div className="dialog-overlay">
+          <div className="record-kind-dialog" role="dialog" aria-label="选择记录类型">
+            <div className="file-dialog-title">记录类型</div>
+            <div className="record-kind-row">
+              <button
+                type="button"
+                className="record-kind-data"
+                onClick={() => chooseRecordKind('data')}
+              >
+                数据文件
+              </button>
+              <button
+                type="button"
+                className="record-kind-log"
+                onClick={() => chooseRecordKind('log')}
+              >
+                日志文件
+              </button>
+              <button type="button" className="record-kind-cancel" onClick={cancelRecordKind}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {fileDialog === 'record' && (
+        <FileDialog
+          title="选择记录文件"
+          initialName={page.selected_path ?? (pendingKind === 'data' ? 'recv_data.log' : 'recv.log')}
+          listDir={listDir}
+          onPick={(path) => void pickRecordFile(path)}
+          onCancel={cancelRecordFile}
+        />
+      )}
+      {fileDialog === 'source' && (
+        <FileDialog
+          title="选择数据源文件"
+          initialName={page.selected_path ?? ''}
+          listDir={listDir}
+          onPick={(path) => void pickSourceFile(path)}
+          onCancel={cancelSourceFile}
+        />
+      )}
     </div>
   )
 }
