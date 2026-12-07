@@ -406,6 +406,8 @@ test.describe('循环发送', () => {
       .poll(() => page.locator('.tx-count').innerText(), { timeout: 10_000 })
       .not.toBe(running)
     await page.locator('.opt-autosend').click()
+    // 停下来：轮询（500 毫秒）跟上、在途的最后一发落地，再取基准比对。
+    await page.waitForTimeout(700)
     const stopped = await page.locator('.tx-count').innerText()
     await page.waitForTimeout(300)
     expect(await page.locator('.tx-count').innerText()).toBe(stopped)
