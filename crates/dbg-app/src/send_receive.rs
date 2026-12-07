@@ -377,6 +377,11 @@ impl SendReceiveState {
 
     // ---- 发送路径（旧版 do_send：等同人点一次发送按钮） ----
 
+    /// 发送框内容（页面状态）：`pages`/回答里读回去（人机共享屏幕的读回半边）。
+    pub fn send_edit(&self) -> &str {
+        &self.send_edit
+    }
+
     /// 发送框填入文本：ASCII 模式、转义解析勾上（旧 `_send`：AI 文本走界面
     /// 同一套转义解析，人在发送框里看得见 AI 写了什么）。
     pub fn fill_text(&mut self, text: &str) {

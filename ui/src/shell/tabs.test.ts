@@ -17,6 +17,7 @@ function page(id: string, title: string, plugin: string): PageInfo {
     clients: [],
     rx_count: 0,
     tx_count: 0,
+    send_text: '',
   }
 }
 
