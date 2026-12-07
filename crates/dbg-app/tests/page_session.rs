@@ -967,7 +967,6 @@ fn recv_params(page: &str, timeout: f64) -> RecvParams {
 
 /// 收发页的选项更新调用，回答是改完之后的页面信息。
 async fn set_options(client: &LocalClient, options: UpdateOptionsParams) -> PageInfo {
-    let page = options.page.clone();
     let result = call(
         client,
         "update_options",

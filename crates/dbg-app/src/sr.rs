@@ -305,20 +305,10 @@ impl SrState {
         &self.rx_charset
     }
 
-    /// 发送字符集（票 14 的发送路径用它编码）。
-    pub fn tx_charset(&self) -> &str {
-        &self.tx_charset
-    }
-
     // ---- 计数 ----
 
     pub fn counters(&self) -> (u64, u64) {
         (self.rx_count, self.tx_count)
-    }
-
-    /// 发出去了 `n` 个字节（票 14 的发送路径记账）。
-    pub fn note_tx(&mut self, n: usize) {
-        self.tx_count += n as u64;
     }
 
     pub fn clear_counters(&mut self) {
