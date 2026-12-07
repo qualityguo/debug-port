@@ -100,6 +100,27 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
   })
 })
 
+test.describe('标签可拖动排序', () => {
+  test('标签可拖动排序，页面随标签移动', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 默认两页 + 加开一条收发页：三张标签。
+    await page.locator('.tab-add').click()
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+    await expect(tabOf(page, '收发 2')).toBeVisible()
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端', '收发 2'])
+
+    // 把「终端」拖到最前：标签次序变了，页面随之移动。
+    await tabOf(page, '终端').dragTo(tabOf(page, '收发'))
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['终端', '收发', '收发 2'])
+
+    // 再拖到末尾（落在收发 2 上）。
+    await tabOf(page, '终端').dragTo(tabOf(page, '收发 2'))
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '收发 2', '终端'])
+  })
+})
+
 test.describe('把标签全部关掉，空壳不被拦', () => {
   test('把标签全部关掉不被拦，外壳显示空壳态', async ({ shell }) => {
     const { page } = shell

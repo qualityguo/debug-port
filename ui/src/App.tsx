@@ -175,6 +175,23 @@ export default function App() {
     closePage(page)
   }
 
+  // 标签拖动排序（旧版 setMovable 的语义：标签可拖，页面随之移动）：拖起时记下
+  // 起手的位置，落在哪个标签上就挪到那个位置。真正动手的是核心的 reorder_pages
+  // ——引用按位置重算，标签次序随 pages_changed 事件回来。
+  const reorderPages = (from: number, to: number) => {
+    if (from === to) {
+      return
+    }
+    const connection = connectionRef.current
+    const page = pages[from]
+    if (connection === null || page === undefined) {
+      return
+    }
+    connection.call('reorder_pages', { page: page.id, to }).catch(() => {
+      notices.show('排序没成：和核心的连接断了')
+    })
+  }
+
   const renderPage = (page: PageInfo, active: boolean) => {
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
@@ -189,13 +206,26 @@ export default function App() {
   return (
     <main className="shell">
       <header className="tabbar">
-        {pages.map((page) => (
+        {pages.map((page, index) => (
           // 标签是个容器（旧版 setTabsClosable + setMovable 的实物）：点它选页，
-          // 点 × 关页——两件事别叠在一起，× 自己停住冒泡。
+          // 点 × 关页——两件事别叠在一起，× 自己停住冒泡；拖动排序也在这块上。
           <div
             key={page.id}
             className={`tab${page.id === current ? ' tab-current' : ''}`}
             onClick={() => setSelected(page.id)}
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.setData('text/plain', String(index))
+              event.dataTransfer.effectAllowed = 'move'
+            }}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault()
+              const from = Number(event.dataTransfer.getData('text/plain'))
+              if (Number.isInteger(from)) {
+                reorderPages(from, index)
+              }
+            }}
           >
             <span className="tab-title">{page.title}</span>
             <button
