@@ -8,6 +8,7 @@
 //! 空闲退出时长是新版新增的键（行为变化第 12 条），没有旧命名空间，放在顶层。
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// 历史列表上限（旧版 `hosts[:8]`）。
 pub const HISTORY_LIMIT: usize = 8;
@@ -29,7 +30,8 @@ pub fn remember_history(history: &[String], entry: &str) -> Vec<String> {
 pub const DEFAULT_IDLE_EXIT_SECONDS: u64 = 600;
 
 /// 全部设置。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[ts(export)]
 pub struct Settings {
     #[serde(default)]
     pub tabs: Tabs,
@@ -60,7 +62,8 @@ fn default_idle_exit_seconds() -> u64 {
 }
 
 /// 标签壳（旧键 `tabs/*`）。
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[ts(export)]
 pub struct Tabs {
     /// 上次开着页面的 key 列表，恢复时按它重建标签。
     #[serde(default)]
@@ -73,7 +76,8 @@ pub struct Tabs {
 }
 
 /// 网络模式（旧键 `net/*`）。
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[ts(export)]
 pub struct Net {
     /// 端口输入框的内容，空串 = 没填过。
     #[serde(default)]
@@ -87,7 +91,8 @@ pub struct Net {
 }
 
 /// 周期类输入（旧键 `input/*`）。
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[ts(export)]
 pub struct Input {
     /// 自动换行间隔，毫秒（第 10 节第 7 条：非法回退 3000 由页面判）。
     #[serde(default)]
@@ -98,7 +103,8 @@ pub struct Input {
 }
 
 /// 窗口布局（旧键 `window/*`）。
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[ts(export)]
 pub struct Window {
     /// 收发页分隔条的位置。
     #[serde(default)]
@@ -106,7 +112,8 @@ pub struct Window {
 }
 
 /// 指令页（旧键 `protocol/*`）。
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, TS)]
+#[ts(export)]
 pub struct Protocol {
     /// 上次打开的模板文件，启动时自动重载。
     #[serde(default)]

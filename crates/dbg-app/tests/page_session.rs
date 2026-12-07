@@ -6,7 +6,10 @@
 use std::time::Duration;
 
 use dbg_app::client::LocalClient;
-use dbg_app::{Options, serve, testutil::instance_dir};
+use dbg_app::{
+    Options, serve,
+    testutil::{instance_dir, settings_file},
+};
 use dbg_core::wire::{PageInfo, PageState};
 use dbg_transport::testutil::{PtyPair, SshTestServer};
 use dbg_transport::{NetSpec, SerialSpec, Spec};
@@ -29,6 +32,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
+        settings_path: Some(settings_file("page-session")),
         ui: Default::default(),
         pages: vec![
             Spec::Serial(SerialSpec {
@@ -61,6 +65,7 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
+        settings_path: Some(settings_file("page-session")),
         ui: Default::default(),
         pages,
     })
@@ -305,6 +310,10 @@ async fn an_unknown_method_error_lists_every_method_name() {
         "close_page",
         "read_at",
         "disconnect_client",
+        "get_settings",
+        "set_settings",
+        "list_serial_ports",
+        "list_addresses",
         "ping",
     ] {
         assert!(error.contains(method), "{error} 里没有 {method}");

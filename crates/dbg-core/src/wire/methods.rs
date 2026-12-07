@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::settings::Settings;
+
 /// 一行的 `id`，形如 `gui:0`。
 pub type PageRef = String;
 
@@ -233,4 +235,45 @@ pub struct DisconnectClientParams {
 #[ts(export)]
 pub struct DisconnectClientResult {
     pub clients: Vec<String>,
+}
+
+/// `list_serial_ports` 的回答：本机的串口设备，设备名加可得的描述。
+/// 没有串口的机器是空列表（旧版把 pyserial `comports()` 的结果直接填进下拉框）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SerialPortsResult {
+    pub ports: Vec<SerialPortInfo>,
+}
+
+/// 本机串口列表里的一条：设备名和可得的描述。USB 设备的描述取 product，
+/// 缺了退到 manufacturer；都给不出的（板上串口、PCI 之类）是 null——
+/// 「设备  描述」的格式化是页面（M4）的事，这层只把信息带上。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SerialPortInfo {
+    pub port: String,
+    pub description: Option<String>,
+}
+
+/// `list_addresses` 的回答：本机的 IPv4 地址，去重，回环地址排最后
+/// （旧版 `net.py` 的 `local_addresses`，TCP Server 选监听地址用）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AddressesResult {
+    pub addresses: Vec<String>,
+}
+
+/// `get_settings` 的回答：全量设置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsResult {
+    pub settings: Settings,
+}
+
+/// `set_settings` 的参数：全量写回。界面先读全量，改好再写回全量；
+/// 未知字段在读的时候已经丢了，写回的文件以这版模型为准。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetSettingsParams {
+    pub settings: Settings,
 }
