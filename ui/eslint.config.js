@@ -12,12 +12,17 @@ export default defineConfig([
     extends: [
       js.configs.recommended,
       tseslint.configs.recommended,
-      reactHooks.configs.flat.recommended,
       reactRefresh.configs.vite,
     ],
     languageOptions: {
       globals: globals.browser,
     },
+  },
+  {
+    // react-hooks 只挂在 React 代码上：e2e 夹具里也有个 `use`（Playwright 的
+    // 夹具出口，不是 React 钩子），别让它挨拳。
+    files: ['src/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat.recommended],
   },
   {
     // e2e 跑在 Node 里（spawn 实例、读发现文件），用 Node 的全局名。
