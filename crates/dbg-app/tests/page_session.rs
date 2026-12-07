@@ -611,8 +611,70 @@ async fn new_page_rejects_the_instruction_page_explicitly() {
     instance.shutdown().await;
 }
 
-// ---- `close_page`、TCP Server 客户端、`read_at` 补字节：
-//      留给后续小步。
+// ---- `close_page`：关页断连、余下页面按位置重新编号 ----
+
+#[tokio::test]
+async fn close_page_closes_the_connection_and_the_rest_renumber() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    // 三条页面：gui:0 串口、gui:1 SSH、gui:2 再开一条终端页。
+    let extra = call(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "terminal" }),
+    )
+    .await;
+    assert_eq!(extra["id"], "gui:2");
+
+    // 关掉连接中的 gui:1（SSH 页），不弹确认（旧版 IPC 语义）。
+    let result = call(
+        &client,
+        "close_page",
+        serde_json::json!({ "page": "gui:1" }),
+    )
+    .await;
+    assert_eq!(result["closed"], "gui:1");
+    assert_eq!(result["title"], "终端 2");
+    assert_eq!(result["had_connection"], true);
+    assert_eq!(result["remaining"], 2);
+
+    // 板子那一头看到断开：连接随关页收尾。
+    fixture.ssh_board.wait_for_disconnect().await;
+
+    // 余下页面按位置重新编号：原 gui:2 的页面现在占 gui:1（旧断言「序号前移」）。
+    let listed = pages(&client).await;
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[1].id, "gui:1");
+    assert_eq!(listed[1].title, "终端 3");
+    // 串口页不受影响。
+    assert_eq!(listed[0].id, "gui:0");
+    assert_eq!(listed[0].state, PageState::Open);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn close_page_on_a_missing_page_is_an_error_not_a_crash() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 附录 C 第 13 条的行为修正：旧版这里直接崩，新接口校验页号。
+    let error = call_err(
+        &client,
+        "close_page",
+        serde_json::json!({ "page": "gui:9" }),
+    )
+    .await;
+    assert_eq!(error, "页面不存在: gui:9(共 2 个页面)");
+
+    // 报错之后核心照常服务，页面一张不少。
+    assert!(client.call("ping", serde_json::json!({})).await.ok);
+    assert_eq!(pages(&client).await.len(), 2);
+
+    fixture.instance.shutdown().await;
+}
+
+// ---- TCP Server 客户端、`read_at` 补字节：留给后续小步。
 
 // ---- 类型化命令按页面种类分发 ----
 
