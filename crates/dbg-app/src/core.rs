@@ -31,7 +31,9 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
-use crate::page::{ConnMsg, PageCommand, PageKey, PageKind, PageSession, SrMode, TermMode};
+use crate::page::{
+    ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode,
+};
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
@@ -1091,9 +1093,9 @@ impl Core {
         }
         let kind = match params.plugin.as_deref().unwrap_or("send_receive") {
             "send_receive" => PageKind::SendReceive {
-                mode: SrMode::Serial,
+                mode: SendReceiveMode::Serial,
                 serial: Default::default(),
-                sr: Box::new(crate::sr::SrState::new()),
+                sr: Box::new(crate::send_receive::SendReceiveState::new()),
             },
             "terminal" => PageKind::Terminal {
                 serial: Default::default(),

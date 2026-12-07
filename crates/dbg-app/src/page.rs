@@ -25,7 +25,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::core::{CoreHandle, ToCore};
-use crate::sr::SrState;
+use crate::send_receive::SendReceiveState;
 
 /// 页面会话的稳定键：创建时从 1 依次分，关页不回收。连接守护拿它认路，
 /// 外壳的读游标也按它记账。流帧头上的页号不是它——那是按位置编的（见 core.rs）。
@@ -86,11 +86,11 @@ pub enum PageCommand {
 /// 按 `do_send`/`send_bytes` 的属性分派，这里改成显式的种类）。
 pub enum PageKind {
     /// 收发页：按帧收发数据的页面种类。接收路径（分片合并、显示日志、计数、
-    /// 选项）在 [`SrState`]；发送路径在票 14 落。
+    /// 选项）在 [`SendReceiveState`]；发送路径在票 14 落。
     SendReceive {
-        mode: SrMode,
+        mode: SendReceiveMode,
         serial: SerialSide,
-        sr: Box<SrState>,
+        sr: Box<SendReceiveState>,
     },
     /// 终端页：交互式终端。第一个立起来的实体种类，M0 的键入路径在这里。
     Terminal {
@@ -178,7 +178,7 @@ pub enum TermMode {
 
 /// 收发页的连接方式（旧版 conn_type_combo 的四格：串口 + 三种网络）。
 #[derive(Debug, Clone)]
-pub enum SrMode {
+pub enum SendReceiveMode {
     Serial,
     TcpClient(NetTarget),
     TcpServer(NetTarget),
@@ -297,17 +297,17 @@ impl PageKind {
                 mode: TermMode::Ssh,
                 term: Box::new(TermScreen::default()),
             },
-            Spec::TcpClient(net) => PageKind::send_receive(SrMode::TcpClient(net.into())),
-            Spec::TcpServer(net) => PageKind::send_receive(SrMode::TcpServer(net.into())),
-            Spec::Udp(net) => PageKind::send_receive(SrMode::Udp(net.into())),
+            Spec::TcpClient(net) => PageKind::send_receive(SendReceiveMode::TcpClient(net.into())),
+            Spec::TcpServer(net) => PageKind::send_receive(SendReceiveMode::TcpServer(net.into())),
+            Spec::Udp(net) => PageKind::send_receive(SendReceiveMode::Udp(net.into())),
         }
     }
 
-    fn send_receive(mode: SrMode) -> Self {
+    fn send_receive(mode: SendReceiveMode) -> Self {
         PageKind::SendReceive {
             mode,
             serial: SerialSide::default(),
-            sr: Box::new(SrState::new()),
+            sr: Box::new(SendReceiveState::new()),
         }
     }
 
@@ -362,7 +362,7 @@ pub struct PageSession {
     last_target: Option<String>,
     /// 选中的本地路径（旧版记录文件和数据源共用的那份）：存在核心里，外壳刷新后还在。
     selected_path: Option<String>,
-    /// 终端页开着的记录。收发页的记录在 [`SrState`] 里（接收/发送路径都要写）。
+    /// 终端页开着的记录。收发页的记录在 [`SendReceiveState`] 里（接收/发送路径都要写）。
     terminal_record: Option<TerminalRecord>,
 }
 
@@ -405,16 +405,16 @@ impl PageSession {
             PageKind::SendReceive { mode, serial, sr } => (
                 "send_receive",
                 match mode {
-                    SrMode::Serial => "serial",
-                    SrMode::TcpClient(_) => "tcp-client",
-                    SrMode::TcpServer(_) => "tcp-server",
-                    SrMode::Udp(_) => "udp",
+                    SendReceiveMode::Serial => "serial",
+                    SendReceiveMode::TcpClient(_) => "tcp-client",
+                    SendReceiveMode::TcpServer(_) => "tcp-server",
+                    SendReceiveMode::Udp(_) => "udp",
                 },
                 match mode {
-                    SrMode::Serial => serial.device.clone().unwrap_or_default(),
-                    SrMode::TcpClient(net) | SrMode::TcpServer(net) | SrMode::Udp(net) => {
-                        net.display()
-                    }
+                    SendReceiveMode::Serial => serial.device.clone().unwrap_or_default(),
+                    SendReceiveMode::TcpClient(net)
+                    | SendReceiveMode::TcpServer(net)
+                    | SendReceiveMode::Udp(net) => net.display(),
                 },
                 // send 的发送路径在票 14 落地，screen 随票 13（旧版两页都报全量）。
                 vec!["send".to_owned(), "recv".to_owned(), "screen".to_owned()],
@@ -625,7 +625,7 @@ impl PageSession {
     }
 
     /// 取走攒下的日志增量：核心统一推给订阅的外壳。
-    pub fn drain_appends(&mut self) -> Vec<crate::sr::LogAppend> {
+    pub fn drain_appends(&mut self) -> Vec<crate::send_receive::LogAppend> {
         match &mut self.kind {
             PageKind::SendReceive { sr, .. } => sr.drain_appends(),
             PageKind::Terminal { .. } => Vec::new(),
@@ -805,7 +805,7 @@ impl PageSession {
             (&self.kind, self.clients.is_empty()),
             (
                 PageKind::SendReceive {
-                    mode: SrMode::TcpServer(_),
+                    mode: SendReceiveMode::TcpServer(_),
                     ..
                 },
                 true
@@ -814,7 +814,7 @@ impl PageSession {
         // TX 行的对端一栏：UDP 是目标主机（旧版 remote_edit 的值），其余留空。
         let peer = match &self.kind {
             PageKind::SendReceive {
-                mode: SrMode::Udp(net),
+                mode: SendReceiveMode::Udp(net),
                 ..
             } => net.display(),
             _ => String::new(),
@@ -903,10 +903,10 @@ impl PageSession {
     fn current_device(&self) -> Option<String> {
         match &self.kind {
             PageKind::SendReceive { mode, serial, .. } => match mode {
-                SrMode::Serial => serial.device.clone(),
-                SrMode::TcpClient(net) | SrMode::TcpServer(net) | SrMode::Udp(net) => {
-                    Some(net.display())
-                }
+                SendReceiveMode::Serial => serial.device.clone(),
+                SendReceiveMode::TcpClient(net)
+                | SendReceiveMode::TcpServer(net)
+                | SendReceiveMode::Udp(net) => Some(net.display()),
             },
             PageKind::Terminal {
                 mode, serial, ssh, ..
@@ -959,10 +959,10 @@ impl PageSession {
     fn connection_spec(&self) -> Option<Spec> {
         match &self.kind {
             PageKind::SendReceive { mode, serial, .. } => match mode {
-                SrMode::Serial => serial.spec(),
-                SrMode::TcpClient(net) => Some(Spec::TcpClient(net.net_spec())),
-                SrMode::TcpServer(net) => Some(Spec::TcpServer(net.net_spec())),
-                SrMode::Udp(net) => Some(Spec::Udp(net.net_spec())),
+                SendReceiveMode::Serial => serial.spec(),
+                SendReceiveMode::TcpClient(net) => Some(Spec::TcpClient(net.net_spec())),
+                SendReceiveMode::TcpServer(net) => Some(Spec::TcpServer(net.net_spec())),
+                SendReceiveMode::Udp(net) => Some(Spec::Udp(net.net_spec())),
             },
             PageKind::Terminal {
                 mode, serial, ssh, ..

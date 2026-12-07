@@ -97,13 +97,13 @@ impl DisplayLog {
 }
 
 /// 开着的记录：文件句柄和所选类型。停止记录或关页时整个丢掉，句柄随之关闭。
-struct SrRecord {
+struct SendReceiveRecord {
     file: RecordFile,
     kind: RecordKind,
 }
 
 /// 收发页的实体状态。归 [`crate::page::PageSession`] 所有，核心消息循环之外谁都不碰。
-pub struct SrState {
+pub struct SendReceiveState {
     // ---- 接收设置（旧版左侧设置栏） ----
     /// HEX 显示：整帧一行 `DE AD 01`。日志模式开时这项不参与显示。
     hex: bool,
@@ -159,13 +159,13 @@ pub struct SrState {
     tx_count: u64,
 
     /// 开着的记录文件。路径由页面存着，记录与数据源共用。
-    record: Option<SrRecord>,
+    record: Option<SendReceiveRecord>,
 
     /// 待推送的日志增量：核心处理完手头这条消息后统一取走，推给订阅的外壳。
     pending: Vec<LogAppend>,
 }
 
-impl SrState {
+impl SendReceiveState {
     pub fn new() -> Self {
         Self {
             hex: false,
@@ -204,7 +204,7 @@ impl SrState {
         if self.record.is_some() {
             return Err("已在记录中，先停止记录".to_owned());
         }
-        self.record = Some(SrRecord {
+        self.record = Some(SendReceiveRecord {
             file: RecordFile::open(path)?,
             kind,
         });
@@ -629,8 +629,8 @@ mod tests {
     use super::*;
 
     /// 不带定时器的裸实体：定时器用的 `Instant` 只有 next_deadline 的观察需要。
-    fn sr() -> SrState {
-        SrState::new()
+    fn sr() -> SendReceiveState {
+        SendReceiveState::new()
     }
 
     #[test]
@@ -672,7 +672,7 @@ mod tests {
     }
 
     /// 日志模式关、自动换行开的实体，好让追加给换行定时器上弦。
-    fn wrapping_sr(interval_ms: Option<u32>) -> SrState {
+    fn wrapping_sr(interval_ms: Option<u32>) -> SendReceiveState {
         let mut state = sr();
         state
             .set_options(
@@ -730,7 +730,7 @@ mod tests {
 
     // ---- 循环发送的周期校验（附录 C 第 4 条的行为修正：非法回 3000，不是 200） ----
 
-    use crate::sr::{
+    use crate::send_receive::{
         AUTOSEND_INTERVAL_DEFAULT_MS, AUTOSEND_INTERVAL_MAX_MS, AUTOSEND_INTERVAL_MIN_MS,
     };
 
