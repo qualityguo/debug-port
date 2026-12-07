@@ -377,7 +377,7 @@ impl PageSession {
     /// `connect` 的全语义（旧版 ipc.py `_connect`，一步步照搬）：
     /// 终端页先切 serial/ssh 并填凭据；指定设备时不在列表里就补进去再选，
     /// 换设备或换模式先断旧连接；最后按 `open` 开关连接。
-    pub fn connect(&mut self, params: &ConnectParams, core: &CoreHandle) -> Result<(), String> {
+    pub fn connect(&mut self, params: &ConnectParams, core: &CoreHandle) -> Result<bool, String> {
         // 终端页：远程切换串口/SSH 模式（换模式先断开旧连接），
         // 再填 SSH 凭据（等同人在界面上选择与输入）。
         if let Some(conn_type) = &params.conn_type {
@@ -434,10 +434,12 @@ impl PageSession {
             let device = params.device.as_deref().expect("上面查过有 device");
             serial.select(device);
         }
+        let mut waits = false;
         if self.is_busy() != params.open {
-            self.toggle(core)?;
+            waits = self.toggle(core)?;
         }
-        Ok(())
+        // 连接开关翻完之后连接在不在路上，调用方据此决定马上回答还是等事件。
+        Ok(waits)
     }
 
     /// 当前连的是什么（旧版 `current_device`）：串口设备路径，SSH 是 ssh:// 形状。
@@ -457,24 +459,29 @@ impl PageSession {
     }
 
     /// 等同按一次「打开/关闭连接」按钮（旧版 toggle_port/toggle_conn）。
-    fn toggle(&mut self, core: &CoreHandle) -> Result<(), String> {
+    /// 返回连接是否还在路上：只有同步建立的四种要等，TCP Client 和关闭都不用等。
+    fn toggle(&mut self, core: &CoreHandle) -> Result<bool, String> {
         if self.is_busy() {
             self.disconnect();
+            Ok(false)
         } else {
-            self.open_connection(core)?;
+            self.open_connection(core)
         }
-        Ok(())
     }
 
     /// 打开这条页面的连接：按种类和配置建 Spec，状态进「连接中」，
     /// 连接守护在后台把它带到「已打开」或带回「已关闭」。
-    pub fn open_connection(&mut self, core: &CoreHandle) -> Result<(), String> {
+    ///
+    /// 返回连接是不是还在路上：TCP Client 是唯一异步建立的（打开立即返回，
+    /// 握手成功才转已打开），其余四种打开返回时就已经建立。
+    pub fn open_connection(&mut self, core: &CoreHandle) -> Result<bool, String> {
         let spec = self
             .connection_spec()
             .ok_or_else(|| "没有选择串口设备".to_owned())?;
+        let waits_establishment = !matches!(spec, Spec::TcpClient(_));
         self.phase = Phase::Connecting;
         self.guard = Some(spawn_guard(self.key, spec, core.clone()));
-        Ok(())
+        Ok(waits_establishment)
     }
 
     /// 按种类和当前配置建连接的 Spec。

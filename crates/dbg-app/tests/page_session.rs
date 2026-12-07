@@ -11,7 +11,6 @@ use dbg_core::wire::{PageInfo, PageState};
 use dbg_transport::testutil::{PtyPair, SshTestServer};
 use dbg_transport::{NetSpec, SerialSpec, Spec};
 use serde_json::Value;
-use tokio::net::TcpStream;
 
 /// 另一头动作最多等这么久。
 const WAIT: Duration = Duration::from_secs(5);
@@ -249,15 +248,7 @@ async fn a_tcp_client_page_that_cannot_reach_its_board_stays_unopened() {
 async fn a_serial_unplug_returns_the_page_to_closed_with_the_reason() {
     // 自己起夹具：板子（伪终端对整个）要在测试中途整个丢掉，充当「拔出」。
     let board = PtyPair::open().unwrap();
-    let instance = start_with(vec![Spec::Serial(SerialSpec {
-        port: board.slave_path().to_string_lossy().into_owned(),
-        baud: 115_200,
-        data_bits: dbg_transport::DataBits::Eight,
-        parity: dbg_transport::Parity::None,
-        stop_bits: dbg_transport::StopBits::One,
-        flow_control: dbg_transport::FlowControl::None,
-    })])
-    .await;
+    let instance = start_with(vec![serial_spec(&board)]).await;
     board.wait_until_raw(WAIT).await.unwrap();
     let client = LocalClient::connect(instance.addr(), instance.token())
         .await
@@ -323,11 +314,188 @@ async fn an_unknown_method_error_lists_every_method_name() {
     fixture.instance.shutdown().await;
 }
 
-// 留给后续小步：send 按种类分发、connect、new_page、close_page、
-// TCP Server 客户端、read_at 补字节。
+// ---- `connect`：连接开关的全语义（旧版 ipc.py `_connect`） ----
 
-#[allow(dead_code)]
-async fn unused(_: &TcpStream) {}
+fn serial_spec(board: &PtyPair) -> Spec {
+    Spec::Serial(SerialSpec {
+        port: board.slave_path().to_string_lossy().into_owned(),
+        baud: 115_200,
+        data_bits: dbg_transport::DataBits::Eight,
+        parity: dbg_transport::Parity::None,
+        stop_bits: dbg_transport::StopBits::One,
+        flow_control: dbg_transport::FlowControl::None,
+    })
+}
+
+
+/// 板子那一头是不是已经看到挂断（先放掉夹具自己那份从端）。
+async fn wait_hung_up(board: &mut PtyPair) {
+    board.release_slave();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !board.is_hung_up().unwrap() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "连接断了，板子那一头却一直没看到挂断"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn connect_toggles_the_connection_open_and_closed() {
+    let mut fixture = start().await;
+    let client = fixture.client().await;
+
+    // 关：连接断开，板子那一头看到挂断。
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": false }),
+    )
+    .await;
+    assert_eq!(info["state"], "closed");
+    wait_hung_up(&mut fixture.serial_board).await;
+
+    // 开：页面回到已打开，字节照常两个方向都通。
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": true }),
+    )
+    .await;
+    assert_eq!(info["state"], "open");
+    fixture.serial_board.write(b"ping").unwrap();
+    let recv = dbg_core::wire::RecvParams {
+        page: "gui:0".into(),
+        max_bytes: 64,
+        timeout: 5.0,
+        peek: false,
+        clean: false,
+    };
+    assert_eq!(client.recv(recv).await.unwrap().text, "ping");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn connect_switches_devices_disconnecting_the_old_connection_first() {
+    let mut fixture = start().await;
+    let client = fixture.client().await;
+    let second = PtyPair::open().unwrap();
+
+    // 指定新设备：不在枚举列表里就补进去再选，连着先断旧连接。
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "open": true,
+            "device": second.slave_path().to_string_lossy(),
+        }),
+    )
+    .await;
+
+    assert_eq!(info["id"], "gui:0", "返回切完之后的页面信息，id 照参数");
+    assert_eq!(info["state"], "open");
+    assert_eq!(
+        info["target"],
+        second.slave_path().to_string_lossy().as_ref() as &str
+    );
+    // 旧设备的连接断了（旧版「换设备先断开旧连接」）。
+    wait_hung_up(&mut fixture.serial_board).await;
+
+    // 键入走的是新设备。
+    let page_input = dbg_core::wire::SendParams {
+        page: "gui:0".into(),
+        text: Some("to new board".into()),
+        hex: None,
+        append_newline: false,
+    };
+    call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
+    assert_eq!(second.read(12, WAIT).await.unwrap(), b"to new board");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn connect_switches_a_terminal_page_between_serial_and_ssh_with_credentials() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 终端页切到 SSH 并填凭据（等同人在界面上选择与输入），打开连上。
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "conn_type": "ssh",
+            "host": "127.0.0.1",
+            "port": fixture.ssh_board.addr().port(),
+            "user": "root",
+            "password": "secret",
+            "open": true,
+        }),
+    )
+    .await;
+    assert_eq!(info["conn_type"], "ssh");
+    assert_eq!(info["state"], "open");
+    assert_eq!(
+        info["target"],
+        format!("ssh://root@127.0.0.1:{}", fixture.ssh_board.addr().port())
+    );
+
+    // 键入路径在 SSH 那头照样到得了。
+    let page_input = dbg_core::wire::SendParams {
+        page: "gui:0".into(),
+        text: Some("ls".into()),
+        hex: None,
+        append_newline: false,
+    };
+    call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
+    assert_eq!(fixture.ssh_board.received(2).await, b"ls");
+
+    // 切回串口：SSH 那头看到断开，页面连回原来的设备。
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "conn_type": "serial", "open": true }),
+    )
+    .await;
+    assert_eq!(info["conn_type"], "serial");
+    assert_eq!(
+        info["target"],
+        serde_json::json!(fixture.serial_board.slave_path().to_string_lossy().as_ref() as &str)
+    );
+    fixture.ssh_board.wait_for_disconnect().await;
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_on_a_disconnected_terminal_page_reports_it() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    call(
+        &client,
+        "connect",
+        serde_json::json!({ "page": "gui:0", "open": false }),
+    )
+    .await;
+
+    let error = call_err(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:0", "text": "hi" }),
+    )
+    .await;
+    assert_eq!(error, "终端页未连接");
+
+    fixture.instance.shutdown().await;
+}
+
+// ---- `new_page`、`close_page`、TCP Server 客户端、`read_at` 补字节：
+//      留给后续小步。
 
 // ---- 类型化命令按页面种类分发 ----
 

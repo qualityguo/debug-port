@@ -16,7 +16,7 @@ use bytes::Bytes;
 use dbg_core::hex::to_hex_display;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DisconnectClientParams,
+    ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
     DisconnectClientResult, Frame, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
     ReadAtResult, RecvParams, RecvResult, Request, Response, SendParams,
 };
@@ -29,6 +29,15 @@ use crate::page::{ConnMsg, PageCommand, PageKey, PageKind, PageSession, SrMode, 
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
+
+/// 扣着没答的 connect：连接事件到了再拿页面信息回答（同步建立的连接，
+/// 回答里已打开/已关闭得是事实，旧版开关的动作完成才回话）。
+struct PendingConnect {
+    key: PageKey,
+    id: Option<u64>,
+    page_ref: String,
+    reply: oneshot::Sender<Response>,
+}
 
 /// 外壳的编号，实例内不重复。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -146,6 +155,8 @@ struct Core {
     /// 页面在 `pages` 里的位置就是它的引用：`gui:0` 是第一个。
     pages: Vec<PageSession>,
     shells: Vec<Shell>,
+    /// 扣着没答的 connect。
+    pending_connects: Vec<PendingConnect>,
     /// 每个种类开过几个页面，命名用（旧版 `_counters`）。
     counters: HashMap<&'static str, usize>,
     /// 下一个页面会话的稳定键。
@@ -168,6 +179,7 @@ impl Core {
         Core {
             pages: Vec::new(),
             shells: Vec::new(),
+            pending_connects: Vec::new(),
             counters: HashMap::new(),
             next_key: 1,
             handle,
@@ -212,12 +224,16 @@ impl Core {
                 if let Some(session) = self.session_mut(page) {
                     session.note_open(writer);
                 }
+                // 连接开好了，等它开好的 connect 就有答案了。
+                self.settle_connects(page);
             }
             ToCore::BoardData { page, data } => self.on_board_data(page, data),
             ToCore::BoardError { page, reason } => {
                 if let Some(session) = self.session_mut(page) {
                     session.note_closed(reason.clone());
                 }
+                // 没接通也算有答案：照旧版，错误报出来，页面信息里如实写。
+                self.settle_connects(page);
                 tracing::warn!(page = page.0, reason, "页面的连接结束了");
             }
             ToCore::BoardClients { page, clients } => {
@@ -246,7 +262,8 @@ impl Core {
                 request,
                 reply,
             } => {
-                let _ = reply.send(self.dispatch(shell, request));
+                // connect 可能要等连接事件才有答案，回答由 dispatch 自己发。
+                self.dispatch(shell, request, reply);
             }
         }
     }
@@ -277,30 +294,32 @@ impl Core {
     }
 
     /// 外壳调用的方法。名字和语义沿用旧版 `ipc.py`。
-    fn dispatch(&mut self, shell: ShellId, request: Request) -> Response {
+    fn dispatch(&mut self, shell: ShellId, request: Request, reply: oneshot::Sender<Response>) {
         // 没给参数按空对象对待。
         let params = if request.params.is_null() {
             json!({})
         } else {
             request.params
         };
-        match request.method.as_str() {
-            "ping" => Response::ok(request.id, json!({ "pong": true, "gui": true })),
-            "pages" => self.list_pages(request.id),
-            "send" => self.send(request.id, params),
-            "recv" => self.recv(shell, request.id, params),
-            "connect" => self.connect(request.id, params),
-            "new_page" => self.new_page(request.id, params),
-            "close_page" => self.close_page(request.id, params),
-            "read_at" => self.read_at(request.id, params),
-            "disconnect_client" => self.disconnect_client(request.id, params),
+        let id = request.id;
+        let answer = match request.method.as_str() {
+            "ping" => Response::ok(id, json!({ "pong": true, "gui": true })),
+            "pages" => self.list_pages(id),
+            "send" => self.send(id, params),
+            "recv" => self.recv(shell, id, params),
+            "connect" => return self.connect(id, params, reply),
+            "new_page" => self.new_page(id, params),
+            "close_page" => self.close_page(id, params),
+            "read_at" => self.read_at(id, params),
+            "disconnect_client" => self.disconnect_client(id, params),
             other => Response::error(
-                request.id,
+                id,
                 format!(
                     "未知方法: '{other}'(pages/send/recv/connect/new_page/close_page/read_at/disconnect_client/ping)"
                 ),
             ),
-        }
+        };
+        let _ = reply.send(answer);
     }
 
     /// 找页面（旧版 `ipc.py` 的 `_find_page`：id 形状、序号、范围各说各的错）。
@@ -387,20 +406,82 @@ impl Core {
     }
 
     /// `connect`：连接开关的全语义。返回切完之后的页面信息，`id` 照参数的写法。
-    fn connect(&mut self, id: Option<u64>, params: Value) -> Response {
+    ///
+    /// 旧版的连接开关在四种同步建立的连接上是打开动作完成才回来的（串口是
+    /// 同步打开，回答里 connected 已经是真的），只有 TCP Client 打开立即返回。
+    /// 这里照这个语义：同步建立的 connect 扣下回答，等连接事件来了再答；
+    /// TCP Client 的马上答「连接中」。
+    fn connect(&mut self, id: Option<u64>, params: Value, reply: oneshot::Sender<Response>) {
         let params: ConnectParams = match serde_json::from_value(params) {
             Ok(params) => params,
-            Err(error) => return Response::error(id, format!("connect 的参数不对：{error}")),
+            Err(error) => {
+                let _ = reply.send(Response::error(id, format!("connect 的参数不对：{error}")));
+                return;
+            }
         };
         let index = match self.find_page(&params.page) {
             Ok(index) => index,
-            Err(error) => return Response::error(id, error),
+            Err(error) => {
+                let _ = reply.send(Response::error(id, error));
+                return;
+            }
         };
-        let info = match self.pages[index].connect(&params, &self.handle) {
-            Ok(()) => self.pages[index].info(params.page.clone()),
-            Err(error) => return Response::error(id, error),
-        };
-        to_response::<ConnectResult>(id, info)
+        // 同一页面上还欠着的 connect 先按现状回答，别压着旧问题。
+        self.settle_connects(self.pages[index].key());
+        match self.pages[index].connect(&params, &self.handle) {
+            Err(error) => {
+                let _ = reply.send(Response::error(id, error));
+            }
+            Ok(false) => {
+                // 马上能答的：开关动作已经翻完（关闭、TCP Client 的打开），拿现状回答。
+                let info = self.pages[index].info(params.page.clone());
+                let _ = reply.send(Response::ok(id, serde_json::to_value(info).unwrap()));
+            }
+            Ok(true) => {
+                let key = self.pages[index].key();
+                self.pending_connects.push(PendingConnect {
+                    key,
+                    id,
+                    page_ref: params.page,
+                    reply,
+                });
+            }
+        }
+    }
+
+    /// 某个页面的连接事件到了，把它欠着的 connect 都答掉：拿着此刻的页面信息回答。
+    fn settle_connects(&mut self, key: PageKey) {
+        let mut rest = Vec::new();
+        std::mem::swap(&mut rest, &mut self.pending_connects);
+        for pending in rest {
+            if pending.key != key {
+                self.pending_connects.push(pending);
+                continue;
+            }
+            let index = match self.find_page(&pending.page_ref) {
+                Ok(index) => index,
+                // 页面被关了：按现状如实回答。
+                Err(_) => self.pages.len(),
+            };
+            let info = match self.pages.get(index) {
+                Some(session) => session.info(pending.page_ref),
+                None => {
+                    let _ = pending.reply.send(Response::error(
+                        pending.id,
+                        format!(
+                            "页面不存在: {}(共 {} 个页面)",
+                            pending.page_ref,
+                            self.pages.len()
+                        ),
+                    ));
+                    continue;
+                }
+            };
+            let _ = pending.reply.send(Response::ok(
+                pending.id,
+                serde_json::to_value(info).unwrap(),
+            ));
+        }
     }
 
     /// `new_page`：开一个新页面。默认种类是收发页（旧版取第一个插件），
@@ -454,7 +535,10 @@ impl Core {
             Ok(index) => index,
             Err(error) => return Response::error(id, error),
         };
+        // 页面没了，欠着的 connect 也到头了：按现状答掉（会答「页面不存在」）。
+        let key = self.pages[index].key();
         let session = self.pages.remove(index);
+        self.settle_connects(key);
         let result = ClosePageResult {
             closed: params.page,
             title: session.title().to_owned(),
