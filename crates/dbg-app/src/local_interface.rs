@@ -50,7 +50,7 @@ pub struct Instance {
     addr: SocketAddr,
     token: String,
     core: RunningCore,
-    /// 实例自己退出（空闲退出或 `quit` 方法）并完成收尾的另一头。
+    /// 实例自己退出（空闲退出或 `exit` 方法）并完成收尾的另一头。
     exited: Option<oneshot::Receiver<()>>,
 }
 
@@ -70,7 +70,7 @@ impl Instance {
         format!("http://{}/#{}", self.addr, self.token)
     }
 
-    /// 等实例自己退出并完成收尾（空闲退出或 `quit` 方法）：接口停了、
+    /// 等实例自己退出并完成收尾（空闲退出或 `exit` 方法）：接口停了、
     /// 发现文件删了、各页面的连接关了。
     pub async fn wait_exit(&mut self) {
         if let Some(exited) = self.exited.take() {
@@ -79,7 +79,7 @@ impl Instance {
     }
 
     /// 关掉实例（Ctrl+C 走的就是这条）：核心停，各页面的连接随之收尾，
-    /// 接口停止监听，发现文件删掉。和空闲退出、`quit` 方法是同一条收尾路。
+    /// 接口停止监听，发现文件删掉。和空闲退出、`exit` 方法是同一条收尾路。
     pub async fn shutdown(mut self) {
         self.core.abort();
         self.wait_exit().await;
@@ -168,7 +168,7 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
         }
     });
 
-    // 监督任务：核心退出（空闲退出、quit 方法叫的，或者被人关掉的）都从这条
+    // 监督任务：核心退出（空闲退出、exit 方法叫的，或者被人关掉的）都从这条
     // 路收尾——停接口、删发现文件，收尾齐了喊一声。
     let (exited, exited_rx) = oneshot::channel();
     let core_task = core.hand_over_task();

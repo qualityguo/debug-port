@@ -210,39 +210,39 @@ async fn zero_idle_exit_disables_the_exit() {
     fixture.instance.shutdown().await;
 }
 
-// ---- 显式退出方法：语义同空闲退出的收尾，发现文件删掉 ----
+// ---- 显式退出方法 `exit`（票 18）：语义同空闲退出的收尾，发现文件删掉 ----
 
 #[tokio::test]
-async fn quit_ends_the_instance_and_removes_the_discovery_file() {
-    let mut fixture = start(0).await; // 不设空闲退出，退出全靠 quit
+async fn exit_ends_the_instance_and_removes_the_discovery_file() {
+    let mut fixture = start(0).await; // 不设空闲退出，退出全靠 exit
     let client = fixture.client().await;
 
-    let response = client.call("quit", json!({})).await;
-    assert!(response.ok, "quit 该成功：{:?}", response.error);
-    assert_eq!(response.result.unwrap(), json!({ "quitting": true }));
+    let response = client.call("exit", json!({})).await;
+    assert!(response.ok, "exit 该成功：{:?}", response.error);
+    assert_eq!(response.result.unwrap(), json!({ "exiting": true }));
 
     // 回答拿到了，实例随后收尾退出。
     tokio::time::timeout(Duration::from_secs(10), fixture.instance.wait_exit())
         .await
-        .expect("quit 之后实例该退出");
+        .expect("exit 之后实例该退出");
     fixture.assert_exited().await;
 }
 
 #[tokio::test]
-async fn quit_closes_the_connections_like_the_idle_exit_does() {
+async fn exit_closes_the_connections_like_the_idle_exit_does() {
     let mut fixture = start_serial(0).await;
     let client = fixture.client().await;
 
-    assert!(client.call("quit", json!({})).await.ok);
+    assert!(client.call("exit", json!({})).await.ok);
     tokio::time::timeout(Duration::from_secs(10), fixture.instance.wait_exit())
         .await
-        .expect("quit 之后实例该退出");
+        .expect("exit 之后实例该退出");
 
     // 收尾和关窗（Ctrl+C、空闲退出）一条路：板子那一头看到挂断。
     fixture.wait_hung_up().await;
 }
 
-// ---- 回归：shutdown（Ctrl+C 的路）和 quit、空闲退出是同一条收尾 ----
+// ---- 回归：shutdown（Ctrl+C 的路）和 exit、空闲退出是同一条收尾 ----
 
 #[tokio::test]
 async fn shutdown_ties_up_the_same_loose_ends() {
@@ -253,7 +253,7 @@ async fn shutdown_ties_up_the_same_loose_ends() {
     // Ctrl+C 的路径就是它（src/main.rs）：收尾齐了才回来。
     fixture.instance.shutdown().await;
 
-    // 和 quit、空闲退出同一条收尾路：板子看到挂断、发现文件删掉、接口停了。
+    // 和 exit、空闲退出同一条收尾路：板子看到挂断、发现文件删掉、接口停了。
     let board = fixture.board.as_mut().unwrap();
     board.release_slave();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

@@ -280,7 +280,7 @@ struct Core {
     idle_timeout: Option<Duration>,
     /// 空闲退出的到点时刻。挂在最后一个外壳断开（或实例开张）的那一刻。
     idle_deadline: Option<tokio::time::Instant>,
-    /// `quit` 方法叫的退出：把手头的消息办完就收。
+    /// `exit` 方法叫的退出：把手头的消息办完就收。
     exiting: bool,
     /// 自己的把手，`connect` 要用它开连接。
     handle: CoreHandle,
@@ -310,7 +310,7 @@ const METHODS: &[&str] = &[
     "set_settings",
     "list_serial_ports",
     "list_addresses",
-    "quit",
+    "exit",
     "ping",
 ];
 
@@ -418,7 +418,7 @@ impl Core {
     async fn run(mut self, mut rx: mpsc::Receiver<ToCore>) {
         loop {
             if self.exiting {
-                // quit 方法叫的退出：Core 在这里被丢弃，各页面的连接随之收尾
+                // exit 方法叫的退出：Core 在这里被丢弃，各页面的连接随之收尾
                 // （和关窗一样），停接口、删发现文件是监督任务的事。
                 break;
             }
@@ -719,11 +719,11 @@ impl Core {
                     addresses: crate::addresses::local_addresses(),
                 },
             ),
-            "quit" => {
-                // 显式退出（M4 界面的「退出」入口也调它）：回答先出去，随后核心
-                // 收尾退出；停接口、删发现文件交给监督任务。
+            "exit" => {
+                // 显式退出（票 18：M4 界面的「退出」入口调的就是它）：回答先出去，
+                // 随后核心收尾退出；停接口、删发现文件交给监督任务。
                 self.exiting = true;
-                Response::ok(id, json!({ "quitting": true }))
+                Response::ok(id, json!({ "exiting": true }))
             }
             other => Response::error(id, format!("未知方法: '{other}'({})", METHODS.join("/"))),
         };
