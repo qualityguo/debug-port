@@ -1,16 +1,55 @@
-/* 外壳样式（票 18 骨架）。配色自票 23 起走主题变量：浅色是基准（:root），
-   深色在 [data-theme='dark'] 覆盖；根元素的 data-theme 由 shell/theme.ts 折算
-   落上去（进程强制 + 系统深浅色）。主题是观感描述（浅色 Tabby 风），不是逐像素
-   复刻；好不好看由维护者人工验（docs/人工核对清单.md 的票 23 段）。 */
+/* 外壳样式（票 18 骨架）。配色自票 23 起走主题变量：浅色是基准（:root，浅色
+   Tabby 风——观感描述不是逐像素复刻），深色在 [data-theme='dark'] 覆盖。根元素
+   的 data-theme 由 shell/theme.ts 折算落上去（进程强制 + 系统深浅色）。
+   配色字面量只许出现在这两个变量块里（shell/themeCss.test.ts 钉着），别处一律
+   var()——漏一个角落就有一处不换肤。好不好看由维护者人工验
+   （docs/人工核对清单.md 的票 23 段）。 */
 
 :root {
   --bg: #f6f7f8;
+  --bg-panel: #ffffff;
+  --bg-menu: #ffffff;
+  --bg-input: #ffffff;
+  --bg-code: #ffffff;
+  /* 终端面板两套主题都恒黑（Tabby 的观感：浅色主题里终端照样黑底）。 */
+  --terminal-bg: #000000;
   --text: #24292f;
+  --text-muted: #6e7781;
+  --text-faint: #afb3bb;
+  --border: #d5d8de;
+  --border-strong: #b9bec7;
+  --hover: #eaeef2;
+  --accent: #1d7bd1;
+  --accent-text: #ffffff;
+  --ok: #1a7f37;
+  --danger: #d1242f;
+  --warn: #9a6700;
+  --info: #0969da;
+  --overlay: rgba(0, 0, 0, 0.35);
+  --shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 
 [data-theme='dark'] {
   --bg: #1e1e1e;
+  --bg-panel: #252526;
+  --bg-menu: #2d2d2d;
+  --bg-input: #252526;
+  --bg-code: #141414;
+  --terminal-bg: #000000;
   --text: #d4d4d4;
+  --text-muted: #9e9e9e;
+  --text-faint: #555555;
+  --border: #333333;
+  --border-strong: #444444;
+  --hover: #37373d;
+  --accent: #0e639c;
+  --accent-text: #ffffff;
+  --ok: #6a9955;
+  --danger: #f48771;
+  --warn: #dcdcaa;
+  --info: #9cdcfe;
+  --overlay: rgba(0, 0, 0, 0.45);
+  --shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 .shell {
@@ -28,18 +67,18 @@
   align-items: center;
   gap: 2px;
   padding: 0.3rem 0.6rem 0;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--border);
 }
 
 .tab {
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-bottom: none;
   border-radius: 6px 6px 0 0;
-  background: #252526;
-  color: #9e9e9e;
+  background: var(--bg-panel);
+  color: var(--text-muted);
   padding: 0.25rem 0.5rem 0.25rem 0.9rem;
   font-size: 0.85rem;
   cursor: pointer;
@@ -47,8 +86,8 @@
 }
 
 .tab-current {
-  background: #1e1e1e;
-  color: #d4d4d4;
+  background: var(--bg);
+  color: var(--text);
 }
 
 /* 标签本体：标题加 ×（旧版 setTabsClosable 的实物；拖动排序的把手也在这）。 */
@@ -60,7 +99,7 @@
   appearance: none;
   border: none;
   background: none;
-  color: #9e9e9e;
+  color: var(--text-muted);
   font-size: 0.9rem;
   line-height: 1;
   padding: 0 0.15rem;
@@ -68,14 +107,14 @@
 }
 
 .tab-close:hover {
-  color: #f48771;
+  color: var(--danger);
 }
 
 /* 关闭确认：连接还没断就 × 了，弹出来问一声（文案照旧版）。 */
 .confirm-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -83,8 +122,8 @@
 }
 
 .confirm {
-  background: #252526;
-  border: 1px solid #333;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 1rem 1.2rem;
   max-width: 24rem;
@@ -102,25 +141,25 @@
 
 .confirm-actions button {
   appearance: none;
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-radius: 4px;
   background: none;
-  color: #d4d4d4;
+  color: var(--text);
   font-size: 0.85rem;
   padding: 0.25rem 1rem;
   cursor: pointer;
 }
 
 .confirm-actions .confirm-yes {
-  border-color: #6a9955;
-  color: #6a9955;
+  border-color: var(--ok);
+  color: var(--ok);
 }
 
 .tab-add {
   appearance: none;
   border: none;
   background: none;
-  color: #9e9e9e;
+  color: var(--text-muted);
   font-size: 1rem;
   padding: 0.25rem 0.6rem;
   cursor: pointer;
@@ -131,10 +170,10 @@
   position: absolute;
   display: flex;
   flex-direction: column;
-  background: #2d2d2d;
-  border: 1px solid #333;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow);
   z-index: 10;
 }
 
@@ -142,7 +181,7 @@
   appearance: none;
   border: none;
   background: none;
-  color: #d4d4d4;
+  color: var(--text);
   font-size: 0.85rem;
   padding: 0.4rem 1.2rem;
   text-align: left;
@@ -150,7 +189,7 @@
 }
 
 .tab-menu button:hover {
-  background: #3a3a3a;
+  background: var(--hover);
 }
 
 /* 页面区：按页面种类挂组件的插槽。没选中的页面挂着但隐藏（终端的画面不丢）。 */
@@ -206,7 +245,7 @@
 
 .term-group-title {
   font-weight: 600;
-  color: #9e9e9e;
+  color: var(--text-muted);
 }
 
 .term-row {
@@ -218,7 +257,7 @@
 .term-row > span {
   flex: none;
   width: 3.2em;
-  color: #9e9e9e;
+  color: var(--text-muted);
 }
 
 .term-row > select,
@@ -231,10 +270,10 @@
 .term-page select,
 .term-page input {
   appearance: auto;
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: #252526;
-  color: #d4d4d4;
+  background: var(--bg-input);
+  color: var(--text);
   font-size: 0.85rem;
   padding: 0.15rem 0.3rem;
 }
@@ -248,26 +287,26 @@
 }
 
 .term-state-open {
-  color: #6a9955;
+  color: var(--ok);
 }
 
 .term-state-connecting,
 .term-state-closed {
-  color: #9e9e9e;
+  color: var(--text-muted);
 }
 
 .term-reason {
-  color: #f48771;
+  color: var(--danger);
   font-size: 0.8rem;
   overflow-wrap: anywhere;
 }
 
 .term-open {
   appearance: none;
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: #0e639c;
-  color: #ffffff;
+  background: var(--accent);
+  color: var(--accent-text);
   font-size: 0.85rem;
   padding: 0.3rem 0;
   cursor: pointer;
@@ -292,15 +331,15 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  color: #9e9e9e;
+  color: var(--text-muted);
 }
 
 .terminal-wrap {
   position: relative;
   flex: 1;
   min-height: 0;
-  background: #000000;
-  border: 1px solid #333;
+  background: var(--terminal-bg);
+  border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -314,7 +353,7 @@
   justify-content: center;
   text-align: center;
   white-space: pre-line;
-  color: #9e9e9e;
+  color: var(--text-muted);
   pointer-events: none;
   padding: 1rem;
 }
@@ -325,10 +364,10 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  background: #252526;
-  border: 1px solid #333;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow);
   min-width: 96px;
 }
 
@@ -336,7 +375,7 @@
   appearance: none;
   border: none;
   background: none;
-  color: #d4d4d4;
+  color: var(--text);
   font-size: 0.85rem;
   text-align: left;
   padding: 0.3rem 0.9rem;
@@ -344,7 +383,8 @@
 }
 
 .term-menu > button:hover {
-  background: #0e639c;
+  background: var(--accent);
+  color: var(--accent-text);
 }
 
 /* 状态栏：三态连接文案、临时提示、退出入口。 */
@@ -354,35 +394,35 @@
   gap: 1rem;
   padding: 0.35rem 0.8rem;
   font-size: 0.85rem;
-  border-top: 1px solid #333;
+  border-top: 1px solid var(--border);
 }
 
 .status-connected {
-  color: #6a9955;
+  color: var(--ok);
 }
 
 .status-disconnected {
-  color: #f48771;
+  color: var(--danger);
 }
 
 /* 临时提示：看得出来，不挡视线（新提示顶掉旧的，几秒自动消失）。 */
 .notice {
-  color: #dcdcaa;
+  color: var(--warn);
 }
 
 .exit {
   appearance: none;
   margin-left: auto;
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-radius: 4px;
   background: none;
-  color: #9e9e9e;
+  color: var(--text-muted);
   font-size: 0.8rem;
   padding: 0.15rem 0.7rem;
   cursor: pointer;
 }
 
-/* 收发页（票 20）：连接区、接收区、发送区竖排；配色沿用 M0 的深色占位（主题归 23）。 */
+/* 收发页（票 20）：连接区、接收区、发送区竖排。 */
 .send-receive {
   flex: 1;
   min-height: 0;
@@ -395,7 +435,7 @@
 
 /* 连接区：类型、三态、开关一行，下面是所选类型的表单行。 */
 .conn-area {
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.3rem 0.5rem;
   display: flex;
@@ -411,28 +451,28 @@
 }
 
 .conn-state-open {
-  color: #6a9955;
+  color: var(--ok);
 }
 
 .conn-state-connecting {
-  color: #dcdcaa;
+  color: var(--warn);
 }
 
 .conn-state-closed {
-  color: #9e9e9e;
+  color: var(--text-muted);
 }
 
 .conn-reason {
-  color: #f48771;
+  color: var(--danger);
 }
 
 .conn-row input,
 .conn-row select,
 .options-row input,
 .options-row select {
-  background: #252526;
-  color: #d4d4d4;
-  border: 1px solid #333;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 3px;
   padding: 0.1rem 0.3rem;
 }
@@ -456,7 +496,7 @@
 .conn-serial-params {
   display: flex;
   gap: 0.6rem;
-  color: #9e9e9e;
+  color: var(--text-muted);
 }
 
 /* 接收区：设置一行 + 只读文本域。 */
@@ -478,9 +518,9 @@
 .receive-text {
   flex: 1;
   min-height: 6rem;
-  background: #141414;
-  color: #d4d4d4;
-  border: 1px solid #333;
+  background: var(--bg-code);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
   white-space: pre;
@@ -489,7 +529,7 @@
 
 .counters {
   margin-left: auto;
-  color: #9e9e9e;
+  color: var(--text-muted);
 }
 
 /* 发送区：设置一行 + 输入域。 */
@@ -501,9 +541,9 @@
 
 .send-text {
   height: 4.5rem;
-  background: #141414;
-  color: #d4d4d4;
-  border: 1px solid #333;
+  background: var(--bg-code);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
   white-space: pre;
@@ -512,16 +552,16 @@
 
 .send-button {
   appearance: none;
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: #252526;
-  color: #d4d4d4;
+  background: var(--bg-panel);
+  color: var(--text);
   padding: 0.15rem 1.2rem;
   cursor: pointer;
 }
 
 .send-button:disabled {
-  color: #555;
+  color: var(--text-faint);
   cursor: not-allowed;
 }
 
@@ -531,8 +571,8 @@
   z-index: 10;
   display: flex;
   flex-direction: column;
-  background: #252526;
-  border: 1px solid #444;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 0.15rem;
 }
@@ -541,14 +581,41 @@
   appearance: none;
   border: none;
   background: none;
-  color: #d4d4d4;
+  color: var(--text);
   text-align: left;
   padding: 0.2rem 0.8rem;
   cursor: pointer;
 }
 
 .context-menu button:hover {
-  background: #37373d;
+  background: var(--hover);
+}
+
+/* 分隔条（票 23）：接收区/发送区之间的把手，拖完的位置记进设置（window.splitter），
+   所有收发页共用最后调的那一次。 */
+.splitter {
+  flex: none;
+  height: 6px;
+  margin: 0 -0.4rem;
+  cursor: row-resize;
+  border-radius: 3px;
+  touch-action: none;
+  user-select: none;
+}
+
+.splitter:hover,
+.splitter-dragging {
+  background: var(--hover);
+}
+
+.splitter::after {
+  content: '';
+  display: block;
+  margin: 2px auto;
+  width: 3rem;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border-strong);
 }
 
 /* 文件选择对话框（票 22：外壳自己的，路径经 select_path 存进核心）。 */
@@ -559,7 +626,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgb(0 0 0 / 45%);
+  background: var(--overlay);
 }
 
 .file-dialog {
@@ -568,21 +635,21 @@
   gap: 0.4rem;
   width: min(30rem, 90vw);
   max-height: 70vh;
-  background: #252526;
-  border: 1px solid #444;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 0.7rem;
 }
 
 .file-dialog-title {
   font-size: 0.9rem;
-  color: #d4d4d4;
+  color: var(--text);
 }
 
 .file-dialog-path {
   font-family: monospace;
   font-size: 0.8rem;
-  color: #9cdcfe;
+  color: var(--info);
   word-break: break-all;
 }
 
@@ -591,7 +658,7 @@
   flex-direction: column;
   overflow-y: auto;
   min-height: 8rem;
-  border: 1px solid #333;
+  border: 1px solid var(--border);
   border-radius: 4px;
 }
 
@@ -599,7 +666,7 @@
   appearance: none;
   border: none;
   background: none;
-  color: #d4d4d4;
+  color: var(--text);
   text-align: left;
   padding: 0.15rem 0.6rem;
   cursor: pointer;
@@ -607,15 +674,15 @@
 }
 
 .file-entry:hover {
-  background: #37373d;
+  background: var(--hover);
 }
 
 .file-entry-dir {
-  color: #dcdcaa;
+  color: var(--warn);
 }
 
 .file-dialog-error {
-  color: #f48771;
+  color: var(--danger);
   font-size: 0.8rem;
   word-break: break-all;
 }
@@ -633,10 +700,10 @@
 
 .file-dialog-row button {
   appearance: none;
-  border: 1px solid #444;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: none;
-  color: #d4d4d4;
+  color: var(--text);
   padding: 0.15rem 0.7rem;
   cursor: pointer;
   font-size: 0.85rem;
@@ -648,7 +715,7 @@
 }
 
 .file-dialog-row button:hover:not(:disabled) {
-  background: #37373d;
+  background: var(--hover);
 }
 
 /* 记录类型选择弹窗（票 22：旧版 send_receive.py 的「数据文件/日志文件」）。 */
@@ -656,8 +723,8 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  background: #252526;
-  border: 1px solid #444;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 0.8rem;
 }
@@ -669,17 +736,17 @@
 
 .record-kind-row button {
   appearance: none;
-  border: 1px solid #444;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: none;
-  color: #d4d4d4;
+  color: var(--text);
   padding: 0.2rem 0.9rem;
   cursor: pointer;
   font-size: 0.85rem;
 }
 
 .record-kind-row button:hover {
-  background: #37373d;
+  background: var(--hover);
 }
 
 .problem {
