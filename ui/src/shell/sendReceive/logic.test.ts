@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   escapeForCore,
   intervalOr,
+  receiveSendText,
   rememberHistory,
   serialScanNotice,
   trimDisplay,
@@ -112,6 +113,37 @@ describe('serialScanNotice（串口数量变化在状态栏提示；第一次扫
   it('announces changes with the new count', () => {
     expect(serialScanNotice(2, 3)).toContain('3')
     expect(serialScanNotice(3, 0)).toContain('0')
+  })
+})
+
+describe('receiveSendText（发送框绑定页面状态的读回判定：核心那份变了又不是自己写的才跟随）', () => {
+  it('follows an external change and records the new observation', () => {
+    expect(receiveSendText({ box: 'old', known: 'old', pending: null }, 'from-ai')).toEqual({
+      box: 'from-ai',
+      known: 'from-ai',
+      pending: null,
+    })
+  })
+
+  it('stays put on echoes of our own writes (unchanged core value)', () => {
+    const echo = { box: 'typed', known: 'typed', pending: null }
+    expect(receiveSendText(echo, 'typed')).toBe(echo)
+  })
+
+  it('ignores reports while our own sync is in flight (they predate it)', () => {
+    const echo = { box: 'typing', known: 'old', pending: 'typing' }
+    expect(receiveSendText(echo, 'old')).toBe(echo)
+    expect(receiveSendText(echo, 'other')).toBe(echo)
+  })
+
+  it('adopts the core view when it differs even if we sent it in another form (hex backfill)', () => {
+    // 自己按 hex 发的：核心的框是回填的显示格式（大写、空格分隔），页面状态如实报，
+    // 界面的框跟核心的那份对齐。
+    expect(receiveSendText({ box: 'aa bb', known: 'aa bb', pending: null }, 'AA BB')).toEqual({
+      box: 'AA BB',
+      known: 'AA BB',
+      pending: null,
+    })
   })
 })
 
