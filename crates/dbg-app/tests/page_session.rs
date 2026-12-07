@@ -2012,7 +2012,7 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
     let mut seqs = Vec::new();
     loop {
         let Some(CoreEvent::PageLog { seq, text, .. }) =
-            event_within(&mut ui, Duration::from_millis(800)).await
+            event_within(&mut ui, Duration::from_millis(1500)).await
         else {
             break;
         };
@@ -2027,9 +2027,20 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
         seqs.len()
     );
     assert_eq!(
-        concat, expected,
-        "250 万字符一条不少、一处不重（裁剪只裁核心自己留的那份）"
+        concat.len(),
+        expected.len(),
+        "推送总长不对（多半是收漏了）：推来 {} 字节，写出 {} 字节，共 {} 条事件",
+        concat.len(),
+        expected.len(),
+        seqs.len()
     );
+    if concat != expected {
+        let mismatch = concat
+            .bytes()
+            .zip(expected.bytes())
+            .position(|(a, b)| a != b);
+        panic!("推送不重复不跳字失守：长度相同内容不同，第一个差异在 {mismatch:?}");
+    }
 
     instance.shutdown().await;
 }

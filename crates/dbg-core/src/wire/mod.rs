@@ -18,7 +18,8 @@ pub use frame::{Frame, FrameError, PageId};
 pub use methods::{
     ClearCountersParams, ClearCountersResult, ClearScreenParams, ClearScreenResult,
     ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DisconnectClientParams,
-    DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState, PagesResult,
-    ReadAtParams, ReadAtResult, RecvParams, RecvResult, ScreenParams, ScreenResult, SendParams,
-    SendResult, SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams, UpdateOptionsResult,
+    DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState,
+    PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult, ScreenParams, ScreenResult,
+    SendParams, SendResult, SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams,
+    UpdateOptionsResult,
 };
