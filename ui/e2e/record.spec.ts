@@ -10,7 +10,17 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { test } from './harness'
+import { test, type Shell } from './harness'
+
+/** 终端画面的文本（xterm 各行的并排，照 terminal.spec.ts 的取法）。 */
+const rowsText = async (shell: Shell): Promise<string> =>
+  (await shell.page.locator('.xterm-rows').textContent()) ?? ''
+
+/** 等页面连接到「已打开」。 */
+async function waitOpen(shell: Shell): Promise<void> {
+  await expect(shell.page.locator('.status')).toHaveText('已连接')
+  await expect(shell.page.locator('.term-state')).toHaveText('● 已打开', { timeout: 20_000 })
+}
 
 /** 造一个装测试文件的临时目录，跑完收掉（场景体在里面跑）。 */
 async function withFiles<T>(files: Record<string, Buffer | string>, body: (dir: string) => Promise<T>): Promise<T> {
@@ -148,6 +158,49 @@ test.describe('收发页记录流程', () => {
           }
         }, { timeout: 10_000 })
         .toContain('live-one')
+    })
+  })
+})
+
+test.describe('终端页记录', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('终端页记录流程：勾选 → 对话框选文件 → 落盘是洗掉控制序列的可读文本；终端页不提供数据文件类型', async ({
+    shell,
+  }) => {
+    await withFiles({}, async (dir) => {
+      const { page } = shell
+      // 等连接开起来、板子在说话（报时行每两秒一条）。
+      await waitOpen(shell)
+      await expect.poll(async () => rowsText(shell), { timeout: 20_000 }).toContain('报时')
+
+      // 终端页没有数据文件类型：数据文件的选项在界面上不存在。
+      await expect(shell.page.locator('.opt-record-data')).toHaveCount(0)
+
+      // 勾「记录」：直接进文件对话框（没有类型选择这一步），挑位置保存。
+      const target = join(dir, 'term-record.log')
+      await page.locator('.term-record input').click()
+      const dialog = page.locator('.term-page .file-dialog')
+      await expect(page.locator('.record-kind-dialog')).toHaveCount(0)
+      await expect(dialog).toBeVisible()
+      await dialog.locator('.file-dialog-name').fill(target)
+      await dialog.locator('.file-dialog-ok').click()
+      await expect(dialog).not.toBeVisible()
+      await expect(page.locator('.term-record input')).toBeChecked()
+      await expect(page.locator('.notice')).toContainText('记录中')
+
+      // 落盘的是洗掉控制序列的可读文本：报时的文字在，ANSI 转义序列不在。
+      await expect
+        .poll(() => {
+          try {
+            return readFileSync(target, 'utf8')
+          } catch {
+            return ''
+          }
+        }, { timeout: 20_000 })
+        .toContain('报时')
+      const saved = readFileSync(target, 'utf8')
+      expect(saved).not.toContain('\x1b')
     })
   })
 })

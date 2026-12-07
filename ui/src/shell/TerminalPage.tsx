@@ -10,11 +10,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { PageInfo } from '../generated/PageInfo'
-import type { RecordResult } from '../generated/RecordResult'
+import type { ListDirResult } from '../generated/ListDirResult'
 import type { Response } from '../generated/Response'
 import type { SerialPortInfo } from '../generated/SerialPortInfo'
 import { CoreConnection } from '../protocol/connection'
 import { pageNumberOf } from '../protocol/pages'
+import { FileDialog } from './FileDialog'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -429,21 +430,48 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     )
   }
 
-  /** 「记录」勾选框：类型固定可读文本（kind 'log'）；选文件流程是票 22 的，
-   *  现在没选路径核心会拒，勾选如实弹回并说明。 */
-  const toggleRecord = async (on: boolean) => {
+  /** 「记录」勾选框：类型固定可读文本（kind 'log'，终端页没有数据文件这一选）。
+   *  勾选先开文件对话框挑位置（票 22）；保存 = select_path 存进核心再开记录，
+   *  取消就还是没勾（界面状态和实际一致）。 */
+  const [fileDialog, setFileDialog] = useState(false)
+  const toggleRecord = (on: boolean) => {
+    if (!on) {
+      setRecording(false)
+      void connectionRef.current
+        ?.call('record', { page: page.id, on: false })
+        .then(() => notifyRef.current('已停止记录'))
+      return
+    }
+    setFileDialog(true)
+  }
+
+  const pickRecordFile = async (path: string) => {
+    setFileDialog(false)
     const connection = connectionRef.current
     if (connection === null) {
       return
     }
-    const answer = await connection.call('record', { page: page.id, on, kind: 'log' })
+    await connection.call('select_path', { page: page.id, path })
+    const answer = await connection.call('record', { page: page.id, on: true, kind: 'log' })
     if (!answer.ok) {
       notifyRef.current(answer.error ?? '记录没开成')
       return
     }
-    const result = answer.result as RecordResult
-    setRecording(result.recording)
-    notifyRef.current(result.recording ? `记录中：${result.path ?? ''}` : '已停止记录')
+    setRecording(true)
+    notifyRef.current(`记录中：${path}`)
+  }
+
+  /** 列目录的通路：对话框用页面自己的连接调 list_dir（ADR 0005）。 */
+  const listDir = async (path?: string): Promise<ListDirResult> => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      throw new Error('页面的连接还没开')
+    }
+    const answer = await connection.call('list_dir', { path: path ?? null })
+    if (!answer.ok) {
+      throw new Error(answer.error ?? '列目录失败')
+    }
+    return answer.result as ListDirResult
   }
 
   // 串口下拉：设备名加描述（旧版 f"{device}  {description}"）；
@@ -600,7 +628,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
             <input
               type="checkbox"
               checked={recording}
-              onChange={(event) => void toggleRecord(event.target.checked)}
+              onChange={(event) => toggleRecord(event.target.checked)}
             />
             记录
           </label>
@@ -644,6 +672,15 @@ export function TerminalPage({ page, token, active, notify }: Props) {
           )}
         </div>
       </div>
+      {fileDialog && (
+        <FileDialog
+          title="选择记录文件"
+          initialName={info.selected_path ?? 'recv.log'}
+          listDir={listDir}
+          onPick={(path) => void pickRecordFile(path)}
+          onCancel={() => setFileDialog(false)}
+        />
+      )}
     </div>
   )
 }
