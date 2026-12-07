@@ -175,10 +175,13 @@ pub struct ConnectParams {
     /// 指定设备（串口设备路径）。不在页面的设备列表里就补进去再选。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
-    /// 终端页切连接方式：`serial` 或 `ssh`。
+    /// 切连接方式：终端页 `serial`/`ssh`，收发页 `serial`/`tcp_client`/`tcp_server`/`udp`
+    /// （下划线连字符都认；页面信息里报的是 `tcp-client`/`tcp-server`）。
+    /// 换型先断旧连接。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conn_type: Option<String>,
-    /// SSH 凭据，给了就填进页面。只填给的是哪几样。
+    /// SSH 凭据与网络目标，给了就填进页面。只填给的是哪几样。
+    /// 网络三型的目标端口必填，0 不算端口。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,6 +190,22 @@ pub struct ConnectParams {
     pub user: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// 串口参数，给了就填进页面再开（收发页与终端页的串口连接都按它建立）。
+    /// 只填给的是哪几样；波特率 0 非法。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baud: Option<u32>,
+    /// 数据位 5/6/7/8。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_bits: Option<u8>,
+    /// 停止位 1/2。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_bits: Option<u8>,
+    /// 校验：`none`/`odd`/`even`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parity: Option<String>,
+    /// 流控：`none`/`rtscts`（RTS-CTS，硬件）/`xonxoff`（XON-XOFF，软件）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_control: Option<String>,
 }
 
 fn default_true() -> bool {

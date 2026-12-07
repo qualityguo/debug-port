@@ -38,6 +38,14 @@ use crate::page::{
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
 
+/// 测试用：一个没人收消息的 [`CoreHandle`]（页面会话的 `connect` 只在开关连接时
+/// 才往核心送消息，纯配置的调用用不着真的核心）。
+#[cfg(test)]
+pub(crate) fn test_handle() -> (CoreHandle, mpsc::Receiver<ToCore>) {
+    let (tx, rx) = mpsc::channel(TO_CORE_CAPACITY);
+    (CoreHandle { tx }, rx)
+}
+
 /// 一个读者的 `recv` 欠条：核心手头没数据时把它扣着，新数据到了或到点了再答。
 /// 旧版是外壳每 30 毫秒轮询一次；新版等在核心这边，数据一到马上给。
 struct ParkedRecv {

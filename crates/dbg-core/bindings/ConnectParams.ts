@@ -13,10 +13,34 @@ open: boolean,
  */
 device?: string | null, 
 /**
- * 终端页切连接方式：`serial` 或 `ssh`。
+ * 切连接方式：终端页 `serial`/`ssh`，收发页 `serial`/`tcp_client`/`tcp_server`/`udp`
+ * （下划线连字符都认；页面信息里报的是 `tcp-client`/`tcp-server`）。
+ * 换型先断旧连接。
  */
 conn_type?: string | null, 
 /**
- * SSH 凭据，给了就填进页面。只填给的是哪几样。
+ * SSH 凭据与网络目标，给了就填进页面。只填给的是哪几样。
+ * 网络三型的目标端口必填，0 不算端口。
  */
-host?: string | null, port?: number | null, user?: string | null, password?: string | null, };
+host?: string | null, port?: number | null, user?: string | null, password?: string | null, 
+/**
+ * 串口参数，给了就填进页面再开（收发页与终端页的串口连接都按它建立）。
+ * 只填给的是哪几样；波特率 0 非法。
+ */
+baud?: number | null, 
+/**
+ * 数据位 5/6/7/8。
+ */
+data_bits?: number | null, 
+/**
+ * 停止位 1/2。
+ */
+stop_bits?: number | null, 
+/**
+ * 校验：`none`/`odd`/`even`。
+ */
+parity?: string | null, 
+/**
+ * 流控：`none`/`rtscts`（RTS-CTS，硬件）/`xonxoff`（XON-XOFF，软件）。
+ */
+flow_control?: string | null, };
