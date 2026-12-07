@@ -50,6 +50,11 @@ pub struct PageInfo {
     /// TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
     #[serde(default)]
     pub clients: Vec<String>,
+    /// RX/TX 字节计数。收发页有；终端页一直是 0（旧版终端页没有字节计数）。
+    #[serde(default)]
+    pub rx_count: u64,
+    #[serde(default)]
+    pub tx_count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -234,3 +239,62 @@ pub struct DisconnectClientParams {
 pub struct DisconnectClientResult {
     pub clients: Vec<String>,
 }
+
+/// `screen` 的参数：读一个页面当下的画面。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScreenParams {
+    pub page: PageRef,
+}
+
+/// `screen` 的回答。终端页是仿真屏幕，`size` 是 `列x行`；
+/// 收发页是接收日志的尾部 40 行，`size` 是 `rx_tail`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScreenResult {
+    pub text: String,
+    pub size: String,
+}
+
+/// `update_options` 的参数：收发页的选项更新（旧版左侧设置栏里归核心的几项）。
+///
+/// 字段全可选，只改给了的那几样；没给的保持原样。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateOptionsParams {
+    pub page: PageRef,
+    /// 接收区按 HEX 显示：整帧一行 `DE AD 01`。日志模式开时这项不参与显示。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hex: Option<bool>,
+    /// 日志模式：每帧带时间戳、方向、字符集（网络连接带对端）占一整行。默认开。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_mode: Option<bool>,
+    /// 自动换行：数据静默超过间隔补一个换行。只在日志模式关时生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<bool>,
+    /// 自动换行间隔毫秒。合法范围 10..=3,600,000；给了但出界按非法处理，回默认 200。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_interval_ms: Option<u32>,
+    /// 暂停显示：显示、计数、记录全停。游标照常喂，字节流照常推，`recv` 照常读。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    /// 接收字符集：`gbk` 或 `utf-8`。切换后已有内容保持原样，新字节用新字符集解码。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_charset: Option<String>,
+    /// 发送字符集：`gbk` 或 `utf-8`。发送路径（票 14）用它编码发出的文本。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_charset: Option<String>,
+}
+
+/// `update_options` 的回答：改完之后的页面信息，`id` 照参数里的写法带回。
+pub type UpdateOptionsResult = PageInfo;
+
+/// `clear_counters` 的参数：把页面的 RX/TX 计数归零。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearCountersParams {
+    pub page: PageRef,
+}
+
+/// `clear_counters` 的回答：归零后的页面信息（两个计数都是 0）。
+pub type ClearCountersResult = PageInfo;

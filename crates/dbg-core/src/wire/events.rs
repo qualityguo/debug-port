@@ -1,0 +1,29 @@
+//! 核心 → 外壳的推送事件（文本帧）。不是方法回答：文本帧里没有 `id`、带 `event`
+//! 字段的就是事件，外壳按 [`CoreEvent`] 解。
+//!
+//! 和字节流的二进制帧并列：字节走二进制帧，页面的显示日志增量走这里。
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::frame::PageId;
+
+/// 推送事件。每页的显示日志追加是第一个，后面的界面需要的推送往枚举里加。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum CoreEvent {
+    /// 收发页显示日志的增量：把 `text` 原样追加到该页日志的末尾。
+    ///
+    /// `seq` 按页从 1 起单调递增，每追加一次加一。外壳发现序号有缺口
+    /// （自己的 WebSocket 丢了消息）就用 `screen` 对账重来，别闷头往下接。
+    PageLog {
+        /// 页号，和字节流二进制帧同一套（页号 = 位置 + 1）。
+        page: PageId,
+        /// TypeScript 那头当 number：JSON 序号本来就是数，bigint 过不了 JSON.stringify。
+        #[ts(type = "number")]
+        seq: u64,
+        /// 追加的文本，行尾换行已含在内。
+        text: String,
+    },
+}

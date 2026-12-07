@@ -36,4 +36,8 @@ reason?: string | null,
 /**
  * TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
  */
-clients: Array<string>, };
+clients: Array<string>, 
+/**
+ * RX/TX 字节计数。收发页有；终端页一直是 0（旧版终端页没有字节计数）。
+ */
+rx_count: bigint, tx_count: bigint, };

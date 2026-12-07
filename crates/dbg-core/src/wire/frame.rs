@@ -8,9 +8,14 @@
 //! | 写入（外壳 → 核心） | `0x02` | 页号 u32，然后是数据 |
 
 use bytes::{BufMut, Bytes, BytesMut};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// 页号：核心给每个页面分配的编号，一个实例内不重复。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// 二进制帧里按 u32 手工编解码；JSON（推送事件）里就是一个数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(transparent)]
+#[ts(export)]
 pub struct PageId(pub u32);
 
 /// 本地接口上的一条二进制帧。
