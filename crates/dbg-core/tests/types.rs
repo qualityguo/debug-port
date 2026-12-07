@@ -8,7 +8,8 @@ use std::sync::OnceLock;
 use dbg_core::wire::{
     ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
     DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageState, PagesResult,
-    ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response, SendParams, SendResult,
+    ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams,
+    ScreenResult, SendParams, SendResult,
 };
 use ts_rs::TS;
 
@@ -71,5 +72,7 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<ReadAtResult>(generated("ReadAtResult"));
     check::<DisconnectClientParams>(generated("DisconnectClientParams"));
     check::<DisconnectClientResult>(generated("DisconnectClientResult"));
+    check::<ScreenParams>(generated("ScreenParams"));
+    check::<ScreenResult>(generated("ScreenResult"));
     check::<serde_json::Value>(json_value_path());
 }

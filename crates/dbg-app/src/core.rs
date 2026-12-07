@@ -18,7 +18,7 @@ use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
     ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
     DisconnectClientResult, Frame, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
-    ReadAtResult, RecvParams, RecvResult, Request, Response, SendParams,
+    ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams, SendParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -272,7 +272,8 @@ impl Core {
         self.pages.iter_mut().find(|session| session.key() == key)
     }
 
-    /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，再推给每个外壳。
+    /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，
+    /// 再推给每个外壳。终端页的屏幕也吃同一份字节流（核心里的那一份）。
     fn on_board_data(&mut self, key: PageKey, data: Bytes) {
         let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
             return;
@@ -282,6 +283,8 @@ impl Core {
         for shell in &mut self.shells {
             shell.taps.entry(key).or_default().feed(&data);
         }
+        // 屏幕状态不影响字节流本身：游标、read_at 补字节照常。
+        self.pages[index].note_data(&data);
         // 流帧头上的页号按位置编：页号 = 位置 + 1。
         let frame = Frame::Stream {
             page: PageId(index as u32 + 1),
@@ -307,6 +310,7 @@ impl Core {
             "pages" => self.list_pages(id),
             "send" => self.send(id, params),
             "recv" => self.recv(shell, id, params),
+            "screen" => self.screen(id, params),
             "connect" => return self.connect(id, params, reply),
             "new_page" => self.new_page(id, params),
             "close_page" => self.close_page(id, params),
@@ -315,7 +319,7 @@ impl Core {
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/connect/new_page/close_page/read_at/disconnect_client/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/connect/new_page/close_page/read_at/disconnect_client/ping)"
                 ),
             ),
         };
@@ -362,6 +366,23 @@ impl Core {
             Err(error) => return Response::error(id, error),
         };
         match self.pages[index].command(PageCommand::Send(params), &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `screen`：读页面当前的屏幕内容。终端页是核心里的仿真屏幕（类型化命令，
+    /// 按页面种类分发）；收发页的半边随票 13 落。
+    fn screen(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ScreenParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("screen 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::Screen, &page_ref(index)) {
             Ok(result) => Response::ok(id, result),
             Err(error) => Response::error(id, error),
         }
@@ -503,6 +524,7 @@ impl Core {
                 serial: Default::default(),
                 ssh: Default::default(),
                 mode: TermMode::Serial,
+                term: Box::default(),
             },
             other => {
                 return Response::error(

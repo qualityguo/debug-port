@@ -144,7 +144,8 @@ async fn pages_reports_terminal_pages_truthfully() {
         fixture.serial_board.slave_path().to_string_lossy()
     );
     assert_eq!(serial.charset, "utf-8");
-    assert_eq!(serial.supported, ["send", "recv"]);
+    // screen 随票 12 落地：终端页报全量 ["send", "recv", "screen"]（旧版两页同款）。
+    assert_eq!(serial.supported, ["send", "recv", "screen"]);
     // 三态：开好的页面是已打开，connected 照旧是它的布尔影子。
     assert_eq!(serial.state, PageState::Open);
     assert!(serial.connected);
@@ -907,6 +908,71 @@ async fn the_ui_and_the_mcp_service_get_the_same_stream_subscription() {
         panic!("该是流帧");
     };
     assert_eq!((uo, ud.as_ref()), (mo, md.as_ref()), "两种外壳吃同一份订阅");
+
+    fixture.instance.shutdown().await;
+}
+
+// ---- 终端屏幕在核心里（票 12）：screen 读仿真屏幕，字节流照旧 ----
+
+/// 终端页的屏幕文本和尺寸（`screen` 的回答）。
+async fn screen(client: &LocalClient, page: &str) -> (String, String) {
+    let result = call(client, "screen", serde_json::json!({ "page": page })).await;
+    (
+        result["text"].as_str().unwrap_or_default().to_owned(),
+        result["size"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+/// 轮询屏幕文本直到条件成立。数据从板子到核心是异步的，条件不成立就是行为坏了。
+async fn wait_for_screen(
+    client: &LocalClient,
+    page: &str,
+    what: &str,
+    mut predicate: impl FnMut(&str) -> bool,
+) -> String {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (text, _) = screen(client, page).await;
+        if predicate(&text) {
+            return text;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "屏幕一直没等到：{what}，现在是 {text:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 旧 test_gui_ipc 的断言：终端屏幕含提示符（去 ANSI 后）。
+#[tokio::test]
+async fn the_terminal_screen_shows_the_prompt_with_ansi_stripped_and_reports_its_size() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 板子吐一段带颜色的提示符，仿真屏幕上只剩可读文本。
+    let prompt = b"\x1b[32mroot@board:~# \x1b[0m";
+    fixture.ssh_board.write(prompt);
+    let text = wait_for_screen(&client, "gui:1", "提示符", |text| {
+        text.contains("root@board:~#")
+    })
+    .await;
+    assert!(!text.contains('\x1b'), "屏幕文本不该有控制序列：{text:?}");
+
+    // 尺寸照旧版形状：列x行，80x24 起步（pyte 与 SSH 伪终端同款）。
+    let (_, size) = screen(&client, "gui:1").await;
+    assert_eq!(size, "80x24");
+
+    // 屏幕吃与订阅同一份字节流，但屏幕状态不影响字节流本身：
+    // 原始字节（含 ANSI）还在，read_at 补字节照常。
+    let head = call(
+        &client,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 0, "max_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(head["text"], String::from_utf8_lossy(prompt).into_owned());
+    assert_eq!(head["bytes"], prompt.len());
 
     fixture.instance.shutdown().await;
 }

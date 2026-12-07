@@ -234,3 +234,19 @@ pub struct DisconnectClientParams {
 pub struct DisconnectClientResult {
     pub clients: Vec<String>,
 }
+
+/// `screen` 的参数：读页面当前的屏幕内容。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScreenParams {
+    pub page: PageRef,
+}
+
+/// `screen` 的回答。终端页是核心里仿真屏幕的内容（每行去尾空白、去尾空行），
+/// `size` 是 `列x行`；收发页是接收日志的尾部（随收发页会话落地），`size` 是 `rx_tail`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScreenResult {
+    pub text: String,
+    pub size: String,
+}

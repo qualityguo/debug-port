@@ -4,10 +4,12 @@
 //! 连接守护（M0 的 `spawn_connection`）挪进了会话：08/09 的事件面照吃，
 //! 页面状态机三态——已关闭、连接中、已打开。
 
+use std::num::NonZeroU16;
+
 use bytes::Bytes;
 use dbg_core::hex::parse_hex_text;
 use dbg_core::tap::StreamLog;
-use dbg_core::wire::{ConnectParams, PageInfo, PageState, SendParams, SendResult};
+use dbg_core::wire::{ConnectParams, PageInfo, PageState, ScreenResult, SendParams, SendResult};
 use dbg_transport::{
     DataBits, Event, FlowControl, NetSpec, Parity, Peer, SerialSpec, Spec, SshSpec, StopBits,
 };
@@ -49,6 +51,8 @@ pub enum ConnMsg {
 pub enum PageCommand {
     /// `send`：终端页是键入（旧版 send_bytes）；收发页的发送路径在票 14 落。
     Send(SendParams),
+    /// `screen`：读终端页的仿真屏幕。收发页的半边（接收日志尾部）在票 13 落。
+    Screen,
 }
 
 /// 页面种类。收发页、终端页各自实现自己的命令集与信息（旧版 `_page_info`
@@ -62,7 +66,62 @@ pub enum PageKind {
         serial: SerialSide,
         ssh: SshSide,
         mode: TermMode,
+        /// 核心里的仿真屏幕（ADR 0002）：吃和订阅同一份字节流。
+        /// vt100 解析器内部是一整片格子，装在 Box 里别撑大枚举。
+        term: Box<TermScreen>,
     },
+}
+
+/// 终端页在核心里的屏幕：vt100 解析字节流养出来的那一份（ADR 0002）。
+/// MCP 的 `screen` 直接读它；界面（M4）用字节流自己渲染 xterm.js，两处所见一致
+/// （spec Implementation Decisions）。终端仿真库不做接缝（spec Testing Decisions）：
+/// vt100 在这里是实现细节，测试断言的是 `screen` 返回的文本和尺寸。
+pub struct TermScreen {
+    parser: vt100::Parser,
+}
+
+impl TermScreen {
+    /// 80x24 起步（旧版 pyte `HistoryScreen(80, 24)`；SSH 伪终端也按这个尺寸申请，
+    /// 之后随 `set_term_size` 长到界面报来的行列）。
+    fn new() -> Self {
+        TermScreen {
+            parser: vt100::Parser::new(
+                NonZeroU16::new(24).expect("24 不为 0"),
+                NonZeroU16::new(80).expect("80 不为 0"),
+                0,
+            ),
+        }
+    }
+
+    /// 字节流的一段喂进屏幕。跨片的半个 UTF-8 字符由解析器攒着等下一片，
+    /// 不出乱码（终端字符集固定 UTF-8、增量解码）。
+    fn feed(&mut self, data: &[u8]) {
+        self.parser.process(data);
+    }
+
+    /// 屏幕现在的行列。
+    fn size(&self) -> (u16, u16) {
+        // vt100 的 size 返回 (rows, cols)，这里换成界面叫法在前。
+        let (rows, cols) = self.parser.screen().size();
+        (cols.get(), rows.get())
+    }
+
+    /// 屏幕内容（旧版 ipc.py `_screen` 的终端页半边）：每行去尾空白、去尾空行，
+    /// 行间以换行相连；`size` 是 `列x行` 字符串。
+    fn snapshot(&self) -> (String, String) {
+        let (cols, rows) = self.size();
+        let mut lines: Vec<String> = self.parser.screen().rows(0, cols).collect();
+        while lines.last().is_some_and(|line| line.is_empty()) {
+            lines.pop();
+        }
+        (lines.join("\n"), format!("{cols}x{rows}"))
+    }
+}
+
+impl Default for TermScreen {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// 终端页的连接方式（旧版 conn_type_combo 的两格）。
@@ -180,6 +239,7 @@ impl PageKind {
                 },
                 ssh: SshSide::default(),
                 mode: TermMode::Serial,
+                term: Box::new(TermScreen::default()),
             },
             Spec::Ssh(ssh) => PageKind::Terminal {
                 serial: SerialSide::default(),
@@ -190,6 +250,7 @@ impl PageKind {
                     password: ssh.password.clone(),
                 },
                 mode: TermMode::Ssh,
+                term: Box::new(TermScreen::default()),
             },
             Spec::TcpClient(net) => PageKind::send_receive(SrMode::TcpClient(net.into())),
             Spec::TcpServer(net) => PageKind::send_receive(SrMode::TcpServer(net.into())),
@@ -292,7 +353,9 @@ impl PageSession {
                 },
                 vec!["recv".to_owned()],
             ),
-            PageKind::Terminal { mode, serial, ssh } => (
+            PageKind::Terminal {
+                mode, serial, ssh, ..
+            } => (
                 "terminal",
                 match mode {
                     TermMode::Serial => "serial",
@@ -302,9 +365,8 @@ impl PageSession {
                     TermMode::Serial => serial.device.clone().unwrap_or_default(),
                     TermMode::Ssh => ssh.display(),
                 },
-                // screen 是终端页命令集的一员（旧版两页都报 send/recv/screen），
-                // 它随票 12 落地时补进来。
-                vec!["send".to_owned(), "recv".to_owned()],
+                // screen 是终端页命令集的一员（旧版两页都报 send/recv/screen）。
+                vec!["send".to_owned(), "recv".to_owned(), "screen".to_owned()],
             ),
         };
         let (state, reason, connected) = match &self.phase {
@@ -331,6 +393,29 @@ impl PageSession {
     pub fn command(&mut self, command: PageCommand, page_ref: &str) -> Result<Value, String> {
         match command {
             PageCommand::Send(params) => self.send(params, page_ref),
+            PageCommand::Screen => self.screen(),
+        }
+    }
+
+    /// `screen` 的终端页半边：核心里仿真屏幕的内容（去尾空行）加 `size`（列x行）。
+    /// 收发页的半边（接收日志尾部）随票 13 落。
+    fn screen(&self) -> Result<Value, String> {
+        match &self.kind {
+            PageKind::Terminal { term, .. } => {
+                let (text, size) = term.snapshot();
+                Ok(json!(ScreenResult { text, size }))
+            }
+            PageKind::SendReceive { .. } => {
+                Err("收发页的 screen（接收日志尾部）随收发页会话（票 13）落地".to_owned())
+            }
+        }
+    }
+
+    /// 页面新到了字节：终端页的屏幕吃同一份字节流，屏幕状态不影响字节流本身
+    /// （游标、read_at 补字节照常）。收发页没有屏幕。
+    pub fn note_data(&mut self, data: &[u8]) {
+        if let PageKind::Terminal { term, .. } = &mut self.kind {
+            term.feed(data);
         }
     }
 
@@ -451,7 +536,9 @@ impl PageSession {
                     Some(net.display())
                 }
             },
-            PageKind::Terminal { mode, serial, ssh } => match mode {
+            PageKind::Terminal {
+                mode, serial, ssh, ..
+            } => match mode {
                 TermMode::Serial => serial.device.clone(),
                 TermMode::Ssh => Some(ssh.display()),
             },
@@ -493,7 +580,9 @@ impl PageSession {
                 SrMode::TcpServer(net) => Some(Spec::TcpServer(net.net_spec())),
                 SrMode::Udp(net) => Some(Spec::Udp(net.net_spec())),
             },
-            PageKind::Terminal { mode, serial, ssh } => match mode {
+            PageKind::Terminal {
+                mode, serial, ssh, ..
+            } => match mode {
                 TermMode::Serial => serial.spec(),
                 TermMode::Ssh => Some(ssh.spec()),
             },
