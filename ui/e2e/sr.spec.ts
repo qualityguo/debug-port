@@ -366,9 +366,11 @@ test.describe('发送区六项', () => {
     await page.locator('.opt-checksum').selectOption('off')
     await page.locator('.opt-hex').uncheck()
 
-    // 文件数据源：没选路径，勾选被拒绝并提示，勾弹回（弹回是同步的，用点击）。
+    // 文件数据源：勾选先开文件选择对话框（票 22 的流程），取消则勾弹回
+    // （弹回是同步的，用点击）。
     await page.locator('.opt-send-file').click()
-    await expect(page.locator('.notice')).toContainText('请先选择数据源文件')
+    await expect(page.locator('.file-dialog')).toBeVisible()
+    await page.locator('.file-dialog-cancel').click()
     await expect(page.locator('.opt-send-file')).not.toBeChecked()
   })
 })

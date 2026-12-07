@@ -8,10 +8,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PageInfo } from '../../generated/PageInfo'
 import type { CoreEvent } from '../../generated/CoreEvent'
+import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
 import type { SendChecksum } from '../../generated/SendChecksum'
 import { CoreConnection } from '../../protocol/connection'
 import { pageNumberOf } from '../../protocol/pages'
+import { FileDialog } from '../FileDialog'
 import {
   escapeForCore,
   intervalOr,
@@ -464,13 +466,51 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     await updateOptions({ autosend: on })
   }
 
-  // ---- 文件数据源：没选路径开启被拒绝（勾弹回并提示，提示是核心的原话） ----
-  const toggleSendFile = async (on: boolean) => {
-    setSendFile(on)
-    const ok = await updateOptions({ send_file_source: on })
-    if (on && !ok) {
-      setSendFile(false)
+  // ---- 文件选择对话框（票 22）：'source' = 数据源在挑文件，'record' = 记录在挑 ----
+  const [fileDialog, setFileDialog] = useState<null | 'record' | 'source'>(null)
+
+  /** 列目录的通路：对话框用页面自己的连接调 list_dir（ADR 0005）。 */
+  const listDir = useCallback(async (path?: string): Promise<ListDirResult> => {
+    const answer = await call('list_dir', { path: path ?? null })
+    if (!answer.ok) {
+      throw new Error(answer.error ?? '列目录失败')
     }
+    return answer.result as ListDirResult
+  }, [call])
+
+  // ---- 文件数据源：勾选先开对话框挑文件（票 22 的流程）；取消勾选连路径一起 ----
+  // 清（旧 on_send_file_toggled(False) 的语义，send_file_path: '' 让核心两份状态
+  // 同步清掉）。保存 = select_path 存进核心，再开数据源。
+  const toggleSendFile = (on: boolean) => {
+    if (!on) {
+      setSendFile(false)
+      void updateOptions({ send_file_path: '', send_file_source: false })
+      return
+    }
+    setSendFile(true)
+    setFileDialog('source')
+  }
+
+  const pickSourceFile = async (path: string) => {
+    setFileDialog(null)
+    await call('select_path', { page: page.id, path })
+    const ok = await updateOptions({ send_file_source: true })
+    setSendFile(ok)
+  }
+
+  const cancelSourceFile = () => {
+    // 取消选择：「文件数据源」自动取消勾选（界面状态和实际一致，路径留在核心）。
+    setFileDialog(null)
+    setSendFile(false)
+  }
+
+  // 核心那头的选中路径被清（AI 经 update_options 给空路径、或别的入口
+  // select_path 空串）时数据源的勾跟着取消——路径与数据源是同一份状态的双向
+  // 同步（票 15 的语义）。记录不受影响：记录的句柄已开着，路径清了照写。
+  // 渲染期按条件调一次 setState 是 React 文档认可的「跟着 props 调状态」写法
+  // （TerminalPage 的看过闩同款）。
+  if (page.selected_path == null && sendFile) {
+    setSendFile(false)
   }
 
   // ---- 记录：勾选与类型挂点；没选路径核心拒绝，勾弹回并提示 ----
@@ -1008,7 +1048,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               type="checkbox"
               className="opt-send-file"
               checked={sendFile}
-              onChange={(event) => void toggleSendFile(event.target.checked)}
+              onChange={(event) => toggleSendFile(event.target.checked)}
             />
             文件数据源
           </label>
@@ -1096,6 +1136,15 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         />
       </section>
       {renderMenu()}
+      {fileDialog === 'source' && (
+        <FileDialog
+          title="选择数据源文件"
+          initialName={page.selected_path ?? ''}
+          listDir={listDir}
+          onPick={(path) => void pickSourceFile(path)}
+          onCancel={cancelSourceFile}
+        />
+      )}
     </div>
   )
 }
