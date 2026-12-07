@@ -4,6 +4,7 @@ pub mod client;
 pub(crate) mod core;
 pub mod discovery;
 pub mod local_interface;
+pub(crate) mod page;
 pub mod ui;
 
 #[cfg(feature = "testutil")]

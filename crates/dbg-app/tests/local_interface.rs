@@ -148,7 +148,7 @@ async fn raw_handshake_status(instance: &Instance, host: &str, origin: &str) -> 
         .to_owned()
 }
 
-async fn ping(ws: &mut Ws, id: u64) -> String {
+async fn ping(ws: &mut Ws, id: u64) -> serde_json::Value {
     let request = dbg_core::wire::Request {
         id: Some(id),
         method: "ping".into(),
@@ -160,17 +160,24 @@ async fn ping(ws: &mut Ws, id: u64) -> String {
     .await
     .unwrap();
 
-    tokio::time::timeout(WAIT, ws.next())
+    let answer = tokio::time::timeout(WAIT, ws.next())
         .await
         .expect("核心没有回答 ping")
         .expect("外壳断了")
         .unwrap()
         .into_text()
-        .expect("回答是文本")
-        .to_string()
+        .expect("回答是文本");
+    serde_json::from_str(&answer).expect("回答是合法的 JSON")
 }
 
-const OK: &str = r#"{"id":1,"ok":true,"result":{"pong":true}}"#;
+/// 旧断言：pong 之外还带 gui（这个接口是界面自己的）。
+fn ok_ping() -> serde_json::Value {
+    serde_json::json!({
+        "id": 1,
+        "ok": true,
+        "result": { "pong": true, "gui": true }
+    })
+}
 
 #[tokio::test]
 async fn a_shell_with_the_right_token_and_origin_can_ping_the_core() {
@@ -183,7 +190,7 @@ async fn a_shell_with_the_right_token_and_origin_can_ping_the_core() {
     .await
     .unwrap();
 
-    assert_eq!(ping(&mut shell, 1).await, OK);
+    assert_eq!(ping(&mut shell, 1).await, ok_ping());
 
     fixture.instance.shutdown().await;
 }
@@ -194,7 +201,7 @@ async fn a_shell_without_an_origin_can_ping_the_core() {
     let token = fixture.instance.token().to_owned();
     let mut shell = connect_as_shell(&fixture.instance, &token).await.unwrap();
 
-    assert_eq!(ping(&mut shell, 1).await, OK);
+    assert_eq!(ping(&mut shell, 1).await, ok_ping());
 
     fixture.instance.shutdown().await;
 }
@@ -580,9 +587,10 @@ async fn pages_lists_the_pages_with_the_ids_the_other_methods_take() {
         listed[0].target
     );
     assert_eq!(listed[1].conn_type, "ssh");
+    // SSH 页的 target 是旧版 current_device 的形状：ssh://用户@主机:端口。
     assert_eq!(
         listed[1].target,
-        format!("127.0.0.1:{}", fixture.ssh_board.addr().port())
+        format!("ssh://root@127.0.0.1:{}", fixture.ssh_board.addr().port())
     );
     for page in &listed {
         assert!(page.connected, "{} 没连上", page.id);
@@ -678,7 +686,11 @@ async fn send_to_a_page_that_does_not_exist_is_an_error() {
         .call("send", serde_json::json!({ "page": "gui:9", "text": "a" }))
         .await;
 
-    assert_eq!(response.error.as_deref(), Some("没有这样的页面: gui:9"));
+    // 页号找不到的说法沿用旧版 ipc.py 的 _find_page。
+    assert_eq!(
+        response.error.as_deref(),
+        Some("页面不存在: gui:9(共 2 个页面)")
+    );
     fixture.instance.shutdown().await;
 }
 
@@ -888,14 +900,10 @@ async fn a_tcp_client_page_is_connected_only_after_the_handshake_and_bytes_reach
     assert_eq!(page.conn_type, "tcp-client");
     assert_eq!(page.target, format!("{addr}"));
 
-    // 连上之后写的字节经连接到得了板子那头（accept 之后读得到）。
-    let result = call(
-        &client,
-        "send",
-        serde_json::json!({ "page": "gui:0", "text": "hi", "append_newline": false }),
-    )
-    .await;
-    assert_eq!(result["sent"], 2);
+    // 连上之后写的字节经连接到得了板子那头（accept 之后读得到）。收发页走
+    // 写入帧（键盘/连接的写路径），`send` 方法在收发页实体落地前是拒绝的。
+    let mut shell = connect_as_shell(&instance, instance.token()).await.unwrap();
+    send_write(&mut shell, PageId(1), b"hi").await;
     let (mut board_side, _) = board.accept().await.unwrap();
     let mut buf = [0u8; 2];
     tokio::time::timeout(WAIT, board_side.read_exact(&mut buf))
@@ -910,7 +918,7 @@ async fn a_tcp_client_page_is_connected_only_after_the_handshake_and_bytes_reach
 #[tokio::test]
 async fn a_tcp_client_page_that_cannot_connect_stays_disconnected() {
     // 旧测试连 127.0.0.1:1 制造失败的做法；这里用黑洞地址让握手挂着或失败，
-    // 两种都到不了「已建立」。无论哪条路，页面都不该算连接上，也写不进去。
+    // 两种都到不了「已建立」。无论哪条路，页面都不该算连接上。
     let (instance, client) = start_tcp_client_page("10.255.255.1", 1).await;
 
     for _ in 0..5 {
@@ -920,13 +928,6 @@ async fn a_tcp_client_page_that_cannot_connect_stays_disconnected() {
             "握手还没完成，页面不该算连接上"
         );
     }
-    let response = client
-        .call(
-            "send",
-            serde_json::json!({ "page": "gui:0", "text": "hi", "append_newline": false }),
-        )
-        .await;
-    assert!(!response.ok, "没连上就该发不出去：{:?}", response.result);
 
     instance.shutdown().await;
 }

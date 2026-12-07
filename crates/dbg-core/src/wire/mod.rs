@@ -11,4 +11,8 @@ mod methods;
 
 pub use envelope::{Request, Response};
 pub use frame::{Frame, FrameError, PageId};
-pub use methods::{PageInfo, PageRef, PagesResult, RecvParams, RecvResult, SendParams, SendResult};
+pub use methods::{
+    ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DisconnectClientParams,
+    DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState,
+    PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult, SendParams, SendResult,
+};

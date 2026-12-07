@@ -154,7 +154,7 @@ async fn a_connection_id_that_is_not_a_page_is_refused_with_a_reason() {
     let error = call(&client, "recv", json!({ "conn_id": "gui:7" }))
         .await
         .unwrap_err();
-    assert!(error.contains("没有这样的页面: gui:7"), "{error}");
+    assert!(error.contains("页面不存在: gui:7"), "{error}");
 
     client.close().await.unwrap();
     instance.shutdown().await;

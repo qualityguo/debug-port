@@ -1,0 +1,632 @@
+//! 页面会话：一个页面 = 一种页面种类 + 一条连接 + 它的字节流。
+//!
+//! 外壳只能用类型化命令操作页面，按种类分发；给错命令报错，不静默忽略。
+//! 连接守护（M0 的 `spawn_connection`）挪进了会话：08/09 的事件面照吃，
+//! 页面状态机三态——已关闭、连接中、已打开。
+
+use bytes::Bytes;
+use dbg_core::hex::parse_hex_text;
+use dbg_core::tap::StreamLog;
+use dbg_core::wire::{ConnectParams, PageInfo, PageState, SendParams, SendResult};
+use dbg_transport::{
+    DataBits, Event, FlowControl, NetSpec, Parity, Peer, SerialSpec, Spec, SshSpec, StopBits,
+};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::core::{CoreHandle, ToCore};
+
+/// 页面会话的稳定键：创建时从 1 依次分，关页不回收。连接守护拿它认路，
+/// 外壳的读游标也按它记账。流帧头上的页号不是它——那是按位置编的（见 core.rs）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PageKey(pub u32);
+
+/// 页面的连接到了哪一步。三态，在 `pages` 里看得见。
+pub enum Phase {
+    /// 已关闭：没有连接，或连接废了。`reason` 是串口拔出、远端断开这类错误留下的；
+    /// 主动关闭不算错，没有原因。
+    Closed { reason: Option<String> },
+    /// 连接中：打开动作还在路上。TCP Client 打开立即返回，握手成功才转已打开，
+    /// 旧版界面的「连接中…」就挂在这一段（established 信号的实物）。
+    Connecting,
+    /// 已打开：连接已建立，往 `writer` 写就是发给板子。
+    Open {
+        writer: mpsc::UnboundedSender<ConnMsg>,
+    },
+}
+
+/// 往连接守护送的东西：要发的字节，或对 TCP Server 客户端的断开指令。
+pub enum ConnMsg {
+    Data(Bytes),
+    /// `None` = 全部（旧版的空串），`Some(peer)` = 指定的那一个。
+    Disconnect {
+        peer: Option<String>,
+    },
+}
+
+/// 页面上的类型化命令。每种页面种类各有一套，给错的报错。
+pub enum PageCommand {
+    /// `send`：终端页是键入（旧版 send_bytes）；收发页的发送路径在票 14 落。
+    Send(SendParams),
+}
+
+/// 页面种类。收发页、终端页各自实现自己的命令集与信息（旧版 `_page_info`
+/// 按 `do_send`/`send_bytes` 的属性分派，这里改成显式的种类）。
+pub enum PageKind {
+    /// 收发页：按帧收发数据的页面种类。实体（接收路径、发送路径）在票 13/14 落，
+    /// 现在是骨架：连接、字节流、`recv` 都能用，页面命令还没有。
+    SendReceive { mode: SrMode, serial: SerialSide },
+    /// 终端页：交互式终端。第一个立起来的实体种类，M0 的键入路径在这里。
+    Terminal {
+        serial: SerialSide,
+        ssh: SshSide,
+        mode: TermMode,
+    },
+}
+
+/// 终端页的连接方式（旧版 conn_type_combo 的两格）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TermMode {
+    Serial,
+    Ssh,
+}
+
+/// 收发页的连接方式（旧版 conn_type_combo 的四格：串口 + 三种网络）。
+#[derive(Debug, Clone)]
+pub enum SrMode {
+    Serial,
+    TcpClient(NetTarget),
+    TcpServer(NetTarget),
+    Udp(NetTarget),
+}
+
+/// 网络连接的对面：`主机:端口`。
+#[derive(Debug, Clone)]
+pub struct NetTarget {
+    host: String,
+    port: u16,
+}
+
+impl NetTarget {
+    fn display(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    fn net_spec(&self) -> NetSpec {
+        NetSpec {
+            host: self.host.clone(),
+            port: self.port,
+        }
+    }
+}
+
+/// 串口一侧的配置：设备列表和当前选择（旧版 port_combo）。
+#[derive(Debug, Default)]
+pub struct SerialSide {
+    device: Option<String>,
+    devices: Vec<String>,
+}
+
+impl SerialSide {
+    /// 用默认参数建一条串口连接（115200 8N1 无流控，旧版界面的默认值）。
+    fn spec(&self) -> Option<Spec> {
+        Some(Spec::Serial(SerialSpec {
+            port: self.device.clone()?,
+            baud: 115_200,
+            data_bits: DataBits::Eight,
+            parity: Parity::None,
+            stop_bits: StopBits::One,
+            flow_control: FlowControl::None,
+        }))
+    }
+
+    /// 选设备；不在列表里就补进去再选（旧版 `_connect` 对新插设备的做法）。
+    fn select(&mut self, device: &str) {
+        if !self.devices.iter().any(|known| known == device) {
+            self.devices.push(device.to_owned());
+        }
+        self.device = Some(device.to_owned());
+    }
+}
+
+/// SSH 一侧的配置（旧版 terminal 页的四个输入框）。
+#[derive(Debug, Default, Clone)]
+pub struct SshSide {
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+}
+
+impl SshSide {
+    /// 旧版 `current_device` 的形状：`ssh://[user@]host:port`，host 没填按 127.0.0.1。
+    fn display(&self) -> String {
+        let host = if self.host.is_empty() {
+            "127.0.0.1"
+        } else {
+            &self.host
+        };
+        if self.user.is_empty() {
+            format!("ssh://{host}:{}", self.port)
+        } else {
+            format!("ssh://{}@{host}:{}", self.user, self.port)
+        }
+    }
+
+    fn spec(&self) -> Spec {
+        Spec::Ssh(SshSpec {
+            host: if self.host.is_empty() {
+                "127.0.0.1".to_owned()
+            } else {
+                self.host.clone()
+            },
+            port: self.port,
+            user: self.user.clone(),
+            password: self.password.clone(),
+        })
+    }
+}
+
+impl PageKind {
+    /// 启动配置的连接长成哪种页面：串口和 SSH 归终端页（M0 起的约定，键入路径在），
+    /// 网络三种归收发页（旧版只有收发页有网络模式）。
+    pub fn from_startup_spec(spec: &Spec) -> Self {
+        match spec {
+            Spec::Serial(serial) => PageKind::Terminal {
+                serial: SerialSide {
+                    device: Some(serial.port.clone()),
+                    devices: vec![serial.port.clone()],
+                },
+                ssh: SshSide::default(),
+                mode: TermMode::Serial,
+            },
+            Spec::Ssh(ssh) => PageKind::Terminal {
+                serial: SerialSide::default(),
+                ssh: SshSide {
+                    host: ssh.host.clone(),
+                    port: ssh.port,
+                    user: ssh.user.clone(),
+                    password: ssh.password.clone(),
+                },
+                mode: TermMode::Ssh,
+            },
+            Spec::TcpClient(net) => PageKind::send_receive(SrMode::TcpClient(net.into())),
+            Spec::TcpServer(net) => PageKind::send_receive(SrMode::TcpServer(net.into())),
+            Spec::Udp(net) => PageKind::send_receive(SrMode::Udp(net.into())),
+        }
+    }
+
+    fn send_receive(mode: SrMode) -> Self {
+        PageKind::SendReceive {
+            mode,
+            serial: SerialSide::default(),
+        }
+    }
+
+    /// 种类的 key，`plugin` 字段和命名计数都用它（旧版 plugin_key）。
+    pub fn key(&self) -> &'static str {
+        match self {
+            PageKind::SendReceive { .. } => "send_receive",
+            PageKind::Terminal { .. } => "terminal",
+        }
+    }
+
+    /// 默认标题的词根（旧版插件的 title）。
+    pub fn title_root(&self) -> &'static str {
+        match self {
+            PageKind::SendReceive { .. } => "收发",
+            PageKind::Terminal { .. } => "终端",
+        }
+    }
+}
+
+impl From<&NetSpec> for NetTarget {
+    fn from(net: &NetSpec) -> Self {
+        NetTarget {
+            host: net.host.clone(),
+            port: net.port,
+        }
+    }
+}
+
+/// 一个页面会话。核心消息循环之外谁都不碰它。
+pub struct PageSession {
+    key: PageKey,
+    title: String,
+    kind: PageKind,
+    phase: Phase,
+    /// 连接守护任务。关页、换设备、换模式时被掐断，连接随之按主动关闭收尾。
+    guard: Option<JoinHandle<()>>,
+    /// 这个页面的字节流：收到的全部字节，核心保留最近的一段。
+    pub stream: StreamLog,
+    /// TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
+    clients: Vec<String>,
+}
+
+impl PageSession {
+    pub fn new(key: PageKey, kind: PageKind, title: String) -> Self {
+        PageSession {
+            key,
+            title,
+            kind,
+            phase: Phase::Closed { reason: None },
+            guard: None,
+            stream: StreamLog::new(),
+            clients: Vec::new(),
+        }
+    }
+
+    pub fn key(&self) -> PageKey {
+        self.key
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self.phase, Phase::Open { .. })
+    }
+
+    fn is_busy(&self) -> bool {
+        !matches!(self.phase, Phase::Closed { .. })
+    }
+
+    /// `pages` 里这个页面的样子。id 由调用方按位置编好带进来。
+    pub fn info(&self, id: String) -> PageInfo {
+        let (plugin, conn_type, target, supported) = match &self.kind {
+            PageKind::SendReceive { mode, serial } => (
+                "send_receive",
+                match mode {
+                    SrMode::Serial => "serial",
+                    SrMode::TcpClient(_) => "tcp-client",
+                    SrMode::TcpServer(_) => "tcp-server",
+                    SrMode::Udp(_) => "udp",
+                },
+                match mode {
+                    SrMode::Serial => serial.device.clone().unwrap_or_default(),
+                    SrMode::TcpClient(net) | SrMode::TcpServer(net) | SrMode::Udp(net) => {
+                        net.display()
+                    }
+                },
+                vec!["recv".to_owned()],
+            ),
+            PageKind::Terminal { mode, serial, ssh } => (
+                "terminal",
+                match mode {
+                    TermMode::Serial => "serial",
+                    TermMode::Ssh => "ssh",
+                },
+                match mode {
+                    TermMode::Serial => serial.device.clone().unwrap_or_default(),
+                    TermMode::Ssh => ssh.display(),
+                },
+                // screen 是终端页命令集的一员（旧版两页都报 send/recv/screen），
+                // 它随票 12 落地时补进来。
+                vec!["send".to_owned(), "recv".to_owned()],
+            ),
+        };
+        let (state, reason, connected) = match &self.phase {
+            Phase::Closed { reason } => (PageState::Closed, reason.clone(), false),
+            Phase::Connecting => (PageState::Connecting, None, false),
+            Phase::Open { .. } => (PageState::Open, None, true),
+        };
+        PageInfo {
+            id,
+            title: self.title.clone(),
+            plugin: plugin.to_owned(),
+            connected,
+            conn_type: conn_type.to_owned(),
+            target,
+            charset: "utf-8".to_owned(),
+            supported,
+            state,
+            reason,
+            clients: self.clients.clone(),
+        }
+    }
+
+    /// 页面上的一条类型化命令。按种类分发：给错命令报错，不静默忽略。
+    pub fn command(&mut self, command: PageCommand, page_ref: &str) -> Result<Value, String> {
+        match command {
+            PageCommand::Send(params) => self.send(params, page_ref),
+        }
+    }
+
+    /// `send` 的终端页语义（旧版 ipc.py `_send` 的 send_bytes 路径，M0 原样迁入）：
+    /// 等同键入、未连接报错、`append_newline` 只补 `\r`。
+    fn send(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
+        let data = match (params.text.as_deref(), params.hex.as_deref()) {
+            (Some(_), Some(_)) | (None, None) => {
+                return Err("text 和 hex 必须二选一".to_owned());
+            }
+            (Some(text), None) => text.as_bytes().to_vec(),
+            (None, Some(hex)) => parse_hex_text(hex)?,
+        };
+        let mut data = data;
+        match &mut self.kind {
+            PageKind::Terminal { .. } => {
+                let Phase::Open { writer } = &self.phase else {
+                    return Err("终端页未连接".to_owned());
+                };
+                // 补一个回车：等同按一次 Enter，只发 \r。伪终端的行规程自己把它转成
+                // 换行，补 \r\n 就多出一个空行（旧版 ipc.py 的注释原话：SSH pty 的 icrnl
+                // 会把 \r 转成 \n，残留的那个会被下一次交互式读吃掉，极难排查）。
+                if params.append_newline {
+                    data.extend_from_slice(b"\r");
+                }
+                let sent = data.len();
+                // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
+                writer
+                    .send(ConnMsg::Data(Bytes::from(data)))
+                    .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
+                Ok(json!(SendResult {
+                    sent,
+                    note: "字节已按键盘输入写入连接".to_owned(),
+                }))
+            }
+            // 收发页的发送走「填发送框再点发送」的路径（旧版 do_send），人在界面上
+            // 看得见。那条路径归票 14；骨架期给错就明说，不假装发出去。
+            PageKind::SendReceive { .. } => {
+                Err("收发页暂不支持远程发送：发送路径随收发页会话（票 14）落地".to_owned())
+            }
+        }
+    }
+
+    /// `connect` 的全语义（旧版 ipc.py `_connect`，一步步照搬）：
+    /// 终端页先切 serial/ssh 并填凭据；指定设备时不在列表里就补进去再选，
+    /// 换设备或换模式先断旧连接；最后按 `open` 开关连接。
+    pub fn connect(&mut self, params: &ConnectParams, core: &CoreHandle) -> Result<(), String> {
+        // 终端页：远程切换串口/SSH 模式（换模式先断开旧连接），
+        // 再填 SSH 凭据（等同人在界面上选择与输入）。
+        if let Some(conn_type) = &params.conn_type {
+            let want = if conn_type.eq_ignore_ascii_case("ssh") {
+                TermMode::Ssh
+            } else {
+                TermMode::Serial
+            };
+            let switching = matches!(
+                &self.kind,
+                PageKind::Terminal { mode, .. } if *mode != want
+            );
+            if switching {
+                if self.is_busy() {
+                    self.disconnect(); // 换模式先断开旧连接
+                }
+                if let PageKind::Terminal { mode, .. } = &mut self.kind {
+                    *mode = want;
+                }
+            }
+        }
+        if let PageKind::Terminal {
+            mode: TermMode::Ssh,
+            ssh,
+            ..
+        } = &mut self.kind
+        {
+            if let Some(host) = &params.host {
+                ssh.host = host.clone();
+            }
+            if let Some(port) = params.port {
+                ssh.port = port;
+            }
+            if let Some(user) = &params.user {
+                ssh.user = user.clone();
+            }
+            if let Some(password) = &params.password {
+                ssh.password = password.clone();
+            }
+        }
+
+        let current = self.current_device();
+        let need_switch = params
+            .device
+            .as_ref()
+            .is_some_and(|device| Some(device.as_str()) != current.as_deref());
+        if self.is_open() && need_switch {
+            self.disconnect(); // 换设备先断开旧连接
+        }
+        if need_switch {
+            let serial = match &mut self.kind {
+                PageKind::SendReceive { serial, .. } | PageKind::Terminal { serial, .. } => serial,
+            };
+            let device = params.device.as_deref().expect("上面查过有 device");
+            serial.select(device);
+        }
+        if self.is_busy() != params.open {
+            self.toggle(core)?;
+        }
+        Ok(())
+    }
+
+    /// 当前连的是什么（旧版 `current_device`）：串口设备路径，SSH 是 ssh:// 形状。
+    fn current_device(&self) -> Option<String> {
+        match &self.kind {
+            PageKind::SendReceive { mode, serial } => match mode {
+                SrMode::Serial => serial.device.clone(),
+                SrMode::TcpClient(net) | SrMode::TcpServer(net) | SrMode::Udp(net) => {
+                    Some(net.display())
+                }
+            },
+            PageKind::Terminal { mode, serial, ssh } => match mode {
+                TermMode::Serial => serial.device.clone(),
+                TermMode::Ssh => Some(ssh.display()),
+            },
+        }
+    }
+
+    /// 等同按一次「打开/关闭连接」按钮（旧版 toggle_port/toggle_conn）。
+    fn toggle(&mut self, core: &CoreHandle) -> Result<(), String> {
+        if self.is_busy() {
+            self.disconnect();
+        } else {
+            self.open_connection(core)?;
+        }
+        Ok(())
+    }
+
+    /// 打开这条页面的连接：按种类和配置建 Spec，状态进「连接中」，
+    /// 连接守护在后台把它带到「已打开」或带回「已关闭」。
+    pub fn open_connection(&mut self, core: &CoreHandle) -> Result<(), String> {
+        let spec = self
+            .connection_spec()
+            .ok_or_else(|| "没有选择串口设备".to_owned())?;
+        self.phase = Phase::Connecting;
+        self.guard = Some(spawn_guard(self.key, spec, core.clone()));
+        Ok(())
+    }
+
+    /// 按种类和当前配置建连接的 Spec。
+    fn connection_spec(&self) -> Option<Spec> {
+        match &self.kind {
+            PageKind::SendReceive { mode, serial } => match mode {
+                SrMode::Serial => serial.spec(),
+                SrMode::TcpClient(net) => Some(Spec::TcpClient(net.net_spec())),
+                SrMode::TcpServer(net) => Some(Spec::TcpServer(net.net_spec())),
+                SrMode::Udp(net) => Some(Spec::Udp(net.net_spec())),
+            },
+            PageKind::Terminal { mode, serial, ssh } => match mode {
+                TermMode::Serial => serial.spec(),
+                TermMode::Ssh => Some(ssh.spec()),
+            },
+        }
+    }
+
+    /// 断开连接：守护任务被掐断，连接按主动关闭收尾（错误不再上报，旧版
+    /// `_stopping` 的语义）。
+    pub fn disconnect(&mut self) {
+        if let Some(guard) = self.guard.take() {
+            guard.abort();
+        }
+        self.phase = Phase::Closed { reason: None };
+        self.clients.clear();
+    }
+
+    /// 断开 TCP Server 页的客户端：空串 = 全部，断不存在的对端不出错。
+    /// 其他种类的连接没有客户端，什么都不发生。
+    pub fn disconnect_client(&mut self, peer: &str) {
+        let Phase::Open { writer } = &self.phase else {
+            return;
+        };
+        let peer = (!peer.is_empty()).then(|| peer.to_owned());
+        let _ = writer.send(ConnMsg::Disconnect { peer });
+    }
+
+    pub fn clients(&self) -> &[String] {
+        &self.clients
+    }
+
+    /// 连接守护报上来的客户端列表变化（旧版 clients_changed(list)）。
+    pub fn set_clients(&mut self, clients: Vec<String>) {
+        self.clients = clients;
+    }
+
+    /// 连接守护报上来：握手成功（或打开即建立），页面转已打开。
+    pub fn note_open(&mut self, writer: mpsc::UnboundedSender<ConnMsg>) {
+        // 连接刚守到就被人断开了（换设备/关页）：别把页面翻回已打开。
+        if self.is_busy() {
+            self.phase = Phase::Open { writer };
+        }
+    }
+
+    /// 连接守护报上来：连接废了（串口拔出、远端断开、没接通）。页面带回已关闭并留原因。
+    pub fn note_closed(&mut self, reason: String) {
+        self.phase = Phase::Closed {
+            reason: Some(reason),
+        };
+        self.guard = None;
+    }
+
+    /// 外壳的写入帧：把字节交给连接。没连上就不发（旧版界面的发送按钮这时也是灰的）。
+    pub fn write(&mut self, data: Bytes) {
+        let Phase::Open { writer } = &self.phase else {
+            return;
+        };
+        let _ = writer.send(ConnMsg::Data(data));
+    }
+}
+
+impl Drop for PageSession {
+    fn drop(&mut self) {
+        // 会话没了，连接跟着收尾。记录文件的收尾挂点在票 15 接上。
+        if let Some(guard) = self.guard.take() {
+            guard.abort();
+        }
+    }
+}
+
+/// 打开一条连接，然后守着它：事件流里的数据事件交给核心，核心要写的字节写进连接。
+/// 连接废了（错误事件）或者主动关掉了，就告诉核心一声。
+fn spawn_guard(key: PageKey, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        // TCP Client 是唯一异步建立的连接：打开先返回，握手成功才告诉核心，
+        // 页面的「连接中…」就挂在这一段（旧版 established 信号的实物）。其余
+        // 四种打开返回时就已经建立。
+        let connecting = matches!(spec, Spec::TcpClient(_));
+        let mut connection = match dbg_transport::open(spec).await {
+            Ok(connection) => connection,
+            Err(error) => {
+                tracing::warn!(page = key.0, %error, "页面的连接打不开");
+                core.send(ToCore::BoardError {
+                    page: key,
+                    reason: error.to_string(),
+                })
+                .await;
+                return;
+            }
+        };
+
+        let (writer, mut writes) = mpsc::unbounded_channel::<ConnMsg>();
+        let mut writer = Some(writer);
+        // 打开即建立的四种，这一刻就告诉核心。
+        if !connecting && let Some(writer) = writer.take() {
+            core.send(ToCore::BoardOpen { page: key, writer }).await;
+        }
+
+        loop {
+            tokio::select! {
+                event = connection.event() => match event {
+                    // 不会再来事件了：错误早在事件里报过，或者这是主动关闭。
+                    None => break,
+                    Some(Event::Data { data, .. }) => {
+                        core.send(ToCore::BoardData { page: key, data }).await;
+                    }
+                    Some(Event::Established) => {
+                        // TCP Client 连上了：「连接中…」到此结束。
+                        if let Some(writer) = writer.take() {
+                            core.send(ToCore::BoardOpen { page: key, writer }).await;
+                        }
+                    }
+                    // TCP Server 的客户端列表变化进页面状态（旧版 clients_changed）。
+                    Some(Event::ClientsChanged { clients }) => {
+                        let clients = clients.iter().map(|peer| peer.as_str().to_owned()).collect();
+                        core.send(ToCore::BoardClients { page: key, clients }).await;
+                    }
+                    Some(Event::Error { reason }) => {
+                        // 旧版语义：致命错误，主窗口收到就关连接。
+                        core.send(ToCore::BoardError { page: key, reason }).await;
+                        break;
+                    }
+                },
+                message = writes.recv() => {
+                    let Some(message) = message else {
+                        // 会话没了（关页/换连接），这条连接也不用守了。
+                        break;
+                    };
+                    match message {
+                        ConnMsg::Data(data) => {
+                            // 冲一下，保证这一段马上发出去。写失败不在这一步上报：连接废了
+                            // 会发错误事件，从上面那个分支走出去，只报一次。
+                            let _ = connection.send(&data, None).await;
+                        }
+                        ConnMsg::Disconnect { peer } => {
+                            let peer = peer.as_deref().map(Peer::new);
+                            connection.disconnect_client(peer.as_ref());
+                        }
+                    }
+                }
+            }
+        }
+    })
+}

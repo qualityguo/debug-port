@@ -1,21 +1,31 @@
-//! 核心：页面和它们的状态。
+//! 核心：页面会话和它们的状态。
 //!
 //! 全部状态归一个任务独占，谁都不加锁。外壳经本地接口发来的东西排成消息送到这里，
 //! 连接那一头读到的字节也送到这里，再由这里分发给各个外壳。
+//!
+//! 页面的编号有两套，别混：
+//!
+//! - **引用**（`gui:N`）按位置编，方法参数用它，`close_page` 之后余下的页面往前移
+//!   （旧版约定）。
+//! - **流帧头上的页号**是位置 + 1（0 是核心自留的，界面按这个换算）。核心内部路由
+//!   用会话自己的稳定键（[`PageKey`]），三套换算只在无关页关闭时才恰好相等。
 
 use std::collections::HashMap;
 
 use bytes::Bytes;
-use dbg_core::hex::{parse_hex_text, to_hex_display};
+use dbg_core::hex::to_hex_display;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    Frame, PageId, PageInfo, PagesResult, RecvParams, RecvResult, Request, Response, SendParams,
-    SendResult,
+    ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DisconnectClientParams,
+    DisconnectClientResult, Frame, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
+    ReadAtResult, RecvParams, RecvResult, Request, Response, SendParams,
 };
-use dbg_transport::{Event, Spec};
-use serde_json::json;
+use dbg_transport::Spec;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
+
+use crate::page::{ConnMsg, PageCommand, PageKey, PageKind, PageSession, SrMode, TermMode};
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
@@ -27,15 +37,17 @@ pub struct ShellId(pub u64);
 /// 送给核心的一条消息。
 #[derive(Debug)]
 pub enum ToCore {
-    /// 某个页面的连接接通了，之后往它的连接写字节用 `writer`。
+    /// 某个页面的连接接通了，之后往它的连接写字节用 `writer`。`page` 是会话的稳定键。
     BoardOpen {
-        page: PageId,
-        writer: mpsc::UnboundedSender<Bytes>,
+        page: PageKey,
+        writer: mpsc::UnboundedSender<ConnMsg>,
     },
     /// 某个页面的连接收到了字节。
-    BoardData { page: PageId, data: Bytes },
-    /// 某个页面的连接断了，或者根本没接通。
-    BoardClosed { page: PageId, reason: String },
+    BoardData { page: PageKey, data: Bytes },
+    /// 某个页面的连接断了，或者根本没接通。带原因。
+    BoardError { page: PageKey, reason: String },
+    /// TCP Server 页的客户端列表变了，带当前的存活客户端。
+    BoardClients { page: PageKey, clients: Vec<String> },
     /// 一个外壳握完手了，从这一刻起页面新到的字节都发给它。
     ShellJoined {
         shell: ShellId,
@@ -43,7 +55,7 @@ pub enum ToCore {
     },
     /// 一个外壳断开了。
     ShellLeft { shell: ShellId },
-    /// 外壳往某个页面的连接写字节。
+    /// 外壳往某个页面写字节（写入帧）。页号按位置编（页号 = 位置 + 1）。
     ShellInput { page: PageId, data: Bytes },
     /// 外壳调用一个方法，答案从 `reply` 回去。
     Request {
@@ -89,39 +101,30 @@ impl CoreHandle {
     }
 }
 
-/// 跑起来的核心：消息循环的任务，加上每个页面连接的任务。只能经 [`CoreHandle`] 送消息进来，
-/// 关掉时连接跟着收尾。
+/// 跑起来的核心：消息循环的任务，页面会话都在它怀里。只能经 [`CoreHandle`] 送消息进来，
+/// 关掉时会话跟着收尾，连接手里的串口和套接字随之关掉。
 pub struct RunningCore {
     handle: CoreHandle,
     task: JoinHandle<()>,
-    connections: Vec<JoinHandle<()>>,
 }
 
 impl RunningCore {
     /// 起核心，并让每个页面去连板子。
-    pub fn start(pages: Vec<(PageId, Spec)>) -> Self {
+    pub fn start(pages: Vec<Spec>) -> Self {
         let (tx, rx) = mpsc::channel(TO_CORE_CAPACITY);
         let handle = CoreHandle { tx };
-        let (core, connections) = Core::start(pages, handle.clone());
+        let core = Core::with_startup_pages(pages, handle.clone());
         let task = tokio::spawn(core.run(rx));
-        RunningCore {
-            handle,
-            task,
-            connections,
-        }
+        RunningCore { handle, task }
     }
 
     pub fn handle(&self) -> CoreHandle {
         self.handle.clone()
     }
 
-    /// 停掉核心和所有连接。任务被直接掐断，连接手里的串口和套接字随之关掉。
+    /// 停掉核心。任务被直接掐断，会话随之丢掉，连接手里的串口和套接字跟着关掉。
     pub fn abort(&mut self) {
         self.task.abort();
-        for connection in &self.connections {
-            connection.abort();
-        }
-        self.connections.clear();
     }
 }
 
@@ -131,79 +134,96 @@ impl Drop for RunningCore {
     }
 }
 
-struct Page {
-    id: PageId,
-    /// `serial` 或 `ssh`。
-    conn_type: &'static str,
-    /// 连的是什么：串口设备路径，或 `主机:端口`。
-    target: String,
-    /// 字节流到目前一共收了多少字节，也是下一段的起点偏移。
-    stream_len: u64,
-    /// 往连接里写字节的通道。没连上时是空的。
-    writer: Option<mpsc::UnboundedSender<Bytes>>,
-}
-
 struct Shell {
     id: ShellId,
     out: mpsc::UnboundedSender<ToShell>,
-    /// 每个页面一份读游标：`recv` 只给这个外壳上次没读过的。
-    taps: HashMap<PageId, ByteTap>,
+    /// 每个页面一份读游标（按会话的稳定键记账）：`recv` 只给这个外壳上次没读过的。
+    taps: HashMap<PageKey, ByteTap>,
 }
 
-/// 核心：页面和连上来的外壳。只能经 [`CoreHandle`] 送消息进来。
-pub struct Core {
-    /// 页面在 `pages` 里的位置就是它的编号：`gui:0` 是第一个。
-    pages: Vec<Page>,
+/// 核心：页面会话和连上来的外壳。只能经 [`CoreHandle`] 送消息进来。
+struct Core {
+    /// 页面在 `pages` 里的位置就是它的引用：`gui:0` 是第一个。
+    pages: Vec<PageSession>,
     shells: Vec<Shell>,
+    /// 每个种类开过几个页面，命名用（旧版 `_counters`）。
+    counters: HashMap<&'static str, usize>,
+    /// 下一个页面会话的稳定键。
+    next_key: u32,
+    /// 自己的把手，`connect` 要用它开连接。
+    handle: CoreHandle,
 }
 
 impl Core {
-    /// 起核心的任务，并让每个页面去连板子。
-    fn start(pages: Vec<(PageId, Spec)>, handle: CoreHandle) -> (Self, Vec<JoinHandle<()>>) {
-        let mut core = Core::new();
-        let connections = pages
-            .into_iter()
-            .map(|(page, spec)| {
-                let (conn_type, target) = describe(&spec);
-                core.pages.push(Page {
-                    id: page,
-                    conn_type,
-                    target,
-                    stream_len: 0,
-                    writer: None,
-                });
-                spawn_connection(page, spec, handle.clone())
-            })
-            .collect();
-        (core, connections)
+    /// 起核心，并让每个页面去连板子。
+    fn with_startup_pages(pages: Vec<Spec>, handle: CoreHandle) -> Self {
+        let mut core = Core::new(handle);
+        for spec in pages {
+            core.open_startup_page(spec);
+        }
+        core
     }
 
-    fn new() -> Self {
+    fn new(handle: CoreHandle) -> Self {
         Core {
             pages: Vec::new(),
             shells: Vec::new(),
+            counters: HashMap::new(),
+            next_key: 1,
+            handle,
+        }
+    }
+
+    /// 启动配置的一个页面：种类按连接的样子定，开好就去连。
+    fn open_startup_page(&mut self, spec: Spec) {
+        let kind = PageKind::from_startup_spec(&spec);
+        let title = self.next_title(kind.key(), kind.title_root());
+        let key = PageKey(self.next_key);
+        self.next_key += 1;
+        let mut session = PageSession::new(key, kind, title);
+        // 启动页一上来就连（旧版开窗即恢复各页面的连接）。
+        if let Err(error) = session.open_connection(&self.handle) {
+            tracing::warn!(page = key.0, %error, "页面的连接开不了");
+        }
+        self.pages.push(session);
+    }
+
+    /// 按种类依次命名：第一个叫词根，之后带序号（旧版 add_page：收发、收发 2、终端、终端 2）。
+    fn next_title(&mut self, key: &'static str, root: &str) -> String {
+        let counter = self.counters.entry(key).or_insert(0);
+        *counter += 1;
+        let n = *counter;
+        if n == 1 {
+            root.to_owned()
+        } else {
+            format!("{root} {n}")
         }
     }
 
     async fn run(mut self, mut rx: mpsc::Receiver<ToCore>) {
         while let Some(message) = rx.recv().await {
-            self.handle(message);
+            self.handle_message(message);
         }
     }
 
-    fn handle(&mut self, message: ToCore) {
+    fn handle_message(&mut self, message: ToCore) {
         match message {
             ToCore::BoardOpen { page, writer } => {
-                if let Some(page) = self.page_mut(page) {
-                    page.writer = Some(writer);
+                if let Some(session) = self.session_mut(page) {
+                    session.note_open(writer);
                 }
             }
             ToCore::BoardData { page, data } => self.on_board_data(page, data),
-            ToCore::BoardClosed { page, reason } => {
-                if let Some(page) = self.page_mut(page) {
-                    page.writer = None;
+            ToCore::BoardError { page, reason } => {
+                if let Some(session) = self.session_mut(page) {
+                    session.note_closed(reason.clone());
                 }
                 tracing::warn!(page = page.0, reason, "页面的连接结束了");
+            }
+            ToCore::BoardClients { page, clients } => {
+                if let Some(session) = self.session_mut(page) {
+                    session.set_clients(clients);
+                }
             }
             ToCore::ShellJoined { shell, out } => self.shells.push(Shell {
                 id: shell,
@@ -212,8 +232,13 @@ impl Core {
             }),
             ToCore::ShellLeft { shell } => self.shells.retain(|s| s.id != shell),
             ToCore::ShellInput { page, data } => {
-                if let Some(writer) = self.page_mut(page).and_then(|page| page.writer.as_ref()) {
-                    let _ = writer.send(data);
+                // 写入帧的页号按位置编：页号 = 位置 + 1。
+                let index = match page.0.checked_sub(1) {
+                    Some(position) => position as usize,
+                    None => return,
+                };
+                if let Some(session) = self.pages.get_mut(index) {
+                    session.write(data);
                 }
             }
             ToCore::Request {
@@ -226,23 +251,23 @@ impl Core {
         }
     }
 
-    fn page_mut(&mut self, id: PageId) -> Option<&mut Page> {
-        self.pages.iter_mut().find(|page| page.id == id)
+    fn session_mut(&mut self, key: PageKey) -> Option<&mut PageSession> {
+        self.pages.iter_mut().find(|session| session.key() == key)
     }
 
-    /// 页面新到了字节：记下它落在字节流的什么位置，再推给每个外壳。
-    fn on_board_data(&mut self, id: PageId, data: Bytes) {
-        let Some(page) = self.page_mut(id) else {
+    /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，再推给每个外壳。
+    fn on_board_data(&mut self, key: PageKey, data: Bytes) {
+        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
             return;
         };
-        let offset = page.stream_len;
-        page.stream_len += data.len() as u64;
+        let offset = self.pages[index].stream.feed(&data);
         // 外壳的读游标也喂上，`recv` 从这里取。
         for shell in &mut self.shells {
-            shell.taps.entry(id).or_default().feed(&data);
+            shell.taps.entry(key).or_default().feed(&data);
         }
+        // 流帧头上的页号按位置编：页号 = 位置 + 1。
         let frame = Frame::Stream {
-            page: id,
+            page: PageId(index as u32 + 1),
             offset,
             data,
         };
@@ -260,17 +285,41 @@ impl Core {
             request.params
         };
         match request.method.as_str() {
-            "ping" => Response::ok(request.id, json!({ "pong": true })),
+            "ping" => Response::ok(request.id, json!({ "pong": true, "gui": true })),
             "pages" => self.list_pages(request.id),
             "send" => self.send(request.id, params),
             "recv" => self.recv(shell, request.id, params),
+            "connect" => self.connect(request.id, params),
+            "new_page" => self.new_page(request.id, params),
+            "close_page" => self.close_page(request.id, params),
+            "read_at" => self.read_at(request.id, params),
+            "disconnect_client" => self.disconnect_client(request.id, params),
             other => Response::error(
                 request.id,
                 format!(
-                    "未知方法: {other:?}(pages/send/recv/screen/connect/new_page/close_page/log/ping)"
+                    "未知方法: '{other}'(pages/send/recv/connect/new_page/close_page/read_at/disconnect_client/ping)"
                 ),
             ),
         }
+    }
+
+    /// 找页面（旧版 `ipc.py` 的 `_find_page`：id 形状、序号、范围各说各的错）。
+    fn find_page(&self, page_ref: &str) -> Result<usize, String> {
+        let Some(rest) = page_ref.strip_prefix("gui:") else {
+            return Err(format!(
+                "GUI 页面 id 应为 'gui:<序号>',收到: '{page_ref}'(用 transport_list 查询)"
+            ));
+        };
+        let Ok(index) = rest.parse::<usize>() else {
+            return Err(format!("页面序号非法: '{page_ref}'"));
+        };
+        if index >= self.pages.len() {
+            return Err(format!(
+                "页面不存在: {page_ref}(共 {} 个页面)",
+                self.pages.len()
+            ));
+        }
+        Ok(index)
     }
 
     fn list_pages(&self, id: Option<u64>) -> Response {
@@ -278,65 +327,28 @@ impl Core {
             .pages
             .iter()
             .enumerate()
-            .map(|(index, page)| PageInfo {
-                id: page_ref(index),
-                title: page.target.clone(),
-                plugin: "terminal".to_owned(),
-                connected: page.writer.is_some(),
-                conn_type: page.conn_type.to_owned(),
-                target: page.target.clone(),
-                charset: "utf-8".to_owned(),
-                supported: vec!["send".to_owned(), "recv".to_owned()],
-            })
+            .map(|(index, session)| session.info(page_ref(index)))
             .collect();
         to_response(id, PagesResult { pages })
     }
 
-    fn send(&mut self, id: Option<u64>, params: serde_json::Value) -> Response {
+    /// `send`：类型化命令，按页面种类分发（终端页是键入；收发页给错就报错）。
+    fn send(&mut self, id: Option<u64>, params: Value) -> Response {
         let params: SendParams = match serde_json::from_value(params) {
             Ok(params) => params,
             Err(error) => return Response::error(id, format!("send 的参数不对：{error}")),
         };
-        let page = match self.page_by_ref(&params.page) {
-            Some(page) => page,
-            None => return Response::error(id, format!("没有这样的页面: {}", params.page)),
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
         };
-        if page.writer.is_none() {
-            return Response::error(id, format!("{} 没有连接", params.page));
+        match self.pages[index].command(PageCommand::Send(params), &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
         }
-        let data: Vec<u8> = match (params.text.as_deref(), params.hex.as_deref()) {
-            (Some(_), Some(_)) | (None, None) => {
-                return Response::error(id, "text 和 hex 必须二选一");
-            }
-            (Some(text), None) => text.as_bytes().to_vec(),
-            (None, Some(hex)) => match parse_hex_text(hex) {
-                Ok(bytes) => bytes,
-                Err(error) => return Response::error(id, error),
-            },
-        };
-        // 补一个回车：等同按一次 Enter，只发 \r。伪终端的行规程自己把它转成换行，
-        // 补 \r\n 就多出一个空行（旧版 ipc.py 的注释原话）。M0 的页面都是终端页。
-        let mut data = data;
-        if params.append_newline {
-            data.extend_from_slice(b"\r");
-        }
-        // `page` 借着 `self.pages`，先把要用的拿出来再写。
-        let writer = page.writer.clone().expect("上面查过有连接");
-        let sent = data.len();
-        // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
-        if writer.send(Bytes::from(data)).is_err() {
-            return Response::error(id, format!("{} 的连接刚好断了，没发出去", params.page));
-        }
-        to_response(
-            id,
-            SendResult {
-                sent,
-                note: "字节已按键盘输入写入连接".to_owned(),
-            },
-        )
     }
 
-    fn recv(&mut self, shell: ShellId, id: Option<u64>, params: serde_json::Value) -> Response {
+    fn recv(&mut self, shell: ShellId, id: Option<u64>, params: Value) -> Response {
         let params: RecvParams = match serde_json::from_value(params) {
             Ok(params) => params,
             Err(error) => return Response::error(id, format!("recv 的参数不对：{error}")),
@@ -344,16 +356,16 @@ impl Core {
         if params.clean {
             return Response::error(id, "clean 还没有做，M5 再加");
         }
-        let Some(index) = self.index_of(&params.page) else {
-            return Response::error(id, format!("没有这样的页面: {}", params.page));
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
         };
-        // 页面自己带着页号，别在这里再编一次“gui:N 是 N+1”。
-        let page_id = self.pages[index].id;
+        let key = self.pages[index].key();
         let Some(tap) = self
             .shells
             .iter_mut()
             .find(|s| s.id == shell)
-            .map(|s| s.taps.entry(page_id).or_default())
+            .map(|s| s.taps.entry(key).or_default())
         else {
             return Response::error(id, "这个外壳已经断开了");
         };
@@ -374,14 +386,130 @@ impl Core {
         )
     }
 
-    /// 按 `gui:N` 找页面。
-    fn page_by_ref(&mut self, page_ref: &str) -> Option<&mut Page> {
-        self.index_of(page_ref).map(|index| &mut self.pages[index])
+    /// `connect`：连接开关的全语义。返回切完之后的页面信息，`id` 照参数的写法。
+    fn connect(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ConnectParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("connect 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let info = match self.pages[index].connect(&params, &self.handle) {
+            Ok(()) => self.pages[index].info(params.page.clone()),
+            Err(error) => return Response::error(id, error),
+        };
+        to_response::<ConnectResult>(id, info)
     }
 
-    fn index_of(&self, page_ref: &str) -> Option<usize> {
-        let index = page_ref.strip_prefix("gui:")?.parse::<usize>().ok()?;
-        (index < self.pages.len()).then_some(index)
+    /// `new_page`：开一个新页面。默认种类是收发页（旧版取第一个插件），
+    /// 按种类依次命名；指令页不在迁移范围，明确拒绝。
+    fn new_page(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: NewPageParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("new_page 的参数不对：{error}")),
+        };
+        if params.plugin.as_deref() == Some("protocol") {
+            return Response::error(id, "指令页不在迁移范围（旧版的指令页不迁）");
+        }
+        let kind = match params.plugin.as_deref().unwrap_or("send_receive") {
+            "send_receive" => PageKind::SendReceive {
+                mode: SrMode::Serial,
+                serial: Default::default(),
+            },
+            "terminal" => PageKind::Terminal {
+                serial: Default::default(),
+                ssh: Default::default(),
+                mode: TermMode::Serial,
+            },
+            other => {
+                return Response::error(
+                    id,
+                    format!("未知插件: '{other}'(可选: ['send_receive', 'terminal'])"),
+                );
+            }
+        };
+        let title = self.next_title(kind.key(), kind.title_root());
+        let key = PageKey(self.next_key);
+        self.next_key += 1;
+        // 新页面不自动连（旧版 add_page 也只是把页面开出来）。
+        self.pages.push(PageSession::new(key, kind, title));
+        let index = self.pages.len() - 1;
+        let result = NewPageResult {
+            page: self.pages[index].info(page_ref(index)),
+            hint: "send/recv/wait_for/screen/log_export 都用这个 gui: id".to_owned(),
+        };
+        to_response(id, result)
+    }
+
+    /// `close_page`：关掉一个页面。页号不存在报错（附录 C 第 13 条的行为修正：
+    /// 旧版这里直接崩）。连接随会话收尾；余下的页面按位置重新编号，引用前移。
+    fn close_page(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ClosePageParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("close_page 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let session = self.pages.remove(index);
+        let result = ClosePageResult {
+            closed: params.page,
+            title: session.title().to_owned(),
+            had_connection: session.is_open(),
+            remaining: self.pages.len(),
+        };
+        to_response(id, result)
+    }
+
+    /// `read_at`：从页面的字节流里按偏移补一段字节。外壳从流帧的偏移里发现缺口
+    /// 就从这里补，不静默丢字节。
+    fn read_at(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ReadAtParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("read_at 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let (offset, bytes) = self.pages[index]
+            .stream
+            .read_at(params.offset, params.max_bytes);
+        to_response(
+            id,
+            ReadAtResult {
+                offset,
+                text: String::from_utf8_lossy(bytes).into_owned(),
+                hex: to_hex_display(bytes),
+                bytes: bytes.len(),
+            },
+        )
+    }
+
+    /// `disconnect_client`：断开 TCP Server 页的客户端。空串 = 全部，
+    /// 断不存在的对端不出错。
+    fn disconnect_client(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: DisconnectClientParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, format!("disconnect_client 的参数不对：{error}"));
+            }
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let session = &mut self.pages[index];
+        session.disconnect_client(&params.peer);
+        to_response(
+            id,
+            DisconnectClientResult {
+                clients: session.clients().to_vec(),
+            },
+        )
     }
 }
 
@@ -396,79 +524,4 @@ fn to_response<T: serde::Serialize>(id: Option<u64>, result: T) -> Response {
         Ok(value) => Response::ok(id, value),
         Err(error) => Response::error(id, format!("结果转不成 JSON：{error}")),
     }
-}
-
-/// 一条连接的种类和它连的是什么，给 `pages` 用。名字照旧版 NetManager 的模式。
-fn describe(spec: &Spec) -> (&'static str, String) {
-    match spec {
-        Spec::Serial(serial) => ("serial", serial.port.clone()),
-        Spec::Ssh(ssh) => ("ssh", format!("{}:{}", ssh.host, ssh.port)),
-        Spec::TcpServer(net) => ("tcp-server", format!("{}:{}", net.host, net.port)),
-        Spec::TcpClient(net) => ("tcp-client", format!("{}:{}", net.host, net.port)),
-        Spec::Udp(net) => ("udp", format!("{}:{}", net.host, net.port)),
-    }
-}
-
-/// 打开一条连接，然后守着它：事件流里的数据事件交给核心，核心要写的字节写进连接。
-/// 连接废了（错误事件）或者主动关掉了，就告诉核心一声。
-fn spawn_connection(page: PageId, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        // TCP Client 是唯一异步建立的连接：打开先返回，握手成功才告诉核心，
-        // 页面的「连接中…」就挂在这一段（旧版 established 信号的实物）。其余
-        // 四种打开返回时就已经建立。
-        let connecting = matches!(spec, Spec::TcpClient(_));
-        let mut connection = match dbg_transport::open(spec).await {
-            Ok(connection) => connection,
-            Err(error) => {
-                tracing::warn!(page = page.0, %error, "页面的连接打不开");
-                core.send(ToCore::BoardClosed {
-                    page,
-                    reason: error.to_string(),
-                })
-                .await;
-                return;
-            }
-        };
-
-        let (writer, mut writes) = mpsc::unbounded_channel::<Bytes>();
-        let mut writer = Some(writer);
-        // 打开即建立的四种，这一刻就告诉核心。
-        if !connecting && let Some(writer) = writer.take() {
-            core.send(ToCore::BoardOpen { page, writer }).await;
-        }
-
-        loop {
-            tokio::select! {
-                event = connection.event() => match event {
-                    // 不会再来事件了：错误早在事件里报过，或者这是主动关闭。
-                    None => break,
-                    Some(Event::Data { data, .. }) => {
-                        core.send(ToCore::BoardData { page, data }).await;
-                    }
-                    Some(Event::Established) => {
-                        // TCP Client 连上了：「连接中…」到此结束。
-                        if let Some(writer) = writer.take() {
-                            core.send(ToCore::BoardOpen { page, writer }).await;
-                        }
-                    }
-                    // 客户端列表变化是 M3 页面会话的事，这里只把信息带上。
-                    Some(Event::ClientsChanged { .. }) => {}
-                    Some(Event::Error { reason }) => {
-                        // 旧版语义：致命错误，主窗口收到就关连接。
-                        core.send(ToCore::BoardClosed { page, reason }).await;
-                        break;
-                    }
-                },
-                written = writes.recv() => {
-                    let Some(data) = written else {
-                        // 核心没了，这条连接也不用守了。
-                        break;
-                    };
-                    // 冲一下，保证这一段马上发出去。写失败不在这一步上报：连接废了
-                    // 会发错误事件，从上面那个分支走出去，只报一次。
-                    let _ = connection.send(&data, None).await;
-                }
-            }
-        }
-    })
 }

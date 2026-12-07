@@ -139,7 +139,7 @@ fn serve_prints_an_address_a_shell_can_connect_to_and_exits_on_ctrl_c() {
         let answer: Response = serde_json::from_str(&answer).unwrap();
         assert_eq!(
             answer,
-            Response::ok(Some(1), serde_json::json!({ "pong": true }))
+            Response::ok(Some(1), serde_json::json!({ "pong": true, "gui": true }))
         );
     });
 

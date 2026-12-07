@@ -6,6 +6,24 @@ use ts_rs::TS;
 /// 一行的 `id`，形如 `gui:0`。
 pub type PageRef = String;
 
+/// 页面的连接状态：已关闭、连接中、已打开。
+///
+/// 三态里只有 TCP Client 的「连接中」能被人看见（打开立即返回，握手成功才转已打开）；
+/// 其余四种打开返回时就已建立。「连接中」也不是 TCP Client 专属的内部状态，
+/// 任何连接正在打开的路上都算。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum PageState {
+    /// 没有连接，或连接废了。带原因时 [`PageInfo::reason`] 有值。
+    #[default]
+    Closed,
+    /// 连接正在打开的路上。
+    Connecting,
+    /// 连接已建立，页面可以收发。
+    Open,
+}
+
 /// 一个页面在 `pages` 里的样子。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -13,15 +31,25 @@ pub struct PageInfo {
     /// 页面的 id，别的方法用它指页面。
     pub id: PageRef,
     pub title: String,
+    /// 页面种类：`send_receive`（收发页）或 `terminal`（终端页）。
     pub plugin: String,
     pub connected: bool,
-    /// `ssh` 或 `serial`。
+    /// `serial`、`ssh`、`tcp-client`、`tcp-server` 或 `udp`。
     pub conn_type: String,
     /// 连的是什么：串口设备路径，或 `主机:端口`。
     pub target: String,
     pub charset: String,
     /// 这个页面支持的方法。
     pub supported: Vec<String>,
+    /// 连接的三态。
+    #[serde(default)]
+    pub state: PageState,
+    /// 回到已关闭的原因（串口拔出、远端断开）。主动关闭没有原因。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
+    #[serde(default)]
+    pub clients: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -87,4 +115,121 @@ fn default_max_bytes() -> usize {
 
 fn default_timeout() -> f64 {
     1.0
+}
+
+/// `connect` 的参数：连接开关（旧版 ipc.py `_connect` 的全语义）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectParams {
+    pub page: PageRef,
+    /// 打开还是关闭连接，默认打开。
+    #[serde(default = "default_true")]
+    pub open: bool,
+    /// 指定设备（串口设备路径）。不在页面的设备列表里就补进去再选。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// 终端页切连接方式：`serial` 或 `ssh`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conn_type: Option<String>,
+    /// SSH 凭据，给了就填进页面。只填给的是哪几样。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// `connect` 的回答：切完之后的页面信息，`id` 照参数里的写法带回。
+pub type ConnectResult = PageInfo;
+
+/// `new_page` 的参数：不给 `plugin` 就开默认种类（收发页，旧版取第一个插件）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewPageParams {
+    /// 页面种类的 key：`send_receive` 或 `terminal`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+}
+
+/// `new_page` 的回答：新页面的信息，外加给 AI 的提示（旧版 ipc.py 原话）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewPageResult {
+    #[ts(flatten)]
+    pub page: PageInfo,
+    pub hint: String,
+}
+
+/// `close_page` 的参数。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClosePageParams {
+    pub page: PageRef,
+}
+
+/// `close_page` 的回答（旧版 `_close_page` 的返回）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClosePageResult {
+    /// 被关的页面 id，照参数里的写法。
+    pub closed: PageRef,
+    /// 被关页面的标题。
+    pub title: String,
+    /// 关的时候连着没有。连接随关页自动断开。
+    pub had_connection: bool,
+    /// 关完还剩几个页面。
+    pub remaining: usize,
+}
+
+/// `read_at` 的参数：从页面的字节流里按偏移取一段。
+///
+/// 外壳从流帧的偏移里发现缺口（帧丢了）就从这里补，不静默丢字节。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReadAtParams {
+    pub page: PageRef,
+    /// 从字节流的这个位置读。
+    pub offset: u64,
+    /// 最多取这么多字节。
+    #[serde(default = "default_max_bytes")]
+    pub max_bytes: usize,
+}
+
+/// `read_at` 的回答。`offset` 是实际开读的位置：请求的位置早于核心留着的开头时，
+/// 从留着的开头读——更早的字节已经不在了，得如实告诉读者。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReadAtResult {
+    pub offset: u64,
+    /// 原始字节按页面的字符集解码，解不开的换成替换字符。
+    pub text: String,
+    /// 原始字节的十六进制，大写，空格隔开。
+    pub hex: String,
+    pub bytes: usize,
+}
+
+/// `disconnect_client` 的参数：断开 TCP Server 页的客户端。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DisconnectClientParams {
+    pub page: PageRef,
+    /// 要断的对端，`"ip:port"`。空串 = 全部（旧版 ipc.py 的约定）。
+    /// 断不存在的对端什么都不发生。
+    #[serde(default)]
+    pub peer: String,
+}
+
+/// `disconnect_client` 的回答：断开那一刻页面上还挂着的客户端。
+/// 列表变化经 `pages` 看，断开是异步收尾。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DisconnectClientResult {
+    pub clients: Vec<String>,
 }

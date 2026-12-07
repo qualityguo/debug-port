@@ -70,3 +70,46 @@ fn a_reader_can_skip_everything_without_reading_it() {
 
     assert_eq!(tap.take(8192), b"new");
 }
+
+// ---- 字节流（核心替页面保留的那份，`read_at` 从这里补缺口） ----
+
+use dbg_core::tap::StreamLog;
+
+#[test]
+fn the_stream_log_reads_back_exactly_what_was_fed_by_offset() {
+    let mut log = StreamLog::new();
+
+    log.feed(b"0123");
+    let second = log.feed(b"456789");
+
+    assert_eq!(second, 4, "第二段的起始偏移接着第一段");
+    assert_eq!(log.stream_len(), 10);
+    assert_eq!(log.start(), 0);
+    let (offset, bytes) = log.read_at(0, 100);
+    assert_eq!(offset, 0);
+    assert_eq!(bytes, b"0123456789");
+    // 从中间读、读到流末尾为止。
+    assert_eq!(log.read_at(4, 3), (4, &b"456"[..]));
+    assert_eq!(log.read_at(8, 100), (8, &b"89"[..]));
+    // 越过结尾是空的。
+    assert_eq!(log.read_at(100, 10), (10, &b""[..]));
+}
+
+#[test]
+fn the_stream_log_trims_the_oldest_bytes_and_clamps_reads_to_what_remains() {
+    let mut log = StreamLog::new();
+    let chunk = vec![b'x'; TRIM];
+
+    for _ in 0..5 {
+        log.feed(&chunk);
+    }
+    // 2.5 MiB 超过 2 MiB 上限：裁一次，最早 512 KiB 没了。
+    assert_eq!(log.start(), TRIM as u64);
+    assert_eq!(log.stream_len(), 5 * TRIM as u64);
+
+    // 读被夹到留着的开头，并如实报告实际开读的位置。
+    let (offset, bytes) = log.read_at(0, usize::MAX);
+    assert_eq!(offset, TRIM as u64);
+    assert_eq!(bytes.len(), 5 * TRIM - TRIM);
+    assert!(bytes.iter().all(|&byte| byte == b'x'));
+}

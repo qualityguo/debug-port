@@ -12,6 +12,8 @@ function page(id: string, connType: string): PageInfo {
     target: '',
     charset: 'utf-8',
     supported: ['send', 'recv'],
+    state: 'open',
+    clients: [],
   }
 }
 

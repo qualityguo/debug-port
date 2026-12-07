@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use dbg_core::wire::{
-    PageInfo, PagesResult, RecvParams, RecvResult, Request, Response, SendParams, SendResult,
+    ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
+    DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageState, PagesResult,
+    ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response, SendParams, SendResult,
 };
 use ts_rs::TS;
 
@@ -53,11 +55,21 @@ fn generated(name: &str) -> PathBuf {
 fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<Request>(generated("Request"));
     check::<Response>(generated("Response"));
+    check::<PageState>(generated("PageState"));
     check::<PageInfo>(generated("PageInfo"));
     check::<PagesResult>(generated("PagesResult"));
     check::<SendParams>(generated("SendParams"));
     check::<SendResult>(generated("SendResult"));
     check::<RecvParams>(generated("RecvParams"));
     check::<RecvResult>(generated("RecvResult"));
+    check::<ConnectParams>(generated("ConnectParams"));
+    check::<NewPageParams>(generated("NewPageParams"));
+    check::<NewPageResult>(generated("NewPageResult"));
+    check::<ClosePageParams>(generated("ClosePageParams"));
+    check::<ClosePageResult>(generated("ClosePageResult"));
+    check::<ReadAtParams>(generated("ReadAtParams"));
+    check::<ReadAtResult>(generated("ReadAtResult"));
+    check::<DisconnectClientParams>(generated("DisconnectClientParams"));
+    check::<DisconnectClientResult>(generated("DisconnectClientResult"));
     check::<serde_json::Value>(json_value_path());
 }

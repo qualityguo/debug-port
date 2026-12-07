@@ -22,7 +22,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response as HttpResponse};
 use axum::routing::get;
 use dbg_core::access::{check_handshake, token_matches};
-use dbg_core::wire::{Frame, PageId, Request, Response};
+use dbg_core::wire::{Frame, Request, Response};
 use dbg_transport::Spec;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
@@ -101,13 +101,7 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
     let listener = TcpListener::bind(options.listen).await?;
     let addr = listener.local_addr()?;
 
-    let pages = options
-        .pages
-        .into_iter()
-        .enumerate()
-        .map(|(index, spec)| (PageId(index as u32 + 1), spec))
-        .collect();
-    let core = RunningCore::start(pages);
+    let core = RunningCore::start(options.pages);
 
     let token = new_token();
     let instance_dir = match &options.instance_dir {

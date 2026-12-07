@@ -1,0 +1,330 @@
+//! 页面会话（票 11）：页面种类、三态、连接开关、新建与关闭页面、补字节、断开客户端。
+//!
+//! 接缝 1：进程内起一个实例，用本地接口客户端去打。板子那一头用接缝 4 的假板子
+//! 充当：伪终端对、进程内 SSH 测试服务器、本机回环端口。
+
+use std::time::Duration;
+
+use dbg_app::client::LocalClient;
+use dbg_app::{Options, serve, testutil::instance_dir};
+use dbg_core::wire::{PageInfo, PageState};
+use dbg_transport::testutil::{PtyPair, SshTestServer};
+use dbg_transport::{NetSpec, SerialSpec, Spec};
+use serde_json::Value;
+use tokio::net::TcpStream;
+
+/// 另一头动作最多等这么久。
+const WAIT: Duration = Duration::from_secs(5);
+
+struct Fixture {
+    instance: dbg_app::Instance,
+    serial_board: PtyPair,
+    ssh_board: SshTestServer,
+}
+
+/// 起一个带两条终端页的实例：一条串口页对着伪终端对，一条 SSH 页对着测试服务器。
+async fn start() -> Fixture {
+    let serial_board = PtyPair::open().unwrap();
+    let ssh_board = SshTestServer::start().await.unwrap();
+    let instance = serve(Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(instance_dir("page-session")),
+        ui: Default::default(),
+        pages: vec![
+            Spec::Serial(SerialSpec {
+                port: serial_board.slave_path().to_string_lossy().into_owned(),
+                baud: 115_200,
+                data_bits: dbg_transport::DataBits::Eight,
+                parity: dbg_transport::Parity::None,
+                stop_bits: dbg_transport::StopBits::One,
+                flow_control: dbg_transport::FlowControl::None,
+            }),
+            ssh_board.spec(),
+        ],
+    })
+    .await
+    .unwrap();
+
+    // 连接是异步打开的。两条都通了，夹具才算就绪。
+    serial_board.wait_until_raw(WAIT).await.unwrap();
+    ssh_board.wait_for_shell().await;
+
+    Fixture {
+        instance,
+        serial_board,
+        ssh_board,
+    }
+}
+
+/// 起一个页面配置自给的实例。
+async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
+    serve(Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(instance_dir("page-session")),
+        ui: Default::default(),
+        pages,
+    })
+    .await
+    .unwrap()
+}
+
+impl Fixture {
+    /// 照 MCP 服务的方式连上去。回来时核心已经知道这个外壳连上了。
+    async fn client(&self) -> LocalClient {
+        let client = LocalClient::connect(self.instance.addr(), self.instance.token())
+            .await
+            .unwrap();
+        // 核心按顺序处理消息：它回答了 ping，说明前面那条「外壳连上了」已经处理过。
+        assert!(client.call("ping", serde_json::json!({})).await.ok);
+        client
+    }
+}
+
+async fn call(client: &LocalClient, method: &str, params: Value) -> Value {
+    let response = client.call(method, params).await;
+    assert!(response.ok, "{method} 没成功：{:?}", response.error);
+    response.result.unwrap()
+}
+
+async fn call_err(client: &LocalClient, method: &str, params: Value) -> String {
+    let response = client.call(method, params).await;
+    assert!(
+        !response.ok,
+        "{method} 本该报错，结果成功了：{:?}",
+        response.result
+    );
+    response.error.unwrap()
+}
+
+async fn pages(client: &LocalClient) -> Vec<PageInfo> {
+    let result = call(client, "pages", serde_json::json!({})).await;
+    serde_json::from_value(result["pages"].clone()).unwrap()
+}
+
+/// 轮询 `pages` 直到 `predicate` 成立。条件一直不成立就是行为坏了，不是慢。
+async fn wait_until_page(
+    client: &LocalClient,
+    what: &str,
+    mut predicate: impl FnMut(&PageInfo) -> bool,
+) -> PageInfo {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let page = pages(client).await.into_iter().next().expect("有页面");
+        if predicate(&page) {
+            return page;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "页面状态一直没等到：{what}，现在是 {page:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// ---- 页面信息按种类如实填写（旧版 `_page_info` 的字段） ----
+
+#[tokio::test]
+async fn pages_reports_terminal_pages_truthfully() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let listed = pages(&client).await;
+
+    assert_eq!(listed.len(), 2);
+    let [serial, ssh] = listed.as_slice() else {
+        panic!("两条页面：{listed:?}");
+    };
+    // 串口终端页：id 按位置编，标题按种类依次命名（旧版 add_page）。
+    assert_eq!(serial.id, "gui:0");
+    assert_eq!(serial.title, "终端");
+    assert_eq!(serial.plugin, "terminal");
+    assert_eq!(serial.conn_type, "serial");
+    assert_eq!(
+        serial.target,
+        fixture.serial_board.slave_path().to_string_lossy()
+    );
+    assert_eq!(serial.charset, "utf-8");
+    assert_eq!(serial.supported, ["send", "recv"]);
+    // 三态：开好的页面是已打开，connected 照旧是它的布尔影子。
+    assert_eq!(serial.state, PageState::Open);
+    assert!(serial.connected);
+    assert_eq!(serial.reason, None);
+
+    // SSH 终端页：target 是旧版 current_device 的 ssh:// 形状。
+    assert_eq!(ssh.id, "gui:1");
+    assert_eq!(ssh.title, "终端 2");
+    assert_eq!(ssh.conn_type, "ssh");
+    assert_eq!(
+        ssh.target,
+        format!("ssh://root@127.0.0.1:{}", fixture.ssh_board.addr().port())
+    );
+    assert_eq!(ssh.state, PageState::Open);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn pages_reports_a_send_receive_page_truthfully() {
+    // 网络连接归收发页（旧版只有收发页有网络模式）。TCP Server 页对回环监听。
+    let instance = start_with(vec![Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port: 0,
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    let listed = pages(&client).await;
+
+    let [page] = listed.as_slice() else {
+        panic!("一条页面：{listed:?}");
+    };
+    assert_eq!(page.id, "gui:0");
+    assert_eq!(page.title, "收发");
+    assert_eq!(page.plugin, "send_receive");
+    assert_eq!(page.conn_type, "tcp-server");
+    assert!(page.target.starts_with("127.0.0.1:"), "{}", page.target);
+    // 收发页的实体在票 13/14 落：现在只会回答 recv，send 给它就是错的。
+    assert_eq!(page.supported, ["recv"]);
+    assert_eq!(page.state, PageState::Open);
+    assert_eq!(page.clients, Vec::<String>::new());
+
+    instance.shutdown().await;
+}
+
+// ---- 三态：已关闭 / 连接中 / 已打开 ----
+
+#[tokio::test]
+async fn a_tcp_client_page_is_connecting_until_the_handshake_completes() {
+    // 板子那一头：一个真的监听套接字，握手由内核 backlog 兜着。
+    let board = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = board.local_addr().unwrap();
+    let instance = start_with(vec![Spec::TcpClient(NetSpec {
+        host: addr.ip().to_string(),
+        port: addr.port(),
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    // 打开立即返回，握手成功才转已打开。轮到它翻面为止。
+    let page = wait_until_page(&client, "握手完成", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+    assert_eq!(page.conn_type, "tcp-client");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_tcp_client_page_that_cannot_reach_its_board_stays_unopened() {
+    // 黑洞地址：握手挂着或失败，两种都到不了「已打开」。
+    let instance = start_with(vec![Spec::TcpClient(NetSpec {
+        host: "10.255.255.1".into(),
+        port: 1,
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let page = pages(&client).await.into_iter().next().unwrap();
+        assert_ne!(
+            page.state,
+            PageState::Open,
+            "握手没完成，页面不该算已打开：{page:?}"
+        );
+        assert!(!page.connected);
+    }
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_serial_unplug_returns_the_page_to_closed_with_the_reason() {
+    // 自己起夹具：板子（伪终端对整个）要在测试中途整个丢掉，充当「拔出」。
+    let board = PtyPair::open().unwrap();
+    let instance = start_with(vec![Spec::Serial(SerialSpec {
+        port: board.slave_path().to_string_lossy().into_owned(),
+        baud: 115_200,
+        data_bits: dbg_transport::DataBits::Eight,
+        parity: dbg_transport::Parity::None,
+        stop_bits: dbg_transport::StopBits::One,
+        flow_control: dbg_transport::FlowControl::None,
+    })])
+    .await;
+    board.wait_until_raw(WAIT).await.unwrap();
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert_eq!(
+        pages(&client).await.into_iter().next().unwrap().state,
+        PageState::Open
+    );
+
+    // 串口拔出 = 板子那一头整个没了：pty 从端读到「文件尾」在串口上不存在，
+    // 这是异常，错误事件把页面带回已关闭并留原因。
+    drop(board);
+    let page = wait_until_page(&client, "串口拔出后回到已关闭", |page| {
+        page.state == PageState::Closed && !page.connected
+    })
+    .await;
+    assert_eq!(
+        page.reason.as_deref(),
+        Some("串口没有 EOF 的概念，却读到了文件尾")
+    );
+
+    instance.shutdown().await;
+}
+
+// ---- ping 与未知方法（旧断言） ----
+
+#[tokio::test]
+async fn ping_answers_pong_and_gui() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let result = call(&client, "ping", serde_json::json!({})).await;
+
+    assert_eq!(result, serde_json::json!({ "pong": true, "gui": true }));
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_unknown_method_error_lists_every_method_name() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let error = call_err(&client, "nope", serde_json::json!({})).await;
+
+    assert!(error.starts_with("未知方法: 'nope'("), "{error}");
+    for method in [
+        "pages",
+        "send",
+        "recv",
+        "connect",
+        "new_page",
+        "close_page",
+        "read_at",
+        "disconnect_client",
+        "ping",
+    ] {
+        assert!(error.contains(method), "{error} 里没有 {method}");
+    }
+    // 报错之后核心照常服务。
+    assert!(client.call("ping", serde_json::json!({})).await.ok);
+
+    fixture.instance.shutdown().await;
+}
+
+// 留给后续小步：send 按种类分发、connect、new_page、close_page、
+// TCP Server 客户端、read_at 补字节。
+
+#[allow(dead_code)]
+async fn unused(_: &TcpStream) {}
