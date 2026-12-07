@@ -224,11 +224,14 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
         })
         .await;
 
-    // 核心送来的帧和回答都从 `out` 走，往套接字写的只有这一处。
+    // 核心送来的帧、事件和回答都从 `out` 走，往套接字写的只有这一处。
     let to_shell = async {
         while let Some(message) = out_rx.recv().await {
             let message = match message {
                 ToShell::Stream(frame) => Message::binary(frame.encode()),
+                ToShell::Event(event) => Message::text(
+                    serde_json::to_string(&event).expect("事件一定能转成 JSON"),
+                ),
                 ToShell::Text(text) => Message::text(text),
             };
             if sink.send(message).await.is_err() {

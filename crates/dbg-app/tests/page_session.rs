@@ -185,10 +185,13 @@ async fn pages_reports_a_send_receive_page_truthfully() {
     assert_eq!(page.plugin, "send_receive");
     assert_eq!(page.conn_type, "tcp-server");
     assert!(page.target.starts_with("127.0.0.1:"), "{}", page.target);
-    // 收发页的实体在票 13/14 落：现在只会回答 recv，send 给它就是错的。
-    assert_eq!(page.supported, ["recv"]);
+    // 接收字符集默认 GBK（旧版 rx_encoding 的初值）；screen 是接收日志的尾部，
+    // 随票 13 落地；send 的发送路径在票 14。
+    assert_eq!(page.charset, "gbk");
+    assert_eq!(page.supported, ["recv", "screen"]);
     assert_eq!(page.state, PageState::Open);
     assert_eq!(page.clients, Vec::<String>::new());
+    assert_eq!((page.rx_count, page.tx_count), (0, 0), "新页面零计数");
 
     instance.shutdown().await;
 }
@@ -300,10 +303,13 @@ async fn an_unknown_method_error_lists_every_method_name() {
         "pages",
         "send",
         "recv",
+        "screen",
         "connect",
         "new_page",
         "close_page",
         "read_at",
+        "update_options",
+        "clear_counters",
         "disconnect_client",
         "ping",
     ] {

@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use dbg_core::wire::{Frame, RecvParams, RecvResult, Request, Response};
+use dbg_core::wire::{CoreEvent, Frame, RecvParams, RecvResult, Request, Response};
 use futures_util::lock::Mutex;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -20,8 +20,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// 一次方法调用最多等核心这么久。
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-/// 等 `recv` 时隔多久问核心一次。
-const POLL: Duration = Duration::from_millis(20);
+/// `recv` 单次问核心最多等这么久：等在核心那边，外壳分批问，
+/// 每批都留出调用超时的余地。
+const ASK_WINDOW: Duration = Duration::from_secs(25);
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -110,16 +111,49 @@ impl LocalClient {
         self.queued.lock().unwrap().pop_front()
     }
 
+    /// 等核心推来的下一个事件（页面的显示日志增量）。等到的回答没有调用在等，
+    /// 丢掉；等到的流帧进队列，留给 [`LocalClient::next_frame`]。
+    pub async fn next_event(&self) -> anyhow::Result<CoreEvent> {
+        loop {
+            let message = self
+                .stream
+                .lock()
+                .await
+                .next()
+                .await
+                .ok_or_else(|| anyhow::anyhow!("本地接口断了，等不到事件"))?
+                .map_err(|error| anyhow::anyhow!("本地接口的连接出了错：{error}"))?;
+            match message {
+                WsMessage::Text(text) => {
+                    if let Ok(event) = serde_json::from_str::<CoreEvent>(&text) {
+                        return Ok(event);
+                    }
+                    // 别的文本帧是没有调用在等的回答：丢掉。
+                }
+                WsMessage::Binary(bytes) => {
+                    if let Ok(frame) = Frame::decode(bytes) {
+                        self.queued.lock().unwrap().push_back(frame);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// 读页面新到的数据（游标语义）。没有新数据时最多等 `timeout` 秒，等到为止。
     ///
-    /// 等的动作在这一头做：核心收到 `recv` 手头没有就马上回空的。
-    /// 核心拒绝了（页面不存在之类）回来的是原因，不 panic：调用方多半是 MCP 服务，panic 了这次调用就永远没有回答。
+    /// 等在核心那边：新数据一到马上回答，不再轮询。回答在等待窗口里分批要，
+    /// 每批留出调用超时的余地。核心拒绝了（页面不存在之类）回来的是原因，不
+    /// panic：调用方多半是 MCP 服务，panic 了这次调用就永远没有回答。
     pub async fn recv(&self, params: RecvParams) -> Result<RecvResult, String> {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs_f64(params.timeout.max(0.0));
         loop {
             let mut ask = params.clone();
-            ask.timeout = 0.0;
+            let remaining = deadline
+                .saturating_duration_since(tokio::time::Instant::now())
+                .min(ASK_WINDOW);
+            ask.timeout = remaining.as_secs_f64();
             let value = serde_json::to_value(&ask).expect("参数一定能转成 JSON");
             let result = match self.call("recv", value).await {
                 Response {
@@ -136,7 +170,6 @@ impl LocalClient {
             if result.bytes > 0 || tokio::time::Instant::now() >= deadline {
                 return Ok(result);
             }
-            tokio::time::sleep(POLL).await;
         }
     }
 }

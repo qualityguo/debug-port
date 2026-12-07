@@ -17,6 +17,7 @@ bytes = "1"
 dbg-core = { version = "0.1.0", path = "../dbg-core" }
 dbg-transport = { version = "0.1.0", path = "../dbg-transport" }
 futures-util = "0.3"
+jiff = "1"
 libc = "0.2"
 rand = "0.10"
 serde = "1"

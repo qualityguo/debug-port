@@ -650,6 +650,7 @@ dependencies = [
  "dbg-core",
  "dbg-transport",
  "futures-util",
+ "jiff",
  "libc",
  "rand 0.10.4",
  "serde",
