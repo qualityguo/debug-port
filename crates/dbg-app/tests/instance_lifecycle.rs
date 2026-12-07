@@ -242,6 +242,55 @@ async fn exit_closes_the_connections_like_the_idle_exit_does() {
     fixture.wait_hung_up().await;
 }
 
+#[tokio::test]
+async fn exit_finishes_the_record_file_like_shutdown_does() {
+    let mut fixture = start_serial(0).await;
+    let client = fixture.client().await;
+
+    // 开记录（终端页的可读文本型），板子说话，等落盘。
+    let path = fixture.dir.join("records").join("exit_record.log");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let answer = client
+        .call(
+            "select_path",
+            json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+        )
+        .await;
+    assert!(answer.ok, "select_path 该成功：{:?}", answer.error);
+    let answer = client
+        .call(
+            "record",
+            json!({ "page": "gui:0", "on": true, "kind": "log" }),
+        )
+        .await;
+    assert!(answer.ok, "record 该成功：{:?}", answer.error);
+    let board = fixture.board.as_mut().expect("这条夹具带串口页");
+    board.write(b"BEFORE EXIT\n").unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .contains("BEFORE EXIT")
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "记录一直没落盘");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // exit 收尾：实例退出、板子看到挂断，记录文件完整不截断。
+    assert!(client.call("exit", json!({})).await.ok);
+    tokio::time::timeout(Duration::from_secs(10), fixture.instance.wait_exit())
+        .await
+        .expect("exit 之后实例该退出");
+    fixture.wait_hung_up().await;
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains("BEFORE EXIT"),
+        "退出把记录文件写完整：{text:?}"
+    );
+}
+
 // ---- 回归：shutdown（Ctrl+C 的路）和 exit、空闲退出是同一条收尾 ----
 
 #[tokio::test]
