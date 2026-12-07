@@ -23,6 +23,6 @@ pub use methods::{
     ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
     ReorderPagesParams, ReorderPagesResult, ScreenParams, ScreenResult, SelectPathParams,
     SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo, SerialPortsResult,
-    SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult, UpdateOptionsParams,
-    UpdateOptionsResult,
+    SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult, Theme, ThemeResult,
+    UpdateOptionsParams, UpdateOptionsResult,
 };

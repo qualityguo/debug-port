@@ -554,3 +554,42 @@ pub struct LogResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+
+/// 主题（票 23）：`system` 跟随系统深浅色，`light`/`dark` 是进程级的强制。
+///
+/// 强制来自 `DEBUG_ASSISTANT_THEME`（旧名沿用，spec 行为 131），serve 进程启动时
+/// 读、经 `theme` 方法给外壳——浏览器读不到进程环境变量。它是进程强制不是持久
+/// 偏好：不写设置文件，设置模型里没有这个键。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// 跟随系统（界面用 `prefers-color-scheme` 实时跟着换）。
+    #[default]
+    System,
+    /// 强制浅色。
+    Light,
+    /// 强制深色。
+    Dark,
+}
+
+impl Theme {
+    /// 环境变量取值的解析：认 `dark`/`light`（大小写不敏感，首尾空白容忍），
+    /// 未设或认不出都跟随系统——写错环境变量不该让界面黑掉，serve 那边照
+    /// 非空的原值打警。解析规则钉在这里（`crates/dbg-core/tests/theme.rs`），
+    /// 进程环境不进库，测试不用碰全局状态。
+    pub fn from_env_value(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some(raw) if raw.eq_ignore_ascii_case("dark") => Theme::Dark,
+            Some(raw) if raw.eq_ignore_ascii_case("light") => Theme::Light,
+            _ => Theme::System,
+        }
+    }
+}
+
+/// `theme` 的回答：核心进程定下的主题偏好。`system` 时外壳自己跟系统。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ThemeResult {
+    pub theme: Theme,
+}
