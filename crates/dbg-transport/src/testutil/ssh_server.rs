@@ -148,6 +148,21 @@ impl SshTestServer {
         self.addr
     }
 
+    /// 客户端现在的窗口大小：最近一次 window-change，没有就是初始申请的
+    /// 伪终端尺寸，还没申请过就按 80×24。给假板子的全屏程序（top 这类）用。
+    pub fn window_size(&self) -> (u32, u32) {
+        let changes = self.shared.window_changes.lock().unwrap();
+        if let Some(change) = changes.last() {
+            return (change.cols, change.rows);
+        }
+        drop(changes);
+        let pty = self.shared.pty_request.lock().unwrap();
+        match pty.as_ref() {
+            Some(request) => (request.cols, request.rows),
+            None => (80, 24),
+        }
+    }
+
     /// 连到这台假板子的参数。用户名 `root`，密码 `secret`。
     pub fn spec(&self) -> Spec {
         Spec::Ssh(SshSpec {
