@@ -7,7 +7,7 @@
 use std::num::NonZeroU16;
 
 use bytes::Bytes;
-use dbg_core::hex::parse_hex_text;
+use dbg_core::hex::{parse_hex_text, to_hex_display};
 use dbg_core::tap::StreamLog;
 use dbg_core::wire::{
     ClearScreenParams, ClearScreenResult, ConnectParams, PageInfo, PageState, ScreenResult,
@@ -395,8 +395,8 @@ impl PageSession {
                         net.display()
                     }
                 },
-                // screen 随票 13 落地（收发页的接收日志尾部），send 在票 14。
-                vec!["recv".to_owned(), "screen".to_owned()],
+                // send 的发送路径在票 14 落地，screen 随票 13（旧版两页都报全量）。
+                vec!["send".to_owned(), "recv".to_owned(), "screen".to_owned()],
                 sr.rx_charset().to_owned(),
                 Some(sr.counters()),
             ),
@@ -586,44 +586,119 @@ impl PageSession {
         std::mem::take(&mut self.screen_cleared)
     }
 
+    /// `send` 的两半（旧版 ipc.py `_send`）：
+    ///
+    /// - 终端页是键入（旧版 send_bytes，M0 原样迁入）：未连接报错、`append_newline`
+    ///   只补 `\r`。
+    /// - 收发页是「填发送框再点发送」（票 14）：改页面状态（发送框内容、转义、
+    ///   回车选项）再走与人工点击同一条发送路径，返回实发字节数（计数差）。
+    ///   人在界面上看得见 AI 发了什么（人机共享屏幕）。
+    fn send(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
+        if params.text.is_some() == params.hex.is_some() {
+            return Err("text 和 hex 必须二选一".to_owned());
+        }
+        let open = self.is_open();
+        // 终端页是键入；收发页先填发送框和选项（旧 `_send` 的填法）。
+        if !matches!(&self.kind, PageKind::SendReceive { .. }) {
+            return self.send_terminal(params, page_ref);
+        }
+        if !open {
+            return Err("收发页未连接".to_owned());
+        }
+        let PageKind::SendReceive { sr, .. } = &mut self.kind else {
+            unreachable!("上面查过是收发页")
+        };
+        // hex 把显示格式回填发送框，文本走界面同一套转义解析；
+        // append_newline 等同勾上发送框的回车选项。
+        match (params.text.as_deref(), params.hex.as_deref()) {
+            (Some(text), _) => sr.fill_text(text),
+            (None, Some(hex)) => {
+                let data = parse_hex_text(hex)?;
+                sr.fill_hex_display(to_hex_display(&data));
+            }
+            (None, None) => unreachable!("顶部查过 text/hex 二选一"),
+        }
+        sr.set_send_newline(params.append_newline);
+
+        // 与人工点击同一条发送路径（旧 do_send）；实发字节数就是发送前后的计数差
+        // （发送成功才记账，写不出去计数不动）。
+        let sent = self.do_send()?;
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.supplement_tx_line(sent as u64);
+        }
+        Ok(json!(SendResult {
+            sent,
+            note: "内容已填入发送框并按界面当前设置发送".to_owned(),
+        }))
+    }
+
     /// `send` 的终端页语义（旧版 ipc.py `_send` 的 send_bytes 路径，M0 原样迁入）：
     /// 等同键入、未连接报错、`append_newline` 只补 `\r`。
-    fn send(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
-        let data = match (params.text.as_deref(), params.hex.as_deref()) {
-            (Some(_), Some(_)) | (None, None) => {
-                return Err("text 和 hex 必须二选一".to_owned());
-            }
-            (Some(text), None) => text.as_bytes().to_vec(),
-            (None, Some(hex)) => parse_hex_text(hex)?,
+    fn send_terminal(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
+        let Phase::Open { writer } = &self.phase else {
+            return Err("终端页未连接".to_owned());
         };
-        let mut data = data;
-        match &mut self.kind {
-            PageKind::Terminal { .. } => {
-                let Phase::Open { writer } = &self.phase else {
-                    return Err("终端页未连接".to_owned());
-                };
-                // 补一个回车：等同按一次 Enter，只发 \r。伪终端的行规程自己把它转成
-                // 换行，补 \r\n 就多出一个空行（旧版 ipc.py 的注释原话：SSH pty 的 icrnl
-                // 会把 \r 转成 \n，残留的那个会被下一次交互式读吃掉，极难排查）。
-                if params.append_newline {
-                    data.extend_from_slice(b"\r");
-                }
-                let sent = data.len();
-                // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
-                writer
-                    .send(ConnMsg::Data(Bytes::from(data)))
-                    .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
-                Ok(json!(SendResult {
-                    sent,
-                    note: "字节已按键盘输入写入连接".to_owned(),
-                }))
-            }
-            // 收发页的发送走「填发送框再点发送」的路径（旧版 do_send），人在界面上
-            // 看得见。那条路径归票 14；骨架期给错就明说，不假装发出去。
-            PageKind::SendReceive { .. } => {
-                Err("收发页暂不支持远程发送：发送路径随收发页会话（票 14）落地".to_owned())
+        let mut data = match (params.text.as_deref(), params.hex.as_deref()) {
+            (Some(text), _) => text.as_bytes().to_vec(),
+            (None, Some(hex)) => parse_hex_text(hex)?,
+            (None, None) => unreachable!("顶部查过 text/hex 二选一"),
+        };
+        // 补一个回车：等同按一次 Enter，只发 \r。伪终端的行规程自己把它转成
+        // 换行，补 \r\n 就多出一个空行（旧版 ipc.py 的注释原话：SSH pty 的 icrnl
+        // 会把 \r 转成 \n，残留的那个会被下一次交互式读吃掉，极难排查）。
+        if params.append_newline {
+            data.extend_from_slice(b"\r");
+        }
+        let sent = data.len();
+        // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
+        writer
+            .send(ConnMsg::Data(Bytes::from(data)))
+            .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
+        Ok(json!(SendResult {
+            sent,
+            note: "字节已按键盘输入写入连接".to_owned(),
+        }))
+    }
+
+    /// 收发页的发送本体（旧版 do_send）：按当下选项备好字节、写连接、记账回显。
+    /// 回写实写字节数；写不出去（连接刚好断了、没有可写的客户端）按 0——
+    /// 旧版 `net.write` 返回 0 时数据不吃掉、不记账、也不回显。
+    fn do_send(&mut self) -> Result<usize, String> {
+        let Phase::Open { writer } = &self.phase else {
+            return Err("请先打开连接".to_owned());
+        };
+        let writer = writer.clone();
+        // TCP Server 页一个客户端都没有时没有收件人（旧版此时返回 0）。
+        let deliverable = !matches!(
+            (&self.kind, self.clients.is_empty()),
+            (
+                PageKind::SendReceive {
+                    mode: SrMode::TcpServer(_),
+                    ..
+                },
+                true
+            )
+        );
+        // TX 行的对端一栏：UDP 是目标主机（旧版 remote_edit 的值），其余留空。
+        let peer = match &self.kind {
+            PageKind::SendReceive {
+                mode: SrMode::Udp(net),
+                ..
+            } => net.display(),
+            _ => String::new(),
+        };
+        let (payload, display) = match &mut self.kind {
+            PageKind::SendReceive { sr, .. } => sr.prepare_payload()?,
+            PageKind::Terminal { .. } => unreachable!("发送本体只有收发页走"),
+        };
+        let sent = payload.len();
+        let wrote = deliverable && writer.send(ConnMsg::Data(Bytes::from(payload))).is_ok();
+        if wrote {
+            if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+                sr.note_sent(sent, &display, &peer);
             }
         }
+        Ok(if wrote { sent } else { 0 })
     }
 
     /// `connect` 的全语义（旧版 ipc.py `_connect`，一步步照搬）：

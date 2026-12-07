@@ -186,10 +186,10 @@ async fn pages_reports_a_send_receive_page_truthfully() {
     assert_eq!(page.plugin, "send_receive");
     assert_eq!(page.conn_type, "tcp-server");
     assert!(page.target.starts_with("127.0.0.1:"), "{}", page.target);
-    // 接收字符集默认 GBK（旧版 rx_encoding 的初值）；screen 是接收日志的尾部，
-    // 随票 13 落地；send 的发送路径在票 14。
+    // 接收字符集默认 GBK（旧版 rx_encoding 的初值）；send 的发送路径和 screen 的
+    // 接收日志尾部都落地了（票 13/14），supported 报全量（旧版两页同款）。
     assert_eq!(page.charset, "gbk");
-    assert_eq!(page.supported, ["recv", "screen"]);
+    assert_eq!(page.supported, ["send", "recv", "screen"]);
     assert_eq!(page.state, PageState::Open);
     assert_eq!(page.clients, Vec::<String>::new());
     assert_eq!((page.rx_count, page.tx_count), (0, 0), "新页面零计数");
@@ -1246,30 +1246,6 @@ async fn reconnecting_keeps_the_screen_until_the_target_changes() {
     fixture.instance.shutdown().await;
 }
 
-#[tokio::test]
-async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
-    // 网络连接归收发页（旧版只有收发页有网络模式）。
-    let instance = start_with(vec![Spec::TcpServer(NetSpec {
-        host: "127.0.0.1".into(),
-        port: 0,
-    })])
-    .await;
-    let client = LocalClient::connect(instance.addr(), instance.token())
-        .await
-        .unwrap();
-
-    // 命令路由按种类分发：收发页的发送路径在票 14 落，给错命令报错而不是静默忽略。
-    let error = call_err(
-        &client,
-        "send",
-        serde_json::json!({ "page": "gui:0", "text": "hi" }),
-    )
-    .await;
-    assert!(error.contains("收发页"), "{error}");
-
-    instance.shutdown().await;
-}
-
 // ---- 收发页的接收路径（票 13）：分片合并、显示日志、自动换行、暂停、计数 ----
 
 use dbg_core::wire::{
@@ -2041,6 +2017,109 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
             .position(|(a, b)| a != b);
         panic!("推送不重复不跳字失守：长度相同内容不同，第一个差异在 {mismatch:?}");
     }
+
+    instance.shutdown().await;
+}
+
+// ---- 收发页的发送路径（票 14）：填发送框再点发送，人在界面上看得见 ----
+
+impl Board {
+    /// 板子那一头收页面发来的字节，收满 `n` 个才回来。
+    async fn read(&mut self, n: usize) -> Vec<u8> {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; n];
+        tokio::time::timeout(WAIT, self.stream.read_exact(&mut buf))
+            .await
+            .expect("等页面发送超时")
+            .expect("读页面的发送断了");
+        buf
+    }
+}
+
+#[tokio::test]
+async fn send_on_a_send_receive_page_fills_the_box_and_walks_the_interface_send_path() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 旧断言「AI 发送成功」：AT+TEST(7 字节) + \r\n = 9。append_newline 等同勾上
+    // 发送框的回车选项，收发页补的是 \r\n（终端页才是 \r）。
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "AT+TEST", "append_newline": true }),
+    )
+    .await;
+    assert_eq!(result["sent"], 9);
+    assert_eq!(result["note"], "内容已填入发送框并按界面当前设置发送");
+    assert_eq!(board.read(9).await, b"AT+TEST\r\n");
+
+    // 旧断言「TX 日志记录了 AI 的发送」：日志模式（默认开）下发送路径自己回显
+    // TX 行，格式与界面一致。
+    let line = event_text(next_event(&mut ui).await);
+    assert!(
+        line.contains("] [TX][GBK]AT+TEST\n"),
+        "TX 行格式与界面一致：{line}"
+    );
+
+    // sent 是发送前后的计数差：页面状态里看得见。
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.tx_count, 9);
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn text_send_walks_the_interface_escape_parsing() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // AI 文本走界面同一套转义解析（旧 _send 对文本总把转义勾上）：\n 变成真的换行。
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "A\\nB" })).await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, b"A\nB");
+
+    // \\xHH 也认（04 的转义向量接进了发送路径）。
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "\\x41BC" }),
+    )
+    .await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, b"ABC");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_on_a_disconnected_send_receive_page_reports_it() {
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", json!({})).await;
+
+    let error = call_err(&client, "send", json!({ "page": "gui:0", "text": "hi" })).await;
+    assert_eq!(error, "收发页未连接");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_counts_nothing_when_a_tcp_server_page_has_no_clients() {
+    // 旧版 net.write 没有收件人时返回 0：数据不吃掉、不记账、也不回显 TX 行。
+    let (instance, _addr, client, mut ui, _probe) = start_sr().await;
+
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "hi" })).await;
+    assert_eq!(result["sent"], 0);
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.tx_count, 0);
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "没发出去就不留 TX 行"
+    );
 
     instance.shutdown().await;
 }

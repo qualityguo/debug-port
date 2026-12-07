@@ -287,6 +287,9 @@ pub struct UpdateOptionsParams {
     /// 发送字符集：`gbk` 或 `utf-8`。发送路径（票 14）用它编码发出的文本。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_charset: Option<String>,
+    /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_escape: Option<bool>,
 }
 
 /// `update_options` 的回答：改完之后的页面信息，`id` 照参数里的写法带回。

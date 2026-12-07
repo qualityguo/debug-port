@@ -12,8 +12,8 @@
 use std::time::Duration;
 
 use bytes::BytesMut;
-use dbg_core::charset::CharsetDecoder;
-use dbg_core::hex::to_hex_display;
+use dbg_core::charset::{CharsetDecoder, encode};
+use dbg_core::hex::{parse_escapes, to_hex_display};
 use dbg_core::log_prefix::log_prefix;
 use dbg_core::wire::UpdateOptionsParams;
 use tokio::time::Instant;
@@ -103,6 +103,16 @@ pub struct SrState {
     /// 显示路径的增量解码器，每页面一份，跨帧连续：半字符留到下一帧。
     rx_decoder: CharsetDecoder,
 
+    // ---- 发送设置（旧版右侧发送设置栏）----
+    /// HEX 发送（false = ASCII，旧版发送区的单选钮）。send 按当下选项发。
+    tx_hex: bool,
+    /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
+    send_escape: bool,
+    /// 自动回车：发送末尾补 `\r\n`（收发页的回车；终端页的 Enter 是 `\r`）。
+    send_newline: bool,
+    /// 发送框内容。人打字由界面（M4）经选项命令同步，send 命令也写它。
+    send_edit: String,
+
     // ---- 显示日志与它的定时器 ----
     log: DisplayLog,
     /// 分片合并缓冲：一次性写入日志的原始字节。
@@ -133,6 +143,10 @@ impl SrState {
             rx_charset: DEFAULT_CHARSET.to_owned(),
             tx_charset: DEFAULT_CHARSET.to_owned(),
             rx_decoder: CharsetDecoder::new(DEFAULT_CHARSET).expect("默认字符集一定认识"),
+            tx_hex: false,
+            send_escape: false,
+            send_newline: false,
+            send_edit: String::new(),
             log: DisplayLog::default(),
             burst: BytesMut::new(),
             burst_peer: String::new(),
@@ -257,6 +271,79 @@ impl SrState {
         self.log.tail_lines(40)
     }
 
+    // ---- 发送路径（旧版 do_send：等同人点一次发送按钮） ----
+
+    /// 发送框填入文本：ASCII 模式、转义解析勾上（旧 `_send`：AI 文本走界面
+    /// 同一套转义解析，人在发送框里看得见 AI 写了什么）。
+    pub fn fill_text(&mut self, text: &str) {
+        self.send_edit = text.to_owned();
+        self.tx_hex = false;
+        self.send_escape = true;
+    }
+
+    /// 发送框填入 HEX 的显示格式（旧 `_send`：`to_hex_display(parse_hex_text(hex))`），
+    /// 转义解析关掉——转义只在 ASCII 模式参与。
+    pub fn fill_hex_display(&mut self, display: String) {
+        self.send_edit = display;
+        self.tx_hex = true;
+        self.send_escape = false;
+    }
+
+    /// 自动回车选项置成 `on`（旧 `_send` 的 `newline_check.setChecked`）。
+    pub fn set_send_newline(&mut self, on: bool) {
+        self.send_newline = on;
+    }
+
+    pub fn tx_count(&self) -> u64 {
+        self.tx_count
+    }
+
+    /// 发送的准备阶段（旧 do_send 的取内容、转义、编码）：回来要写的字节和
+    /// TX 行用的显示文本。Err 是旧版状态栏提示的原话。
+    pub(crate) fn prepare_payload(&mut self) -> Result<(Vec<u8>, String), String> {
+        let text = self.send_edit.clone();
+        if text.is_empty() {
+            return Err("发送内容为空".to_owned());
+        }
+        if self.tx_hex {
+            let data = dbg_core::hex::parse_hex_text(&text)?;
+            let display = to_hex_display(&data);
+            return Ok((data, display));
+        }
+        let text = if self.send_escape {
+            parse_escapes(&text) // 转义符解析成对应字符再编码（旧 do_send）
+        } else {
+            text
+        };
+        let mut data = encode(&self.tx_charset, &text)?;
+        if self.send_newline {
+            // 收发页的自动回车补 \r\n（终端页的 Enter 才是 \r）。
+            data.extend_from_slice(b"\r\n");
+        }
+        Ok((data, text))
+    }
+
+    /// 发送成功后的记账（旧 do_send 的 `n > 0` 分支）：TX 计数加实发字节；
+    /// 日志模式开时发送也回显一行，格式与界面一致。
+    pub(crate) fn note_sent(&mut self, sent: usize, display: &str, peer: &str) {
+        self.tx_count += sent as u64;
+        if self.log_mode {
+            let prefix = log_prefix("TX", &self.tx_charset, peer, None);
+            self.append_frame(format!("{prefix}{display}"));
+        }
+    }
+
+    /// send 命令的收尾（旧 `_send` 的补行规则）：日志模式关时发送路径不回显 TX，
+    /// AI 发的内容必须留在界面日志里供人核对，补一行与界面格式一致的 TX 行
+    /// （正文用发送框原文，对端一栏照旧留空）。没发出去就不补。
+    pub fn supplement_tx_line(&mut self, sent: u64) {
+        if sent == 0 || self.log_mode {
+            return; // 没发出去不补；日志模式开时 do_send 已回显，不重复
+        }
+        let prefix = log_prefix("TX", &self.tx_charset, "", None);
+        self.append_frame(format!("{prefix}{}", self.send_edit));
+    }
+
     // ---- 选项与字符集 ----
 
     /// 收发页的选项更新。字符集切换前先把旧编码攒着的字节按旧编码落盘
@@ -288,6 +375,9 @@ impl SrState {
         if let Some(label) = &options.tx_charset {
             // 发送字符集只存着，票 14 的发送路径用它编码。
             self.tx_charset = valid_charset(label)?;
+        }
+        if let Some(on) = options.send_escape {
+            self.send_escape = on;
         }
         Ok(())
     }
