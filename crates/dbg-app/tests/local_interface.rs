@@ -820,7 +820,10 @@ async fn recv_with_clean_washes_ansi_and_keeps_the_raw_bytes() {
     assert!(response.ok, "{:?}", response.error);
     let result = response.result.unwrap();
     assert!(result["text"].as_str().unwrap().contains("RED plain"));
-    assert_eq!(result["hex"], "1B 5B 33 31 6D 52 45 44 20 1B 5B 30 6D 70 6C 61 69 6E");
+    assert_eq!(
+        result["hex"],
+        "1B 5B 33 31 6D 52 45 44 20 1B 5B 30 6D 70 6C 61 69 6E"
+    );
 
     fixture.instance.shutdown().await;
 }

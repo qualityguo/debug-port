@@ -235,9 +235,9 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
         while let Some(message) = out_rx.recv().await {
             let message = match message {
                 ToShell::Stream(frame) => Message::binary(frame.encode()),
-                ToShell::Event(event) => Message::text(
-                    serde_json::to_string(&event).expect("事件一定能转成 JSON"),
-                ),
+                ToShell::Event(event) => {
+                    Message::text(serde_json::to_string(&event).expect("事件一定能转成 JSON"))
+                }
                 ToShell::Text(text) => Message::text(text),
             };
             if sink.send(message).await.is_err() {

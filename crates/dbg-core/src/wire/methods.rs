@@ -51,9 +51,12 @@ pub struct PageInfo {
     #[serde(default)]
     pub clients: Vec<String>,
     /// RX/TX 字节计数。收发页有；终端页一直是 0（旧版终端页没有字节计数）。
+    /// TypeScript 那头当 number：JSON 计数本来就是数，bigint 过不了 JSON.stringify。
     #[serde(default)]
+    #[ts(type = "number")]
     pub rx_count: u64,
     #[serde(default)]
+    #[ts(type = "number")]
     pub tx_count: u64,
 }
 

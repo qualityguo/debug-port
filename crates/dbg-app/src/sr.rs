@@ -273,9 +273,11 @@ impl SrState {
         }
         if let Some(ms) = options.wrap_interval_ms {
             // 间隔非法回默认 200（合法范围 10..=3,600,000，附录 A.3）。
-            self.wrap_interval_ms = (WRAP_INTERVAL_MIN_MS..=WRAP_INTERVAL_MAX_MS).contains(&ms)
-                .then_some(ms)
-                .unwrap_or(WRAP_INTERVAL_DEFAULT_MS);
+            self.wrap_interval_ms = if (WRAP_INTERVAL_MIN_MS..=WRAP_INTERVAL_MAX_MS).contains(&ms) {
+                ms
+            } else {
+                WRAP_INTERVAL_DEFAULT_MS
+            };
         }
         if let Some(paused) = options.paused {
             self.paused = paused;

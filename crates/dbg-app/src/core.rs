@@ -194,7 +194,11 @@ impl Default for ReaderState {
 impl ReaderState {
     /// 拿增量解码器，字符集对不上（页面切了字符集）就重建。
     fn decoder(&mut self, label: &str) -> &mut CharsetDecoder {
-        if self.decoder.as_ref().is_none_or(|(known, _)| known != label) {
+        if self
+            .decoder
+            .as_ref()
+            .is_none_or(|(known, _)| known != label)
+        {
             self.decoder = Some((
                 label.to_owned(),
                 CharsetDecoder::new(label).expect("页面字符集是校验过的标签"),
@@ -205,7 +209,11 @@ impl ReaderState {
 
     /// 拿读者级清洗器，字符集对不上就重建。
     fn scrubber(&mut self, label: &str) -> &mut LogScrubber {
-        if self.scrubber.as_ref().is_none_or(|(known, _)| known != label) {
+        if self
+            .scrubber
+            .as_ref()
+            .is_none_or(|(known, _)| known != label)
+        {
             self.scrubber = Some((
                 label.to_owned(),
                 LogScrubber::new(label).expect("页面字符集是校验过的标签"),
@@ -338,9 +346,7 @@ impl Core {
                 // 超时了：按现状回答（多半是空的，旧版超时也这么答）。
                 let answer = self.read_recv(parked.shell, parked.key, &parked.params);
                 let response = match answer {
-                    Ok(result) => {
-                        Response::ok(parked.id, serde_json::to_value(result).unwrap())
-                    }
+                    Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
                     Err(error) => Response::error(parked.id, error),
                 };
                 let _ = parked.reply.send(response);
@@ -377,11 +383,7 @@ impl Core {
                 // 连接开好了，等它开好的 connect 就有答案了。
                 self.settle_connects(page);
             }
-            ToCore::BoardData {
-                page,
-                data,
-                peer,
-            } => self.on_board_data(page, data, peer),
+            ToCore::BoardData { page, data, peer } => self.on_board_data(page, data, peer),
             ToCore::BoardError { page, reason } => {
                 if let Some(session) = self.session_mut(page) {
                     session.note_closed(reason.clone());
@@ -711,17 +713,16 @@ impl Core {
     fn update_options(&mut self, id: Option<u64>, params: Value) -> Response {
         let params: UpdateOptionsParams = match serde_json::from_value(params) {
             Ok(params) => params,
-            Err(error) => return Response::error(id, format!("update_options 的参数不对：{error}")),
+            Err(error) => {
+                return Response::error(id, format!("update_options 的参数不对：{error}"));
+            }
         };
         let index = match self.find_page(&params.page) {
             Ok(index) => index,
             Err(error) => return Response::error(id, error),
         };
         let page_ref = params.page.clone();
-        match self
-            .pages[index]
-            .command(PageCommand::UpdateOptions(params), &page_ref)
-        {
+        match self.pages[index].command(PageCommand::UpdateOptions(params), &page_ref) {
             Ok(_) => {
                 let info = self.pages[index].info(page_ref);
                 to_response::<UpdateOptionsResult>(id, info)
@@ -734,7 +735,9 @@ impl Core {
     fn clear_counters(&mut self, id: Option<u64>, params: Value) -> Response {
         let params: ClearCountersParams = match serde_json::from_value(params) {
             Ok(params) => params,
-            Err(error) => return Response::error(id, format!("clear_counters 的参数不对：{error}")),
+            Err(error) => {
+                return Response::error(id, format!("clear_counters 的参数不对：{error}"));
+            }
         };
         let index = match self.find_page(&params.page) {
             Ok(index) => index,
@@ -842,7 +845,7 @@ impl Core {
             "send_receive" => PageKind::SendReceive {
                 mode: SrMode::Serial,
                 serial: Default::default(),
-                sr: crate::sr::SrState::new(),
+                sr: Box::new(crate::sr::SrState::new()),
             },
             "terminal" => PageKind::Terminal {
                 serial: Default::default(),

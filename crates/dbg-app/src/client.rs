@@ -145,7 +145,7 @@ impl LocalClient {
     /// 等在核心那边：新数据一到马上回答，不再轮询。回答在等待窗口里分批要，
     /// 每批留出调用超时的余地。核心拒绝了（页面不存在之类）回来的是原因，不
     /// panic：调用方多半是 MCP 服务，panic 了这次调用就永远没有回答。
-        pub async fn recv(&self, params: RecvParams) -> Result<RecvResult, String> {
+    pub async fn recv(&self, params: RecvParams) -> Result<RecvResult, String> {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs_f64(params.timeout.max(0.0));
         loop {

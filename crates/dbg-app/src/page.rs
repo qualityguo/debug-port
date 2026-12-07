@@ -70,7 +70,7 @@ pub enum PageKind {
     SendReceive {
         mode: SrMode,
         serial: SerialSide,
-        sr: SrState,
+        sr: Box<SrState>,
     },
     /// 终端页：交互式终端。第一个立起来的实体种类，M0 的键入路径在这里。
     Terminal {
@@ -216,7 +216,7 @@ impl PageKind {
         PageKind::SendReceive {
             mode,
             serial: SerialSide::default(),
-            sr: SrState::new(),
+            sr: Box::new(SrState::new()),
         }
     }
 
@@ -370,7 +370,10 @@ impl PageSession {
     }
 
     /// `update_options`：收发页的选项更新。终端页没有这套选项。
-    fn update_options(&mut self, params: &dbg_core::wire::UpdateOptionsParams) -> Result<Value, String> {
+    fn update_options(
+        &mut self,
+        params: &dbg_core::wire::UpdateOptionsParams,
+    ) -> Result<Value, String> {
         match &mut self.kind {
             PageKind::SendReceive { sr, .. } => {
                 sr.set_options(params)?;
@@ -466,7 +469,8 @@ impl PageSession {
             // 看得见。那条路径归票 14；骨架期给错就明说，不假装发出去。
             PageKind::SendReceive { .. } => {
                 Err("收发页暂不支持远程发送：发送路径随收发页会话（票 14）落地".to_owned())
-            }        }
+            }
+        }
     }
 
     /// `connect` 的全语义（旧版 ipc.py `_connect`，一步步照搬）：
