@@ -4,10 +4,14 @@
 // 看得见的表现：根元素的 data-theme 与真的换上去的配色。
 //
 // 夹具导航用的地址带着令牌片段：再 goto 同一个地址是同文档导航，不算刷新。
-// 「刷新后」的断言用 page.reload()（真重载）。
+// 「刷新后」的断言用 page.reload()（真重载）。强制主题的场景直接用 startServe
+// 起带环境变量的实例（仿真深浅色要在导航前设好，不走夹具的自动导航）。
 
 import { expect } from '@playwright/test'
-import { test } from './harness'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { startServe, test } from './harness'
 
 /** 界面生效主题的读法：根元素的 data-theme。 */
 const themeOf = (page: import('@playwright/test').Page) =>
@@ -51,5 +55,71 @@ test.describe('界面有浅色和深色两套主题并跟随系统', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await expect.poll(themeOf.bind(null, page)).toBe('dark')
     expect(await shellBackground(page)).toEqual(darkBackground)
+  })
+})
+
+test.describe('能用环境变量指定主题', () => {
+  test('能用环境变量指定主题：DEBUG_ASSISTANT_THEME=dark 时不跟随系统', async ({ page }) => {
+    const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-theme-'))
+    try {
+      // 强制深色起实例；系统偏偏说浅色：生效的该是环境变量那份。
+      const served = await startServe({
+        configDir: join(work, 'config'),
+        instanceDir: join(work, 'instances'),
+        startup: { kind: 'plain' },
+        env: { DEBUG_ASSISTANT_THEME: 'dark' },
+      })
+      try {
+        await page.emulateMedia({ colorScheme: 'light' })
+        await page.goto(served.url)
+        await expect(page.locator('.status')).toHaveText('已连接')
+
+        await expect.poll(themeOf.bind(null, page)).toBe('dark')
+        const darkBackground = await shellBackground(page)
+        expect(darkBackground).not.toBe('')
+
+        // 系统深浅随便换：环境变量强制时不跟随，界面钉在深色。
+        await page.emulateMedia({ colorScheme: 'dark' })
+        await expect.poll(themeOf.bind(null, page)).toBe('dark')
+        await page.emulateMedia({ colorScheme: 'light' })
+        await expect.poll(themeOf.bind(null, page)).toBe('dark')
+        expect(await shellBackground(page)).toEqual(darkBackground)
+      } finally {
+        await served.stop()
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+
+  test('能用环境变量指定主题：DEBUG_ASSISTANT_THEME=light 时深色系统里也是浅色', async ({
+    page,
+  }) => {
+    const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-theme-'))
+    try {
+      // light 也要认得住（防解析时 dark/light 串了）。
+      const served = await startServe({
+        configDir: join(work, 'config'),
+        instanceDir: join(work, 'instances'),
+        startup: { kind: 'plain' },
+        env: { DEBUG_ASSISTANT_THEME: 'light' },
+      })
+      try {
+        await page.emulateMedia({ colorScheme: 'dark' })
+        await page.goto(served.url)
+        await expect(page.locator('.status')).toHaveText('已连接')
+        await expect.poll(themeOf.bind(null, page)).toBe('light')
+        const lightBackground = await shellBackground(page)
+        expect(lightBackground).not.toBe('')
+        await page.emulateMedia({ colorScheme: 'light' })
+        await page.emulateMedia({ colorScheme: 'dark' })
+        await expect.poll(themeOf.bind(null, page)).toBe('light')
+        expect(await shellBackground(page)).toEqual(lightBackground)
+      } finally {
+        await served.stop()
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
   })
 })

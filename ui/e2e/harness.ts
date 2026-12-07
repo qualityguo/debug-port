@@ -46,6 +46,9 @@ export interface ServeOptions {
   configDir: string
   instanceDir: string
   startup: Startup
+  /** 额外的进程环境（票 23 的主题强制场景用：DEBUG_ASSISTANT_THEME）。
+   *  同名变量盖过外面的，没给的就照外面的环境。 */
+  env?: Record<string, string>
 }
 
 export interface ServeHandle {
@@ -72,6 +75,7 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
     DEBUG_PORT_INSTANCE_DIR: options.instanceDir,
     XDG_CONFIG_HOME: options.configDir,
     RUST_LOG: 'warn',
+    ...options.env,
   }
   // 收尾先杀核心：它退了，假板子跟着没人管，一起收。
   const procs: ChildProcess[] = []
