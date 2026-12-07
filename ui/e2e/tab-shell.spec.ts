@@ -203,6 +203,62 @@ test.describe('状态栏临时提示', () => {
   })
 })
 
+test.describe('同一种页面种类可以开多个，每个标签一套独立状态', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('同一种页面种类可以开多个，每个标签一套独立状态', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+    // 票面笔记说用两个收发页各连不同目标——收发页的连接切换是票 20 的表单，
+    // 接口上还没有模式开关；假板子的板子输出又只走先开的那个会话
+    // （SshTestServer 的板子通道只接第一条），所以这里用两条终端页断言
+    // 多开与互不串扰，各自独立的连接归接缝 1 与后面的票。
+    const consoleLog: string[] = []
+    const stamp = () => new Date().toISOString().slice(11, 23)
+    page.on('console', (message) => consoleLog.push(`${stamp()} ${message.text()}`))
+    page.on('websocket', (ws) => {
+      consoleLog.push(`${stamp()} WS-OPEN ${ws.url()}`)
+      ws.on('close', () => consoleLog.push(`${stamp()} WS-CLOSE ${ws.url()}`))
+    })
+
+    // 加号新开一条终端页（gui:1）：同一种类第二条，各有一套自己的状态。
+    await page.locator('.tab-add').click()
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    await expect(tabOf(page, '终端 2')).toBeVisible()
+
+    const firstScreen = page.locator('.page-slot').nth(0).locator('.xterm-rows')
+    const secondScreen = page.locator('.page-slot').nth(1).locator('.xterm-rows')
+    const waitText = async (tag: string, screen: ReturnType<Page['locator']>, want: string) => {
+      try {
+        await expect.poll(async () => screen.textContent(), { timeout: 15_000 }).toContain(want)
+      } catch (error) {
+        const status = await page.evaluate(() => document.querySelector('.status')?.textContent)
+        throw new Error(
+          `侦查[${tag}] 等「${want}」失败\n状态栏=${status}\nWS 日志：\n${consoleLog.join('\n')}`,
+          { cause: error },
+        )
+      }
+    }
+
+    // 第一条：报时行先证流帧在进，键入 hi⏎ 得到板子回显。
+    await tabOf(page, '终端').click()
+    await waitText('slot0-报时', firstScreen, '报时')
+    await page.keyboard.type('hi')
+    await page.keyboard.press('Enter')
+    await waitText('slot0-回显', firstScreen, 'you typed it')
+
+    // 第二条：另一个标签一套独立状态——第一条的回显没有串过来，第二条
+    // 的画面是它自己的（空），不是第一条的影子。
+    await tabOf(page, '终端 2').click()
+    expect(await secondScreen.textContent()).not.toContain('you typed it')
+    expect(await secondScreen.textContent()).not.toContain('报时')
+
+    // 切回第一条：画面还在自己的槽里，没被第二条挤掉。
+    await tabOf(page, '终端').click()
+    await waitText('slot0-切回', firstScreen, 'you typed it')
+  })
+})
+
 test.describe('把标签全部关掉，空壳不被拦', () => {
   test('把标签全部关掉不被拦，外壳显示空壳态', async ({ shell }) => {
     const { page } = shell

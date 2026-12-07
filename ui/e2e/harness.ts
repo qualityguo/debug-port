@@ -68,6 +68,9 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
 
   const core = spawn(DEBUG_PORT, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
   procs.unshift(core)
+  core.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail += chunk.toString()
+  })
   let stderrTail = ''
   core.stderr?.on('data', (chunk: Buffer) => {
     stderrTail = (stderrTail + chunk.toString()).slice(-4000)
@@ -85,6 +88,12 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
             password: String(env.DEBUG_PORT_SSH_PASSWORD),
           },
     stop: async () => {
+      if (stderrTail.trim() !== '') {
+        try {
+          const fs = await import('node:fs')
+          fs.appendFileSync('/tmp/opencode/m4-notes/serve-e2e.log', `==== ${new Date().toISOString()} ====\n${stderrTail}\n`)
+        } catch { /* 排障用 */ }
+      }
       await stop(procs)
     },
   }

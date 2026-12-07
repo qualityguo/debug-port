@@ -67,6 +67,10 @@ export function TerminalPage({ page, token, active }: Props) {
   useEffect(() => {
     if (active) {
       terminalRef.current?.focus()
+      // 从隐藏的槽里回来：容器 hidden 期间 xterm 不画，回来也不会把缓冲里
+      // 的画面整个重排出来，按原行列再喊一次 resize 让它重画（票 19：
+      // 切标签是常态了，画面不许因为切走再切回而丢）。
+      terminalRef.current?.resize(COLS, ROWS)
     }
   }, [active, everActive])
 
