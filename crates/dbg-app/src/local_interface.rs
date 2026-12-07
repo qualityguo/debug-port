@@ -29,6 +29,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::core::{CoreHandle, RunningCore, ShellId, ToCore, ToShell};
+use axum::serve::ListenerExt;
 
 /// 起一个实例时给的条件。
 pub struct Options {
@@ -154,6 +155,11 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
 
     let (shutdown, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(async move {
+        // 本地接口是小消息高频的通道（流帧、事件、回答）：关掉 Nagle，
+        // 别让回答粘在没确认的前一帧后面等 40 毫秒的延迟 ACK。
+        let listener = listener.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        });
         let serve = axum::serve(listener, app).with_graceful_shutdown(async move {
             let _ = shutdown_rx.await;
         });
@@ -251,11 +257,14 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
         })
         .await;
 
-    // 核心送来的帧和回答都从 `out` 走，往套接字写的只有这一处。
+    // 核心送来的帧、事件和回答都从 `out` 走，往套接字写的只有这一处。
     let to_shell = async {
         while let Some(message) = out_rx.recv().await {
             let message = match message {
-                ToShell::Stream(frame) => Message::binary(frame.encode()),
+                ToShell::Frame(frame) => Message::binary(frame.encode()),
+                ToShell::Event(event) => {
+                    Message::text(serde_json::to_string(&event).expect("事件一定能转成 JSON"))
+                }
                 ToShell::Text(text) => Message::text(text),
             };
             if sink.send(message).await.is_err() {
@@ -278,8 +287,8 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
                     Ok(Frame::Write { page, data }) => {
                         state.core.send(ToCore::ShellInput { page, data }).await;
                     }
-                    // 流帧只有核心会发，外壳发来的就当没看见。
-                    Ok(Frame::Stream { .. }) => {}
+                    // 流帧和清屏帧只有核心会发，外壳发来的就当没看见。
+                    Ok(Frame::Stream { .. }) | Ok(Frame::Clear { .. }) => {}
                     Err(error) => tracing::warn!(%error, "外壳发来一帧解不开的字节"),
                 },
                 Message::Text(text) => {

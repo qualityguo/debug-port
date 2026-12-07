@@ -7,10 +7,13 @@ use std::sync::OnceLock;
 
 use dbg_core::settings::{Input, Net, Protocol, Settings, Tabs, Window};
 use dbg_core::wire::{
-    AddressesResult, ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
-    DisconnectClientResult, NewPageParams, NewPageResult, PageInfo, PageState, PagesResult,
-    ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response, SendParams, SendResult,
-    SerialPortInfo, SerialPortsResult, SetSettingsParams, SettingsResult,
+    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams,
+    ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams, CoreEvent,
+    DisconnectClientParams, DisconnectClientResult, NewPageParams, NewPageResult, PageId, PageInfo,
+    PageState, PagesResult, ReadAtParams, ReadAtResult, RecvParams, RecvResult, Request, Response,
+    ScreenParams, ScreenResult, SendChecksum, SendParams, SendResult, SerialPortInfo,
+    SerialPortsResult, SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult,
+    UpdateOptionsParams, UpdateOptionsResult,
 };
 use ts_rs::TS;
 
@@ -57,11 +60,13 @@ fn generated(name: &str) -> PathBuf {
 fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<Request>(generated("Request"));
     check::<Response>(generated("Response"));
+    check::<PageId>(generated("PageId"));
     check::<PageState>(generated("PageState"));
     check::<PageInfo>(generated("PageInfo"));
     check::<PagesResult>(generated("PagesResult"));
     check::<SendParams>(generated("SendParams"));
     check::<SendResult>(generated("SendResult"));
+    check::<SendChecksum>(generated("SendChecksum"));
     check::<RecvParams>(generated("RecvParams"));
     check::<RecvResult>(generated("RecvResult"));
     check::<ConnectParams>(generated("ConnectParams"));
@@ -73,6 +78,17 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<ReadAtResult>(generated("ReadAtResult"));
     check::<DisconnectClientParams>(generated("DisconnectClientParams"));
     check::<DisconnectClientResult>(generated("DisconnectClientResult"));
+    check::<ScreenParams>(generated("ScreenParams"));
+    check::<ScreenResult>(generated("ScreenResult"));
+    check::<UpdateOptionsParams>(generated("UpdateOptionsParams"));
+    check::<UpdateOptionsResult>(generated("UpdateOptionsResult"));
+    check::<ClearCountersParams>(generated("ClearCountersParams"));
+    check::<ClearCountersResult>(generated("ClearCountersResult"));
+    check::<CoreEvent>(generated("CoreEvent"));
+    check::<ClearScreenParams>(generated("ClearScreenParams"));
+    check::<ClearScreenResult>(generated("ClearScreenResult"));
+    check::<SetTermSizeParams>(generated("SetTermSizeParams"));
+    check::<SetTermSizeResult>(generated("SetTermSizeResult"));
     check::<SerialPortInfo>(generated("SerialPortInfo"));
     check::<SerialPortsResult>(generated("SerialPortsResult"));
     check::<AddressesResult>(generated("AddressesResult"));

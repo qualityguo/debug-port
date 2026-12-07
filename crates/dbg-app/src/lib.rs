@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod local_interface;
 pub(crate) mod page;
 pub mod settings;
+pub(crate) mod sr;
 pub mod ui;
 
 #[cfg(feature = "testutil")]

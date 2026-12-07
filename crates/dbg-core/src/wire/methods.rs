@@ -52,6 +52,14 @@ pub struct PageInfo {
     /// TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
     #[serde(default)]
     pub clients: Vec<String>,
+    /// RX/TX 字节计数。收发页有；终端页一直是 0（旧版终端页没有字节计数）。
+    /// TypeScript 那头当 number：JSON 计数本来就是数，bigint 过不了 JSON.stringify。
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub rx_count: u64,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub tx_count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -77,6 +85,40 @@ pub struct SendParams {
 pub struct SendResult {
     pub sent: usize,
     pub note: String,
+}
+
+/// 发送的校验方式（旧版发送设置里的自动校验下拉框）。
+///
+/// `Off` 是没勾自动校验；`Custom` 是勾了校验但选「自定义」，不追加
+/// （旧版 `checksum_bytes` 对自定义原样返回）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "kebab-case")]
+pub enum SendChecksum {
+    #[default]
+    Off,
+    /// 累加和（SUM8），尾部补一个字节。
+    Sum8,
+    /// 异或，尾部补一个字节。
+    Xor,
+    /// CRC16 Modbus，低字节在前，尾部补两个字节。
+    Crc16Modbus,
+    /// 自定义：勾了校验但不追加。
+    Custom,
+}
+
+impl SendChecksum {
+    /// [`dbg_core::hex::checksum_bytes`] 按旧版下拉框的原文分发，枚举对回原文。
+    /// `Off` 不追加，不给名字（调用方先排除）。
+    pub fn method_name(self) -> Option<&'static str> {
+        match self {
+            SendChecksum::Off => None,
+            SendChecksum::Sum8 => Some("累加和(SUM8)"),
+            SendChecksum::Xor => Some("异或(XOR)"),
+            SendChecksum::Crc16Modbus => Some("CRC16(Modbus)"),
+            SendChecksum::Custom => Some("自定义"),
+        }
+    }
 }
 
 /// `recv` 的参数。游标语义：只返回这个读者上次没读过的。
@@ -276,4 +318,129 @@ pub struct SettingsResult {
 #[ts(export)]
 pub struct SetSettingsParams {
     pub settings: Settings,
+}
+
+/// `screen` 的参数：读一个页面当下的画面。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScreenParams {
+    pub page: PageRef,
+}
+
+/// `screen` 的回答。终端页是核心里仿真屏幕的内容（每行去尾空白、去尾空行），
+/// `size` 是 `列x行`；收发页是接收日志的尾部 40 行，`size` 是 `rx_tail`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ScreenResult {
+    pub text: String,
+    pub size: String,
+}
+
+/// `update_options` 的参数：收发页的选项更新（旧版左侧设置栏里归核心的几项）。
+///
+/// 字段全可选，只改给了的那几样；没给的保持原样。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateOptionsParams {
+    pub page: PageRef,
+    /// 接收区按 HEX 显示：整帧一行 `DE AD 01`。日志模式开时这项不参与显示。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hex: Option<bool>,
+    /// 日志模式：每帧带时间戳、方向、字符集（网络连接带对端）占一整行。默认开。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_mode: Option<bool>,
+    /// 自动换行：数据静默超过间隔补一个换行。只在日志模式关时生效。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<bool>,
+    /// 自动换行间隔毫秒。合法范围 10..=3,600,000；给了但出界按非法处理，回默认 200。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_interval_ms: Option<u32>,
+    /// 暂停显示：显示、计数、记录全停。游标照常喂，字节流照常推，`recv` 照常读。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
+    /// 接收字符集：`gbk` 或 `utf-8`。切换后已有内容保持原样，新字节用新字符集解码。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_charset: Option<String>,
+    /// 发送字符集：`gbk` 或 `utf-8`。发送路径（票 14）用它编码发出的文本。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_charset: Option<String>,
+    /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_escape: Option<bool>,
+    /// 发送按 HEX（false = ASCII，旧版发送区的单选钮）。send 命令按参数类型定模式，
+    /// 这一项是人经界面（M4）改的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_hex: Option<bool>,
+    /// 自动回车：发送末尾补 `\r\n`（收发页语义；终端页的 Enter 是 `\r`，见 send）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_newline: Option<bool>,
+    /// 发送框内容。人打字由界面（M4）经这里同步进核心，send 命令也写它；
+    /// 循环发送按它当下的内容发。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_text: Option<String>,
+    /// 循环发送。没连接时开启被拒绝（旧版弹回勾选框，接口这层返回错误）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosend: Option<bool>,
+    /// 循环周期毫秒。合法范围 10..=3,600,000；给了但出界按非法处理，回默认 3000
+    /// （附录 C 第 4 条的行为修正，旧版回 200）。周期在开启那一刻定死（旧 QTimer）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosend_interval_ms: Option<u32>,
+    /// 文件数据源：发送内容取文件原始字节。没选路径时开启被拒绝；关掉连路径
+    /// 一起清（旧 on_send_file_toggled(False) 的语义）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_file_source: Option<bool>,
+    /// 数据源文件路径，由界面（M4）选好后交给核心读。空串 = 取消选择：
+    /// 路径清掉，数据源回到未勾选。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_file_path: Option<String>,
+    /// 自动校验方式（旧版发送设置的自动校验）。`off` 不追加；`custom` 勾了但不追加；
+    /// 其余按所选方式在尾部补校验字节。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_checksum: Option<SendChecksum>,
+}
+
+/// `update_options` 的回答：改完之后的页面信息，`id` 照参数里的写法带回。
+pub type UpdateOptionsResult = PageInfo;
+
+/// `clear_counters` 的参数：把页面的 RX/TX 计数归零。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearCountersParams {
+    pub page: PageRef,
+}
+
+/// `clear_counters` 的回答：归零后的页面信息（两个计数都是 0）。
+pub type ClearCountersResult = PageInfo;
+/// `clear_screen` 的参数：清空终端页的核心屏幕。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearScreenParams {
+    pub page: PageRef,
+}
+
+/// `clear_screen` 的回答。已订阅外壳会同步收到一条清屏帧（[`Frame::Clear`]），
+/// 人和 AI 看到同一份；字节流本身不动。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearScreenResult {
+    /// 被清的页面 id，照参数里的写法。
+    pub cleared: PageRef,
+}
+
+/// `set_term_size` 的参数：终端行列同步。行列写进核心屏幕的尺寸；SSH 连接再经
+/// resize 控制操作同步远端伪终端（串口没有行列，远端无事可做）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetTermSizeParams {
+    pub page: PageRef,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// `set_term_size` 的回答：应用之后的行列。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetTermSizeResult {
+    pub cols: u16,
+    pub rows: u16,
 }

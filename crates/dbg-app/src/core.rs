@@ -14,13 +14,17 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use bytes::Bytes;
+use dbg_core::charset::CharsetDecoder;
 use dbg_core::hex::to_hex_display;
+use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    AddressesResult, ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
-    DisconnectClientResult, Frame, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
-    ReadAtResult, RecvParams, RecvResult, Request, Response, SendParams, SerialPortInfo,
-    SerialPortsResult, SetSettingsParams, SettingsResult,
+    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams, ClosePageParams,
+    ClosePageResult, ConnectParams, CoreEvent, DisconnectClientParams, DisconnectClientResult,
+    Frame, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams, ReadAtResult,
+    RecvParams, RecvResult, Request, Response, ScreenParams, SendParams, SerialPortInfo,
+    SerialPortsResult, SetSettingsParams, SetTermSizeParams, SettingsResult, UpdateOptionsParams,
+    UpdateOptionsResult,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -31,6 +35,20 @@ use crate::page::{ConnMsg, PageCommand, PageKey, PageKind, PageSession, SrMode, 
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
+
+/// 一个读者的 `recv` 欠条：核心手头没数据时把它扣着，新数据到了或到点了再答。
+/// 旧版是外壳每 30 毫秒轮询一次；新版等在核心这边，数据一到马上给。
+struct ParkedRecv {
+    shell: ShellId,
+    key: PageKey,
+    /// 扣条时解析好的页面写法，回答里的 `conn_id` 照它带回。
+    page_ref: String,
+    /// 调用的 `id`，回答原样带回。
+    id: Option<u64>,
+    params: RecvParams,
+    reply: oneshot::Sender<Response>,
+    deadline: tokio::time::Instant,
+}
 
 /// 扣着没答的 connect：连接事件到了再拿页面信息回答（同步建立的连接，
 /// 回答里已打开/已关闭得是事实，旧版开关的动作完成才回话）。
@@ -53,8 +71,12 @@ pub enum ToCore {
         page: PageKey,
         writer: mpsc::UnboundedSender<ConnMsg>,
     },
-    /// 某个页面的连接收到了字节。
-    BoardData { page: PageKey, data: Bytes },
+    /// 某个页面的连接收到了字节。`peer` 是 TCP Server/UDP 的对端（"ip:port"）。
+    BoardData {
+        page: PageKey,
+        data: Bytes,
+        peer: Option<String>,
+    },
     /// 某个页面的连接断了，或者根本没接通。带原因。
     BoardError { page: PageKey, reason: String },
     /// TCP Server 页的客户端列表变了，带当前的存活客户端。
@@ -79,8 +101,10 @@ pub enum ToCore {
 /// 送给外壳的东西。
 #[derive(Debug)]
 pub enum ToShell {
-    /// 页面字节流的一帧。
-    Stream(Frame),
+    /// 一条二进制帧：页面的字节流，或终端页的清屏通知。
+    Frame(Frame),
+    /// 页面显示日志的增量（推送事件，不是方法回答）。
+    Event(CoreEvent),
     /// 一条 JSON 文本，是一次方法调用的回答。
     Text(String),
 }
@@ -170,11 +194,67 @@ impl Drop for RunningCore {
     }
 }
 
+/// 一个读者在一个页面上的读取状态：游标加它自己的解码/清洗进度。
+///
+/// `recv` 的解码按页面字符集增量进行，状态每读者一份、跨调用连续（附录 C 第 2 条
+/// 的行为修正：跨片的半个字符拼起来）。页面换了字符集就重建（`label` 记着
+/// 现在吃的是哪个字符集）；`peek` 不消费游标，也从不推进这些状态。
+struct ReaderState {
+    tap: ByteTap,
+    /// `recv` 文本用的增量解码器。
+    decoder: Option<(String, CharsetDecoder)>,
+    /// `recv` 清洗用的读者级持久清洗器（旧 `_scrub_bytes` 的 take 语义；
+    /// peek 用一次性的，不在这里）。
+    scrubber: Option<(String, LogScrubber)>,
+}
+
+impl Default for ReaderState {
+    fn default() -> Self {
+        ReaderState {
+            tap: ByteTap::new(),
+            decoder: None,
+            scrubber: None,
+        }
+    }
+}
+
+impl ReaderState {
+    /// 拿增量解码器，字符集对不上（页面切了字符集）就重建。
+    fn decoder(&mut self, label: &str) -> &mut CharsetDecoder {
+        if self
+            .decoder
+            .as_ref()
+            .is_none_or(|(known, _)| known != label)
+        {
+            self.decoder = Some((
+                label.to_owned(),
+                CharsetDecoder::new(label).expect("页面字符集是校验过的标签"),
+            ));
+        }
+        &mut self.decoder.as_mut().unwrap().1
+    }
+
+    /// 拿读者级清洗器，字符集对不上就重建。
+    fn scrubber(&mut self, label: &str) -> &mut LogScrubber {
+        if self
+            .scrubber
+            .as_ref()
+            .is_none_or(|(known, _)| known != label)
+        {
+            self.scrubber = Some((
+                label.to_owned(),
+                LogScrubber::new(label).expect("页面字符集是校验过的标签"),
+            ));
+        }
+        &mut self.scrubber.as_mut().unwrap().1
+    }
+}
+
 struct Shell {
     id: ShellId,
     out: mpsc::UnboundedSender<ToShell>,
-    /// 每个页面一份读游标（按会话的稳定键记账）：`recv` 只给这个外壳上次没读过的。
-    taps: HashMap<PageKey, ByteTap>,
+    /// 每个页面一份读取状态（按会话的稳定键记账）：`recv` 只给这个外壳上次没读过的。
+    readers: HashMap<PageKey, ReaderState>,
 }
 
 /// 核心：页面会话和连上来的外壳。只能经 [`CoreHandle`] 送消息进来。
@@ -184,6 +264,8 @@ struct Core {
     shells: Vec<Shell>,
     /// 扣着没答的 connect。
     pending_connects: Vec<PendingConnect>,
+    /// 扣着没答的 recv：等新数据，或者等超时。
+    parked_recvs: Vec<ParkedRecv>,
     /// 每个种类开过几个页面，命名用（旧版 `_counters`）。
     counters: HashMap<&'static str, usize>,
     /// 下一个页面会话的稳定键。
@@ -229,6 +311,7 @@ impl Core {
             pages: Vec::new(),
             shells: Vec::new(),
             pending_connects: Vec::new(),
+            parked_recvs: Vec::new(),
             counters: HashMap::new(),
             next_key: 1,
             settings,
@@ -248,10 +331,12 @@ impl Core {
         let key = PageKey(self.next_key);
         self.next_key += 1;
         let mut session = PageSession::new(key, kind, title);
-        // 启动页一上来就连（旧版开窗即恢复各页面的连接）。
+        // 启动页一上来就连（旧版开窗即恢复各页面的连接）。第一次打开算换目标，
+        // 屏幕清过这件事看一眼摘掉：此刻还没有外壳，广播是空操作。
         if let Err(error) = session.open_connection(&self.handle) {
             tracing::warn!(page = key.0, %error, "页面的连接开不了");
         }
+        let _ = session.take_screen_cleared();
         self.pages.push(session);
     }
 
@@ -274,31 +359,111 @@ impl Core {
                 // （和关窗一样），停接口、删发现文件是监督任务的事。
                 break;
             }
-            let message = match self.idle_deadline {
-                // 空闲计时挂着：到点还没有外壳就自己退出（时长可配，实测，不引入假时钟）。
-                Some(deadline) => match tokio::time::timeout_at(deadline, rx.recv()).await {
-                    Ok(message) => message,
-                    Err(_) => match rx.try_recv() {
-                        // 到点的同一刻有消息挤进来：先办正事，下轮再看。
-                        Ok(message) => Some(message),
-                        Err(_) if self.shells.is_empty() && self.idle_timeout.is_some() => {
-                            tracing::info!("没有外壳连着，空闲超时，实例退出");
-                            break;
-                        }
-                        // 有外壳刚连上还没处理完，或者时长改成了 0：计时解除。
-                        Err(_) => {
-                            self.idle_deadline = None;
-                            continue;
-                        }
-                    },
+            // 最早要醒的定时器：页面的合并窗口、自动换行、欠着的 recv 超时，
+            // 以及空闲退出的到点时刻。没有就睡到下一条消息来。
+            let deadline = self.next_deadline();
+            let timer = async {
+                match deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            tokio::select! {
+                message = rx.recv() => match message {
+                    Some(message) => self.handle_message(message),
+                    // 所有的发送方都没了：核心退场。
+                    None => break,
                 },
-                None => rx.recv().await,
-            };
-            let Some(message) = message else {
-                // 所有的把手都没了：不会再有消息进来。
-                break;
-            };
-            self.handle_message(message);
+                _ = timer => {
+                    if self.idle_due() {
+                        // 到点的同一刻有消息挤进来（尤其外壳刚连上还没处理）：先办正事。
+                        match rx.try_recv() {
+                            Ok(message) => {
+                                self.handle_message(message);
+                                self.fire_due();
+                                continue;
+                            }
+                            Err(mpsc::error::TryRecvError::Empty) => {
+                                tracing::info!("没有外壳连着，空闲超时，实例退出");
+                                break;
+                            }
+                            Err(mpsc::error::TryRecvError::Disconnected) => break,
+                        }
+                    }
+                    self.fire_due();
+                }
+            }
+        }
+    }
+
+    /// 空闲退出到点、而且确实没有外壳连着。
+    fn idle_due(&self) -> bool {
+        self.shells.is_empty()
+            && self
+                .idle_deadline
+                .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
+    }
+
+    /// 全核心下一个要醒的时刻（含空闲退出的到点时刻）。
+    fn next_deadline(&self) -> Option<tokio::time::Instant> {
+        let mut deadline = self
+            .pages
+            .iter()
+            .filter_map(|session| session.next_deadline())
+            .min();
+        for parked in &self.parked_recvs {
+            deadline = Some(match deadline {
+                Some(current) => current.min(parked.deadline),
+                None => parked.deadline,
+            });
+        }
+        if let Some(idle) = self.idle_deadline {
+            deadline = Some(match deadline {
+                Some(current) => current.min(idle),
+                None => idle,
+            });
+        }
+        deadline
+    }
+
+    /// 到点的定时器：页面的合并窗口和自动换行，扣着的 recv 超时。
+    fn fire_due(&mut self) {
+        let now = tokio::time::Instant::now();
+        for session in &mut self.pages {
+            session.fire_timers(now);
+        }
+        let mut rest = Vec::new();
+        std::mem::swap(&mut rest, &mut self.parked_recvs);
+        for parked in rest {
+            if parked.deadline <= now {
+                // 超时了：按现状回答（多半是空的，旧版超时也这么答）。
+                let answer = self.read_recv(parked.shell, parked.key, &parked.params);
+                let response = match answer {
+                    Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
+                    Err(error) => Response::error(parked.id, error),
+                };
+                let _ = parked.reply.send(response);
+            } else {
+                self.parked_recvs.push(parked);
+            }
+        }
+        self.flush_appends();
+    }
+
+    /// 把各页面攒下的日志增量推给订阅的外壳。
+    fn flush_appends(&mut self) {
+        for (index, session) in self.pages.iter_mut().enumerate() {
+            let appends = session.drain_appends();
+            for append in appends {
+                let event = CoreEvent::PageLog {
+                    page: PageId(index as u32 + 1),
+                    seq: append.seq,
+                    text: append.text,
+                };
+                // 断掉的外壳顺手清掉。
+                self.shells
+                    .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+            }
         }
     }
 
@@ -319,7 +484,7 @@ impl Core {
                 // 连接开好了，等它开好的 connect 就有答案了。
                 self.settle_connects(page);
             }
-            ToCore::BoardData { page, data } => self.on_board_data(page, data),
+            ToCore::BoardData { page, data, peer } => self.on_board_data(page, data, peer),
             ToCore::BoardError { page, reason } => {
                 if let Some(session) = self.session_mut(page) {
                     session.note_closed(reason.clone());
@@ -337,13 +502,15 @@ impl Core {
                 self.shells.push(Shell {
                     id: shell,
                     out,
-                    taps: HashMap::new(),
+                    readers: HashMap::new(),
                 });
                 // 有外壳在：空闲计时解除（MCP 服务长连着就不退）。
                 self.idle_deadline = None;
             }
             ToCore::ShellLeft { shell } => {
                 self.shells.retain(|s| s.id != shell);
+                // 外壳走了，它扣着的 recv 没人等了：连人带条子一起扔。
+                self.parked_recvs.retain(|parked| parked.shell != shell);
                 // 最后一个外壳走了：空闲计时从这一刻起算。
                 if self.shells.is_empty() {
                     self.arm_idle();
@@ -364,26 +531,35 @@ impl Core {
                 request,
                 reply,
             } => {
-                // connect 可能要等连接事件才有答案，回答由 dispatch 自己发。
+                // connect 可能要等连接事件才有答案，回答由 dispatch 自己发；
+                // recv 手头没数据时把回答扣到新数据或超时。
                 self.dispatch(shell, request, reply);
             }
         }
+        // 这条消息可能让显示日志长了几个字：统一推给订阅的外壳。
+        self.flush_appends();
     }
 
     fn session_mut(&mut self, key: PageKey) -> Option<&mut PageSession> {
         self.pages.iter_mut().find(|session| session.key() == key)
     }
 
-    /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，再推给每个外壳。
-    fn on_board_data(&mut self, key: PageKey, data: Bytes) {
+    /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，
+    /// 收发页把这片字节并进显示日志（旧版 `_handle_rx`：tap 先喂，暂停管不到它），
+    /// 终端页的屏幕也吃同一份字节流，然后推流帧给每个外壳；最后叫醒欠着的 recv。
+    fn on_board_data(&mut self, key: PageKey, data: Bytes, peer: Option<String>) {
         let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
             return;
         };
         let offset = self.pages[index].stream.feed(&data);
-        // 外壳的读游标也喂上，`recv` 从这里取。
+        // 外壳的读游标也喂上，`recv` 从这里取。暂停只冻显示路径，喂游标照旧。
         for shell in &mut self.shells {
-            shell.taps.entry(key).or_default().feed(&data);
+            shell.readers.entry(key).or_default().tap.feed(&data);
         }
+        // 收发页的接收路径：合并窗口、暂停、计数都在这里面。
+        self.pages[index].receive(&data, peer.as_deref());
+        // 屏幕状态不影响字节流本身：游标、read_at 补字节照常。
+        self.pages[index].note_data(&data);
         // 流帧头上的页号按位置编：页号 = 位置 + 1。
         let frame = Frame::Stream {
             page: PageId(index as u32 + 1),
@@ -392,7 +568,61 @@ impl Core {
         };
 
         self.shells
-            .retain(|shell| shell.out.send(ToShell::Stream(frame.clone())).is_ok());
+            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
+
+        // 有新数据：欠在这个页面上的 recv 全部醒来（旧版 30 毫秒轮询改成了这一下）。
+        self.settle_parked_recvs(key);
+    }
+
+    /// 新数据到了：欠在这个页面上的 recv 逐条回答。
+    fn settle_parked_recvs(&mut self, key: PageKey) {
+        let mut rest = Vec::new();
+        std::mem::swap(&mut rest, &mut self.parked_recvs);
+        for parked in rest {
+            if parked.key != key {
+                self.parked_recvs.push(parked);
+                continue;
+            }
+            let answer = self.read_recv(parked.shell, parked.key, &parked.params);
+            let response = match answer {
+                Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
+                Err(error) => Response::error(parked.id, error),
+            };
+            let _ = parked.reply.send(response);
+        }
+    }
+
+    /// 页面没了：欠在它上面的 recv 按「页面不存在」答掉，别让调用方白等。
+    fn settle_parked_recvs_as_gone(&mut self, key: PageKey) {
+        let mut rest = Vec::new();
+        std::mem::swap(&mut rest, &mut self.parked_recvs);
+        for parked in rest {
+            if parked.key != key {
+                self.parked_recvs.push(parked);
+                continue;
+            }
+            let _ = parked.reply.send(Response::error(
+                parked.id,
+                format!(
+                    "页面不存在: {}(共 {} 个页面)",
+                    parked.page_ref,
+                    self.pages.len()
+                ),
+            ));
+        }
+    }
+
+    /// 屏幕清了：给每个外壳发一条清屏帧（页号照流帧的编法：位置 + 1）。
+    /// 字节流不动，这只是屏幕状态的通知。
+    fn broadcast_screen_clear(&mut self, key: PageKey) {
+        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
+            return;
+        };
+        let frame = Frame::Clear {
+            page: PageId(index as u32 + 1),
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
     }
 
     /// 外壳调用的方法。名字和语义沿用旧版 `ipc.py`。
@@ -408,11 +638,20 @@ impl Core {
             "ping" => Response::ok(id, json!({ "pong": true, "gui": true })),
             "pages" => self.list_pages(id),
             "send" => self.send(id, params),
-            "recv" => self.recv(shell, id, params),
+            "recv" => {
+                // 手头没数据时扣着不答，新数据或超时到了再答。
+                self.recv(shell, id, params, reply);
+                return;
+            }
+            "screen" => self.screen(id, params),
+            "clear_screen" => self.clear_screen(id, params),
+            "set_term_size" => self.set_term_size(id, params),
             "connect" => return self.connect(id, params, reply),
             "new_page" => self.new_page(id, params),
             "close_page" => self.close_page(id, params),
             "read_at" => self.read_at(id, params),
+            "update_options" => self.update_options(id, params),
+            "clear_counters" => self.clear_counters(id, params),
             "disconnect_client" => self.disconnect_client(id, params),
             "get_settings" => to_response(
                 id,
@@ -437,7 +676,7 @@ impl Core {
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/connect/new_page/close_page/read_at/disconnect_client/get_settings/set_settings/list_serial_ports/list_addresses/quit/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/get_settings/set_settings/list_serial_ports/list_addresses/quit/ping)"
                 ),
             ),
         };
@@ -489,42 +728,209 @@ impl Core {
         }
     }
 
-    fn recv(&mut self, shell: ShellId, id: Option<u64>, params: Value) -> Response {
-        let params: RecvParams = match serde_json::from_value(params) {
+    /// `screen`：读页面当前的画面。终端页是核心里的仿真屏幕，收发页是接收日志
+    /// 的尾部（票 13 的半边）。都走类型化命令，按页面种类分发。
+    fn screen(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ScreenParams = match serde_json::from_value(params) {
             Ok(params) => params,
-            Err(error) => return Response::error(id, format!("recv 的参数不对：{error}")),
+            Err(error) => return Response::error(id, format!("screen 的参数不对：{error}")),
         };
-        if params.clean {
-            return Response::error(id, "clean 还没有做，M5 再加");
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::Screen, &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
         }
+    }
+
+    /// `clear_screen`：清空终端页的核心屏幕。已订阅外壳同步收到清屏帧
+    /// （界面照着清自己的显示，人和 AI 看到同一份）；字节流不动。
+    fn clear_screen(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ClearScreenParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("clear_screen 的参数不对：{error}")),
+        };
         let index = match self.find_page(&params.page) {
             Ok(index) => index,
             Err(error) => return Response::error(id, error),
         };
         let key = self.pages[index].key();
-        let Some(tap) = self
-            .shells
-            .iter_mut()
-            .find(|s| s.id == shell)
-            .map(|s| s.taps.entry(key).or_default())
-        else {
-            return Response::error(id, "这个外壳已经断开了");
+        match self.pages[index].command(PageCommand::ClearScreen(params), &page_ref(index)) {
+            Ok(result) => {
+                // 命令真清了屏幕才广播；通知走在回答前面，外壳先清再收到回话。
+                if self.pages[index].take_screen_cleared() {
+                    self.broadcast_screen_clear(key);
+                }
+                Response::ok(id, result)
+            }
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `set_term_size`：终端行列同步（界面把算好的行列报上来）。行列写进核心
+    /// 屏幕尺寸；SSH 连接经 08 的 resize 控制操作同步远端伪终端。
+    fn set_term_size(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: SetTermSizeParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("set_term_size 的参数不对：{error}")),
         };
-        let data = if params.peek {
-            tap.peek(params.max_bytes)
-        } else {
-            tap.take(params.max_bytes)
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
         };
-        to_response(
+        match self.pages[index].command(PageCommand::SetTermSize(params), &page_ref(index)) {
+            Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    fn recv(
+        &mut self,
+        shell: ShellId,
+        id: Option<u64>,
+        params: Value,
+        reply: oneshot::Sender<Response>,
+    ) {
+        let params: RecvParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                let _ = reply.send(Response::error(id, format!("recv 的参数不对：{error}")));
+                return;
+            }
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => {
+                let _ = reply.send(Response::error(id, error));
+                return;
+            }
+        };
+        let key = self.pages[index].key();
+        // 先看一眼：手头有数据就马上答；timeout 不等（<=0）也马上答。
+        let answer = self.read_recv(shell, key, &params);
+        let empty_or_error = match &answer {
+            Err(_) => true,
+            Ok(result) => result.bytes == 0,
+        };
+        if !empty_or_error || params.timeout <= 0.0 {
+            let response = match answer {
+                Ok(result) => Response::ok(id, serde_json::to_value(result).unwrap()),
+                Err(error) => Response::error(id, error),
+            };
+            let _ = reply.send(response);
+            return;
+        }
+        // 手头没数据：把回答扣到新数据到了或超时（旧版 30 毫秒轮询改成异步等待）。
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_secs_f64(params.timeout.max(0.0));
+        let page_ref = params.page.clone();
+        self.parked_recvs.push(ParkedRecv {
+            shell,
+            key,
+            page_ref,
             id,
-            RecvResult {
-                text: String::from_utf8_lossy(data).into_owned(),
-                hex: to_hex_display(data),
-                bytes: data.len(),
-                pending: tap.pending(),
-                conn_id: params.page,
-            },
-        )
+            params,
+            reply,
+            deadline,
+        });
+    }
+
+    /// `recv` 的读取本体：游标语义（take/peek），文本按页面字符集增量解码，
+    /// clean 用字符级清洗器（take 用读者级持久的，peek 用一次性的——旧
+    /// `_scrub_bytes` 的语义），hex 始终是原始字节，pending 是取完后剩的。
+    fn read_recv(
+        &mut self,
+        shell: ShellId,
+        key: PageKey,
+        params: &RecvParams,
+    ) -> Result<RecvResult, String> {
+        let index = match self.pages.iter().position(|session| session.key() == key) {
+            Some(index) => index,
+            None => return Err("页面不存在".to_owned()),
+        };
+        let label = self.pages[index].charset_label().to_owned();
+        let Some(position) = self.shells.iter().position(|s| s.id == shell) else {
+            return Err("这个外壳已经断开了".to_owned());
+        };
+        let reader = self.shells[position].readers.entry(key).or_default();
+        let data = if params.peek {
+            reader.tap.peek(params.max_bytes)
+        } else {
+            reader.tap.take(params.max_bytes)
+        };
+        // 字节复制一份：解码器归 reader 所有，data 借着 tap，同一结构体两头借不动。
+        // 一块最多 max_bytes（默认 8192），复制无碍。
+        let data = data.to_vec();
+        let (text, pending) = {
+            let pending = reader.tap.pending();
+            let text = if params.clean {
+                if params.peek {
+                    // 只看不取：不能推进共享状态机，每次用全新的清洗器近似处理。
+                    LogScrubber::new(&label)?.feed(&data)
+                } else {
+                    reader.scrubber(&label).feed(&data)
+                }
+            } else if params.peek {
+                // 只看不取：解码状态也不推进，一次性解这一块（旧版按块整解码的写法）。
+                CharsetDecoder::new(&label)?.feed(&data)
+            } else {
+                // 取走：解码状态每读者一份，跨调用连续，跨片的半个字符在这里拼起来。
+                reader.decoder(&label).feed(&data)
+            };
+            (text, pending)
+        };
+        Ok(RecvResult {
+            text,
+            hex: to_hex_display(&data),
+            bytes: data.len(),
+            pending,
+            conn_id: params.page.clone(),
+        })
+    }
+
+    /// `update_options`：收发页的选项更新。回答是改完之后的页面信息。
+    fn update_options(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: UpdateOptionsParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, format!("update_options 的参数不对：{error}"));
+            }
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let page_ref = params.page.clone();
+        match self.pages[index].command(PageCommand::UpdateOptions(params), &page_ref) {
+            Ok(_) => {
+                let info = self.pages[index].info(page_ref);
+                to_response::<UpdateOptionsResult>(id, info)
+            }
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `clear_counters`：把页面的 RX/TX 计数归零（旧版界面的清零按钮）。
+    fn clear_counters(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ClearCountersParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, format!("clear_counters 的参数不对：{error}"));
+            }
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        match self.pages[index].command(PageCommand::ClearCounters, &page_ref(index)) {
+            Ok(_) => {
+                let info = self.pages[index].info(params.page.clone());
+                to_response::<ClearCountersResult>(id, info)
+            }
+            Err(error) => Response::error(id, error),
+        }
     }
 
     /// `connect`：连接开关的全语义。返回切完之后的页面信息，`id` 照参数的写法。
@@ -550,7 +956,13 @@ impl Core {
         };
         // 同一页面上还欠着的 connect 先按现状回答，别压着旧问题。
         self.settle_connects(self.pages[index].key());
-        match self.pages[index].connect(&params, &self.handle) {
+        let key = self.pages[index].key();
+        let opened = self.pages[index].connect(&params, &self.handle);
+        // 换目标重开清了屏幕的话，先广播清屏通知再回答（外壳先清再收到回话）。
+        if self.pages[index].take_screen_cleared() {
+            self.broadcast_screen_clear(key);
+        }
+        match opened {
             Err(error) => {
                 let _ = reply.send(Response::error(id, error));
             }
@@ -560,7 +972,6 @@ impl Core {
                 let _ = reply.send(Response::ok(id, serde_json::to_value(info).unwrap()));
             }
             Ok(true) => {
-                let key = self.pages[index].key();
                 self.pending_connects.push(PendingConnect {
                     key,
                     id,
@@ -620,11 +1031,13 @@ impl Core {
             "send_receive" => PageKind::SendReceive {
                 mode: SrMode::Serial,
                 serial: Default::default(),
+                sr: Box::new(crate::sr::SrState::new()),
             },
             "terminal" => PageKind::Terminal {
                 serial: Default::default(),
                 ssh: Default::default(),
                 mode: TermMode::Serial,
+                term: Box::default(),
             },
             other => {
                 return Response::error(
@@ -657,10 +1070,11 @@ impl Core {
             Ok(index) => index,
             Err(error) => return Response::error(id, error),
         };
-        // 页面没了，欠着的 connect 也到头了：按现状答掉（会答「页面不存在」）。
+        // 页面没了，欠着的 connect 和 recv 也到头了：按现状答掉（会答「页面不存在」）。
         let key = self.pages[index].key();
         let session = self.pages.remove(index);
         self.settle_connects(key);
+        self.settle_parked_recvs_as_gone(key);
         let result = ClosePageResult {
             closed: params.page,
             title: session.title().to_owned(),

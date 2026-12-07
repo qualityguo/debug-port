@@ -36,4 +36,9 @@ reason?: string | null,
 /**
  * TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
  */
-clients: Array<string>, };
+clients: Array<string>, 
+/**
+ * RX/TX 字节计数。收发页有；终端页一直是 0（旧版终端页没有字节计数）。
+ * TypeScript 那头当 number：JSON 计数本来就是数，bigint 过不了 JSON.stringify。
+ */
+rx_count: number, tx_count: number, };

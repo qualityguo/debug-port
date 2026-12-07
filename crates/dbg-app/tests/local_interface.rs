@@ -600,7 +600,8 @@ async fn pages_lists_the_pages_with_the_ids_the_other_methods_take() {
     for page in &listed {
         assert!(page.connected, "{} 没连上", page.id);
         assert_eq!(page.charset, "utf-8");
-        assert_eq!(page.supported, ["send", "recv"]);
+        // screen 随票 12 落地：终端页报全量（旧版两页都报 send/recv/screen）。
+        assert_eq!(page.supported, ["send", "recv", "screen"]);
     }
 
     fixture.instance.shutdown().await;
@@ -809,18 +810,27 @@ async fn a_reader_that_arrives_later_does_not_get_older_output() {
 }
 
 #[tokio::test]
-async fn recv_with_clean_is_refused_for_now() {
+async fn recv_with_clean_washes_ansi_and_keeps_the_raw_bytes() {
     let fixture = start().await;
     let client = fixture.client().await;
 
+    // clean 是 13 号票落的行为：洗掉控制序列，hex 字段始终是原始字节。
+    // recv 自己等新数据，不用先轮询。
+    fixture.ssh_board.write(b"\x1b[31mRED \x1b[0mplain");
     let response = client
         .call(
             "recv",
-            serde_json::json!({ "page": "gui:1", "clean": true }),
+            serde_json::json!({ "page": "gui:1", "clean": true, "timeout": 5.0 }),
         )
         .await;
+    assert!(response.ok, "{:?}", response.error);
+    let result = response.result.unwrap();
+    assert!(result["text"].as_str().unwrap().contains("RED plain"));
+    assert_eq!(
+        result["hex"],
+        "1B 5B 33 31 6D 52 45 44 20 1B 5B 30 6D 70 6C 61 69 6E"
+    );
 
-    assert_eq!(response.error.as_deref(), Some("clean 还没有做，M5 再加"));
     fixture.instance.shutdown().await;
 }
 

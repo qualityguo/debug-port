@@ -32,3 +32,28 @@ impl CharsetDecoder {
         out
     }
 }
+
+/// 文本按字符集编码成字节（发送路径用）。映射不了的字符换成 `?`，同旧版
+/// `text.encode(self.tx_encoding, errors="replace")`。
+pub fn encode(label: &str, text: &str) -> Result<Vec<u8>, String> {
+    let encoding =
+        Encoding::for_label(label.as_bytes()).ok_or_else(|| format!("不认识的字符集:{label}"))?;
+    let (bytes, _, had_errors) = encoding.encode(text);
+    if !had_errors {
+        return Ok(bytes.into_owned());
+    }
+    // 整段里有映射不了的字符：逐个字符重编，映射不了的换成 `?`（Python 的
+    // replace 语义；encoding_rs 默认的替换是数字字符引用，和旧版对不上）。
+    let mut out = Vec::with_capacity(text.len());
+    for ch in text.chars() {
+        // Cow 会借住入参（ASCII 直通），String 先绑住再编。
+        let piece = ch.to_string();
+        let (bytes, _, had_errors) = encoding.encode(&piece);
+        if had_errors {
+            out.push(b'?');
+        } else {
+            out.extend_from_slice(&bytes);
+        }
+    }
+    Ok(out)
+}

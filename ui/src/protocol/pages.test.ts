@@ -14,6 +14,8 @@ function page(id: string, connType: string): PageInfo {
     supported: ['send', 'recv'],
     state: 'open',
     clients: [],
+    rx_count: 0,
+    tx_count: 0,
   }
 }
 

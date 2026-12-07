@@ -4,10 +4,15 @@
 //! 连接守护（M0 的 `spawn_connection`）挪进了会话：08/09 的事件面照吃，
 //! 页面状态机三态——已关闭、连接中、已打开。
 
+use std::num::NonZeroU16;
+
 use bytes::Bytes;
-use dbg_core::hex::parse_hex_text;
+use dbg_core::hex::{parse_hex_text, to_hex_display};
 use dbg_core::tap::StreamLog;
-use dbg_core::wire::{ConnectParams, PageInfo, PageState, SendParams, SendResult};
+use dbg_core::wire::{
+    ClearScreenParams, ClearScreenResult, ConnectParams, PageInfo, PageState, ScreenResult,
+    SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
+};
 use dbg_transport::{
     DataBits, Event, FlowControl, NetSpec, Parity, Peer, SerialSpec, Spec, SshSpec, StopBits,
 };
@@ -16,6 +21,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::core::{CoreHandle, ToCore};
+use crate::sr::SrState;
 
 /// 页面会话的稳定键：创建时从 1 依次分，关页不回收。连接守护拿它认路，
 /// 外壳的读游标也按它记账。流帧头上的页号不是它——那是按位置编的（见 core.rs）。
@@ -43,26 +49,116 @@ pub enum ConnMsg {
     Disconnect {
         peer: Option<String>,
     },
+    /// 终端行列同步给远端伪终端（SSH 的 window-change；串口没有行列，
+    /// 连接那边什么都不做）。
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
 }
 
 /// 页面上的类型化命令。每种页面种类各有一套，给错的报错。
 pub enum PageCommand {
     /// `send`：终端页是键入（旧版 send_bytes）；收发页的发送路径在票 14 落。
     Send(SendParams),
+    /// `update_options`：收发页的选项更新（接收设置加字符集；发送侧选项随票 14）。
+    UpdateOptions(dbg_core::wire::UpdateOptionsParams),
+    /// `clear_counters`：把 RX/TX 计数归零。
+    ClearCounters,
+    /// `screen`：终端页读仿真屏幕，收发页读接收日志的尾部（票 13 的半边）。
+    Screen,
+    /// `clear_screen`：清终端页的屏幕。已订阅外壳由核心广播清屏帧。
+    ClearScreen(ClearScreenParams),
+    /// `set_term_size`：终端行列同步。行列写进核心屏幕尺寸，
+    /// SSH 连接再同步远端伪终端。
+    SetTermSize(SetTermSizeParams),
 }
 
 /// 页面种类。收发页、终端页各自实现自己的命令集与信息（旧版 `_page_info`
 /// 按 `do_send`/`send_bytes` 的属性分派，这里改成显式的种类）。
 pub enum PageKind {
-    /// 收发页：按帧收发数据的页面种类。实体（接收路径、发送路径）在票 13/14 落，
-    /// 现在是骨架：连接、字节流、`recv` 都能用，页面命令还没有。
-    SendReceive { mode: SrMode, serial: SerialSide },
+    /// 收发页：按帧收发数据的页面种类。接收路径（分片合并、显示日志、计数、
+    /// 选项）在 [`SrState`]；发送路径在票 14 落。
+    SendReceive {
+        mode: SrMode,
+        serial: SerialSide,
+        sr: Box<SrState>,
+    },
     /// 终端页：交互式终端。第一个立起来的实体种类，M0 的键入路径在这里。
     Terminal {
         serial: SerialSide,
         ssh: SshSide,
         mode: TermMode,
+        /// 核心里的仿真屏幕（ADR 0002）：吃和订阅同一份字节流。
+        /// vt100 解析器内部是一整片格子，装在 Box 里别撑大枚举。
+        term: Box<TermScreen>,
     },
+}
+
+/// 终端页在核心里的屏幕：vt100 解析字节流养出来的那一份（ADR 0002）。
+/// MCP 的 `screen` 直接读它；界面（M4）用字节流自己渲染 xterm.js，两处所见一致
+/// （spec Implementation Decisions）。终端仿真库不做接缝（spec Testing Decisions）：
+/// vt100 在这里是实现细节，测试断言的是 `screen` 返回的文本和尺寸。
+pub struct TermScreen {
+    parser: vt100::Parser,
+}
+
+impl TermScreen {
+    /// 80x24 起步（旧版 pyte `HistoryScreen(80, 24)`；SSH 伪终端也按这个尺寸申请，
+    /// 之后随 `set_term_size` 长到界面报来的行列）。
+    fn new() -> Self {
+        TermScreen {
+            parser: vt100::Parser::new(
+                NonZeroU16::new(24).expect("24 不为 0"),
+                NonZeroU16::new(80).expect("80 不为 0"),
+                0,
+            ),
+        }
+    }
+
+    /// 字节流的一段喂进屏幕。跨片的半个 UTF-8 字符由解析器攒着等下一片，
+    /// 不出乱码（终端字符集固定 UTF-8、增量解码）。
+    fn feed(&mut self, data: &[u8]) {
+        self.parser.process(data);
+    }
+
+    /// 行列写进屏幕尺寸（旧版 apply_term_size 的 `screen.resize(rows, cols)`）。
+    fn set_size(&mut self, cols: u16, rows: u16) {
+        self.parser.set_size(
+            NonZeroU16::new(rows).expect("行列已在上游校验过"),
+            NonZeroU16::new(cols).expect("行列已在上游校验过"),
+        );
+    }
+
+    /// 屏幕现在的行列。
+    fn size(&self) -> (u16, u16) {
+        // vt100 的 size 返回 (rows, cols)，这里换成界面叫法在前。
+        let (rows, cols) = self.parser.screen().size();
+        (cols.get(), rows.get())
+    }
+
+    /// 屏幕内容（旧版 ipc.py `_screen` 的终端页半边）：每行去尾空白、去尾空行，
+    /// 行间以换行相连；`size` 是 `列x行` 字符串。
+    fn snapshot(&self) -> (String, String) {
+        let (cols, rows) = self.size();
+        // 行尾空白照旧版 rstrip：显式写进格子的空格也不留。
+        let mut lines: Vec<String> = self
+            .parser
+            .screen()
+            .rows(0, cols)
+            .map(|line| line.trim_end().to_owned())
+            .collect();
+        while lines.last().is_some_and(|line| line.is_empty()) {
+            lines.pop();
+        }
+        (lines.join("\n"), format!("{cols}x{rows}"))
+    }
+}
+
+impl Default for TermScreen {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// 终端页的连接方式（旧版 conn_type_combo 的两格）。
@@ -180,6 +276,7 @@ impl PageKind {
                 },
                 ssh: SshSide::default(),
                 mode: TermMode::Serial,
+                term: Box::new(TermScreen::default()),
             },
             Spec::Ssh(ssh) => PageKind::Terminal {
                 serial: SerialSide::default(),
@@ -190,6 +287,7 @@ impl PageKind {
                     password: ssh.password.clone(),
                 },
                 mode: TermMode::Ssh,
+                term: Box::new(TermScreen::default()),
             },
             Spec::TcpClient(net) => PageKind::send_receive(SrMode::TcpClient(net.into())),
             Spec::TcpServer(net) => PageKind::send_receive(SrMode::TcpServer(net.into())),
@@ -201,6 +299,7 @@ impl PageKind {
         PageKind::SendReceive {
             mode,
             serial: SerialSide::default(),
+            sr: Box::new(SrState::new()),
         }
     }
 
@@ -242,6 +341,10 @@ pub struct PageSession {
     pub stream: StreamLog,
     /// TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
     clients: Vec<String>,
+    /// 屏幕清过没有（清屏接口、换目标重开），核心把清屏通知广播完就摘走。
+    screen_cleared: bool,
+    /// 上次连接的目标（旧版 `_last_target`）：同目标重连保留画面，换了才清屏重来。
+    last_target: Option<String>,
 }
 
 impl PageSession {
@@ -254,6 +357,8 @@ impl PageSession {
             guard: None,
             stream: StreamLog::new(),
             clients: Vec::new(),
+            screen_cleared: false,
+            last_target: None,
         }
     }
 
@@ -275,8 +380,8 @@ impl PageSession {
 
     /// `pages` 里这个页面的样子。id 由调用方按位置编好带进来。
     pub fn info(&self, id: String) -> PageInfo {
-        let (plugin, conn_type, target, supported) = match &self.kind {
-            PageKind::SendReceive { mode, serial } => (
+        let (plugin, conn_type, target, supported, charset, counts) = match &self.kind {
+            PageKind::SendReceive { mode, serial, sr } => (
                 "send_receive",
                 match mode {
                     SrMode::Serial => "serial",
@@ -290,9 +395,14 @@ impl PageSession {
                         net.display()
                     }
                 },
-                vec!["recv".to_owned()],
+                // send 的发送路径在票 14 落地，screen 随票 13（旧版两页都报全量）。
+                vec!["send".to_owned(), "recv".to_owned(), "screen".to_owned()],
+                sr.rx_charset().to_owned(),
+                Some(sr.counters()),
             ),
-            PageKind::Terminal { mode, serial, ssh } => (
+            PageKind::Terminal {
+                mode, serial, ssh, ..
+            } => (
                 "terminal",
                 match mode {
                     TermMode::Serial => "serial",
@@ -302,9 +412,11 @@ impl PageSession {
                     TermMode::Serial => serial.device.clone().unwrap_or_default(),
                     TermMode::Ssh => ssh.display(),
                 },
-                // screen 是终端页命令集的一员（旧版两页都报 send/recv/screen），
-                // 它随票 12 落地时补进来。
-                vec!["send".to_owned(), "recv".to_owned()],
+                // screen 是终端页命令集的一员（旧版两页都报 send/recv/screen）。
+                vec!["send".to_owned(), "recv".to_owned(), "screen".to_owned()],
+                // 终端页字符集固定 UTF-8（旧版 `_page_info` 的写法）。
+                "utf-8".to_owned(),
+                None,
             ),
         };
         let (state, reason, connected) = match &self.phase {
@@ -312,6 +424,7 @@ impl PageSession {
             Phase::Connecting => (PageState::Connecting, None, false),
             Phase::Open { .. } => (PageState::Open, None, true),
         };
+        let (rx_count, tx_count) = counts.unwrap_or((0, 0));
         PageInfo {
             id,
             title: self.title.clone(),
@@ -319,11 +432,21 @@ impl PageSession {
             connected,
             conn_type: conn_type.to_owned(),
             target,
-            charset: "utf-8".to_owned(),
+            charset,
             supported,
             state,
             reason,
             clients: self.clients.clone(),
+            rx_count,
+            tx_count,
+        }
+    }
+
+    /// 页面的字符集标签，`recv` 的解码和清洗用它。
+    pub fn charset_label(&self) -> &str {
+        match &self.kind {
+            PageKind::SendReceive { sr, .. } => sr.rx_charset(),
+            PageKind::Terminal { .. } => "utf-8",
         }
     }
 
@@ -331,47 +454,257 @@ impl PageSession {
     pub fn command(&mut self, command: PageCommand, page_ref: &str) -> Result<Value, String> {
         match command {
             PageCommand::Send(params) => self.send(params, page_ref),
+            PageCommand::UpdateOptions(params) => self.update_options(&params),
+            PageCommand::ClearCounters => self.clear_counters(),
+            PageCommand::Screen => self.screen(),
+            PageCommand::ClearScreen(params) => self.clear_screen(params),
+            PageCommand::SetTermSize(params) => self.set_term_size(params),
         }
+    }
+
+    /// `update_options`：收发页的选项更新。终端页没有这套选项。
+    fn update_options(
+        &mut self,
+        params: &dbg_core::wire::UpdateOptionsParams,
+    ) -> Result<Value, String> {
+        let connected = self.is_busy();
+        match &mut self.kind {
+            PageKind::SendReceive { sr, .. } => {
+                sr.set_options(params, connected)?;
+                Ok(Value::Null) // 调用方拿页面信息当回答
+            }
+            PageKind::Terminal { .. } => Err("终端页没有收发页的选项".to_owned()),
+        }
+    }
+
+    /// `clear_counters`：RX/TX 计数归零。终端页没有计数，本来就是 0。
+    fn clear_counters(&mut self) -> Result<Value, String> {
+        match &mut self.kind {
+            PageKind::SendReceive { sr, .. } => {
+                sr.clear_counters();
+                Ok(Value::Null)
+            }
+            PageKind::Terminal { .. } => Err("终端页没有字节计数".to_owned()),
+        }
+    }
+
+    /// `screen` 的两半（旧版 `_screen`）：终端页是核心里仿真屏幕的内容；
+    /// 收发页是接收日志尾部 40 行。
+    fn screen(&self) -> Result<Value, String> {
+        match &self.kind {
+            PageKind::Terminal { term, .. } => {
+                let (text, size) = term.snapshot();
+                Ok(json!(ScreenResult { text, size }))
+            }
+            PageKind::SendReceive { sr, .. } => Ok(json!(ScreenResult {
+                text: sr.screen_tail(),
+                size: "rx_tail".to_owned(),
+            })),
+        }
+    }
+
+    /// 页面新到了一片数据：收发页把它并进显示日志；终端页没有日志要养。
+    /// 游标和字节流在核心那层已经喂过了（暂停不影响它们，旧 `_handle_rx` 的顺序）。
+    pub fn receive(&mut self, data: &[u8], peer: Option<&str>) {
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.receive(data, peer);
+        }
+    }
+
+    /// 取走攒下的日志增量：核心统一推给订阅的外壳。
+    pub fn drain_appends(&mut self) -> Vec<crate::sr::LogAppend> {
+        match &mut self.kind {
+            PageKind::SendReceive { sr, .. } => sr.drain_appends(),
+            PageKind::Terminal { .. } => Vec::new(),
+        }
+    }
+
+    /// 到点的定时器（合并窗口、自动换行、循环发送）。核心的 select 睡到最早的那个。
+    pub fn fire_timers(&mut self, now: tokio::time::Instant) {
+        let mut autosend_due = false;
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.fire_timers(now);
+            autosend_due = sr.take_autosend_due(now);
+        }
+        if autosend_due {
+            // 循环发送走与人工点击同一条发送路径；这一下做不动（连接刚好断了、
+            // 内容空了）就悄悄跳过，周期照旧转到被关掉（旧 QTimer 的语义）。
+            let _ = self.do_send();
+        }
+    }
+
+    /// 这个页面下一个要醒的定时器；没有就是 `None`。
+    pub fn next_deadline(&self) -> Option<tokio::time::Instant> {
+        match &self.kind {
+            PageKind::SendReceive { sr, .. } => sr.next_deadline(),
+            PageKind::Terminal { .. } => None,
+        }
+    }
+
+    /// `set_term_size`：终端行列同步（旧版 apply_term_size）。行列写进核心屏幕
+    /// 尺寸；连接开着就把行列交给连接守护，SSH 走 08 的 resize 控制操作同步远端
+    /// 伪终端（串口没有行列，远端什么都不做）。收发页没有终端屏幕。
+    fn set_term_size(&mut self, params: SetTermSizeParams) -> Result<Value, String> {
+        let SetTermSizeParams { cols, rows, .. } = params;
+        if cols == 0 || rows == 0 {
+            return Err("行列必须是正整数".to_owned());
+        }
+        match &mut self.kind {
+            PageKind::Terminal { term, .. } => {
+                term.set_size(cols, rows);
+                if let Phase::Open { writer } = &self.phase {
+                    let _ = writer.send(ConnMsg::Resize { cols, rows });
+                }
+                Ok(json!(SetTermSizeResult { cols, rows }))
+            }
+            PageKind::SendReceive { .. } => {
+                Err("只有终端页有行列，收发页没有 set_term_size".to_owned())
+            }
+        }
+    }
+
+    /// `clear_screen`：核心屏幕清空（旧版右键菜单「清屏」的接口化）。清屏通知由
+    /// 核心广播给已订阅外壳（人和 AI 看到同一份），字节流本身不动。
+    /// 收发页没有屏幕。
+    fn clear_screen(&mut self, params: ClearScreenParams) -> Result<Value, String> {
+        match &mut self.kind {
+            PageKind::Terminal { term, .. } => {
+                **term = TermScreen::default();
+                self.screen_cleared = true;
+                Ok(json!(ClearScreenResult {
+                    cleared: params.page,
+                }))
+            }
+            PageKind::SendReceive { .. } => {
+                Err("只有终端页有屏幕，收发页没有 clear_screen".to_owned())
+            }
+        }
+    }
+
+    /// 页面新到了字节：终端页的屏幕吃同一份字节流，屏幕状态不影响字节流本身
+    /// （游标、read_at 补字节照常）。收发页的显示日志在 [`PageSession::receive`]。
+    pub fn note_data(&mut self, data: &[u8]) {
+        if let PageKind::Terminal { term, .. } = &mut self.kind {
+            term.feed(data);
+        }
+    }
+
+    /// 核心看一眼：屏幕清过没有，看完摘走。摘完才广播，别的路径不会误报。
+    pub fn take_screen_cleared(&mut self) -> bool {
+        std::mem::take(&mut self.screen_cleared)
+    }
+
+    /// `send` 的两半（旧版 ipc.py `_send`）：
+    ///
+    /// - 终端页是键入（旧版 send_bytes，M0 原样迁入）：未连接报错、`append_newline`
+    ///   只补 `\r`。
+    /// - 收发页是「填发送框再点发送」（票 14）：改页面状态（发送框内容、转义、
+    ///   回车选项）再走与人工点击同一条发送路径，返回实发字节数（计数差）。
+    ///   人在界面上看得见 AI 发了什么（人机共享屏幕）。
+    fn send(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
+        if params.text.is_some() == params.hex.is_some() {
+            return Err("text 和 hex 必须二选一".to_owned());
+        }
+        let open = self.is_open();
+        // 终端页是键入；收发页先填发送框和选项（旧 `_send` 的填法）。
+        if !matches!(&self.kind, PageKind::SendReceive { .. }) {
+            return self.send_terminal(params, page_ref);
+        }
+        if !open {
+            return Err("收发页未连接".to_owned());
+        }
+        let PageKind::SendReceive { sr, .. } = &mut self.kind else {
+            unreachable!("上面查过是收发页")
+        };
+        // hex 把显示格式回填发送框，文本走界面同一套转义解析；
+        // append_newline 等同勾上发送框的回车选项。
+        match (params.text.as_deref(), params.hex.as_deref()) {
+            (Some(text), _) => sr.fill_text(text),
+            (None, Some(hex)) => {
+                let data = parse_hex_text(hex)?;
+                sr.fill_hex_display(to_hex_display(&data));
+            }
+            (None, None) => unreachable!("顶部查过 text/hex 二选一"),
+        }
+        sr.set_send_newline(params.append_newline);
+
+        // 与人工点击同一条发送路径（旧 do_send）；实发字节数就是发送前后的计数差
+        // （发送成功才记账，写不出去计数不动）。
+        let sent = self.do_send()?;
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.supplement_tx_line(sent as u64);
+        }
+        Ok(json!(SendResult {
+            sent,
+            note: "内容已填入发送框并按界面当前设置发送".to_owned(),
+        }))
     }
 
     /// `send` 的终端页语义（旧版 ipc.py `_send` 的 send_bytes 路径，M0 原样迁入）：
     /// 等同键入、未连接报错、`append_newline` 只补 `\r`。
-    fn send(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
-        let data = match (params.text.as_deref(), params.hex.as_deref()) {
-            (Some(_), Some(_)) | (None, None) => {
-                return Err("text 和 hex 必须二选一".to_owned());
-            }
-            (Some(text), None) => text.as_bytes().to_vec(),
-            (None, Some(hex)) => parse_hex_text(hex)?,
+    fn send_terminal(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
+        let Phase::Open { writer } = &self.phase else {
+            return Err("终端页未连接".to_owned());
         };
-        let mut data = data;
-        match &mut self.kind {
-            PageKind::Terminal { .. } => {
-                let Phase::Open { writer } = &self.phase else {
-                    return Err("终端页未连接".to_owned());
-                };
-                // 补一个回车：等同按一次 Enter，只发 \r。伪终端的行规程自己把它转成
-                // 换行，补 \r\n 就多出一个空行（旧版 ipc.py 的注释原话：SSH pty 的 icrnl
-                // 会把 \r 转成 \n，残留的那个会被下一次交互式读吃掉，极难排查）。
-                if params.append_newline {
-                    data.extend_from_slice(b"\r");
-                }
-                let sent = data.len();
-                // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
-                writer
-                    .send(ConnMsg::Data(Bytes::from(data)))
-                    .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
-                Ok(json!(SendResult {
-                    sent,
-                    note: "字节已按键盘输入写入连接".to_owned(),
-                }))
-            }
-            // 收发页的发送走「填发送框再点发送」的路径（旧版 do_send），人在界面上
-            // 看得见。那条路径归票 14；骨架期给错就明说，不假装发出去。
-            PageKind::SendReceive { .. } => {
-                Err("收发页暂不支持远程发送：发送路径随收发页会话（票 14）落地".to_owned())
-            }
+        let mut data = match (params.text.as_deref(), params.hex.as_deref()) {
+            (Some(text), _) => text.as_bytes().to_vec(),
+            (None, Some(hex)) => parse_hex_text(hex)?,
+            (None, None) => unreachable!("顶部查过 text/hex 二选一"),
+        };
+        // 补一个回车：等同按一次 Enter，只发 \r。伪终端的行规程自己把它转成
+        // 换行，补 \r\n 就多出一个空行（旧版 ipc.py 的注释原话：SSH pty 的 icrnl
+        // 会把 \r 转成 \n，残留的那个会被下一次交互式读吃掉，极难排查）。
+        if params.append_newline {
+            data.extend_from_slice(b"\r");
         }
+        let sent = data.len();
+        // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
+        writer
+            .send(ConnMsg::Data(Bytes::from(data)))
+            .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
+        Ok(json!(SendResult {
+            sent,
+            note: "字节已按键盘输入写入连接".to_owned(),
+        }))
+    }
+
+    /// 收发页的发送本体（旧版 do_send）：按当下选项备好字节、写连接、记账回显。
+    /// 回写实写字节数；写不出去（连接刚好断了、没有可写的客户端）按 0——
+    /// 旧版 `net.write` 返回 0 时数据不吃掉、不记账、也不回显。
+    fn do_send(&mut self) -> Result<usize, String> {
+        let Phase::Open { writer } = &self.phase else {
+            return Err("请先打开连接".to_owned());
+        };
+        let writer = writer.clone();
+        // TCP Server 页一个客户端都没有时没有收件人（旧版此时返回 0）。
+        let deliverable = !matches!(
+            (&self.kind, self.clients.is_empty()),
+            (
+                PageKind::SendReceive {
+                    mode: SrMode::TcpServer(_),
+                    ..
+                },
+                true
+            )
+        );
+        // TX 行的对端一栏：UDP 是目标主机（旧版 remote_edit 的值），其余留空。
+        let peer = match &self.kind {
+            PageKind::SendReceive {
+                mode: SrMode::Udp(net),
+                ..
+            } => net.display(),
+            _ => String::new(),
+        };
+        let (payload, display) = match &mut self.kind {
+            PageKind::SendReceive { sr, .. } => sr.prepare_payload()?,
+            PageKind::Terminal { .. } => unreachable!("发送本体只有收发页走"),
+        };
+        let sent = payload.len();
+        let wrote = deliverable && writer.send(ConnMsg::Data(Bytes::from(payload))).is_ok();
+        if wrote && let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.note_sent(sent, &display, &peer);
+        }
+        Ok(if wrote { sent } else { 0 })
     }
 
     /// `connect` 的全语义（旧版 ipc.py `_connect`，一步步照搬）：
@@ -445,13 +778,15 @@ impl PageSession {
     /// 当前连的是什么（旧版 `current_device`）：串口设备路径，SSH 是 ssh:// 形状。
     fn current_device(&self) -> Option<String> {
         match &self.kind {
-            PageKind::SendReceive { mode, serial } => match mode {
+            PageKind::SendReceive { mode, serial, .. } => match mode {
                 SrMode::Serial => serial.device.clone(),
                 SrMode::TcpClient(net) | SrMode::TcpServer(net) | SrMode::Udp(net) => {
                     Some(net.display())
                 }
             },
-            PageKind::Terminal { mode, serial, ssh } => match mode {
+            PageKind::Terminal {
+                mode, serial, ssh, ..
+            } => match mode {
                 TermMode::Serial => serial.device.clone(),
                 TermMode::Ssh => Some(ssh.display()),
             },
@@ -479,6 +814,18 @@ impl PageSession {
             .connection_spec()
             .ok_or_else(|| "没有选择串口设备".to_owned())?;
         let waits_establishment = !matches!(spec, Spec::TcpClient(_));
+        // 旧版 open_port/open_ssh：只在目标变化时清屏重来，同目标重连保留画面
+        // （重连不丢上下文）。判定用页面的连接目标字符串，目标相同的重开不算换。
+        if matches!(self.kind, PageKind::Terminal { .. }) {
+            let target = self.current_device();
+            if self.last_target.as_deref() != target.as_deref() {
+                if let PageKind::Terminal { term, .. } = &mut self.kind {
+                    **term = TermScreen::default();
+                }
+                self.screen_cleared = true;
+            }
+            self.last_target = target;
+        }
         self.phase = Phase::Connecting;
         self.guard = Some(spawn_guard(self.key, spec, core.clone()));
         Ok(waits_establishment)
@@ -487,13 +834,15 @@ impl PageSession {
     /// 按种类和当前配置建连接的 Spec。
     fn connection_spec(&self) -> Option<Spec> {
         match &self.kind {
-            PageKind::SendReceive { mode, serial } => match mode {
+            PageKind::SendReceive { mode, serial, .. } => match mode {
                 SrMode::Serial => serial.spec(),
                 SrMode::TcpClient(net) => Some(Spec::TcpClient(net.net_spec())),
                 SrMode::TcpServer(net) => Some(Spec::TcpServer(net.net_spec())),
                 SrMode::Udp(net) => Some(Spec::Udp(net.net_spec())),
             },
-            PageKind::Terminal { mode, serial, ssh } => match mode {
+            PageKind::Terminal {
+                mode, serial, ssh, ..
+            } => match mode {
                 TermMode::Serial => serial.spec(),
                 TermMode::Ssh => Some(ssh.spec()),
             },
@@ -501,10 +850,16 @@ impl PageSession {
     }
 
     /// 断开连接：守护任务被掐断，连接按主动关闭收尾（错误不再上报，旧版
-    /// `_stopping` 的语义）。
+    /// `_stopping` 的语义）。收发页把合并中的尾包先落日志再断开
+    /// （旧版 `_close_port`/`_close_serial` 的做法）。
     pub fn disconnect(&mut self) {
         if let Some(guard) = self.guard.take() {
             guard.abort();
+        }
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.flush_burst();
+            // 旧 close_port：关连接先取消循环发送，勾也弹回。
+            sr.stop_autosend();
         }
         self.phase = Phase::Closed { reason: None };
         self.clients.clear();
@@ -533,12 +888,22 @@ impl PageSession {
     pub fn note_open(&mut self, writer: mpsc::UnboundedSender<ConnMsg>) {
         // 连接刚守到就被人断开了（换设备/关页）：别把页面翻回已打开。
         if self.is_busy() {
+            // 旧版 on_ssh_established：连接期间窗口可能已变，建立后把最终行列
+            // 同步给远端伪终端（串口没有行列，连接那边什么都不做）。
+            if let PageKind::Terminal { term, .. } = &self.kind {
+                let (cols, rows) = term.size();
+                let _ = writer.send(ConnMsg::Resize { cols, rows });
+            }
             self.phase = Phase::Open { writer };
         }
     }
 
     /// 连接守护报上来：连接废了（串口拔出、远端断开、没接通）。页面带回已关闭并留原因。
     pub fn note_closed(&mut self, reason: String) {
+        // 连接断了循环发送自停（旧 on_serial_error → close_port 的弹回）。
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.stop_autosend();
+        }
         self.phase = Phase::Closed {
             reason: Some(reason),
         };
@@ -596,9 +961,12 @@ fn spawn_guard(key: PageKey, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
                 event = connection.event() => match event {
                     // 不会再来事件了：错误早在事件里报过，或者这是主动关闭。
                     None => break,
-                    Some(Event::Data { data, .. }) => {
-                        core.send(ToCore::BoardData { page: key, data }).await;
-                    }
+                    Some(Event::Data { data, peer }) => {
+                    // 对端照旧版 net.py 的约定带给页面：TCP Server 和 UDP 带
+                    // "ip:port"，TCP Client 和串口没有（日志前缀也就不带对端）。
+                    let peer = peer.map(|peer| peer.to_string());
+                    core.send(ToCore::BoardData { page: key, data, peer }).await;
+                }
                     Some(Event::Established) => {
                         // TCP Client 连上了：「连接中…」到此结束。
                         if let Some(writer) = writer.take() {
@@ -630,6 +998,11 @@ fn spawn_guard(key: PageKey, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
                         ConnMsg::Disconnect { peer } => {
                             let peer = peer.as_deref().map(Peer::new);
                             connection.disconnect_client(peer.as_ref());
+                        }
+                        ConnMsg::Resize { cols, rows } => {
+                            // 行列同步尽力而为（旧版 resize 吞错的语义）：串口没有行列，
+                            // 连接那边什么都不做。
+                            connection.resize(u32::from(cols), u32::from(rows)).await;
                         }
                     }
                 }

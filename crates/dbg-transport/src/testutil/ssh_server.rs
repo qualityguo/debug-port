@@ -56,6 +56,8 @@ struct Shared {
     pty_notify: Notify,
     /// 客户端发来的窗口尺寸变化。
     window_change: Mutex<Option<WindowChange>>,
+    /// 客户端发来的窗口尺寸变化，全部记下来（连接期间可能同步好几次）。
+    window_changes: Mutex<Vec<WindowChange>>,
     window_change_notify: Notify,
     /// 客户端敲过来的字节。
     received: Mutex<Vec<u8>>,
@@ -105,6 +107,7 @@ impl SshTestServer {
             pty_request: Mutex::new(None),
             pty_notify: Notify::new(),
             window_change: Mutex::new(None),
+            window_changes: Mutex::new(Vec::new()),
             window_change_notify: Notify::new(),
             received: Mutex::new(Vec::new()),
             received_notify: Notify::new(),
@@ -248,6 +251,25 @@ impl SshTestServer {
             .expect("客户端没有申请伪终端")
     }
 
+    /// 客户端发来的窗口尺寸变化，按到达顺序攒够 `len` 条才返回。
+    pub async fn window_changes(&self, len: usize) -> Vec<WindowChange> {
+        let wait = async {
+            loop {
+                let notified = self.shared.window_change_notify.notified();
+                {
+                    let changes = self.shared.window_changes.lock().unwrap();
+                    if changes.len() >= len {
+                        return changes[..len].to_vec();
+                    }
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(WAIT, wait)
+            .await
+            .expect("没等到这么多条窗口尺寸变化")
+    }
+
     /// 客户端第一次发来的窗口尺寸变化。
     pub async fn window_change(&self) -> WindowChange {
         let wait = async {
@@ -372,10 +394,12 @@ impl russh::server::Handler for TestServer {
         _pix_height: u32,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
-        *self.shared.window_change.lock().unwrap() = Some(WindowChange {
+        let change = WindowChange {
             cols: col_width,
             rows: row_height,
-        });
+        };
+        *self.shared.window_change.lock().unwrap() = Some(change.clone());
+        self.shared.window_changes.lock().unwrap().push(change);
         self.shared.window_change_notify.notify_one();
         Ok(())
     }
