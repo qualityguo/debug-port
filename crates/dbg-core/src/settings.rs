@@ -5,6 +5,7 @@
 //! 多出来的未知字段忽略（向前兼容）。文件读写不在这里，M3 的「读写设置」接口落盘。
 //!
 //! `window/size` 不建模：窗口大小归浏览器管（M4 约定），分隔条位置照旧记忆。
+//! 空闲退出时长是新版新增的键（行为变化第 12 条），没有旧命名空间，放在顶层。
 
 use serde::{Deserialize, Serialize};
 
@@ -24,8 +25,11 @@ pub fn remember_history(history: &[String], entry: &str) -> Vec<String> {
     out
 }
 
+/// 空闲退出的默认时长：没有任何外壳连着满 10 分钟实例自己退出（行为变化第 12 条）。
+pub const DEFAULT_IDLE_EXIT_SECONDS: u64 = 600;
+
 /// 全部设置。
-#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Settings {
     #[serde(default)]
     pub tabs: Tabs,
@@ -37,6 +41,22 @@ pub struct Settings {
     pub window: Window,
     #[serde(default)]
     pub protocol: Protocol,
+    /// 没有任何外壳连着满这么多秒，实例自己退出；0 表示不退出。
+    /// 测试把时长设到极短实测，不引入假时钟（spec Testing Decisions）。
+    #[serde(default = "default_idle_exit_seconds")]
+    pub idle_exit_seconds: u64,
+}
+
+impl Default for Settings {
+    /// 默认值从 serde 的字段默认值来：空 JSON 反序列化一遍，和缺字段一条路，
+    /// `Default` 和文件缺字段永远不会给出两套默认。
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("空 JSON 一定能反序列化成默认设置")
+    }
+}
+
+fn default_idle_exit_seconds() -> u64 {
+    DEFAULT_IDLE_EXIT_SECONDS
 }
 
 /// 标签壳（旧键 `tabs/*`）。

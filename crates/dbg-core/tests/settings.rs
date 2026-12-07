@@ -69,6 +69,24 @@ fn unknown_fields_are_ignored_for_forward_compatibility() {
     assert_eq!(settings.net.port, "5");
 }
 
+// ---- 空闲退出时长（行为变化第 12 条：实例空闲退出，M3 落） ----
+
+#[test]
+fn default_settings_give_a_ten_minute_idle_exit() {
+    // 默认 10 分钟；`Default` 和缺字段走同一个默认值，两边不许分叉。
+    assert_eq!(Settings::default().idle_exit_seconds, 600);
+    let settings: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(settings.idle_exit_seconds, 600);
+}
+
+#[test]
+fn idle_exit_seconds_can_be_configured_and_zero_disables_the_exit() {
+    let settings: Settings = serde_json::from_str(r#"{"idle_exit_seconds": 3}"#).unwrap();
+    assert_eq!(settings.idle_exit_seconds, 3);
+    let settings: Settings = serde_json::from_str(r#"{"idle_exit_seconds": 0}"#).unwrap();
+    assert_eq!(settings.idle_exit_seconds, 0, "0 表示不退出");
+}
+
 // ---- 历史列表规则 ----
 
 #[test]
