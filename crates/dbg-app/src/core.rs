@@ -618,10 +618,18 @@ impl Core {
         let before = watched.then(|| pages_signature(&self.pages));
         match message {
             ToCore::BoardOpen { page, writer } => {
-                if let Some(session) = self.session_mut(page) {
+                // 连接开好了，等它开好的 connect 就有答案了。开好的那一刻把
+                // 终端页的 SSH 凭据记进设置（票 21：连接成功才写回，密码不落盘）。
+                let remembered = self.session_mut(page).and_then(|session| {
                     session.note_open(writer);
+                    session
+                        .is_open()
+                        .then(|| session.ssh_credentials())
+                        .flatten()
+                });
+                if let Some((host, port, user)) = remembered {
+                    self.remember_terminal_ssh(host, port, user);
                 }
-                // 连接开好了，等它开好的 connect 就有答案了。
                 self.settle_connects(page);
             }
             ToCore::BoardData { page, data, peer } => self.on_board_data(page, data, peer),
@@ -1386,6 +1394,24 @@ impl Core {
             })
             .collect();
         to_response(id, SerialPortsResult { ports })
+    }
+
+    /// 终端页的 SSH 连接开好了：把主机、端口、用户写进设置并落盘（票 21 的
+    /// SSH 记忆，旧版 `_remember_ssh_settings` 的写回时机改成连接成功那一刻）。
+    /// 密码从不进设置；凭据没变化就不写盘。
+    fn remember_terminal_ssh(&mut self, host: String, port: u16, user: String) {
+        let terminal = &mut self.settings.terminal;
+        if terminal.ssh_host == host && terminal.ssh_port == port && terminal.ssh_user == user {
+            return;
+        }
+        terminal.ssh_host = host;
+        terminal.ssh_port = port;
+        terminal.ssh_user = user;
+        if let Some(path) = &self.settings_path
+            && let Err(error) = crate::settings::store(path, &self.settings)
+        {
+            tracing::warn!(path = %path.display(), %error, "SSH 记忆写不进设置文件");
+        }
     }
 
     /// `set_settings`：全量写回并落盘。回答里是落盘之后的全量设置。

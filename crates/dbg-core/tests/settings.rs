@@ -21,7 +21,8 @@ fn settings_with_every_old_key() -> Settings {
             "udp_remotes": ["10.0.0.2:6666"],
             "vsplit": [300, 500],
             "hsplit": [600, 100]
-        }
+        },
+        "terminal": {"ssh_host": "192.168.1.20", "ssh_port": 2222, "ssh_user": "pi"}
     });
     serde_json::from_value(json).unwrap()
 }
@@ -44,6 +45,9 @@ fn every_old_qsettings_key_has_a_typed_field() {
     assert_eq!(settings.protocol.udp_remotes, ["10.0.0.2:6666"]);
     assert_eq!(settings.protocol.vsplit, [300, 500]);
     assert_eq!(settings.protocol.hsplit, [600, 100]);
+    assert_eq!(settings.terminal.ssh_host, "192.168.1.20");
+    assert_eq!(settings.terminal.ssh_port, 2222);
+    assert_eq!(settings.terminal.ssh_user, "pi");
 }
 
 #[test]
@@ -67,6 +71,33 @@ fn unknown_fields_are_ignored_for_forward_compatibility() {
     let settings: Settings =
         serde_json::from_str(r#"{"net": {"port": "5", "future_key": true}}"#).unwrap();
     assert_eq!(settings.net.port, "5");
+}
+
+// ---- 终端页的 SSH 记忆（票 21：旧键 `terminal/*`，密码不落盘所以不建模） ----
+
+#[test]
+fn terminal_ssh_defaults_match_the_old_form() {
+    // 旧版 _restore_ssh_settings 的缺省值：127.0.0.1 / 22 / root。
+    let default = Settings::default();
+    assert_eq!(default.terminal.ssh_host, "127.0.0.1");
+    assert_eq!(default.terminal.ssh_port, 22);
+    assert_eq!(default.terminal.ssh_user, "root");
+    // 缺 `terminal` 键和默认值是同一条路。
+    let settings: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(settings.terminal, default.terminal);
+}
+
+#[test]
+fn the_password_is_never_a_settings_field() {
+    // 手改文件塞进一个 password 字段：未知字段被忽略，落盘的文件里不会有它。
+    let settings: Settings = serde_json::from_str(
+        r#"{"terminal": {"ssh_host": "h", "ssh_port": 2222, "ssh_user": "u", "password": "secret"}}"#,
+    )
+    .unwrap();
+    assert_eq!(settings.terminal.ssh_host, "h");
+    let text = serde_json::to_string(&settings).unwrap();
+    assert!(!text.contains("secret"), "密码不该出现在设置里：{text}");
+    assert!(!text.contains("password"), "密码字段不该存在：{text}");
 }
 
 // ---- 空闲退出时长（行为变化第 12 条：实例空闲退出，M3 落） ----

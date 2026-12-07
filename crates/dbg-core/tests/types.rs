@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use dbg_core::settings::{Input, Net, Protocol, Settings, Tabs, Window};
+use dbg_core::settings::{Input, Net, Protocol, Settings, Tabs, Terminal, Window};
 use dbg_core::wire::{
     AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams,
     ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DirEntry,
@@ -112,6 +112,7 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<Input>(generated("Input"));
     check::<Window>(generated("Window"));
     check::<Protocol>(generated("Protocol"));
+    check::<Terminal>(generated("Terminal"));
     check::<SettingsResult>(generated("SettingsResult"));
     check::<SetSettingsParams>(generated("SetSettingsParams"));
     check::<serde_json::Value>(json_value_path());

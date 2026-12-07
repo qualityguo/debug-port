@@ -3,7 +3,7 @@
 // 和「退出」入口（调 exit，核心收尾退出）。
 // 标签的交互语义是票 19 的：加号新建（种类菜单）、关闭确认、拖动排序、
 // 写回设置；页面清单跟着核心的 pages_changed 事件走。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
 import type { PageInfo } from './generated/PageInfo'
 import type { CoreEvent } from './generated/CoreEvent'
@@ -13,7 +13,7 @@ import { connectionOpenNotices, NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { TerminalPage } from './shell/TerminalPage'
-import { SendReceivePage } from './shell/SendReceivePage'
+import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
 
 const STATUS_TEXT: Record<Status, string> = {
@@ -42,6 +42,8 @@ export default function App() {
     slot.onChange = setNotice
     return slot
   }, [])
+  // 页面（收发页、终端页）往状态栏送的临时提示都走这一个槽：新提示顶掉旧的。
+  const notify = useCallback((text: string) => notices.show(text), [notices])
   const connectionRef = useRef<CoreConnection | null>(null)
   /** 上一份页面清单：连接开的提示靠前后两份比出来。 */
   const previousPages = useRef<PageInfo[]>([])
@@ -98,6 +100,8 @@ export default function App() {
       setReady(true)
     }
     start().catch((error: unknown) => setProblem(`连不上核心：${String(error)}`))
+    // 页面状态的变化（连接三态、清单增删、排序）走 pages_changed 事件（票 19），
+    // 事件到不了的情况只剩外壳自己断线——不需要定时轮询兜底。
 
     return () => {
       connectionRef.current = null
@@ -248,9 +252,16 @@ export default function App() {
   const renderPage = (page: PageInfo, active: boolean) => {
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
-        return <TerminalPage page={page} token={token} active={active} />
+        return (
+          <TerminalPage
+            page={page}
+            token={token}
+            active={active}
+            notify={(text, durationMs) => notices.show(text, durationMs)}
+          />
+        )
       case 'send_receive':
-        return <SendReceivePage page={page} />
+        return <SendReceivePage page={page} token={token} active={active} notify={notify} />
       case 'unknown':
         return <p className="problem">页面种类「{page.plugin}」没有界面。</p>
     }

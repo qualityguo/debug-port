@@ -51,6 +51,9 @@ export class CoreConnection {
   onStatus: (status: Status) => void = () => {}
   /** 核心推来的事件（页面清单变化、显示日志增量）。不是方法回答。 */
   onEvent: (event: CoreEvent) => void = () => {}
+  /** 核心广播的清屏帧到了（只有盯着的那页会喊）：这个页面的屏幕被清了，
+   *  字节流本身不动。界面（终端页）收到就清自己的画面。 */
+  onClear: (page: Page) => void = () => {}
   /** 盯着的页面的字节流统计；页面没选定时不动。 */
   readonly stats = new ByteStreamStats()
 
@@ -131,19 +134,18 @@ export class CoreConnection {
 
   private onMessage(data: string | ArrayBuffer | ArrayBufferView) {
     if (typeof data === 'string') {
-      // 文本帧要么是回答（带 id），要么是核心推来的事件（带 event 字段）。
+      // 不是 JSON 的文本不会是回答。
       let parsed: unknown
       try {
-        parsed = JSON.parse(data)
+        parsed = JSON.parse(data) as unknown
       } catch {
         return
       }
-      if (
-        typeof parsed === 'object' &&
-        parsed !== null &&
-        'event' in parsed &&
-        typeof parsed.event === 'string'
-      ) {
+      if (typeof parsed !== 'object' || parsed === null) {
+        return
+      }
+      if ('event' in parsed) {
+        // 不是回答的文本帧是推送事件（wire/events.rs 的约定）：带 `event` 字段。
         this.onEvent(parsed as CoreEvent)
         return
       }
@@ -165,6 +167,11 @@ export class CoreConnection {
       return
     }
     if (frame.kind !== 'stream') {
+      // 清屏帧：核心里那半边的屏幕被清了（clear_screen 或换目标重开），
+      // 盯着这页的外壳同步清自己的画面；别的页不理。
+      if (frame.kind === 'clear' && frame.page === this.page) {
+        this.onClear(frame.page)
+      }
       return
     }
     if (this.page === null) {

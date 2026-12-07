@@ -44,7 +44,7 @@ test.describe('冒烟：--ssh 启动页', () => {
 })
 
 test.describe('冒烟：收发页占位', () => {
-  test('收发页占位显示页面信息（表单归 20）', async ({ shell }) => {
+  test('收发页显示连接区与已关闭态（票 20 的表单落地后替掉占位断言）', async ({ shell }) => {
     // 外壳还没有加号（票 19），页面区路由得有别的办法见到收发页：经接口开一页，
     // 刷新让外壳重取页面列表（页面列表事件广播也是票 19 的）。
     await shell.page.evaluate(
@@ -62,11 +62,11 @@ test.describe('冒烟：收发页占位', () => {
     )
     await shell.page.reload()
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 占位亮的是页面信息：标题、连接类型、三态、计数。
-    // 首次默认两页在（票 19：收发、终端），经接口开的这条叫收发 2，认准它。
-    await expect(
-      shell.page.locator('.send-receive .page-info', { hasText: '收发 2' }),
-    ).toContainText('已关闭')
+    // 连接区亮出三态与类型，标签栏可见收发页。
+    // 首次默认两页在（票 19：收发、终端），经接口开的这条叫收发 2，认准它那份。
+    const created = shell.page.locator('.page-slot').nth(2)
+    await expect(created.locator('.conn-state')).toContainText('已关闭')
+    await expect(created.locator('.conn-type')).toHaveValue('serial')
     await expect(shell.page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
   })
 })

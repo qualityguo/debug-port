@@ -147,6 +147,23 @@ describe('output from the board', () => {
 
     expect(statuses.at(-1)).toBe('disconnected')
   })
+
+  it('announces a clear frame for the watched page only, without touching the byte counters', () => {
+    const { connection, socket } = connect()
+    socket.open()
+    connection.watchPage(1)
+    const cleared: number[] = []
+    connection.onClear = (page) => cleared.push(page)
+
+    // 清屏帧：种类 03，页号 1。字节流本身不动（偏移照旧往前走）。
+    socket.receive(Uint8Array.of(3, 1, 0, 0, 0))
+    socket.receive(Uint8Array.of(1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x68))
+    socket.receive(Uint8Array.of(3, 2, 0, 0, 0))
+
+    expect(cleared).toEqual([1])
+    expect(connection.stats.bytes).toBe(1)
+    expect(connection.stats.gaps).toBe(0)
+  })
 })
 
 describe('input from the keyboard', () => {
@@ -292,5 +309,37 @@ describe('events from the core', () => {
     expect(events).toEqual([
       { event: 'pages_changed', pages: [expect.objectContaining({ id: 'gui:2' })] },
     ])
+  })
+})
+
+describe('events', () => {
+  it('hands push events (text frames without an id) to onEvent', () => {
+    const { connection, socket } = connect()
+    const events: unknown[] = []
+    connection.onEvent = (event) => events.push(event)
+
+    socket.receiveText(
+      JSON.stringify({ event: 'page_log', page: 1, seq: 3, text: '[12:00:00.000] [RX][GBK]hi\n' }),
+    )
+
+    expect(events).toEqual([
+      { event: 'page_log', page: 1, seq: 3, text: '[12:00:00.000] [RX][GBK]hi\n' },
+    ])
+  })
+
+  it('keeps event frames away from call answers and output', async () => {
+    const { connection, output, socket } = connect()
+    const events: unknown[] = []
+    connection.onEvent = (event) => events.push(event)
+    socket.open()
+    const answer = connection.call('ping', {})
+    await Promise.resolve()
+
+    socket.receiveText(JSON.stringify({ event: 'page_log', page: 2, seq: 1, text: 'x\n' }))
+    socket.receiveText(JSON.stringify({ id: 1, ok: true, result: { pong: true } }))
+
+    expect(await answer).toEqual({ id: 1, ok: true, result: { pong: true } })
+    expect(output).toEqual([])
+    expect(events).toEqual([{ event: 'page_log', page: 2, seq: 1, text: 'x\n' }])
   })
 })

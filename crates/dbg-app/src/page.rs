@@ -395,6 +395,19 @@ impl PageSession {
         matches!(self.phase, Phase::Open { .. })
     }
 
+    /// 终端页 SSH 这侧的凭据（主机、端口、用户）。只有终端页且已在 SSH 模式才给，
+    /// 连接开好了之后由核心写进设置（票 21 的 SSH 记忆；密码不进设置）。
+    pub fn ssh_credentials(&self) -> Option<(String, u16, String)> {
+        match &self.kind {
+            PageKind::Terminal {
+                mode: TermMode::Ssh,
+                ssh,
+                ..
+            } => Some((ssh.host.clone(), ssh.port, ssh.user.clone())),
+            _ => None,
+        }
+    }
+
     fn is_busy(&self) -> bool {
         !matches!(self.phase, Phase::Closed { .. })
     }
