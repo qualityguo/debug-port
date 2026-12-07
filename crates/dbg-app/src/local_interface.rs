@@ -27,7 +27,6 @@ use dbg_transport::Spec;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
 
 use crate::core::{CoreHandle, RunningCore, ShellId, ToCore, ToShell};
 use axum::serve::ListenerExt;
@@ -40,6 +39,8 @@ pub struct Options {
     pub pages: Vec<Spec>,
     /// 实例发现文件放哪个目录（[`crate::discovery`]）。不给就用默认的；测试一律给临时目录。
     pub instance_dir: Option<PathBuf>,
+    /// 设置文件在哪（[`crate::settings`]）。不给就用平台默认；测试一律给临时目录。
+    pub settings_path: Option<PathBuf>,
     /// 内嵌的界面，在本地接口自己的地址上提供。没有构建产物就是空的。
     pub ui: UiAssets,
 }
@@ -48,11 +49,9 @@ pub struct Options {
 pub struct Instance {
     addr: SocketAddr,
     token: String,
-    shutdown: Option<oneshot::Sender<()>>,
-    server: JoinHandle<()>,
-    /// 这个实例的发现文件，关掉时删。
-    discovery_file: Option<PathBuf>,
     core: RunningCore,
+    /// 实例自己退出（空闲退出或 `quit` 方法）并完成收尾的另一头。
+    exited: Option<oneshot::Receiver<()>>,
 }
 
 impl Instance {
@@ -71,23 +70,25 @@ impl Instance {
         format!("http://{}/#{}", self.addr, self.token)
     }
 
-    /// 关掉实例：接口停止监听，各页面的连接随之收尾。
+    /// 等实例自己退出并完成收尾（空闲退出或 `quit` 方法）：接口停了、
+    /// 发现文件删了、各页面的连接关了。
+    pub async fn wait_exit(&mut self) {
+        if let Some(exited) = self.exited.take() {
+            let _ = exited.await;
+        }
+    }
+
+    /// 关掉实例（Ctrl+C 走的就是这条）：核心停，各页面的连接随之收尾，
+    /// 接口停止监听，发现文件删掉。和空闲退出、`quit` 方法是同一条收尾路。
     pub async fn shutdown(mut self) {
-        if let Some(shutdown) = self.shutdown.take() {
-            let _ = shutdown.send(());
-        }
-        let _ = (&mut self.server).await;
         self.core.abort();
-        if let Some(file) = self.discovery_file.take() {
-            let _ = std::fs::remove_file(file);
-        }
+        self.wait_exit().await;
     }
 }
 
 impl Drop for Instance {
     fn drop(&mut self) {
         // 测试失败时实例可能没被正常关掉，不能把任务留在运行时里。
-        self.server.abort();
         self.core.abort();
     }
 }
@@ -102,7 +103,20 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
     let listener = TcpListener::bind(options.listen).await?;
     let addr = listener.local_addr()?;
 
-    let core = RunningCore::start(options.pages);
+    let settings_path = options
+        .settings_path
+        .clone()
+        .or_else(crate::settings::default_path);
+    let settings = match &settings_path {
+        Some(path) => crate::settings::load(path),
+        None => {
+            tracing::warn!(
+                "设置文件的位置定不下来（XDG_CONFIG_HOME 和 HOME 都没有），从默认值开始"
+            );
+            dbg_core::settings::Settings::default()
+        }
+    };
+    let mut core = RunningCore::start(options.pages, settings, settings_path);
 
     let token = new_token();
     let instance_dir = match &options.instance_dir {
@@ -154,13 +168,26 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
         }
     });
 
+    // 监督任务：核心退出（空闲退出、quit 方法叫的，或者被人关掉的）都从这条
+    // 路收尾——停接口、删发现文件，收尾齐了喊一声。
+    let (exited, exited_rx) = oneshot::channel();
+    let core_task = core.hand_over_task();
+    tokio::spawn(async move {
+        let _ = core_task.await;
+        let _ = shutdown.send(());
+        let mut server = server;
+        let _ = (&mut server).await;
+        if let Some(file) = discovery_file {
+            let _ = std::fs::remove_file(file);
+        }
+        let _ = exited.send(());
+    });
+
     Ok(Instance {
         addr,
         token,
-        shutdown: Some(shutdown),
-        server,
-        discovery_file,
         core,
+        exited: Some(exited_rx),
     })
 }
 

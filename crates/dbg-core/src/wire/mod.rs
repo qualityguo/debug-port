@@ -16,11 +16,12 @@ pub use envelope::{Request, Response};
 pub use events::CoreEvent;
 pub use frame::{Frame, FrameError, PageId};
 pub use methods::{
-    ClearCountersParams, ClearCountersResult, ClearScreenParams, ClearScreenResult,
-    ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DirEntry,
+    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams,
+    ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DirEntry,
     DisconnectClientParams, DisconnectClientResult, ListDirParams, ListDirResult, LogParams,
     LogResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState, PagesResult,
     ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
-    ScreenParams, ScreenResult, SelectPathParams, SelectPathResult, SendParams, SendResult,
-    SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams, UpdateOptionsResult,
+    ScreenParams, ScreenResult, SelectPathParams, SelectPathResult, SendChecksum, SendParams,
+    SendResult, SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams,
+    SetTermSizeResult, SettingsResult, UpdateOptionsParams, UpdateOptionsResult,
 };

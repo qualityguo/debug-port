@@ -1,12 +1,16 @@
 //! 实例发现文件：MCP 服务靠它找到在运行的实例和令牌。只有本人可读。
 
-use dbg_app::{Options, discovery, serve, testutil::instance_dir};
+use dbg_app::{
+    Options, discovery, serve,
+    testutil::{instance_dir, settings_file},
+};
 
 async fn start_in(dir: &std::path::Path) -> dbg_app::Instance {
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: Vec::new(),
         instance_dir: Some(dir.to_path_buf()),
+        settings_path: Some(settings_file("discovery")),
         ui: Default::default(),
     })
     .await
@@ -127,4 +131,32 @@ async fn simultaneous_claims_each_take_a_slot() {
 
     let found = discovery::find_alive(&dir);
     assert_eq!(found.len(), 4);
+}
+
+// ---- M3 定稿核对（方案附录 A.3）：槽位是 instance.json 加 instance-2 到 -8 ----
+
+#[tokio::test]
+async fn slots_are_instance_json_then_instance_2_to_8_and_no_more() {
+    let dir = instance_dir("discovery");
+    // 地址是假的，没人在听；都拿我们自己（活着）的进程号占满 1..=8。
+    let make_info = |id: &str| discovery::InstanceInfo {
+        pid: std::process::id(),
+        id: id.to_owned(),
+        addr: "127.0.0.1:1".parse().unwrap(),
+        token: id.to_owned(),
+    };
+
+    for slot in 1..=8 {
+        let path = discovery::claim(&dir, &make_info(&format!("full-{slot}"))).unwrap();
+        let expected = if slot == 1 {
+            dir.join("instance.json")
+        } else {
+            dir.join(format!("instance-{slot}.json"))
+        };
+        assert_eq!(path, expected, "第 {slot} 个槽位的文件名");
+    }
+
+    // 第九个没有槽位可用：报错说清楚，而不是挤掉活着的实例。
+    let error = discovery::claim(&dir, &make_info("full-9")).unwrap_err();
+    assert!(error.to_string().contains("没有空槽位"), "{error}");
 }

@@ -45,6 +45,40 @@ fn unknown_label_is_an_error() {
     assert!(CharsetDecoder::new("ebcdic").is_err());
 }
 
+// ---- 编码（发送路径）：文本按字符集变字节，映射不了的字符换成 ? ----
+
+#[test]
+fn encode_maps_text_through_the_charset() {
+    // 「汉字」的 GBK 编码，和接收路径的解码向量互为镜像。
+    assert_eq!(
+        dbg_core::charset::encode("gbk", "汉字").unwrap(),
+        [0xBA, 0xBA, 0xD7, 0xD6]
+    );
+    assert_eq!(
+        dbg_core::charset::encode("utf-8", "汉").unwrap(),
+        "汉".as_bytes()
+    );
+    assert_eq!(dbg_core::charset::encode("gbk", "AT\n").unwrap(), b"AT\n");
+}
+
+#[test]
+fn encode_replaces_unmappable_characters_with_question_marks() {
+    // 螃蟹Emoji GBK 映射不了：旧版 errors="replace" 给一个 '?'，不是数字字符引用。
+    assert_eq!(dbg_core::charset::encode("gbk", "a🦀b").unwrap(), b"a?b");
+    assert_eq!(
+        dbg_core::charset::encode("utf-8", "a🦀b").unwrap(),
+        "a🦀b".as_bytes()
+    );
+}
+
+#[test]
+fn encode_rejects_unknown_labels() {
+    assert_eq!(
+        dbg_core::charset::encode("ebcdic", "x").unwrap_err(),
+        "不认识的字符集:ebcdic"
+    );
+}
+
 // ---- 附录 B.6 的游标读回向量：ByteTap + 解码器的组合 ----
 
 #[test]

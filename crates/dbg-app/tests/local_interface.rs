@@ -5,7 +5,10 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use dbg_app::{Instance, Options, serve, testutil::instance_dir};
+use dbg_app::{
+    Instance, Options, serve,
+    testutil::{instance_dir, settings_file},
+};
 use dbg_core::wire::{Frame, PageId};
 use dbg_transport::testutil::{PtyPair, SshTestServer};
 use dbg_transport::{SerialSpec, Spec};
@@ -37,6 +40,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("interface")),
+        settings_path: Some(settings_file("interface")),
         ui: Default::default(),
         pages: vec![
             Spec::Serial(SerialSpec {
@@ -309,6 +313,7 @@ async fn the_interface_refuses_to_listen_on_anything_but_ipv4_loopback() {
             listen: listen.parse().unwrap(),
             pages: Vec::new(),
             instance_dir: Some(instance_dir("interface")),
+            settings_path: Some(settings_file("interface")),
             ui: Default::default(),
         })
         .await;
@@ -867,6 +872,7 @@ async fn start_tcp_client_page(host: &str, port: u16) -> (Instance, LocalClient)
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("interface-tcp-client")),
+        settings_path: Some(settings_file("interface-tcp-client")),
         ui: Default::default(),
         pages: vec![Spec::TcpClient(NetSpec {
             host: host.to_owned(),
@@ -940,4 +946,71 @@ async fn a_tcp_client_page_that_cannot_connect_stays_disconnected() {
     }
 
     instance.shutdown().await;
+}
+
+// ---- 枚举：串口与本机地址（M3 加的、界面需要的方法） ----
+
+use dbg_core::wire::{AddressesResult, SerialPortInfo};
+
+#[tokio::test]
+async fn serial_ports_come_with_names_and_descriptions() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let result = call(&client, "list_serial_ports", serde_json::json!({})).await;
+    let listed: Vec<SerialPortInfo> = serde_json::from_value(result["ports"].clone()).unwrap();
+
+    // 这台机器有什么串口就列什么（CI 上常是空的，旧版枚举也不报错）；
+    // 列表里的每条都有设备名，描述可无可有（板上串口就没有）。
+    for port in &listed {
+        assert!(!port.port.is_empty(), "设备名不该是空的：{port:?}");
+    }
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn local_addresses_list_deduped_ipv4_strings_with_loopback_last() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let result = call(&client, "list_addresses", serde_json::json!({})).await;
+    let listed: AddressesResult = serde_json::from_value(result).unwrap();
+
+    // TCP Server 选监听地址用（旧版 net.local_addresses）：IPv4 字符串、去过重。
+    assert!(!listed.addresses.is_empty());
+    let mut unique = listed.addresses.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(
+        unique.len(),
+        listed.addresses.len(),
+        "地址不该重复：{:?}",
+        listed.addresses
+    );
+    for address in &listed.addresses {
+        let parsed: std::net::IpAddr = address.parse().expect("每一项都是 IP 地址");
+        assert!(parsed.is_ipv4(), "只要 IPv4：{address}");
+    }
+    // 回环地址总在列表里，且排在真实网卡后面（旧版 127. 排最后）。
+    assert!(
+        listed.addresses.iter().any(|a| a.starts_with("127.")),
+        "回环地址总在列表里：{:?}",
+        listed.addresses
+    );
+    if let (Some(first_loopback), Some(last_real)) = (
+        listed.addresses.iter().position(|a| a.starts_with("127.")),
+        listed
+            .addresses
+            .iter()
+            .rposition(|a| !a.starts_with("127.")),
+    ) {
+        assert!(
+            last_real < first_loopback,
+            "回环的排最后，真实网卡优先：{:?}",
+            listed.addresses
+        );
+    }
+
+    fixture.instance.shutdown().await;
 }

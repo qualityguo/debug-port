@@ -19,11 +19,12 @@ use dbg_core::hex::to_hex_display;
 use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    ClearCountersParams, ClearCountersResult, ClearScreenParams, ClosePageParams, ClosePageResult,
-    ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
-    ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PagesResult,
-    ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult, Request, Response,
-    ScreenParams, SelectPathParams, SendParams, SetTermSizeParams, UpdateOptionsParams,
+    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams, ClosePageParams,
+    ClosePageResult, ConnectParams, CoreEvent, DirEntry, DisconnectClientParams,
+    DisconnectClientResult, Frame, ListDirParams, ListDirResult, LogParams, NewPageParams,
+    NewPageResult, PageId, PagesResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams,
+    RecvResult, Request, Response, ScreenParams, SelectPathParams, SendParams, SerialPortInfo,
+    SerialPortsResult, SetSettingsParams, SetTermSizeParams, SettingsResult, UpdateOptionsParams,
     UpdateOptionsResult,
 };
 use dbg_transport::Spec;
@@ -140,17 +141,28 @@ impl CoreHandle {
 /// 关掉时会话跟着收尾，连接手里的串口和套接字随之关掉。
 pub struct RunningCore {
     handle: CoreHandle,
-    task: JoinHandle<()>,
+    task: Option<JoinHandle<()>>,
+    /// 掐断核心任务用的把手（任务本身连同它的完成通知交给了监督任务）。
+    abort_handle: Option<tokio::task::AbortHandle>,
 }
 
 impl RunningCore {
-    /// 起核心，并让每个页面去连板子。
-    pub fn start(pages: Vec<Spec>) -> Self {
+    /// 起核心，并让每个页面去连板子。设置从 `settings` 起，`set_settings` 写回
+    /// `settings_path`（没有就只留内存）。
+    pub fn start(
+        pages: Vec<Spec>,
+        settings: dbg_core::settings::Settings,
+        settings_path: Option<std::path::PathBuf>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel(TO_CORE_CAPACITY);
         let handle = CoreHandle { tx };
-        let core = Core::with_startup_pages(pages, handle.clone());
+        let core = Core::with_startup_pages(pages, settings, settings_path, handle.clone());
         let task = tokio::spawn(core.run(rx));
-        RunningCore { handle, task }
+        RunningCore {
+            handle,
+            task: Some(task),
+            abort_handle: None,
+        }
     }
 
     pub fn handle(&self) -> CoreHandle {
@@ -159,7 +171,21 @@ impl RunningCore {
 
     /// 停掉核心。任务被直接掐断，会话随之丢掉，连接手里的串口和套接字跟着关掉。
     pub fn abort(&mut self) {
-        self.task.abort();
+        if let Some(handle) = self.abort_handle.take() {
+            handle.abort();
+        }
+        // 还没交给监督任务时（比如 `serve` 中途失败），任务还在自己手里。
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+
+    /// 核心任务本身：实例的监督任务拿它等核心退出。掐断的把手留在自己手里，
+    /// [`RunningCore::abort`] 在交出去之后照样管用。
+    pub fn hand_over_task(&mut self) -> JoinHandle<()> {
+        let task = self.task.take().expect("核心任务刚起，一定在");
+        self.abort_handle = Some(task.abort_handle());
+        task
     }
 }
 
@@ -245,21 +271,43 @@ struct Core {
     counters: HashMap<&'static str, usize>,
     /// 下一个页面会话的稳定键。
     next_key: u32,
+    /// 全量设置：`get_settings`/`set_settings` 的状态，改了就落盘。
+    settings: dbg_core::settings::Settings,
+    /// 设置文件在哪。None 是「位置定不下来」，设置只留内存。
+    settings_path: Option<std::path::PathBuf>,
+    /// 空闲退出时长（设置里的 `idle_exit_seconds`）；None 是 0 = 不退出。
+    idle_timeout: Option<Duration>,
+    /// 空闲退出的到点时刻。挂在最后一个外壳断开（或实例开张）的那一刻。
+    idle_deadline: Option<tokio::time::Instant>,
+    /// `quit` 方法叫的退出：把手头的消息办完就收。
+    exiting: bool,
     /// 自己的把手，`connect` 要用它开连接。
     handle: CoreHandle,
 }
 
 impl Core {
     /// 起核心，并让每个页面去连板子。
-    fn with_startup_pages(pages: Vec<Spec>, handle: CoreHandle) -> Self {
-        let mut core = Core::new(handle);
+    fn with_startup_pages(
+        pages: Vec<Spec>,
+        settings: dbg_core::settings::Settings,
+        settings_path: Option<std::path::PathBuf>,
+        handle: CoreHandle,
+    ) -> Self {
+        let mut core = Core::new(settings, settings_path, handle);
         for spec in pages {
             core.open_startup_page(spec);
         }
         core
     }
 
-    fn new(handle: CoreHandle) -> Self {
+    fn new(
+        settings: dbg_core::settings::Settings,
+        settings_path: Option<std::path::PathBuf>,
+        handle: CoreHandle,
+    ) -> Self {
+        // 空闲退出时长可配（行为变化第 12 条）：0 = 不退出，不引入假时钟，到点实测。
+        let idle_timeout = (settings.idle_exit_seconds > 0)
+            .then(|| Duration::from_secs(settings.idle_exit_seconds));
         Core {
             pages: Vec::new(),
             shells: Vec::new(),
@@ -267,6 +315,12 @@ impl Core {
             parked_recvs: Vec::new(),
             counters: HashMap::new(),
             next_key: 1,
+            settings,
+            settings_path,
+            idle_timeout,
+            // 开张就一个外壳都没有：空闲计时从这一刻起算。
+            idle_deadline: idle_timeout.map(|timeout| tokio::time::Instant::now() + timeout),
+            exiting: false,
             handle,
         }
     }
@@ -301,8 +355,13 @@ impl Core {
 
     async fn run(mut self, mut rx: mpsc::Receiver<ToCore>) {
         loop {
-            // 最早要醒的定时器：页面的合并窗口、自动换行，和欠着的 recv 超时。
-            // 没有就睡到下一条消息来。
+            if self.exiting {
+                // quit 方法叫的退出：Core 在这里被丢弃，各页面的连接随之收尾
+                // （和关窗一样），停接口、删发现文件是监督任务的事。
+                break;
+            }
+            // 最早要醒的定时器：页面的合并窗口、自动换行、欠着的 recv 超时，
+            // 以及空闲退出的到点时刻。没有就睡到下一条消息来。
             let deadline = self.next_deadline();
             let timer = async {
                 match deadline {
@@ -316,12 +375,37 @@ impl Core {
                     // 所有的发送方都没了：核心退场。
                     None => break,
                 },
-                _ = timer => self.fire_due(),
+                _ = timer => {
+                    if self.idle_due() {
+                        // 到点的同一刻有消息挤进来（尤其外壳刚连上还没处理）：先办正事。
+                        match rx.try_recv() {
+                            Ok(message) => {
+                                self.handle_message(message);
+                                self.fire_due();
+                                continue;
+                            }
+                            Err(mpsc::error::TryRecvError::Empty) => {
+                                tracing::info!("没有外壳连着，空闲超时，实例退出");
+                                break;
+                            }
+                            Err(mpsc::error::TryRecvError::Disconnected) => break,
+                        }
+                    }
+                    self.fire_due();
+                }
             }
         }
     }
 
-    /// 全核心下一个要醒的时刻。
+    /// 空闲退出到点、而且确实没有外壳连着。
+    fn idle_due(&self) -> bool {
+        self.shells.is_empty()
+            && self
+                .idle_deadline
+                .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
+    }
+
+    /// 全核心下一个要醒的时刻（含空闲退出的到点时刻）。
     fn next_deadline(&self) -> Option<tokio::time::Instant> {
         let mut deadline = self
             .pages
@@ -332,6 +416,12 @@ impl Core {
             deadline = Some(match deadline {
                 Some(current) => current.min(parked.deadline),
                 None => parked.deadline,
+            });
+        }
+        if let Some(idle) = self.idle_deadline {
+            deadline = Some(match deadline {
+                Some(current) => current.min(idle),
+                None => idle,
             });
         }
         deadline
@@ -378,6 +468,14 @@ impl Core {
         }
     }
 
+    /// 挂上空闲计时：从现在起没有任何外壳满 `idle_exit_seconds` 就退出。
+    /// 计时从最后一个外壳断开算起（「外壳」包括 MCP 服务的连接）。
+    fn arm_idle(&mut self) {
+        if let Some(timeout) = self.idle_timeout {
+            self.idle_deadline = Some(tokio::time::Instant::now() + timeout);
+        }
+    }
+
     fn handle_message(&mut self, message: ToCore) {
         match message {
             ToCore::BoardOpen { page, writer } => {
@@ -401,15 +499,23 @@ impl Core {
                     session.set_clients(clients);
                 }
             }
-            ToCore::ShellJoined { shell, out } => self.shells.push(Shell {
-                id: shell,
-                out,
-                readers: HashMap::new(),
-            }),
+            ToCore::ShellJoined { shell, out } => {
+                self.shells.push(Shell {
+                    id: shell,
+                    out,
+                    readers: HashMap::new(),
+                });
+                // 有外壳在：空闲计时解除（MCP 服务长连着就不退）。
+                self.idle_deadline = None;
+            }
             ToCore::ShellLeft { shell } => {
                 self.shells.retain(|s| s.id != shell);
                 // 外壳走了，它扣着的 recv 没人等了：连人带条子一起扔。
                 self.parked_recvs.retain(|parked| parked.shell != shell);
+                // 最后一个外壳走了：空闲计时从这一刻起算。
+                if self.shells.is_empty() {
+                    self.arm_idle();
+                }
             }
             ToCore::ShellInput { page, data } => {
                 // 写入帧的页号按位置编：页号 = 位置 + 1。
@@ -552,10 +658,30 @@ impl Core {
             "select_path" => self.select_path(id, params),
             "record" => self.record(id, params),
             "log" => self.log(id, params),
+            "get_settings" => to_response(
+                id,
+                SettingsResult {
+                    settings: self.settings.clone(),
+                },
+            ),
+            "set_settings" => self.set_settings(id, params),
+            "list_serial_ports" => self.list_serial_ports(id),
+            "list_addresses" => to_response(
+                id,
+                AddressesResult {
+                    addresses: crate::addresses::local_addresses(),
+                },
+            ),
+            "quit" => {
+                // 显式退出（M4 界面的「退出」入口也调它）：回答先出去，随后核心
+                // 收尾退出；停接口、删发现文件交给监督任务。
+                self.exiting = true;
+                Response::ok(id, json!({ "quitting": true }))
+            }
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/list_dir/select_path/record/log/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/set_term_size/connect/new_page/close_page/read_at/update_options/clear_counters/disconnect_client/list_dir/select_path/record/log/get_settings/set_settings/list_serial_ports/list_addresses/quit/ping)"
                 ),
             ),
         };
@@ -1102,6 +1228,53 @@ impl Core {
             id,
             DisconnectClientResult {
                 clients: session.clients().to_vec(),
+            },
+        )
+    }
+
+    /// `list_serial_ports`：枚举本机串口，设备名加描述（票 10 的枚举接上接口）。
+    /// 旧版把 pyserial `comports()` 的结果直接填进下拉框，这层同样当不会失败的操作。
+    fn list_serial_ports(&self, id: Option<u64>) -> Response {
+        let ports = dbg_transport::serial::available_ports()
+            .into_iter()
+            .map(|info| SerialPortInfo {
+                port: info.port,
+                description: info.description,
+            })
+            .collect();
+        to_response(id, SerialPortsResult { ports })
+    }
+
+    /// `set_settings`：全量写回并落盘。回答里是落盘之后的全量设置。
+    /// 文件位置定不下来（没给 `settings_path`，环境里也没有惯例位置）就只留内存，如实说明。
+    fn set_settings(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: SetSettingsParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("set_settings 的参数不对：{error}")),
+        };
+        self.settings = params.settings;
+        // 空闲时长变了按新值算：改成了 0 就把挂着的计时摘下来；
+        // 没有外壳在就从现在重新挂（改动这一刻算重新起算）。
+        self.idle_timeout = (self.settings.idle_exit_seconds > 0)
+            .then(|| Duration::from_secs(self.settings.idle_exit_seconds));
+        self.idle_deadline = match self.idle_timeout {
+            Some(timeout) if self.shells.is_empty() => Some(tokio::time::Instant::now() + timeout),
+            _ => None,
+        };
+        match &self.settings_path {
+            Some(path) => {
+                if let Err(error) = crate::settings::store(path, &self.settings) {
+                    return Response::error(id, format!("设置写不进 {}：{error}", path.display()));
+                }
+            }
+            None => {
+                tracing::warn!("设置文件的位置定不下来，这次的设置只留在了内存里");
+            }
+        }
+        to_response(
+            id,
+            SettingsResult {
+                settings: self.settings.clone(),
             },
         )
     }

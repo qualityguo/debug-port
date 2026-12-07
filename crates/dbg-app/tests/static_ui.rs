@@ -1,6 +1,9 @@
 //! 界面内嵌在可执行文件里，由本地接口在自己的地址上提供，不用另起前端开发服务器。
 
-use dbg_app::{Options, UiAssets, serve, testutil::instance_dir};
+use dbg_app::{
+    Options, UiAssets, serve,
+    testutil::{instance_dir, settings_file},
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 async fn start(ui: UiAssets) -> dbg_app::Instance {
@@ -8,6 +11,7 @@ async fn start(ui: UiAssets) -> dbg_app::Instance {
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: Vec::new(),
         instance_dir: Some(instance_dir("static-ui")),
+        settings_path: Some(settings_file("static-ui")),
         ui,
     })
     .await

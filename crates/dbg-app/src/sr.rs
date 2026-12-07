@@ -12,10 +12,10 @@
 use std::time::Duration;
 
 use bytes::BytesMut;
-use dbg_core::charset::CharsetDecoder;
-use dbg_core::hex::to_hex_display;
+use dbg_core::charset::{CharsetDecoder, encode};
+use dbg_core::hex::{checksum_bytes, parse_escapes, parse_hex_text, to_hex_display};
 use dbg_core::log_prefix::log_prefix;
-use dbg_core::wire::{RecordKind, UpdateOptionsParams};
+use dbg_core::wire::{RecordKind, SendChecksum, UpdateOptionsParams};
 use tokio::time::Instant;
 
 use crate::record::RecordFile;
@@ -28,6 +28,11 @@ pub const MAX_TEXT_LEN: usize = 2_000_000;
 pub const WRAP_INTERVAL_DEFAULT_MS: u32 = 200;
 pub const WRAP_INTERVAL_MIN_MS: u32 = 10;
 pub const WRAP_INTERVAL_MAX_MS: u32 = 3_600_000;
+/// 循环发送周期：默认 3000 毫秒，合法范围同自动换行。非法回默认 3000
+/// （附录 C 第 4 条的行为修正：旧版回 200 是笔误）。
+pub const AUTOSEND_INTERVAL_DEFAULT_MS: u32 = 3000;
+pub const AUTOSEND_INTERVAL_MIN_MS: u32 = 10;
+pub const AUTOSEND_INTERVAL_MAX_MS: u32 = 3_600_000;
 /// 默认字符集（旧版两个编码下拉框的初值）。
 pub const DEFAULT_CHARSET: &str = "gbk";
 
@@ -116,6 +121,28 @@ pub struct SrState {
     /// 显示路径的增量解码器，每页面一份，跨帧连续：半字符留到下一帧。
     rx_decoder: CharsetDecoder,
 
+    // ---- 发送设置（旧版右侧发送设置栏）----
+    /// HEX 发送（false = ASCII，旧版发送区的单选钮）。send 按当下选项发。
+    tx_hex: bool,
+    /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
+    send_escape: bool,
+    /// 自动校验方式（旧版发送设置的自动校验），默认不校验。
+    send_checksum: SendChecksum,
+    /// 自动回车：发送末尾补 `\r\n`（收发页的回车；终端页的 Enter 是 `\r`）。
+    send_newline: bool,
+    /// 发送框内容。人打字由界面（M4）经选项命令同步，send 命令也写它。
+    send_edit: String,
+    /// 循环发送开着没有。周期在开启那一刻定死（旧 QTimer::start 的语义），
+    /// 之后改周期输入框（选项）不影响跑着的循环，重开才换。
+    autosend: bool,
+    autosend_interval_ms: u32,
+    /// 循环发送的下一发时刻；停止即摘。
+    autosend_deadline: Option<Instant>,
+    /// 文件数据源：勾上时发送内容取文件原始字节（旧 file_check）。
+    send_file: bool,
+    /// 数据源文件路径，界面选好后交给核心读（ADR 0005：文件由核心读写）。
+    send_file_path: Option<String>,
+
     // ---- 显示日志与它的定时器 ----
     log: DisplayLog,
     /// 分片合并缓冲：一次性写入日志的原始字节。
@@ -149,6 +176,16 @@ impl SrState {
             rx_charset: DEFAULT_CHARSET.to_owned(),
             tx_charset: DEFAULT_CHARSET.to_owned(),
             rx_decoder: CharsetDecoder::new(DEFAULT_CHARSET).expect("默认字符集一定认识"),
+            tx_hex: false,
+            send_escape: false,
+            send_checksum: SendChecksum::Off,
+            send_newline: false,
+            send_edit: String::new(),
+            autosend: false,
+            autosend_interval_ms: AUTOSEND_INTERVAL_DEFAULT_MS,
+            autosend_deadline: None,
+            send_file: false,
+            send_file_path: None,
             log: DisplayLog::default(),
             burst: BytesMut::new(),
             burst_peer: String::new(),
@@ -179,13 +216,20 @@ impl SrState {
         self.record = None;
     }
 
-    /// 一条接收帧落记录文件（旧 `_write_log`）：数据文件只写原始数据，
+    /// 一帧落记录文件（旧 `_write_log`）：数据文件只写原始数据，
     /// 日志文件写带时间戳、方向、字符集的整行。写不进去就停下，别反复报。
-    fn write_record(&mut self, raw: &str, peer: &str, ts: Option<&jiff::ZonedDateTime>) {
+    fn write_record(
+        &mut self,
+        direction: &str,
+        charset: &str,
+        raw: &str,
+        peer: &str,
+        ts: Option<&jiff::ZonedDateTime>,
+    ) {
         let Some(mut record) = self.record.take() else {
             return;
         };
-        let prefix = log_prefix("RX", &self.rx_charset, peer, ts);
+        let prefix = log_prefix(direction, charset, peer, ts);
         let line = match record.kind {
             RecordKind::Data => raw.to_owned(),
             RecordKind::Log => format!("{prefix}{raw}"),
@@ -245,7 +289,8 @@ impl SrState {
         };
         // 记录与显示解耦：暂停已经在上面挡掉，这里一律按所选类型落盘；
         // 日志文件不跟显示模式走，每行都带前缀（本票的验收合同）。
-        self.write_record(&raw, &peer, ts.as_ref());
+        let charset = self.rx_charset.clone();
+        self.write_record("RX", &charset, &raw, &peer, ts.as_ref());
         let text = if self.log_mode {
             format!(
                 "{}{raw}",
@@ -284,11 +329,11 @@ impl SrState {
 
     /// 下一个要醒的定时器，核心的 select 用它睡。
     pub fn next_deadline(&self) -> Option<Instant> {
-        match (self.burst_deadline, self.wrap_deadline) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) | (None, Some(a)) => Some(a),
-            (None, None) => None,
-        }
+        self.burst_deadline
+            .into_iter()
+            .chain(self.wrap_deadline)
+            .chain(self.autosend_deadline)
+            .min()
     }
 
     /// 追加进显示日志（旧 `_append_receive` 的换行规则）：
@@ -317,11 +362,137 @@ impl SrState {
         self.log.full_text()
     }
 
+    /// 选中数据源/记录共用路径的另一个入口（`select_path`）：空 = 取消选择，
+    /// 数据源跟着取消勾选（旧版取消选文件则不勾选）。
+    pub fn set_send_file_path(&mut self, path: Option<String>) {
+        if path.is_none() {
+            self.send_file = false;
+        }
+        self.send_file_path = path;
+    }
+
+    // ---- 发送路径（旧版 do_send：等同人点一次发送按钮） ----
+
+    /// 发送框填入文本：ASCII 模式、转义解析勾上（旧 `_send`：AI 文本走界面
+    /// 同一套转义解析，人在发送框里看得见 AI 写了什么）。
+    pub fn fill_text(&mut self, text: &str) {
+        self.send_edit = text.to_owned();
+        self.tx_hex = false;
+        self.send_escape = true;
+    }
+
+    /// 发送框填入 HEX 的显示格式（旧 `_send`：`to_hex_display(parse_hex_text(hex))`），
+    /// 转义解析关掉——转义只在 ASCII 模式参与。
+    pub fn fill_hex_display(&mut self, display: String) {
+        self.send_edit = display;
+        self.tx_hex = true;
+        self.send_escape = false;
+    }
+
+    /// 自动回车选项置成 `on`（旧 `_send` 的 `newline_check.setChecked`）。
+    pub fn set_send_newline(&mut self, on: bool) {
+        self.send_newline = on;
+    }
+
+    /// 发送的准备阶段（旧 do_send 的取内容、转义、编码、补回车、加校验）：回来
+    /// 要写的字节和 TX 行用的显示文本。Err 是旧版状态栏提示的原话。
+    pub(crate) fn prepare_payload(&mut self) -> Result<(Vec<u8>, String), String> {
+        let (mut data, display) = if self.send_file {
+            // 文件数据源：直接发文件内容（旧 do_send 的文件分支，不走发送框）。
+            // 文件由核心读写（ADR 0005）；旧版在主线程上同步读，这里也一样。
+            let path = self
+                .send_file_path
+                .clone()
+                .ok_or_else(|| "请先选择数据源文件".to_owned())?;
+            let bytes = std::fs::read(&path).map_err(|error| format!("读取文件失败:{error}"))?;
+            if bytes.is_empty() {
+                return Err("文件内容为空".to_owned());
+            }
+            let display = to_hex_display(&bytes);
+            (bytes, display)
+        } else if self.tx_hex {
+            let data = parse_hex_text(&self.send_edit)?;
+            let display = to_hex_display(&data);
+            (data, display)
+        } else {
+            let text = self.send_edit.clone();
+            if text.is_empty() {
+                return Err("发送内容为空".to_owned());
+            }
+            let text = if self.send_escape {
+                parse_escapes(&text) // 转义符解析成对应字符再编码（旧 do_send）
+            } else {
+                text
+            };
+            let data = encode(&self.tx_charset, &text)?;
+            (data, text)
+        };
+        if self.send_newline {
+            // 收发页的自动回车补 \r\n（终端页的 Enter 才是 \r）。
+            data.extend_from_slice(b"\r\n");
+        }
+        if let Some(method) = self.send_checksum.method_name() {
+            // 自动校验在补完回车之后追加（旧 do_send 的顺序：校验盖住回车字节）。
+            data = checksum_bytes(&data, method);
+        }
+        Ok((data, display))
+    }
+
+    /// 发送成功后的记账（旧 do_send 的 `n > 0` 分支）：TX 计数加实发字节；
+    /// 日志模式开时发送也回显一行，格式与界面一致。
+    pub(crate) fn note_sent(&mut self, sent: usize, display: &str, peer: &str) {
+        self.tx_count += sent as u64;
+        // 发送也落记录文件（旧 do_send 的 `_write_log(sent, line)`）：数据文件存发送
+        // 文本原文，日志文件加 TX 前缀；与显示模式无关，和接收同一条规则。
+        let charset = self.tx_charset.clone();
+        self.write_record("TX", &charset, display, peer, None);
+        if self.log_mode {
+            let prefix = log_prefix("TX", &self.tx_charset, peer, None);
+            self.append_frame(format!("{prefix}{display}"));
+        }
+    }
+
+    /// send 命令的收尾（旧 `_send` 的补行规则）：日志模式关时发送路径不回显 TX，
+    /// AI 发的内容必须留在界面日志里供人核对，补一行与界面格式一致的 TX 行
+    /// （正文用发送框原文，对端一栏照旧留空）。没发出去就不补。
+    pub fn supplement_tx_line(&mut self, sent: u64) {
+        if sent == 0 || self.log_mode {
+            return; // 没发出去不补；日志模式开时 do_send 已回显，不重复
+        }
+        let prefix = log_prefix("TX", &self.tx_charset, "", None);
+        self.append_frame(format!("{prefix}{}", self.send_edit));
+    }
+
+    /// 循环发送到点了：把下一次的上弦做掉，让调用方去发（旧 QTimer：间隔在
+    /// 开启那一刻定死，触发后按它重新上弦）。
+    pub fn take_autosend_due(&mut self, now: Instant) -> bool {
+        let Some(deadline) = self.autosend_deadline else {
+            return false;
+        };
+        if deadline > now {
+            return false;
+        }
+        self.autosend_deadline =
+            Some(now + Duration::from_millis(self.autosend_interval_ms as u64));
+        true
+    }
+
+    /// 循环发送停了（界面取消、连接断开随 close_port 弹回）：勾也去掉，定时器摘掉。
+    pub fn stop_autosend(&mut self) {
+        self.autosend = false;
+        self.autosend_deadline = None;
+    }
+
     // ---- 选项与字符集 ----
 
     /// 收发页的选项更新。字符集切换前先把旧编码攒着的字节按旧编码落盘
-    /// （旧 `_set_encoding` 的做法），再换解码器。
-    pub fn set_options(&mut self, options: &UpdateOptionsParams) -> Result<(), String> {
+    /// （旧 `_set_encoding` 的做法），再换解码器。`connected` 是页面此刻连着没有：
+    /// 循环发送没连接时开启被拒绝（旧版弹回勾选框），这个判定归会话那层带进来。
+    pub fn set_options(
+        &mut self,
+        options: &UpdateOptionsParams,
+        connected: bool,
+    ) -> Result<(), String> {
         if let Some(hex) = options.hex {
             self.hex = hex;
         }
@@ -348,6 +519,68 @@ impl SrState {
         if let Some(label) = &options.tx_charset {
             // 发送字符集只存着，票 14 的发送路径用它编码。
             self.tx_charset = valid_charset(label)?;
+        }
+        if let Some(on) = options.send_escape {
+            self.send_escape = on;
+        }
+        if let Some(method) = options.send_checksum {
+            self.send_checksum = method;
+        }
+        if let Some(on) = options.send_hex {
+            self.tx_hex = on;
+        }
+        if let Some(on) = options.send_newline {
+            self.send_newline = on;
+        }
+        if let Some(text) = &options.send_text {
+            self.send_edit = text.clone();
+        }
+        if let Some(path) = &options.send_file_path {
+            if path.is_empty() {
+                // 取消选择：路径清掉，数据源回到未勾选（旧版取消选文件则不勾选）。
+                self.send_file = false;
+                self.send_file_path = None;
+            } else {
+                self.send_file_path = Some(path.clone());
+            }
+        }
+        if let Some(on) = options.send_file_source {
+            if on {
+                if self.send_file_path.is_none() {
+                    return Err("请先选择数据源文件".to_owned());
+                }
+                self.send_file = true;
+            } else {
+                // 关掉连路径一起清（旧 on_send_file_toggled(False)：self._send_file_path = None）。
+                self.send_file = false;
+                self.send_file_path = None;
+            }
+        }
+        if let Some(ms) = options.autosend_interval_ms {
+            // 周期非法回默认 3000（附录 C 第 4 条的行为修正，旧版回 200）。
+            self.autosend_interval_ms =
+                if (AUTOSEND_INTERVAL_MIN_MS..=AUTOSEND_INTERVAL_MAX_MS).contains(&ms) {
+                    ms
+                } else {
+                    AUTOSEND_INTERVAL_DEFAULT_MS
+                };
+        }
+        if let Some(on) = options.autosend {
+            if on {
+                if !connected {
+                    return Err("请先打开连接再启用循环发送".to_owned());
+                }
+                if !self.autosend {
+                    // 已开着的不重启（旧版重复 setChecked(True) 不发信号）；
+                    // 周期用此刻校验过的值，开启那一刻定死。
+                    self.autosend = true;
+                    self.autosend_deadline = Some(
+                        Instant::now() + Duration::from_millis(self.autosend_interval_ms as u64),
+                    );
+                }
+            } else {
+                self.stop_autosend();
+            }
         }
         Ok(())
     }
@@ -438,13 +671,16 @@ mod tests {
     fn wrapping_sr(interval_ms: Option<u32>) -> SrState {
         let mut state = sr();
         state
-            .set_options(&dbg_core::wire::UpdateOptionsParams {
-                page: "gui:0".into(),
-                log_mode: Some(false),
-                wrap: Some(true),
-                wrap_interval_ms: interval_ms,
-                ..Default::default()
-            })
+            .set_options(
+                &dbg_core::wire::UpdateOptionsParams {
+                    page: "gui:0".into(),
+                    log_mode: Some(false),
+                    wrap: Some(true),
+                    wrap_interval_ms: interval_ms,
+                    ..Default::default()
+                },
+                true,
+            )
             .unwrap();
         state
     }
@@ -483,8 +719,86 @@ mod tests {
             rx_charset: Some("ebcdic".into()),
             ..Default::default()
         };
-        let error = state.set_options(&options).unwrap_err();
+        let error = state.set_options(&options, true).unwrap_err();
         assert_eq!(error, "不认识的字符集:ebcdic");
         assert_eq!(state.rx_charset(), "gbk");
+    }
+
+    // ---- 循环发送的周期校验（附录 C 第 4 条的行为修正：非法回 3000，不是 200） ----
+
+    use crate::sr::{
+        AUTOSEND_INTERVAL_DEFAULT_MS, AUTOSEND_INTERVAL_MAX_MS, AUTOSEND_INTERVAL_MIN_MS,
+    };
+
+    /// 周期存的是校验过的值：非法回默认 3000，边界值原样收下。
+    #[test]
+    fn illegal_loop_intervals_fall_back_to_3000_and_boundaries_are_kept() {
+        let mut state = sr();
+        for (given, expected) in [
+            (0, AUTOSEND_INTERVAL_DEFAULT_MS),
+            (9, AUTOSEND_INTERVAL_DEFAULT_MS),
+            (AUTOSEND_INTERVAL_MAX_MS + 1, AUTOSEND_INTERVAL_DEFAULT_MS),
+            (AUTOSEND_INTERVAL_MIN_MS, AUTOSEND_INTERVAL_MIN_MS),
+            (3000, 3000),
+            (AUTOSEND_INTERVAL_MAX_MS, AUTOSEND_INTERVAL_MAX_MS),
+        ] {
+            let options = dbg_core::wire::UpdateOptionsParams {
+                page: "gui:0".into(),
+                autosend_interval_ms: Some(given),
+                ..Default::default()
+            };
+            state.set_options(&options, true).unwrap();
+            assert_eq!(state.autosend_interval_ms, expected, "给的 {given}");
+        }
+    }
+
+    /// 没连接时开启被拒绝（旧版弹回勾选框，接口这层返回错误），开着也不上弦。
+    #[test]
+    fn enabling_loop_send_without_a_connection_is_rejected_and_leaves_no_timer() {
+        let mut state = sr();
+        let options = dbg_core::wire::UpdateOptionsParams {
+            page: "gui:0".into(),
+            autosend: Some(true),
+            ..Default::default()
+        };
+        let error = state.set_options(&options, false).unwrap_err();
+        assert_eq!(error, "请先打开连接再启用循环发送");
+        assert!(!state.autosend);
+        assert_eq!(state.next_deadline(), None, "没有定时器上弦");
+    }
+
+    /// 开启后定时器上弦，停了就摘掉；到点重新上弦。
+    #[test]
+    fn loop_send_timer_arms_on_enable_disarms_on_stop_and_rearms_when_due() {
+        let mut state = sr();
+        let options = dbg_core::wire::UpdateOptionsParams {
+            page: "gui:0".into(),
+            autosend: Some(true),
+            autosend_interval_ms: Some(10),
+            ..Default::default()
+        };
+        state.set_options(&options, true).unwrap();
+        assert!(state.autosend);
+        let now = Instant::now();
+        let armed = state.next_deadline().unwrap() - now;
+        assert!(
+            armed >= Duration::from_millis(5) && armed <= Duration::from_millis(15),
+            "周期 10 毫秒：{armed:?}"
+        );
+
+        // 没到点不触发；到点触发一次并按周期重新上弦（上弦用传入的时刻，纯函数）。
+        assert!(!state.take_autosend_due(now + Duration::from_millis(5)));
+        let due = now + Duration::from_millis(15);
+        assert!(state.take_autosend_due(due));
+        assert_eq!(
+            state.next_deadline(),
+            Some(due + Duration::from_millis(10)),
+            "触发后按周期重新上弦"
+        );
+
+        // 停止：勾也去掉，定时器摘掉（旧 close_port 的弹回）。
+        state.stop_autosend();
+        assert!(!state.autosend);
+        assert_eq!(state.next_deadline(), None);
     }
 }

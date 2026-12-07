@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::settings::Settings;
+
 /// 一行的 `id`，形如 `gui:0`。
 pub type PageRef = String;
 
@@ -86,6 +88,40 @@ pub struct SendParams {
 pub struct SendResult {
     pub sent: usize,
     pub note: String,
+}
+
+/// 发送的校验方式（旧版发送设置里的自动校验下拉框）。
+///
+/// `Off` 是没勾自动校验；`Custom` 是勾了校验但选「自定义」，不追加
+/// （旧版 `checksum_bytes` 对自定义原样返回）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "kebab-case")]
+pub enum SendChecksum {
+    #[default]
+    Off,
+    /// 累加和（SUM8），尾部补一个字节。
+    Sum8,
+    /// 异或，尾部补一个字节。
+    Xor,
+    /// CRC16 Modbus，低字节在前，尾部补两个字节。
+    Crc16Modbus,
+    /// 自定义：勾了校验但不追加。
+    Custom,
+}
+
+impl SendChecksum {
+    /// [`dbg_core::hex::checksum_bytes`] 按旧版下拉框的原文分发，枚举对回原文。
+    /// `Off` 不追加，不给名字（调用方先排除）。
+    pub fn method_name(self) -> Option<&'static str> {
+        match self {
+            SendChecksum::Off => None,
+            SendChecksum::Sum8 => Some("累加和(SUM8)"),
+            SendChecksum::Xor => Some("异或(XOR)"),
+            SendChecksum::Crc16Modbus => Some("CRC16(Modbus)"),
+            SendChecksum::Custom => Some("自定义"),
+        }
+    }
 }
 
 /// `recv` 的参数。游标语义：只返回这个读者上次没读过的。
@@ -246,6 +282,47 @@ pub struct DisconnectClientResult {
     pub clients: Vec<String>,
 }
 
+/// `list_serial_ports` 的回答：本机的串口设备，设备名加可得的描述。
+/// 没有串口的机器是空列表（旧版把 pyserial `comports()` 的结果直接填进下拉框）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SerialPortsResult {
+    pub ports: Vec<SerialPortInfo>,
+}
+
+/// 本机串口列表里的一条：设备名和可得的描述。USB 设备的描述取 product，
+/// 缺了退到 manufacturer；都给不出的（板上串口、PCI 之类）是 null——
+/// 「设备  描述」的格式化是页面（M4）的事，这层只把信息带上。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SerialPortInfo {
+    pub port: String,
+    pub description: Option<String>,
+}
+
+/// `list_addresses` 的回答：本机的 IPv4 地址，去重，回环地址排最后
+/// （旧版 `net.py` 的 `local_addresses`，TCP Server 选监听地址用）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AddressesResult {
+    pub addresses: Vec<String>,
+}
+
+/// `get_settings` 的回答：全量设置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SettingsResult {
+    pub settings: Settings,
+}
+
+/// `set_settings` 的参数：全量写回。界面先读全量，改好再写回全量；
+/// 未知字段在读的时候已经丢了，写回的文件以这版模型为准。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetSettingsParams {
+    pub settings: Settings,
+}
+
 /// `screen` 的参数：读一个页面当下的画面。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -290,6 +367,39 @@ pub struct UpdateOptionsParams {
     /// 发送字符集：`gbk` 或 `utf-8`。发送路径（票 14）用它编码发出的文本。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tx_charset: Option<String>,
+    /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_escape: Option<bool>,
+    /// 发送按 HEX（false = ASCII，旧版发送区的单选钮）。send 命令按参数类型定模式，
+    /// 这一项是人经界面（M4）改的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_hex: Option<bool>,
+    /// 自动回车：发送末尾补 `\r\n`（收发页语义；终端页的 Enter 是 `\r`，见 send）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_newline: Option<bool>,
+    /// 发送框内容。人打字由界面（M4）经这里同步进核心，send 命令也写它；
+    /// 循环发送按它当下的内容发。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_text: Option<String>,
+    /// 循环发送。没连接时开启被拒绝（旧版弹回勾选框，接口这层返回错误）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosend: Option<bool>,
+    /// 循环周期毫秒。合法范围 10..=3,600,000；给了但出界按非法处理，回默认 3000
+    /// （附录 C 第 4 条的行为修正，旧版回 200）。周期在开启那一刻定死（旧 QTimer）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosend_interval_ms: Option<u32>,
+    /// 文件数据源：发送内容取文件原始字节。没选路径时开启被拒绝；关掉连路径
+    /// 一起清（旧 on_send_file_toggled(False) 的语义）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_file_source: Option<bool>,
+    /// 数据源文件路径，由界面（M4）选好后交给核心读。空串 = 取消选择：
+    /// 路径清掉，数据源回到未勾选。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_file_path: Option<String>,
+    /// 自动校验方式（旧版发送设置的自动校验）。`off` 不追加；`custom` 勾了但不追加；
+    /// 其余按所选方式在尾部补校验字节。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_checksum: Option<SendChecksum>,
 }
 
 /// `update_options` 的回答：改完之后的页面信息，`id` 照参数里的写法带回。

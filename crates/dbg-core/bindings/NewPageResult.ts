@@ -41,4 +41,8 @@ clients: Array<string>,
  * RX/TX 字节计数。收发页有；终端页一直是 0（旧版终端页没有字节计数）。
  * TypeScript 那头当 number：JSON 计数本来就是数，bigint 过不了 JSON.stringify。
  */
-rx_count: number, tx_count: number, };
+rx_count: number, tx_count: number, 
+/**
+ * 页面选中的本地路径（记录文件和数据源共用一份）。存在核心里，刷新网页后还在。
+ */
+selected_path?: string | null, };

@@ -6,7 +6,10 @@
 use std::time::Duration;
 
 use dbg_app::client::LocalClient;
-use dbg_app::{Options, serve, testutil::instance_dir};
+use dbg_app::{
+    Options, serve,
+    testutil::{instance_dir, settings_file},
+};
 use dbg_core::wire::{PageInfo, PageState};
 use dbg_transport::testutil::{PtyPair, SshTestServer};
 use dbg_transport::{NetSpec, SerialSpec, Spec};
@@ -29,6 +32,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
+        settings_path: Some(settings_file("page-session")),
         ui: Default::default(),
         pages: vec![
             Spec::Serial(SerialSpec {
@@ -61,6 +65,7 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
+        settings_path: Some(settings_file("page-session")),
         ui: Default::default(),
         pages,
     })
@@ -186,10 +191,10 @@ async fn pages_reports_a_send_receive_page_truthfully() {
     assert_eq!(page.plugin, "send_receive");
     assert_eq!(page.conn_type, "tcp-server");
     assert!(page.target.starts_with("127.0.0.1:"), "{}", page.target);
-    // 接收字符集默认 GBK（旧版 rx_encoding 的初值）；screen 是接收日志的尾部，
-    // 随票 13 落地；send 的发送路径在票 14。
+    // 接收字符集默认 GBK（旧版 rx_encoding 的初值）；send 的发送路径和 screen 的
+    // 接收日志尾部都落地了（票 13/14），supported 报全量（旧版两页同款）。
     assert_eq!(page.charset, "gbk");
-    assert_eq!(page.supported, ["recv", "screen"]);
+    assert_eq!(page.supported, ["send", "recv", "screen"]);
     assert_eq!(page.state, PageState::Open);
     assert_eq!(page.clients, Vec::<String>::new());
     assert_eq!((page.rx_count, page.tx_count), (0, 0), "新页面零计数");
@@ -312,6 +317,10 @@ async fn an_unknown_method_error_lists_every_method_name() {
         "update_options",
         "clear_counters",
         "disconnect_client",
+        "get_settings",
+        "set_settings",
+        "list_serial_ports",
+        "list_addresses",
         "ping",
     ] {
         assert!(error.contains(method), "{error} 里没有 {method}");
@@ -1246,30 +1255,6 @@ async fn reconnecting_keeps_the_screen_until_the_target_changes() {
     fixture.instance.shutdown().await;
 }
 
-#[tokio::test]
-async fn send_on_a_send_receive_page_is_an_error_not_silently_ignored() {
-    // 网络连接归收发页（旧版只有收发页有网络模式）。
-    let instance = start_with(vec![Spec::TcpServer(NetSpec {
-        host: "127.0.0.1".into(),
-        port: 0,
-    })])
-    .await;
-    let client = LocalClient::connect(instance.addr(), instance.token())
-        .await
-        .unwrap();
-
-    // 命令路由按种类分发：收发页的发送路径在票 14 落，给错命令报错而不是静默忽略。
-    let error = call_err(
-        &client,
-        "send",
-        serde_json::json!({ "page": "gui:0", "text": "hi" }),
-    )
-    .await;
-    assert!(error.contains("收发页"), "{error}");
-
-    instance.shutdown().await;
-}
-
 // ---- 收发页的接收路径（票 13）：分片合并、显示日志、自动换行、暂停、计数 ----
 
 use dbg_core::wire::{
@@ -2041,6 +2026,567 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
             .position(|(a, b)| a != b);
         panic!("推送不重复不跳字失守：长度相同内容不同，第一个差异在 {mismatch:?}");
     }
+
+    instance.shutdown().await;
+}
+
+// ---- 收发页的发送路径（票 14）：填发送框再点发送，人在界面上看得见 ----
+
+impl Board {
+    /// 板子那一头收页面发来的字节，收满 `n` 个才回来。
+    async fn read(&mut self, n: usize) -> Vec<u8> {
+        use tokio::io::AsyncReadExt;
+        let mut buf = vec![0u8; n];
+        tokio::time::timeout(WAIT, self.stream.read_exact(&mut buf))
+            .await
+            .expect("等页面发送超时")
+            .expect("读页面的发送断了");
+        buf
+    }
+}
+
+#[tokio::test]
+async fn send_on_a_send_receive_page_fills_the_box_and_walks_the_interface_send_path() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 旧断言「AI 发送成功」：AT+TEST(7 字节) + \r\n = 9。append_newline 等同勾上
+    // 发送框的回车选项，收发页补的是 \r\n（终端页才是 \r）。
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "AT+TEST", "append_newline": true }),
+    )
+    .await;
+    assert_eq!(result["sent"], 9);
+    assert_eq!(result["note"], "内容已填入发送框并按界面当前设置发送");
+    assert_eq!(board.read(9).await, b"AT+TEST\r\n");
+
+    // 旧断言「TX 日志记录了 AI 的发送」：日志模式（默认开）下发送路径自己回显
+    // TX 行，格式与界面一致。
+    let line = event_text(next_event(&mut ui).await);
+    assert!(
+        line.contains("] [TX][GBK]AT+TEST\n"),
+        "TX 行格式与界面一致：{line}"
+    );
+
+    // sent 是发送前后的计数差：页面状态里看得见。
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.tx_count, 9);
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn text_send_walks_the_interface_escape_parsing() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // AI 文本走界面同一套转义解析（旧 _send 对文本总把转义勾上）：\n 变成真的换行。
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "A\\nB" })).await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, b"A\nB");
+
+    // \\xHH 也认（04 的转义向量接进了发送路径）。
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "\\x41BC" }),
+    )
+    .await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, b"ABC");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn hex_send_backfills_the_display_format_into_the_box() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+    // 日志模式关：AI 补行的正文就是发送框原文，正好拿来当发送框的观察点。
+    set_options(&client, options("gui:0", json!({ "log_mode": false }))).await;
+
+    // `0xaa,0xb 5`、单字符补零都能认（旧版 parse_hex_text 的输入自由度）；
+    // 发送框里回填的是显示格式 `AA 0B 05`。
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "hex": "0xaa,0xb 5" }),
+    )
+    .await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, [0xAA, 0x0B, 0x05]);
+    let line = event_text(next_event(&mut ui).await);
+    assert!(
+        line.contains("] [TX][GBK]AA 0B 05"),
+        "补行正文是回填后的发送框：{line}"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn ai_sends_leave_exactly_one_tx_line_whether_log_mode_is_on_or_off() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 日志模式（默认开）：do_send 自己回显 TX 行，不重复补。
+    call(&client, "send", json!({ "page": "gui:0", "text": "hi" })).await;
+    assert_eq!(board.read(2).await, b"hi");
+    assert!(
+        event_text(next_event(&mut ui).await).contains("] [TX][GBK]hi\n"),
+        "日志模式的回显行"
+    );
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "日志模式开时不重复补行"
+    );
+
+    // 日志模式关：发送路径不回显，send 补一行（旧 _send 的补行规则），
+    // AI 的指令必须留在界面日志里供人核对。
+    set_options(&client, options("gui:0", json!({ "log_mode": false }))).await;
+    call(&client, "send", json!({ "page": "gui:0", "text": "yo" })).await;
+    assert_eq!(board.read(2).await, b"yo");
+    assert!(
+        event_text(next_event(&mut ui).await).contains("] [TX][GBK]yo\n"),
+        "日志模式关时补的 TX 行"
+    );
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "只补一行"
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn checksum_options_append_into_the_send_path() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 累加和：`41 42` 出去带 `83`（04 的 SUM8 向量接进发送路径）。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_checksum": "sum8" })),
+    )
+    .await;
+    let result = call(&client, "send", json!({ "page": "gui:0", "hex": "41 42" })).await;
+    assert_eq!(result["sent"], 3, "校验字节也算进实发");
+    assert_eq!(board.read(3).await, [0x41, 0x42, 0x83]);
+
+    // CRC16 Modbus，低字节在前（04 的向量）。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_checksum": "crc16-modbus" })),
+    )
+    .await;
+    call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "hex": "01 03 00 00 00 02" }),
+    )
+    .await;
+    assert_eq!(
+        board.read(8).await,
+        [0x01, 0x03, 0x00, 0x00, 0x00, 0x02, 0xC4, 0x0B]
+    );
+
+    // 选自定义：勾了校验但不追加。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_checksum": "custom" })),
+    )
+    .await;
+    call(&client, "send", json!({ "page": "gui:0", "hex": "41 42" })).await;
+    assert_eq!(board.read(2).await, [0x41, 0x42]);
+
+    // 关掉校验回到原样。
+    set_options(&client, options("gui:0", json!({ "send_checksum": "off" }))).await;
+    call(&client, "send", json!({ "page": "gui:0", "hex": "41" })).await;
+    assert_eq!(board.read(1).await, [0x41]);
+
+    instance.shutdown().await;
+}
+
+// ---- 循环发送（票 14）：按周期真发、没连接被拒、连接断开自停 ----
+
+impl Board {
+    /// 窗口时间内一次一次收，直到安静或超时，回来收到几个字节。
+    async fn drain(&mut self, window: Duration) -> usize {
+        use tokio::io::AsyncReadExt;
+        let mut total = 0;
+        let deadline = tokio::time::Instant::now() + window;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return total;
+            }
+            let mut buf = [0u8; 2];
+            match tokio::time::timeout(left, self.stream.read_exact(&mut buf)).await {
+                Ok(Ok(_)) => total += 2,
+                _ => return total,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn loop_send_really_sends_at_the_period_and_stops_cleanly() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 填发送框并开循环，周期给最小值 10 毫秒：实测按周期真发。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_text": "hi", "autosend": true, "autosend_interval_ms": 10 }),
+        ),
+    )
+    .await;
+    let received = board.drain(Duration::from_millis(200)).await;
+    assert!(
+        received >= 6,
+        "10 毫秒周期 200 毫秒里该有 3 发以上：{received}"
+    );
+
+    // 停得干净：关掉之后，顶多在路上还剩一发，随后再无字节。
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+    let _leftover = board.drain(Duration::from_millis(200)).await;
+    let quiet = board.drain(Duration::from_millis(300)).await;
+    assert_eq!(quiet, 0, "停了之后不该再发");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_send_side_options_are_page_state_and_the_loop_sends_by_them() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 界面（M4）经命令改选项，不直接改控件：HEX 模式 + 自动回车下，发送框里的
+    // "41 42" 按选项解析成字节再补 \r\n（一发 5 字节）。收 25 字节（5 发的量），
+    // 起点落在哪一发都行，字节流必须按 5 字节周期重复。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({
+                "send_text": "41 42", "send_hex": true, "send_newline": true,
+                "autosend": true, "autosend_interval_ms": 10,
+            }),
+        ),
+    )
+    .await;
+    let got = board.read(25).await;
+    let want = b"AB\r\n";
+    assert!(
+        got.iter()
+            .enumerate()
+            .all(|(i, b)| *b == want[i % want.len()]),
+        "HEX 解析 + 回车选项都在路径里：{:02X?}",
+        got
+    );
+    // 停一拍再换选项，别让 10 毫秒的下一发跟断言抢跑。
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+    let _leftover = board.drain(Duration::from_millis(200)).await;
+
+    // 换回 ASCII、关掉回车和转义：发送框里的 \n 原样出去，不解析（一发 4 字节）。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({
+                "send_text": "A\\nB", "send_hex": false,
+                "send_newline": false, "send_escape": false,
+                "autosend": true, "autosend_interval_ms": 10,
+            }),
+        ),
+    )
+    .await;
+    let got = board.read(24).await;
+    let want = b"A\\nB";
+    assert!(
+        got.iter()
+            .enumerate()
+            .all(|(i, b)| *b == want[i % want.len()]),
+        "转义关了就原样发：{:02X?}",
+        got
+    );
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_illegal_loop_interval_falls_back_to_3000_not_the_old_200() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 附录 C 第 4 条的行为修正：周期非法回默认 3000（旧版回 200 会狂发）。
+    // 回退值是行为：3000 毫秒的第一发在 400 毫秒的观察窗里不该出现。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_text": "hi", "autosend": true, "autosend_interval_ms": 0 }),
+        ),
+    )
+    .await;
+    let received = board.drain(Duration::from_millis(400)).await;
+    assert_eq!(received, 0, "非法周期回退 3000，观察窗里不该发：{received}");
+
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+    let _ = board.drain(Duration::from_millis(100)).await;
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn loop_send_stops_by_itself_when_the_connection_drops() {
+    // 串口收发页对着一块伪终端板子：拔掉板子（连接出错）循环必须自停。
+    let board = PtyPair::open().unwrap();
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", json!({})).await;
+    call(
+        &client,
+        "connect",
+        json!({
+            "page": "gui:0",
+            "device": board.slave_path().to_string_lossy(),
+            "open": true,
+        }),
+    )
+    .await;
+    wait_until_page(&client, "串口收发页连上", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+
+    // 开循环（10 毫秒），确认在发。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_text": "hi", "autosend": true, "autosend_interval_ms": 10 }),
+        ),
+    )
+    .await;
+    assert!(board.read(2, WAIT).await.unwrap() == b"hi", "循环在发");
+
+    // 板子整个没了（拔出）：页面回到已关闭，循环自停。
+    drop(board);
+    wait_until_page(&client, "串口拔出", |page| {
+        page.state == PageState::Closed
+    })
+    .await;
+
+    // 换一块新板子重连：没有重新开循环，就不该再有数据。
+    let fresh = PtyPair::open().unwrap();
+    call(
+        &client,
+        "connect",
+        json!({
+            "page": "gui:0",
+            "device": fresh.slave_path().to_string_lossy(),
+            "open": true,
+        }),
+    )
+    .await;
+    wait_until_page(&client, "重连回已打开", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+    let fresh_board = fresh;
+    // 300 毫秒里读不到一个字节才对：读到了就是循环没停。
+    let quiet = fresh_board.read(1, Duration::from_millis(300)).await;
+    assert!(
+        quiet.is_err(),
+        "连接断开循环自停：重连后不该自己接着发（读到 {:?}）",
+        quiet
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn enabling_loop_send_without_a_connection_is_rejected_with_the_reason() {
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", json!({})).await;
+
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "autosend": true }),
+    )
+    .await;
+    assert_eq!(error, "请先打开连接再启用循环发送");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_file_source_sends_raw_bytes_and_gates_on_the_path() {
+    let (instance, addr, client, mut ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 路径未选时开启被拒绝（旧版取消选文件则不勾选，这里接口层返回错误）。
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": true }),
+    )
+    .await;
+    assert_eq!(error, "请先选择数据源文件");
+
+    // 选一个二进制文件（临时目录），开启文件数据源：send 发文件原始字节，
+    // 发送框的 text 参数被盖过（旧 do_send 的文件分支不走发送框）。
+    let dir = std::env::temp_dir().join(format!("dbg-port-t14-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("payload.bin");
+    std::fs::write(&path, [0xFF, 0x00, b'H']).unwrap();
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_path": path.to_string_lossy() })),
+    )
+    .await;
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_source": true })),
+    )
+    .await;
+
+    let result = call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "被盖过" }),
+    )
+    .await;
+    assert_eq!(result["sent"], 3);
+    assert_eq!(board.read(3).await, [0xFF, 0x00, b'H']);
+
+    // TX 行的正文是文件的 HEX 显示（旧 do_send 对文件源 sent = to_hex_display(data)）。
+    let line = event_text(next_event(&mut ui).await);
+    assert!(line.contains("] [TX][GBK]FF 00 48\n"), "{line}");
+
+    // 空文件得到提示（旧版状态栏「文件内容为空」，接口这层返回错误）。
+    let empty = dir.join("empty.bin");
+    std::fs::write(&empty, b"").unwrap();
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_file_path": empty.to_string_lossy() }),
+        ),
+    )
+    .await;
+    let error = call_err(&client, "send", json!({ "page": "gui:0", "text": "x" })).await;
+    assert_eq!(error, "文件内容为空");
+
+    // 取消选择后数据源回到未勾选语义：关掉连路径一起清（旧 on_send_file_toggled(False)），
+    // 再开就被拒。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_source": false })),
+    )
+    .await;
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": true }),
+    )
+    .await;
+    assert_eq!(error, "请先选择数据源文件");
+
+    // 数据源关了之后 send 回到发送框语义。
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "back" })).await;
+    assert_eq!(result["sent"], 4);
+    assert_eq!(board.read(4).await, b"back");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancelling_the_file_choice_unchecks_the_file_source() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    let dir = std::env::temp_dir().join(format!("dbg-port-t14-cancel-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("payload.bin");
+    std::fs::write(&path, [0xAA, 0xBB]).unwrap();
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_file_path": path.to_string_lossy(), "send_file_source": true }),
+        ),
+    )
+    .await;
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "x" })).await;
+    assert_eq!(result["sent"], 2);
+    assert_eq!(board.read(2).await, [0xAA, 0xBB]);
+
+    // 界面上取消选文件（路径给空串）：勾跟着弹回、路径清掉，再开就要求重选。
+    set_options(&client, options("gui:0", json!({ "send_file_path": "" }))).await;
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": true }),
+    )
+    .await;
+    assert_eq!(error, "请先选择数据源文件");
+
+    // 数据源已回到未勾选：send 又走发送框。
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "back" })).await;
+    assert_eq!(result["sent"], 4);
+    assert_eq!(board.read(4).await, b"back");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_on_a_disconnected_send_receive_page_reports_it() {
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", json!({})).await;
+
+    let error = call_err(&client, "send", json!({ "page": "gui:0", "text": "hi" })).await;
+    assert_eq!(error, "收发页未连接");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_counts_nothing_when_a_tcp_server_page_has_no_clients() {
+    // 旧版 net.write 没有收件人时返回 0：数据不吃掉、不记账、也不回显 TX 行。
+    let (instance, _addr, client, mut ui, _probe) = start_sr().await;
+
+    let result = call(&client, "send", json!({ "page": "gui:0", "text": "hi" })).await;
+    assert_eq!(result["sent"], 0);
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert_eq!(page.tx_count, 0);
+    assert!(
+        event_within(&mut ui, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "没发出去就不留 TX 行"
+    );
 
     instance.shutdown().await;
 }

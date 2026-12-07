@@ -151,6 +151,7 @@ async fn run(args: ServeArgs, open_browser: bool) -> anyhow::Result<()> {
         listen: args.listen,
         pages,
         instance_dir: None,
+        settings_path: None,
         ui: dbg_app::UiAssets(ASSETS),
     })
     .await?;

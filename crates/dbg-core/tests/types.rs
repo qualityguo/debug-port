@@ -5,14 +5,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use dbg_core::settings::{Input, Net, Protocol, Settings, Tabs, Window};
 use dbg_core::wire::{
-    ClearCountersParams, ClearCountersResult, ClearScreenParams, ClearScreenResult,
-    ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DirEntry, DisconnectClientParams,
-    DisconnectClientResult, ListDirParams, ListDirResult, LogParams, LogResult, NewPageParams,
-    NewPageResult, PageId, PageInfo, PageState, PagesResult, ReadAtParams, ReadAtResult,
-    RecordKind, RecordParams, RecordResult, RecvParams, RecvResult, Request, Response,
-    ScreenParams, ScreenResult, SelectPathParams, SelectPathResult, SendParams, SendResult,
-    SetTermSizeParams, SetTermSizeResult, UpdateOptionsParams, UpdateOptionsResult,
+    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams,
+    ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DirEntry,
+    DisconnectClientParams, DisconnectClientResult, ListDirParams, ListDirResult, LogParams,
+    LogResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState, PagesResult,
+    ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
+    Request, Response, ScreenParams, ScreenResult, SelectPathParams, SelectPathResult,
+    SendChecksum, SendParams, SendResult, SerialPortInfo, SerialPortsResult, SetSettingsParams,
+    SetTermSizeParams, SetTermSizeResult, SettingsResult, UpdateOptionsParams, UpdateOptionsResult,
 };
 use ts_rs::TS;
 
@@ -65,6 +67,7 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<PagesResult>(generated("PagesResult"));
     check::<SendParams>(generated("SendParams"));
     check::<SendResult>(generated("SendResult"));
+    check::<SendChecksum>(generated("SendChecksum"));
     check::<RecvParams>(generated("RecvParams"));
     check::<RecvResult>(generated("RecvResult"));
     check::<ConnectParams>(generated("ConnectParams"));
@@ -97,5 +100,16 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<RecordResult>(generated("RecordResult"));
     check::<LogParams>(generated("LogParams"));
     check::<LogResult>(generated("LogResult"));
+    check::<SerialPortInfo>(generated("SerialPortInfo"));
+    check::<SerialPortsResult>(generated("SerialPortsResult"));
+    check::<AddressesResult>(generated("AddressesResult"));
+    check::<Settings>(generated("Settings"));
+    check::<Tabs>(generated("Tabs"));
+    check::<Net>(generated("Net"));
+    check::<Input>(generated("Input"));
+    check::<Window>(generated("Window"));
+    check::<Protocol>(generated("Protocol"));
+    check::<SettingsResult>(generated("SettingsResult"));
+    check::<SetSettingsParams>(generated("SetSettingsParams"));
     check::<serde_json::Value>(json_value_path());
 }

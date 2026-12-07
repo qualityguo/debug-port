@@ -11,7 +11,7 @@ use dbg_app::{Options, serve, testutil::instance_dir};
 use dbg_transport::testutil::PtyPair;
 use dbg_transport::{NetSpec, SerialSpec, Spec};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -31,9 +31,11 @@ fn temp_dir(prefix: &str) -> PathBuf {
 }
 
 async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
+    let settings_path = temp_dir("settings").join("settings.json");
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("record-files")),
+        settings_path: Some(settings_path),
         ui: Default::default(),
         pages,
     })
@@ -542,5 +544,96 @@ async fn log_returns_the_terminal_screen_with_the_old_note() {
         Some("终端页没有滚动历史日志,以上为当前屏幕;持续留档请在界面勾选「记录」")
     );
 
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn sent_frames_are_recorded_too_with_the_tx_direction_in_log_files() {
+    let (instance, _board, client) = start_sr().await;
+    let dir = temp_dir("tx");
+    let log_path = dir.join("tx.log");
+    let data_path = dir.join("tx_data.log");
+
+    // 日志文件：发送的帧也占一行，方向是 TX。
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": log_path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "log").await;
+    call(&client, "send", json!({ "page": "gui:0", "text": "HELLO" })).await;
+    let text = wait_for_file(&log_path, "TX 落盘", |text| text.contains("HELLO")).await;
+    record(&client, "gui:0", false, "log").await;
+    let line = text.lines().next().unwrap_or_default();
+    assert!(line.contains("] [TX][GBK]HELLO"), "带 TX 方向：{line}");
+
+    // 数据文件：发送文本原文，没有前缀。
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": data_path.to_string_lossy() }),
+    )
+    .await;
+    record(&client, "gui:0", true, "data").await;
+    call(&client, "send", json!({ "page": "gui:0", "text": "BYE" })).await;
+    let text = wait_for_file(&data_path, "TX 原始数据落盘", |text| {
+        text.contains("BYE")
+    })
+    .await;
+    record(&client, "gui:0", false, "data").await;
+    assert_eq!(text, "BYE\n");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_selected_path_is_the_same_state_as_the_file_data_source_path() {
+    let (instance, mut board, client) = start_sr().await;
+    let dir = temp_dir("shared-path");
+    let path = dir.join("payload.bin");
+    std::fs::write(&path, b"\x01\x02FILE").unwrap();
+
+    // select_path 选中的文件，正是文件数据源要读的那份。
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": true }),
+    )
+    .await;
+    call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "ignored" }),
+    )
+    .await;
+    let mut received = [0u8; 6];
+    board.read_exact(&mut received).await.unwrap();
+    assert_eq!(&received, b"\x01\x02FILE", "选中的路径就是数据源文件");
+
+    // 反过来：update_options 给的数据源路径也回写页面的选中路径。
+    call(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_source": false }),
+    )
+    .await;
+    let other = dir.join("other.bin");
+    let info = call(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "send_file_path": other.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(info["selected_path"], other.to_string_lossy().as_ref());
+
+    std::fs::remove_dir_all(&dir).ok();
     instance.shutdown().await;
 }

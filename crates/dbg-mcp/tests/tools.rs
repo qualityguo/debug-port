@@ -26,9 +26,12 @@ fn instance_dir() -> PathBuf {
 
 async fn start_an_instance_in(dir: &std::path::Path) -> (dbg_app::Instance, SshTestServer) {
     let board = SshTestServer::start().await.unwrap();
+    // 空闲退出关掉：这里测的是工具，不是生命周期（票 16）。
+    std::fs::write(dir.join("settings.json"), r#"{ "idle_exit_seconds": 0 }"#).unwrap();
     let instance = dbg_app::serve(dbg_app::Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(dir.to_path_buf()),
+        settings_path: Some(dir.join("settings.json")),
         ui: Default::default(),
         pages: vec![board.spec()],
     })
