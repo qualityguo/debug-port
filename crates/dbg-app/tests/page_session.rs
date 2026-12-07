@@ -11,6 +11,7 @@ use dbg_core::wire::{PageInfo, PageState};
 use dbg_transport::testutil::{PtyPair, SshTestServer};
 use dbg_transport::{NetSpec, SerialSpec, Spec};
 use serde_json::Value;
+use tokio::net::TcpStream;
 
 /// 另一头动作最多等这么久。
 const WAIT: Duration = Duration::from_secs(5);
@@ -674,7 +675,124 @@ async fn close_page_on_a_missing_page_is_an_error_not_a_crash() {
     fixture.instance.shutdown().await;
 }
 
-// ---- TCP Server 客户端、`read_at` 补字节：留给后续小步。
+// ---- TCP Server 的客户端列表与断开 ----
+
+/// 起一个只有一条 TCP Server 页的实例，返回实例和它的监听地址。
+async fn start_tcp_server_page() -> (dbg_app::Instance, std::net::SocketAddr, LocalClient) {
+    // 先找个没人用的端口再还回去（页面的 target 照旧版显示配置的地址）。
+    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let instance = start_with(vec![Spec::TcpServer(NetSpec {
+        host: "127.0.0.1".into(),
+        port,
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    let page = wait_until_page(&client, "TCP Server 监听就绪", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    assert_eq!(page.target, format!("127.0.0.1:{port}"));
+    (instance, addr, client)
+}
+
+#[tokio::test]
+async fn tcp_server_clients_show_up_in_the_page_state_and_can_be_disconnected() {
+    use tokio::io::AsyncWriteExt;
+
+    let (instance, addr, client) = start_tcp_server_page().await;
+
+    // 两个客户端连进来：客户端列表变化进页面状态，pages 里看得见。
+    let mut first = TcpStream::connect(addr).await.unwrap();
+    let mut second = TcpStream::connect(addr).await.unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let listed = loop {
+        let listed = pages(&client).await;
+        if listed[0].clients.len() == 2 {
+            break listed;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "客户端列表一直没进页面状态：{:?}",
+            listed[0].clients
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let peer = listed[0].clients[0].clone();
+
+    // 断开指定客户端：空串 = 全部（旧版 ipc.py/net.py 的约定）。
+    // 断开是异步收尾：回答是断开那一刻的列表，变化从 pages 里看。
+    call(
+        &client,
+        "disconnect_client",
+        serde_json::json!({ "page": "gui:0", "peer": peer }),
+    )
+    .await;
+    // 被踢的那头真的断了（写出错），页面上的列表也少了它。
+    first.flush().await.unwrap_or(());
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let clients = pages(&client).await[0].clients.clone();
+        if clients.len() == 1 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "被踢的客户端一直没从页面状态里走：{:?}",
+            clients
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        match first.write(b"x").await {
+            Err(_) => break,
+            Ok(_) => {}
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "被踢的客户端一直没看到断开"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // 空串断全部。
+    call(
+        &client,
+        "disconnect_client",
+        serde_json::json!({ "page": "gui:0", "peer": "" }),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        if pages(&client).await[0].clients.is_empty() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "客户端列表一直没清空"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // 断开不存在的对端不出错（回答里是此刻的列表，空的）。
+    let result = call(
+        &client,
+        "disconnect_client",
+        serde_json::json!({ "page": "gui:0", "peer": "127.0.0.1:1" }),
+    )
+    .await;
+    assert_eq!(result["clients"].as_array().map(Vec::len), Some(0));
+
+    instance.shutdown().await;
+    let _ = second; // second 只是占着一个客户端名额
+}
+
+// ---- `read_at` 补字节：留给后续小步。
 
 // ---- 类型化命令按页面种类分发 ----
 
