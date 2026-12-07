@@ -1,4 +1,5 @@
 // 界面连本地接口的那一层：握手、把流帧拼成字符、调方法。终端本身不在这里。
+import type { CoreEvent } from '../generated/CoreEvent'
 import type { Request } from '../generated/Request'
 import type { Response } from '../generated/Response'
 import { decodeFrame, encodeWrite, type Page, type StreamFrame } from './frame'
@@ -47,6 +48,8 @@ export class CoreConnection {
   /** 终端收到的字符。一帧可能只有半个字符，这里给的总是拼好的。 */
   onOutput: (text: string) => void = () => {}
   onStatus: (status: Status) => void = () => {}
+  /** 核心推过来的事件（票 13 的 page_log 起步）。文本帧没有 `id`、带 `event` 字段的就是。 */
+  onEvent: (event: CoreEvent) => void = () => {}
   /** 核心广播的清屏帧到了（只有盯着的那页会喊）：这个页面的屏幕被清了，
    *  字节流本身不动。界面（终端页）收到就清自己的画面。 */
   onClear: (page: Page) => void = () => {}
@@ -131,12 +134,21 @@ export class CoreConnection {
   private onMessage(data: string | ArrayBuffer | ArrayBufferView) {
     if (typeof data === 'string') {
       // 不是 JSON 的文本不会是回答。
-      let response: Response
+      let parsed: unknown
       try {
-        response = JSON.parse(data) as Response
+        parsed = JSON.parse(data) as unknown
       } catch {
         return
       }
+      if (typeof parsed !== 'object' || parsed === null) {
+        return
+      }
+      if ('event' in parsed) {
+        // 不是回答的文本帧是推送事件（wire/events.rs 的约定）：带 `event` 字段。
+        this.onEvent(parsed as CoreEvent)
+        return
+      }
+      const response = parsed as Response
       if (response.id !== null) {
         this.waiting.get(response.id)?.resolve(response)
         this.waiting.delete(response.id)

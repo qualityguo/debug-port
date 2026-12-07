@@ -1,0 +1,114 @@
+// 收发页自己的纯逻辑（票 20）。核心管语义（解码、HEX、校验、循环发送的判定），
+// 这里只放界面这一侧的规则：历史记忆、间隔与端口的校验、转义预加倍、显示裁剪、
+// 串口扫描提示、TX 行剥前缀。行为权威是旧代码（ADR 0004），向量见附录 A.3/B。
+
+/** 历史列表上限（旧版 `hosts[:8]`，与核心 settings 的 HISTORY_LIMIT 同值）。 */
+export const HISTORY_LIMIT = 8
+
+/**
+ * 历史记忆规则（旧版 send_receive 的三行）：去掉和本条相同的旧项、新的排最前、
+ * 最多 8 条。与核心 `remember_history` 同一条规则，历史写回 `set_settings`。
+ */
+export function rememberHistory(history: ReadonlyArray<string>, entry: string): string[] {
+  const out = history.filter((item) => item !== entry)
+  out.unshift(entry)
+  out.length = Math.min(out.length, HISTORY_LIMIT)
+  return out
+}
+
+/**
+ * 端口输入的拦法：1..=65535 的整数才算端口（「非法端口被拦」）。
+ * 合法返回数值，其余 null——调用方拦下这次连接并提示。
+ */
+export function parsePort(text: string): number | null {
+  if (!/^\d+$/.test(text)) {
+    return null
+  }
+  const port = Number(text)
+  return port >= 1 && port <= 65535 ? port : null
+}
+
+/** 周期类输入的合法范围与回退值（附录 A.3：默认 200/3000，范围 10..=3,600,000）。 */
+export interface IntervalRule {
+  min: number
+  max: number
+  fallback: number
+}
+
+/**
+ * 间隔输入落定：整数且在范围内用原值，否则回默认（非法回退由页面判——核心
+ * update_options 同样校验，这里先拦是为了让输入框 visibly 回到默认值）。
+ */
+export function intervalOr(text: string, rule: IntervalRule): number {
+  if (!/^\d+$/.test(text)) {
+    return rule.fallback
+  }
+  const value = Number(text)
+  return value >= rule.min && value <= rule.max ? value : rule.fallback
+}
+
+/**
+ * ASCII 发送、解析转义关着时，把反斜杠预加倍再交给核心：send 命令那条路
+ * 恒做一遍 parse_escapes（票 14 的 fill_text 语义），加倍后解析恰好还原原文，
+ * 字节与旧版「转义关着原样发」一致。转义开着时原样交。
+ */
+export function escapeForCore(text: string, escapeOn: boolean): string {
+  return escapeOn ? text : text.replaceAll('\\', '\\\\')
+}
+
+/**
+ * 显示文本超上限裁掉前一半（附录 A.3 的 MAX_TEXT_LEN 两百万，与核心 DisplayLog
+ * 同一条裁法）。核心已裁它自己那份日志，增量推送不受影响；界面攒的那份也要
+ * 对齐同一条规则，长时间开着界面才不卡。
+ *
+ * 快路径：UTF-16 长度不小于字符数，长度没超限就不用数。
+ */
+export function trimDisplay(text: string, maxChars: number): string {
+  if (text.length <= maxChars) {
+    return text
+  }
+  let count = 0
+  // 按码点数一遍（迭代器撕不开代理对），只为裁剪点找字符边界。
+  for (const _ch of text) {
+    void _ch
+    count++
+  }
+  if (count <= maxChars) {
+    return text
+  }
+  const cut = Math.floor(count / 2)
+  let index = 0
+  let seen = 0
+  for (const ch of text) {
+    if (seen === cut) {
+      break
+    }
+    index += ch.length
+    seen++
+  }
+  return text.slice(index)
+}
+
+/**
+ * 串口数量变化的状态栏提示。`previous` 是上一次扫描的数量，还没扫过是 null
+ * （第一次扫描不提示）；数量没变也不提示。
+ */
+export function serialScanNotice(previous: number | null, current: number): string | null {
+  if (previous === null || previous === current) {
+    return null
+  }
+  return `串口设备有变化：现在 ${current} 个`
+}
+
+/**
+ * 从一条 TX 日志行剥掉前缀拿正文。前缀形状（log_prefix.rs）：
+ * `[时:分:秒.毫秒] [TX][GBK]`，网络连接再加 `[对端] `。不是 TX 行返回 null
+ * （接收行、换行这类不能当发送原文用）。
+ */
+export function txBodyOf(line: string): string | null {
+  const match = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[TX\]\[(?:GBK|UTF8)\](?:\[[^\]]*\] )?/.exec(line)
+  return match === null ? null : line.slice(match[0].length)
+}
+
+/** 日志行前缀的形状（剥正文用），接收行同样适用。 */
+export const LOG_LINE_PREFIX = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[(?:RX|TX)\]\[(?:GBK|UTF8)\](?:\[[^\]]*\] )?/

@@ -2,14 +2,14 @@
 // 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice，
 // 触发源由 19/20 接）和「退出」入口（调 exit，核心收尾退出）。
 // 标签的交互语义（加号菜单、关闭确认、拖动、恢复）是票 19 的，这里是骨架。
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
 import type { PageInfo } from './generated/PageInfo'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { TerminalPage } from './shell/TerminalPage'
-import { SendReceivePage } from './shell/SendReceivePage'
+import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
 
 const STATUS_TEXT: Record<Status, string> = {
@@ -33,6 +33,8 @@ export default function App() {
     slot.onChange = setNotice
     return slot
   }, [])
+  // 页面（收发页、终端页）往状态栏送的临时提示都走这一个槽：新提示顶掉旧的。
+  const notify = useCallback((text: string) => notices.show(text), [notices])
   const connectionRef = useRef<CoreConnection | null>(null)
 
   // 外壳自己的连接：调方法用（页面列表、退出）。每个终端页有它自己的连接
@@ -54,8 +56,14 @@ export default function App() {
       setPages(list)
     }
     start().catch((error: unknown) => setProblem(`连不上核心：${String(error)}`))
+    // 页面状态核心里一直在变（连接三态、计数、客户端列表），接口还没有页面
+    // 列表事件（票 19 的重排一起落），外壳按旧版信号驱动的观感定时取：500 毫秒。
+    const poll = setInterval(() => {
+      start().catch(() => {})
+    }, 500)
 
     return () => {
+      clearInterval(poll)
       connectionRef.current = null
       connection.close()
     }
@@ -97,7 +105,7 @@ export default function App() {
           />
         )
       case 'send_receive':
-        return <SendReceivePage page={page} />
+        return <SendReceivePage page={page} token={token} active={active} notify={notify} />
       case 'unknown':
         return <p className="problem">页面种类「{page.plugin}」没有界面。</p>
     }

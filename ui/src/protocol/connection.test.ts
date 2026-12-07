@@ -263,3 +263,35 @@ describe('method calls', () => {
     await expect(answer).rejects.toThrow(/断了/)
   })
 })
+
+describe('events', () => {
+  it('hands push events (text frames without an id) to onEvent', () => {
+    const { connection, socket } = connect()
+    const events: unknown[] = []
+    connection.onEvent = (event) => events.push(event)
+
+    socket.receiveText(
+      JSON.stringify({ event: 'page_log', page: 1, seq: 3, text: '[12:00:00.000] [RX][GBK]hi\n' }),
+    )
+
+    expect(events).toEqual([
+      { event: 'page_log', page: 1, seq: 3, text: '[12:00:00.000] [RX][GBK]hi\n' },
+    ])
+  })
+
+  it('keeps event frames away from call answers and output', async () => {
+    const { connection, output, socket } = connect()
+    const events: unknown[] = []
+    connection.onEvent = (event) => events.push(event)
+    socket.open()
+    const answer = connection.call('ping', {})
+    await Promise.resolve()
+
+    socket.receiveText(JSON.stringify({ event: 'page_log', page: 2, seq: 1, text: 'x\n' }))
+    socket.receiveText(JSON.stringify({ id: 1, ok: true, result: { pong: true } }))
+
+    expect(await answer).toEqual({ id: 1, ok: true, result: { pong: true } })
+    expect(output).toEqual([])
+    expect(events).toEqual([{ event: 'page_log', page: 2, seq: 1, text: 'x\n' }])
+  })
+})
