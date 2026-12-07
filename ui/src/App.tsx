@@ -8,10 +8,12 @@ import type { Response } from './generated/Response'
 import type { PageInfo } from './generated/PageInfo'
 import type { CoreEvent } from './generated/CoreEvent'
 import type { Settings } from './generated/Settings'
+import type { ThemeResult } from './generated/ThemeResult'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
+import { applyTheme, resolveTheme, type ThemePreference } from './shell/theme'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
@@ -36,6 +38,12 @@ export default function App() {
   const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
   /** 第一份页面清单到手了：在这之前不写回设置，别把存着的 tabs 清成空。 */
   const [ready, setReady] = useState(false)
+  // 主题（票 23）：进程偏好（theme 方法的回答）加系统深浅色，折算出生效主题。
+  // 回答到手前按 system 对待——首屏就用系统的深浅色，不用等接口。
+  const [themePreference, setThemePreference] = useState<ThemePreference>('system')
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches,
+  )
 
   const notices = useMemo(() => {
     const slot = new NoticeSlot()
@@ -77,6 +85,14 @@ export default function App() {
       if (!answer.ok) {
         setProblem(`核心没有给出页面列表：${answer.error ?? '没说原因'}`)
         return
+      }
+      // 主题偏好（票 23）：进程定下的那份。失败的回答不拦页面——按 system 走。
+      const themeAnswer: Response = await connection.call('theme', {})
+      if (themeAnswer.ok) {
+        const result = themeAnswer.result as ThemeResult | null
+        if (result?.theme !== undefined) {
+          setThemePreference(result.theme)
+        }
       }
       const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
       // 重启后的初始选中：存下的 tabs.current 落回现在的清单（页面归核心重建，
@@ -131,6 +147,20 @@ export default function App() {
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
   }, [menuOpen])
+
+  // 系统深浅色实时跟随（票 23）：matchMedia 的 change 事件，不刷新就切。
+  // 进程强制（light/dark）时这段状态照样更新，折算那边不看它。
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+
+  // 生效主题落到根元素的 data-theme 上（CSS 只对 dark 覆盖，浅色是基准）。
+  useEffect(() => {
+    applyTheme(resolveTheme(themePreference, systemDark))
+  }, [themePreference, systemDark])
 
   // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
   // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。

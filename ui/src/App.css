@@ -1,12 +1,24 @@
-/* 外壳骨架（票 18）：标签栏、页面区、状态栏。配色沿用 M0 的深色占位——
-   浅色 Tabby 风与跟随系统是票 23 的主题票的事。 */
+/* 外壳样式（票 18 骨架）。配色自票 23 起走主题变量：浅色是基准（:root），
+   深色在 [data-theme='dark'] 覆盖；根元素的 data-theme 由 shell/theme.ts 折算
+   落上去（进程强制 + 系统深浅色）。主题是观感描述（浅色 Tabby 风），不是逐像素
+   复刻；好不好看由维护者人工验（docs/人工核对清单.md 的票 23 段）。 */
+
+:root {
+  --bg: #f6f7f8;
+  --text: #24292f;
+}
+
+[data-theme='dark'] {
+  --bg: #1e1e1e;
+  --text: #d4d4d4;
+}
 
 .shell {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #1e1e1e;
-  color: #d4d4d4;
+  background: var(--bg);
+  color: var(--text);
 }
 
 /* 标签栏：一个标签一个页面，加号在末尾；种类菜单锚在这里。 */
