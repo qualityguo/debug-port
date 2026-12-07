@@ -112,3 +112,50 @@ export function txBodyOf(line: string): string | null {
 
 /** 日志行前缀的形状（剥正文用），接收行同样适用。 */
 export const LOG_LINE_PREFIX = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[(?:RX|TX)\]\[(?:GBK|UTF8)\](?:\[[^\]]*\] )?/
+
+/**
+ * 分隔条（票 23）的最小高度：接收区（设置行加文本域）与发送区各自至少留这么多
+ * 像素，再怎么拖也不挤没。数值对着样式里两块的最小内容高度（App.css），放宽了
+ * 一点当余量。
+ */
+export const SPLITTER_MIN_RECV_PX = 140
+export const SPLITTER_MIN_SEND_PX = 120
+
+/**
+ * 拖动落定：拖出来的接收区高度夹在 [接收区最小, 容器高 - 发送区最小] 里，
+ * 容器太小时退到接收区最小（发送区那半边让它先委屈着）。小数取整——存进设置
+ * 的是整数（window/splitter 的 Vec<u32>），再取出来才不会差半个像素。
+ */
+export function clampSplitter(desired: number, containerHeight: number): number {
+  const rounded = Math.round(desired)
+  const maxRecv = Math.max(SPLITTER_MIN_RECV_PX, containerHeight - SPLITTER_MIN_SEND_PX)
+  return Math.min(Math.max(rounded, SPLITTER_MIN_RECV_PX), maxRecv)
+}
+
+/** 设置里 `window/splitter` 的形状：[接收区高度, 发送区高度]，像素（旧键 window/*）。 */
+export interface SplitterHeights {
+  recv: number
+  /** 存档里没有的半边（只有一格的旧档、手改的文件）：发送区照布局自己的走法。 */
+  send: number | null
+}
+
+/**
+ * 读设置：第一格是接收区高度，正整数才算数；空表、零、负数、小数都不认，
+ * 返回 null——页面照默认布局走（接收区吃掉剩下的空间）。
+ */
+export function splitterFromSettings(splitter: number[] | undefined): SplitterHeights | null {
+  const recv = splitter?.[0]
+  if (recv === undefined || !Number.isInteger(recv) || recv <= 0) {
+    return null
+  }
+  const send = splitter?.[1]
+  return {
+    recv,
+    send: send !== undefined && Number.isInteger(send) && send > 0 ? send : null,
+  }
+}
+
+/** 写设置：两个高度凑一对存档（旧版 QSplitter 存的就是两段的尺寸）。 */
+export function splitterToSettings(recv: number, send: number): [number, number] {
+  return [Math.round(recv), Math.round(send)]
+}
