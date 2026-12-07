@@ -467,9 +467,10 @@ impl PageSession {
         &mut self,
         params: &dbg_core::wire::UpdateOptionsParams,
     ) -> Result<Value, String> {
+        let connected = self.is_busy();
         match &mut self.kind {
             PageKind::SendReceive { sr, .. } => {
-                sr.set_options(params)?;
+                sr.set_options(params, connected)?;
                 Ok(Value::Null) // 调用方拿页面信息当回答
             }
             PageKind::Terminal { .. } => Err("终端页没有收发页的选项".to_owned()),
@@ -518,10 +519,17 @@ impl PageSession {
         }
     }
 
-    /// 到点的定时器（合并窗口、自动换行）。核心的 select 睡到最早的那个。
+    /// 到点的定时器（合并窗口、自动换行、循环发送）。核心的 select 睡到最早的那个。
     pub fn fire_timers(&mut self, now: tokio::time::Instant) {
+        let mut autosend_due = false;
         if let PageKind::SendReceive { sr, .. } = &mut self.kind {
             sr.fire_timers(now);
+            autosend_due = sr.take_autosend_due(now);
+        }
+        if autosend_due {
+            // 循环发送走与人工点击同一条发送路径；这一下做不动（连接刚好断了、
+            // 内容空了）就悄悄跳过，周期照旧转到被关掉（旧 QTimer 的语义）。
+            let _ = self.do_send();
         }
     }
 
@@ -850,6 +858,8 @@ impl PageSession {
         }
         if let PageKind::SendReceive { sr, .. } = &mut self.kind {
             sr.flush_burst();
+            // 旧 close_port：关连接先取消循环发送，勾也弹回。
+            sr.stop_autosend();
         }
         self.phase = Phase::Closed { reason: None };
         self.clients.clear();
@@ -890,6 +900,10 @@ impl PageSession {
 
     /// 连接守护报上来：连接废了（串口拔出、远端断开、没接通）。页面带回已关闭并留原因。
     pub fn note_closed(&mut self, reason: String) {
+        // 连接断了循环发送自停（旧 on_serial_error → close_port 的弹回）。
+        if let PageKind::SendReceive { sr, .. } = &mut self.kind {
+            sr.stop_autosend();
+        }
         self.phase = Phase::Closed {
             reason: Some(reason),
         };

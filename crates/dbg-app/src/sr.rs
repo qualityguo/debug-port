@@ -26,6 +26,11 @@ pub const MAX_TEXT_LEN: usize = 2_000_000;
 pub const WRAP_INTERVAL_DEFAULT_MS: u32 = 200;
 pub const WRAP_INTERVAL_MIN_MS: u32 = 10;
 pub const WRAP_INTERVAL_MAX_MS: u32 = 3_600_000;
+/// 循环发送周期：默认 3000 毫秒，合法范围同自动换行。非法回默认 3000
+/// （附录 C 第 4 条的行为修正：旧版回 200 是笔误）。
+pub const AUTOSEND_INTERVAL_DEFAULT_MS: u32 = 3000;
+pub const AUTOSEND_INTERVAL_MIN_MS: u32 = 10;
+pub const AUTOSEND_INTERVAL_MAX_MS: u32 = 3_600_000;
 /// 默认字符集（旧版两个编码下拉框的初值）。
 pub const DEFAULT_CHARSET: &str = "gbk";
 
@@ -114,6 +119,12 @@ pub struct SrState {
     send_newline: bool,
     /// 发送框内容。人打字由界面（M4）经选项命令同步，send 命令也写它。
     send_edit: String,
+    /// 循环发送开着没有。周期在开启那一刻定死（旧 QTimer::start 的语义），
+    /// 之后改周期输入框（选项）不影响跑着的循环，重开才换。
+    autosend: bool,
+    autosend_interval_ms: u32,
+    /// 循环发送的下一发时刻；停止即摘。
+    autosend_deadline: Option<Instant>,
 
     // ---- 显示日志与它的定时器 ----
     log: DisplayLog,
@@ -150,6 +161,9 @@ impl SrState {
             send_checksum: SendChecksum::Off,
             send_newline: false,
             send_edit: String::new(),
+            autosend: false,
+            autosend_interval_ms: AUTOSEND_INTERVAL_DEFAULT_MS,
+            autosend_deadline: None,
             log: DisplayLog::default(),
             burst: BytesMut::new(),
             burst_peer: String::new(),
@@ -246,11 +260,11 @@ impl SrState {
 
     /// 下一个要醒的定时器，核心的 select 用它睡。
     pub fn next_deadline(&self) -> Option<Instant> {
-        match (self.burst_deadline, self.wrap_deadline) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) | (None, Some(a)) => Some(a),
-            (None, None) => None,
-        }
+        self.burst_deadline
+            .into_iter()
+            .chain(self.wrap_deadline)
+            .chain(self.autosend_deadline)
+            .min()
     }
 
     /// 追加进显示日志（旧 `_append_receive` 的换行规则）：
@@ -349,11 +363,36 @@ impl SrState {
         self.append_frame(format!("{prefix}{}", self.send_edit));
     }
 
+    /// 循环发送到点了：把下一次的上弦做掉，让调用方去发（旧 QTimer：间隔在
+    /// 开启那一刻定死，触发后按它重新上弦）。
+    pub fn take_autosend_due(&mut self, now: Instant) -> bool {
+        let Some(deadline) = self.autosend_deadline else {
+            return false;
+        };
+        if deadline > now {
+            return false;
+        }
+        self.autosend_deadline =
+            Some(now + Duration::from_millis(self.autosend_interval_ms as u64));
+        true
+    }
+
+    /// 循环发送停了（界面取消、连接断开随 close_port 弹回）：勾也去掉，定时器摘掉。
+    pub fn stop_autosend(&mut self) {
+        self.autosend = false;
+        self.autosend_deadline = None;
+    }
+
     // ---- 选项与字符集 ----
 
     /// 收发页的选项更新。字符集切换前先把旧编码攒着的字节按旧编码落盘
-    /// （旧 `_set_encoding` 的做法），再换解码器。
-    pub fn set_options(&mut self, options: &UpdateOptionsParams) -> Result<(), String> {
+    /// （旧 `_set_encoding` 的做法），再换解码器。`connected` 是页面此刻连着没有：
+    /// 循环发送没连接时开启被拒绝（旧版弹回勾选框），这个判定归会话那层带进来。
+    pub fn set_options(
+        &mut self,
+        options: &UpdateOptionsParams,
+        connected: bool,
+    ) -> Result<(), String> {
         if let Some(hex) = options.hex {
             self.hex = hex;
         }
@@ -386,6 +425,41 @@ impl SrState {
         }
         if let Some(method) = options.send_checksum {
             self.send_checksum = method;
+        }
+        if let Some(on) = options.send_hex {
+            self.tx_hex = on;
+        }
+        if let Some(on) = options.send_newline {
+            self.send_newline = on;
+        }
+        if let Some(text) = &options.send_text {
+            self.send_edit = text.clone();
+        }
+        if let Some(ms) = options.autosend_interval_ms {
+            // 周期非法回默认 3000（附录 C 第 4 条的行为修正，旧版回 200）。
+            self.autosend_interval_ms =
+                if (AUTOSEND_INTERVAL_MIN_MS..=AUTOSEND_INTERVAL_MAX_MS).contains(&ms) {
+                    ms
+                } else {
+                    AUTOSEND_INTERVAL_DEFAULT_MS
+                };
+        }
+        if let Some(on) = options.autosend {
+            if on {
+                if !connected {
+                    return Err("请先打开连接再启用循环发送".to_owned());
+                }
+                if !self.autosend {
+                    // 已开着的不重启（旧版重复 setChecked(True) 不发信号）；
+                    // 周期用此刻校验过的值，开启那一刻定死。
+                    self.autosend = true;
+                    self.autosend_deadline = Some(
+                        Instant::now() + Duration::from_millis(self.autosend_interval_ms as u64),
+                    );
+                }
+            } else {
+                self.stop_autosend();
+            }
         }
         Ok(())
     }
@@ -476,13 +550,16 @@ mod tests {
     fn wrapping_sr(interval_ms: Option<u32>) -> SrState {
         let mut state = sr();
         state
-            .set_options(&dbg_core::wire::UpdateOptionsParams {
-                page: "gui:0".into(),
-                log_mode: Some(false),
-                wrap: Some(true),
-                wrap_interval_ms: interval_ms,
-                ..Default::default()
-            })
+            .set_options(
+                &dbg_core::wire::UpdateOptionsParams {
+                    page: "gui:0".into(),
+                    log_mode: Some(false),
+                    wrap: Some(true),
+                    wrap_interval_ms: interval_ms,
+                    ..Default::default()
+                },
+                true,
+            )
             .unwrap();
         state
     }
@@ -521,8 +598,86 @@ mod tests {
             rx_charset: Some("ebcdic".into()),
             ..Default::default()
         };
-        let error = state.set_options(&options).unwrap_err();
+        let error = state.set_options(&options, true).unwrap_err();
         assert_eq!(error, "不认识的字符集:ebcdic");
         assert_eq!(state.rx_charset(), "gbk");
+    }
+
+    // ---- 循环发送的周期校验（附录 C 第 4 条的行为修正：非法回 3000，不是 200） ----
+
+    use crate::sr::{
+        AUTOSEND_INTERVAL_DEFAULT_MS, AUTOSEND_INTERVAL_MAX_MS, AUTOSEND_INTERVAL_MIN_MS,
+    };
+
+    /// 周期存的是校验过的值：非法回默认 3000，边界值原样收下。
+    #[test]
+    fn illegal_loop_intervals_fall_back_to_3000_and_boundaries_are_kept() {
+        let mut state = sr();
+        for (given, expected) in [
+            (0, AUTOSEND_INTERVAL_DEFAULT_MS),
+            (9, AUTOSEND_INTERVAL_DEFAULT_MS),
+            (AUTOSEND_INTERVAL_MAX_MS + 1, AUTOSEND_INTERVAL_DEFAULT_MS),
+            (AUTOSEND_INTERVAL_MIN_MS, AUTOSEND_INTERVAL_MIN_MS),
+            (3000, 3000),
+            (AUTOSEND_INTERVAL_MAX_MS, AUTOSEND_INTERVAL_MAX_MS),
+        ] {
+            let options = dbg_core::wire::UpdateOptionsParams {
+                page: "gui:0".into(),
+                autosend_interval_ms: Some(given),
+                ..Default::default()
+            };
+            state.set_options(&options, true).unwrap();
+            assert_eq!(state.autosend_interval_ms, expected, "给的 {given}");
+        }
+    }
+
+    /// 没连接时开启被拒绝（旧版弹回勾选框，接口这层返回错误），开着也不上弦。
+    #[test]
+    fn enabling_loop_send_without_a_connection_is_rejected_and_leaves_no_timer() {
+        let mut state = sr();
+        let options = dbg_core::wire::UpdateOptionsParams {
+            page: "gui:0".into(),
+            autosend: Some(true),
+            ..Default::default()
+        };
+        let error = state.set_options(&options, false).unwrap_err();
+        assert_eq!(error, "请先打开连接再启用循环发送");
+        assert!(!state.autosend);
+        assert_eq!(state.next_deadline(), None, "没有定时器上弦");
+    }
+
+    /// 开启后定时器上弦，停了就摘掉；到点重新上弦。
+    #[test]
+    fn loop_send_timer_arms_on_enable_disarms_on_stop_and_rearms_when_due() {
+        let mut state = sr();
+        let options = dbg_core::wire::UpdateOptionsParams {
+            page: "gui:0".into(),
+            autosend: Some(true),
+            autosend_interval_ms: Some(10),
+            ..Default::default()
+        };
+        state.set_options(&options, true).unwrap();
+        assert!(state.autosend);
+        let now = Instant::now();
+        let armed = state.next_deadline().unwrap() - now;
+        assert!(
+            armed >= Duration::from_millis(5) && armed <= Duration::from_millis(15),
+            "周期 10 毫秒：{armed:?}"
+        );
+
+        // 没到点不触发；到点触发一次并按周期重新上弦（上弦用传入的时刻，纯函数）。
+        assert!(!state.take_autosend_due(now + Duration::from_millis(5)));
+        let due = now + Duration::from_millis(15);
+        assert!(state.take_autosend_due(due));
+        assert_eq!(
+            state.next_deadline(),
+            Some(due + Duration::from_millis(10)),
+            "触发后按周期重新上弦"
+        );
+
+        // 停止：勾也去掉，定时器摘掉（旧 close_port 的弹回）。
+        state.stop_autosend();
+        assert!(!state.autosend);
+        assert_eq!(state.next_deadline(), None);
     }
 }

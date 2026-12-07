@@ -2204,6 +2204,229 @@ async fn checksum_options_append_into_the_send_path() {
     instance.shutdown().await;
 }
 
+// ---- 循环发送（票 14）：按周期真发、没连接被拒、连接断开自停 ----
+
+impl Board {
+    /// 窗口时间内一次一次收，直到安静或超时，回来收到几个字节。
+    async fn drain(&mut self, window: Duration) -> usize {
+        use tokio::io::AsyncReadExt;
+        let mut total = 0;
+        let deadline = tokio::time::Instant::now() + window;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return total;
+            }
+            let mut buf = [0u8; 2];
+            match tokio::time::timeout(left, self.stream.read_exact(&mut buf)).await {
+                Ok(Ok(_)) => total += 2,
+                _ => return total,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn loop_send_really_sends_at_the_period_and_stops_cleanly() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 填发送框并开循环，周期给最小值 10 毫秒：实测按周期真发。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_text": "hi", "autosend": true, "autosend_interval_ms": 10 }),
+        ),
+    )
+    .await;
+    let received = board.drain(Duration::from_millis(200)).await;
+    assert!(
+        received >= 6,
+        "10 毫秒周期 200 毫秒里该有 3 发以上：{received}"
+    );
+
+    // 停得干净：关掉之后，顶多在路上还剩一发，随后再无字节。
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+    let _leftover = board.drain(Duration::from_millis(200)).await;
+    let quiet = board.drain(Duration::from_millis(300)).await;
+    assert_eq!(quiet, 0, "停了之后不该再发");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_send_side_options_are_page_state_and_the_loop_sends_by_them() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 界面（M4）经命令改选项，不直接改控件：HEX 模式 + 自动回车下，发送框里的
+    // "41 42" 按选项解析成字节再补 \r\n（一发 5 字节）。收 25 字节（5 发的量），
+    // 起点落在哪一发都行，字节流必须按 5 字节周期重复。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({
+                "send_text": "41 42", "send_hex": true, "send_newline": true,
+                "autosend": true, "autosend_interval_ms": 10,
+            }),
+        ),
+    )
+    .await;
+    let got = board.read(25).await;
+    let want = b"AB\r\n";
+    assert!(
+        got.iter()
+            .enumerate()
+            .all(|(i, b)| *b == want[i % want.len()]),
+        "HEX 解析 + 回车选项都在路径里：{:02X?}",
+        got
+    );
+    // 停一拍再换选项，别让 10 毫秒的下一发跟断言抢跑。
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+    let _leftover = board.drain(Duration::from_millis(200)).await;
+
+    // 换回 ASCII、关掉回车和转义：发送框里的 \n 原样出去，不解析（一发 4 字节）。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({
+                "send_text": "A\\nB", "send_hex": false,
+                "send_newline": false, "send_escape": false,
+                "autosend": true, "autosend_interval_ms": 10,
+            }),
+        ),
+    )
+    .await;
+    let got = board.read(24).await;
+    let want = b"A\\nB";
+    assert!(
+        got.iter()
+            .enumerate()
+            .all(|(i, b)| *b == want[i % want.len()]),
+        "转义关了就原样发：{:02X?}",
+        got
+    );
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_illegal_loop_interval_falls_back_to_3000_not_the_old_200() {
+    let (instance, addr, client, _ui, _probe) = start_sr().await;
+    let mut board = Board::connect(addr).await;
+
+    // 附录 C 第 4 条的行为修正：周期非法回默认 3000（旧版回 200 会狂发）。
+    // 回退值是行为：3000 毫秒的第一发在 400 毫秒的观察窗里不该出现。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_text": "hi", "autosend": true, "autosend_interval_ms": 0 }),
+        ),
+    )
+    .await;
+    let received = board.drain(Duration::from_millis(400)).await;
+    assert_eq!(received, 0, "非法周期回退 3000，观察窗里不该发：{received}");
+
+    set_options(&client, options("gui:0", json!({ "autosend": false }))).await;
+    let _ = board.drain(Duration::from_millis(100)).await;
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn loop_send_stops_by_itself_when_the_connection_drops() {
+    // 串口收发页对着一块伪终端板子：拔掉板子（连接出错）循环必须自停。
+    let mut board = PtyPair::open().unwrap();
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", json!({})).await;
+    call(
+        &client,
+        "connect",
+        json!({
+            "page": "gui:0",
+            "device": board.slave_path().to_string_lossy(),
+            "open": true,
+        }),
+    )
+    .await;
+    wait_until_page(&client, "串口收发页连上", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+
+    // 开循环（10 毫秒），确认在发。
+    set_options(
+        &client,
+        options(
+            "gui:0",
+            json!({ "send_text": "hi", "autosend": true, "autosend_interval_ms": 10 }),
+        ),
+    )
+    .await;
+    assert!(board.read(2, WAIT).await.unwrap() == b"hi", "循环在发");
+
+    // 板子整个没了（拔出）：页面回到已关闭，循环自停。
+    drop(board);
+    wait_until_page(&client, "串口拔出", |page| {
+        page.state == PageState::Closed
+    })
+    .await;
+
+    // 换一块新板子重连：没有重新开循环，就不该再有数据。
+    let fresh = PtyPair::open().unwrap();
+    call(
+        &client,
+        "connect",
+        json!({
+            "page": "gui:0",
+            "device": fresh.slave_path().to_string_lossy(),
+            "open": true,
+        }),
+    )
+    .await;
+    wait_until_page(&client, "重连回已打开", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+    let mut fresh_board = fresh;
+    // 300 毫秒里读不到一个字节才对：读到了就是循环没停。
+    let quiet = fresh_board.read(1, Duration::from_millis(300)).await;
+    assert!(
+        quiet.is_err(),
+        "连接断开循环自停：重连后不该自己接着发（读到 {:?}）",
+        quiet
+    );
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn enabling_loop_send_without_a_connection_is_rejected_with_the_reason() {
+    let instance = start_empty().await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", json!({})).await;
+
+    let error = call_err(
+        &client,
+        "update_options",
+        json!({ "page": "gui:0", "autosend": true }),
+    )
+    .await;
+    assert_eq!(error, "请先打开连接再启用循环发送");
+
+    instance.shutdown().await;
+}
+
 #[tokio::test]
 async fn send_on_a_disconnected_send_receive_page_reports_it() {
     let instance = start_empty().await;

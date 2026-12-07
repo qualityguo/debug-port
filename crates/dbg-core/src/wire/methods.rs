@@ -324,6 +324,24 @@ pub struct UpdateOptionsParams {
     /// 解析转义：ASCII 发送时把 `\n`、`\xHH` 等解析成对应字节（04 的 parse_escapes）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_escape: Option<bool>,
+    /// 发送按 HEX（false = ASCII，旧版发送区的单选钮）。send 命令按参数类型定模式，
+    /// 这一项是人经界面（M4）改的。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_hex: Option<bool>,
+    /// 自动回车：发送末尾补 `\r\n`（收发页语义；终端页的 Enter 是 `\r`，见 send）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_newline: Option<bool>,
+    /// 发送框内容。人打字由界面（M4）经这里同步进核心，send 命令也写它；
+    /// 循环发送按它当下的内容发。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_text: Option<String>,
+    /// 循环发送。没连接时开启被拒绝（旧版弹回勾选框，接口这层返回错误）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosend: Option<bool>,
+    /// 循环周期毫秒。合法范围 10..=3,600,000；给了但出界按非法处理，回默认 3000
+    /// （附录 C 第 4 条的行为修正，旧版回 200）。周期在开启那一刻定死（旧 QTimer）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosend_interval_ms: Option<u32>,
     /// 自动校验方式（旧版发送设置的自动校验）。`off` 不追加；`custom` 勾了但不追加；
     /// 其余按所选方式在尾部补校验字节。
     #[serde(default, skip_serializing_if = "Option::is_none")]
