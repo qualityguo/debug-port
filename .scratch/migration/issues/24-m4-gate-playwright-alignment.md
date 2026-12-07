@@ -2,7 +2,7 @@
 
 **What to build:** M4 的收口票。不做新功能：把第 6 节对齐清单里属于 M4 的每一条对上 Playwright 场景或人工核对项，跑齐关卡，确认接口回归与量测不退化，打标签。
 
-**Blocked by:** 23.
+**Blocked by:** 23, 25.
 
 **Status:** ready-for-agent
 
