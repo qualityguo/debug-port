@@ -54,6 +54,18 @@ describe('write frames', () => {
   })
 })
 
+describe('clear frames', () => {
+  it('decodes the frame the core sends when the screen is cleared', () => {
+    const frame = decodeFrame(bytes('03 04 03 02 01'))
+
+    expect(frame).toEqual({ kind: 'clear', page: 0x01020304 })
+  })
+
+  it('refuses a frame too short to hold a clear header', () => {
+    expect(() => decodeFrame(bytes('03 04'))).toThrow(/太短/)
+  })
+})
+
 describe('bad frames', () => {
   it('refuses a frame too short to hold a stream header', () => {
     expect(() => decodeFrame(bytes('01 02 00 00'))).toThrow(/太短/)

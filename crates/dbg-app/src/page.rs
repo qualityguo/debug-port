@@ -9,7 +9,10 @@ use std::num::NonZeroU16;
 use bytes::Bytes;
 use dbg_core::hex::parse_hex_text;
 use dbg_core::tap::StreamLog;
-use dbg_core::wire::{ConnectParams, PageInfo, PageState, ScreenResult, SendParams, SendResult};
+use dbg_core::wire::{
+    ClearScreenParams, ClearScreenResult, ConnectParams, PageInfo, PageState, ScreenResult,
+    SendParams, SendResult,
+};
 use dbg_transport::{
     DataBits, Event, FlowControl, NetSpec, Parity, Peer, SerialSpec, Spec, SshSpec, StopBits,
 };
@@ -53,6 +56,8 @@ pub enum PageCommand {
     Send(SendParams),
     /// `screen`：读终端页的仿真屏幕。收发页的半边（接收日志尾部）在票 13 落。
     Screen,
+    /// `clear_screen`：清终端页的屏幕。已订阅外壳由核心广播清屏帧。
+    ClearScreen(ClearScreenParams),
 }
 
 /// 页面种类。收发页、终端页各自实现自己的命令集与信息（旧版 `_page_info`
@@ -303,6 +308,8 @@ pub struct PageSession {
     pub stream: StreamLog,
     /// TCP Server 页的存活客户端（"ip:port"），其他种类是空的。
     clients: Vec<String>,
+    /// 屏幕清过没有（清屏接口、换目标重开），核心把清屏通知广播完就摘走。
+    screen_cleared: bool,
 }
 
 impl PageSession {
@@ -315,6 +322,7 @@ impl PageSession {
             guard: None,
             stream: StreamLog::new(),
             clients: Vec::new(),
+            screen_cleared: false,
         }
     }
 
@@ -394,6 +402,25 @@ impl PageSession {
         match command {
             PageCommand::Send(params) => self.send(params, page_ref),
             PageCommand::Screen => self.screen(),
+            PageCommand::ClearScreen(params) => self.clear_screen(params),
+        }
+    }
+
+    /// `clear_screen`：核心屏幕清空（旧版右键菜单「清屏」的接口化）。清屏通知由
+    /// 核心广播给已订阅外壳（人和 AI 看到同一份），字节流本身不动。
+    /// 收发页没有屏幕。
+    fn clear_screen(&mut self, params: ClearScreenParams) -> Result<Value, String> {
+        match &mut self.kind {
+            PageKind::Terminal { term, .. } => {
+                **term = TermScreen::default();
+                self.screen_cleared = true;
+                Ok(json!(ClearScreenResult {
+                    cleared: params.page,
+                }))
+            }
+            PageKind::SendReceive { .. } => {
+                Err("只有终端页有屏幕，收发页没有 clear_screen".to_owned())
+            }
         }
     }
 
@@ -417,6 +444,11 @@ impl PageSession {
         if let PageKind::Terminal { term, .. } = &mut self.kind {
             term.feed(data);
         }
+    }
+
+    /// 核心看一眼：屏幕清过没有，看完摘走。摘完才广播，别的路径不会误报。
+    pub fn take_screen_cleared(&mut self) -> bool {
+        std::mem::take(&mut self.screen_cleared)
     }
 
     /// `send` 的终端页语义（旧版 ipc.py `_send` 的 send_bytes 路径，M0 原样迁入）：

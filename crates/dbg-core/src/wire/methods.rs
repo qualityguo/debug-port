@@ -250,3 +250,19 @@ pub struct ScreenResult {
     pub text: String,
     pub size: String,
 }
+
+/// `clear_screen` 的参数：清空终端页的核心屏幕。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearScreenParams {
+    pub page: PageRef,
+}
+
+/// `clear_screen` 的回答。已订阅外壳会同步收到一条清屏帧（[`Frame::Clear`]），
+/// 人和 AI 看到同一份；字节流本身不动。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearScreenResult {
+    /// 被清的页面 id，照参数里的写法。
+    pub cleared: PageRef,
+}

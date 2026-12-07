@@ -16,7 +16,7 @@ use bytes::Bytes;
 use dbg_core::hex::to_hex_display;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
+    ClearScreenParams, ClosePageParams, ClosePageResult, ConnectParams, DisconnectClientParams,
     DisconnectClientResult, Frame, NewPageParams, NewPageResult, PageId, PagesResult, ReadAtParams,
     ReadAtResult, RecvParams, RecvResult, Request, Response, ScreenParams, SendParams,
 };
@@ -77,8 +77,8 @@ pub enum ToCore {
 /// 送给外壳的东西。
 #[derive(Debug)]
 pub enum ToShell {
-    /// 页面字节流的一帧。
-    Stream(Frame),
+    /// 一条二进制帧：页面的字节流，或终端页的清屏通知。
+    Frame(Frame),
     /// 一条 JSON 文本，是一次方法调用的回答。
     Text(String),
 }
@@ -293,7 +293,20 @@ impl Core {
         };
 
         self.shells
-            .retain(|shell| shell.out.send(ToShell::Stream(frame.clone())).is_ok());
+            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
+    }
+
+    /// 屏幕清了：给每个外壳发一条清屏帧（页号照流帧的编法：位置 + 1）。
+    /// 字节流不动，这只是屏幕状态的通知。
+    fn broadcast_screen_clear(&mut self, key: PageKey) {
+        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
+            return;
+        };
+        let frame = Frame::Clear {
+            page: PageId(index as u32 + 1),
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
     }
 
     /// 外壳调用的方法。名字和语义沿用旧版 `ipc.py`。
@@ -311,6 +324,7 @@ impl Core {
             "send" => self.send(id, params),
             "recv" => self.recv(shell, id, params),
             "screen" => self.screen(id, params),
+            "clear_screen" => self.clear_screen(id, params),
             "connect" => return self.connect(id, params, reply),
             "new_page" => self.new_page(id, params),
             "close_page" => self.close_page(id, params),
@@ -319,7 +333,7 @@ impl Core {
             other => Response::error(
                 id,
                 format!(
-                    "未知方法: '{other}'(pages/send/recv/screen/connect/new_page/close_page/read_at/disconnect_client/ping)"
+                    "未知方法: '{other}'(pages/send/recv/screen/clear_screen/connect/new_page/close_page/read_at/disconnect_client/ping)"
                 ),
             ),
         };
@@ -384,6 +398,30 @@ impl Core {
         };
         match self.pages[index].command(PageCommand::Screen, &page_ref(index)) {
             Ok(result) => Response::ok(id, result),
+            Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// `clear_screen`：清空终端页的核心屏幕。已订阅外壳同步收到清屏帧
+    /// （界面照着清自己的显示，人和 AI 看到同一份）；字节流不动。
+    fn clear_screen(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ClearScreenParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return Response::error(id, format!("clear_screen 的参数不对：{error}")),
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => return Response::error(id, error),
+        };
+        let key = self.pages[index].key();
+        match self.pages[index].command(PageCommand::ClearScreen(params), &page_ref(index)) {
+            Ok(result) => {
+                // 命令真清了屏幕才广播；通知走在回答前面，外壳先清再收到回话。
+                if self.pages[index].take_screen_cleared() {
+                    self.broadcast_screen_clear(key);
+                }
+                Response::ok(id, result)
+            }
             Err(error) => Response::error(id, error),
         }
     }

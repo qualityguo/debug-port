@@ -993,7 +993,10 @@ async fn a_utf8_character_split_across_chunks_is_not_mojibake_on_the_screen() {
         text.contains("你好")
     })
     .await;
-    assert!(!text.contains('\u{fffd}'), "半个字符不该变成替换符：{text:?}");
+    assert!(
+        !text.contains('\u{fffd}'),
+        "半个字符不该变成替换符：{text:?}"
+    );
 
     // 字节流这边还是原始字节：两个分片按到达顺序原样在流上。
     let head = call(
@@ -1003,6 +1006,70 @@ async fn a_utf8_character_split_across_chunks_is_not_mojibake_on_the_screen() {
     )
     .await;
     assert_eq!(head["bytes"], 6);
+
+    fixture.instance.shutdown().await;
+}
+
+// ---- 清屏（票 12）：核心屏幕清空，已订阅外壳同步收到 ----
+
+/// 外壳收到的下一帧满足条件的帧（跳过其余的帧）。
+async fn next_frame_of(ws: &mut Ws, mut predicate: impl FnMut(&Frame) -> bool) -> Frame {
+    loop {
+        let message = tokio::time::timeout(WAIT, ws.next())
+            .await
+            .expect("等帧超时")
+            .expect("外壳断了")
+            .unwrap();
+        if let WsMessage::Binary(bytes) = message {
+            let frame = Frame::decode(bytes).expect("帧解得开");
+            if predicate(&frame) {
+                return frame;
+            }
+        }
+    }
+}
+
+/// 清屏：核心屏幕清空，已订阅外壳同步收到清屏帧，人和 AI 看到同一份；
+/// 字节流本身不动（原始字节还在，游标照常）。
+#[tokio::test]
+async fn clear_screen_empties_the_core_screen_and_reaches_the_subscribed_shells() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+    let mut watcher = connect_ws(&fixture.instance).await;
+
+    fixture.ssh_board.write(b"\x1b[32mroot@board:~# \x1b[0m");
+    wait_for_screen(&client, "gui:1", "提示符", |text| {
+        text.contains("root@board:~#")
+    })
+    .await;
+
+    let result = call(
+        &client,
+        "clear_screen",
+        serde_json::json!({ "page": "gui:1" }),
+    )
+    .await;
+    assert_eq!(result["cleared"], "gui:1");
+
+    // AI 那半边：核心屏幕真的空了。
+    let (text, _) = screen(&client, "gui:1").await;
+    assert_eq!(text, "");
+
+    // 人那半边：已订阅外壳同步收到一条清屏帧，页号照流帧的编法（位置 + 1）。
+    let frame = next_frame_of(&mut watcher, |frame| matches!(frame, Frame::Clear { .. })).await;
+    let Frame::Clear { page } = frame else {
+        panic!("该是清屏帧：{frame:?}");
+    };
+    assert_eq!(page.0, 2);
+
+    // 字节流不受清屏影响：原始字节还在，read_at 补字节照常。
+    let head = call(
+        &client,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 0, "max_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(head["bytes"], 23);
 
     fixture.instance.shutdown().await;
 }
