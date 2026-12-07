@@ -1,5 +1,5 @@
 # 一条命令跑完全部检查，提交前必须全绿。
-check: fmt clippy test deny ui-typecheck ui-lint ui-test ui-build
+check: fmt clippy test deny ui-typecheck ui-lint ui-test ui-build e2e
 
 fmt:
     cargo fmt --all --check
@@ -34,6 +34,12 @@ ui-test: ui-deps
 
 ui-build: ui-deps
     cd ui && npm run build
+
+# Playwright 对 serve 模式跑清单驱动的场景（票 18 立的地基，spec 接缝 3）。
+# 依赖次序有讲究：先 ui-build 出产物、再 cargo build 把产物嵌进可执行文件
+# （build.rs 盯着 ui/dist），最后驱动系统 Edge 起真 serve 实例。
+e2e: ui-deps ui-build build build-fake-board
+    cd ui && npx playwright test
 
 # M0 关卡的量测：生成 20 MB 数据、起假板子和核心、经无头 Edge 真实键入，
 # 量缺口、吞吐和回显延迟。口径自第 10 节第 16 条（2026-12-07 追认）用 release 构建。

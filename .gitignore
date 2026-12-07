@@ -1,1 +1,5 @@
 /target/
+node_modules/
+# Playwright 的现场痕迹（error context、报告）：机器产物，不入库。
+ui/test-results/
+ui/playwright-report/
