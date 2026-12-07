@@ -101,14 +101,27 @@ export function serialScanNotice(previous: number | null, current: number): stri
 }
 
 /**
- * 从一条 TX 日志行剥掉前缀拿正文。前缀形状（log_prefix.rs）：
- * `[时:分:秒.毫秒] [TX][GBK]`，网络连接再加 `[对端] `。不是 TX 行返回 null
- * （接收行、换行这类不能当发送原文用）。
+ * 发送框的读回观察：界面框当下的内容、上一次观察到的核心值、自己正在同步
+ * 路上的一份（null = 没有）。
  */
-export function txBodyOf(line: string): string | null {
-  const match = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[TX\]\[(?:GBK|UTF8)\](?:\[[^\]]*\] )?/.exec(line)
-  return match === null ? null : line.slice(match[0].length)
+export interface SendBoxEcho {
+  box: string
+  known: string
+  pending: string | null
 }
 
-/** 日志行前缀的形状（剥正文用），接收行同样适用。 */
-export const LOG_LINE_PREFIX = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[(?:RX|TX)\]\[(?:GBK|UTF8)\](?:\[[^\]]*\] )?/
+/**
+ * 页面状态报来新的 send_text（票 25：发送框绑定页面状态，替换 TX 行反推的
+ * 近似）：核心那份变了、又不是自己正在写的，就是别人（AI 或别的会话）写了
+ * 发送框——界面的框跟着走，观察值一起翻新。自己写的回声（值没变）或同步
+ * 在路上时报来的旧值不动。
+ */
+export function receiveSendText(echo: SendBoxEcho, incoming: string): SendBoxEcho {
+  if (echo.pending !== null) {
+    return echo // 自己的同步在路上：报来的多半是写之前的旧值，不跟
+  }
+  if (incoming === echo.known) {
+    return echo // 没变：自己 send/同步落地的回声
+  }
+  return { box: incoming, known: incoming, pending: null }
+}

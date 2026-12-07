@@ -1,10 +1,11 @@
-// 收发页（票 20）：连接区、接收区、发送区。界面只做两件事：显示状态、发送
+// 收发页（票 20/25）：连接区、接收区、发送区。界面只做两件事：显示状态、发送
 // 操作意图（ADR 0002）——语义都在核心（分片合并、日志模式、HEX、校验、循环
 // 发送），界面经 `connect`/`update_options`/`record`/`clear_counters`/
 // `disconnect_client` 表达意图，显示日志的增量经 page_log 事件进来。
 //
-// 连接区的四种类型表单是本地表单状态：核心侧的页面连接类型由启动参数/接口定
-// （M3 的 connect 只带 device/host/port），这里如实按所选类型发 connect。
+// 连接区的四种类型表单驱动 connect：类型、网络目标、串口全参数都进 connect
+// 参数（票 25 的接口语义，核心按它换型/建连接）。发送框绑定页面状态（核心的
+// send_text，票 25）：AI 经接口写的原文经轮询读回，界面不再靠 TX 行反推。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PageInfo } from '../../generated/PageInfo'
 import type { CoreEvent } from '../../generated/CoreEvent'
@@ -17,10 +18,11 @@ import { FileDialog } from '../FileDialog'
 import {
   escapeForCore,
   intervalOr,
+  receiveSendText,
   rememberHistory,
   serialScanNotice,
   trimDisplay,
-  txBodyOf,
+  type SendBoxEcho,
 } from './logic'
 
 /** 连接三态的文案（照核心 PageInfo.state 的三个值）。 */
@@ -79,6 +81,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // ---- 连接区的表单状态 ----
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
   const [device, setDevice] = useState('')
+  const [serialParams, setSerialParams] = useState({
+    baud: '115200',
+    dataBits: '8',
+    stopBits: '1',
+    parity: 'none',
+    flowControl: 'none',
+  })
   const [remoteHost, setRemoteHost] = useState('')
   const [port, setPort] = useState('')
   const [udpRemote, setUdpRemote] = useState('')
@@ -114,8 +123,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [txCharset, setTxCharset] = useState('gbk')
   const sendRef = useRef<HTMLTextAreaElement | null>(null)
   const sendTextRef = useRef('')
-  /** 自己点了发送的记号：下一条 TX 行是自己发的，不回显进发送框。 */
-  const selfSend = useRef(false)
+  /** 发送框的读回观察（票 25）：框内容、观察到的核心值、在路上的同步。 */
+  const echoRef = useRef<SendBoxEcho>({ box: '', known: '', pending: null })
 
   // ---- 右键菜单 ----
   const [menu, setMenu] = useState<{ x: number; y: number; target: 'rx' | 'tx' } | null>(null)
@@ -159,22 +168,54 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     [call, notify, page.id],
   )
 
-  // ---- 发送框内容同步进核心（节流）：循环发送按核心那份发 ----
+  // ---- 发送框：人打字经节流同步进核心（循环发送按核心那份发）；核心那份变了
+  // （AI 经接口写，票 25 的读回）经轮询的 page.send_text 跟过来。 ----
   const sendSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const adoptSendText = useCallback(
+  /** 只动框，不同步核心（页面状态读回用：观察值一起翻新）。 */
+  const setSendBox = useCallback((text: string) => {
+    setSendText(text)
+    sendTextRef.current = text
+  }, [])
+  const syncSendBox = useCallback(
     (text: string) => {
-      setSendText(text)
-      sendTextRef.current = text
+      setSendBox(text)
+      echoRef.current = { ...echoRef.current, pending: text }
       if (sendSyncTimer.current !== null) {
         clearTimeout(sendSyncTimer.current)
       }
       sendSyncTimer.current = setTimeout(() => {
         sendSyncTimer.current = null
-        void updateOptions({ send_text: sendTextRef.current })
+        void (async () => {
+          const answer = await call('update_options', {
+            page: page.id,
+            send_text: sendTextRef.current,
+          })
+          if (answer.ok) {
+            // 回答是改完之后的页面信息：观察值翻新，随后的轮询就是回声，不再动框。
+            const result = answer.result as { send_text?: string } | null
+            echoRef.current = {
+              box: sendTextRef.current,
+              known: result?.send_text ?? sendTextRef.current,
+              pending: null,
+            }
+          } else {
+            // 没写进去：核心还持着旧值（观察值不动），在路上的记号摘掉。
+            echoRef.current = { ...echoRef.current, pending: null }
+          }
+        })()
       }, SEND_TEXT_SYNC_MS)
     },
-    [updateOptions],
+    [call, page.id, setSendBox],
   )
+
+  // ---- 页面状态读回（票 25）：核心的发送框被别人（AI）写了，界面的框跟着走。 ----
+  useEffect(() => {
+    const next = receiveSendText(echoRef.current, page.send_text)
+    echoRef.current = next
+    if (next.box !== sendTextRef.current) {
+      setSendBox(next.box)
+    }
+  }, [page.send_text, setSendBox])
 
   // ---- 页面自己的连接：page_log 事件与这个页面的方法调用都走它 ----
   useEffect(() => {
@@ -189,20 +230,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
     const applyAppend = (text: string) => {
       setReceiveText((prev) => trimDisplay(prev + text, MAX_TEXT_LEN))
-      // TX 行回显发送框（人机共享屏幕）：AI 经接口发的原文，人在发送框里核对。
-      // 自己点的发送不回显——框里本来就是那份内容。
-      if (selfSend.current) {
-        selfSend.current = false
-        return
-      }
-      const lines = text.split('\n')
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const body = txBodyOf(lines[i] ?? '')
-        if (body !== null) {
-          adoptSendText(body)
-          return
-        }
-      }
     }
 
     const resync = async () => {
@@ -376,9 +403,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
       return
     }
-    // 打开之前先拦非法端口（「非法端口被拦」），拦下的不发请求。串口没有端口。
+    // 打开之前先拦非法输入（「非法端口被拦」，拦下的不发请求）。串口没有端口，
+    // 但波特率得是个正整数（旧版波特率框的等价拦截，核心也校验一遍）。
     let host = remoteHost
-    let portValue: number | null = null
+    let portValue = 0
     if (connType === 'udp') {
       const split = splitRemote(udpRemote)
       if (split === null) {
@@ -388,11 +416,21 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       host = split.host
       portValue = split.port
     } else if (connType !== 'serial') {
-      portValue = parsePortText(port)
+      const parsed = parsePortText(port)
+      if (parsed === null) {
+        notify('端口非法：端口必须是 1..65535 的整数')
+        return
+      }
+      portValue = parsed
     }
-    if (connType !== 'serial' && portValue === null) {
-      notify('端口非法：端口必须是 1..65535 的整数')
-      return
+    let baudValue = 115200
+    if (connType === 'serial') {
+      const parsed = parseBaudText(serialParams.baud)
+      if (parsed === null) {
+        notify('波特率非法：必须是正整数')
+        return
+      }
+      baudValue = parsed
     }
     // 记忆写回：主机进历史（≤8 条）、端口记着，下次启动表单还是它们。
     // 端口是 TCP 三种的输入（串口没有端口）；UDP 的端口长在远程主机字段里，
@@ -410,11 +448,19 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         setUdpHistory(value.net.udp_remotes)
       }
     })
-    const params: Record<string, unknown> = { page: page.id, open: true }
-    if (connType === 'serial' && device !== '') {
-      params.device = device
-    }
-    if (connType !== 'serial') {
+    // 类型与参数照表单进 connect（票 25 的接口语义）：核心按 conn_type 换型
+    // （换了型旧连接断）、按串口参数建连接、按 host/port 填网络目标。
+    const params: Record<string, unknown> = { page: page.id, conn_type: connType, open: true }
+    if (connType === 'serial') {
+      if (device !== '') {
+        params.device = device
+      }
+      params.baud = baudValue
+      params.data_bits = Number(serialParams.dataBits)
+      params.stop_bits = Number(serialParams.stopBits)
+      params.parity = serialParams.parity
+      params.flow_control = serialParams.flowControl
+    } else {
       params.host = connType === 'tcp-server' ? listenAddr : host
       params.port = portValue
     }
@@ -443,7 +489,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
   // ---- 发送（人点按钮 / Ctrl+Enter）：与人工点击同一条接口路（send 命令） ----
   const doSend = async () => {
-    selfSend.current = true
     const text = sendTextRef.current
     const params: Record<string, unknown> = {
       page: page.id,
@@ -453,12 +498,14 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     }
     const answer = await call('send', params)
     if (!answer.ok) {
-      selfSend.current = false // 没发出去，下一条 TX 行不是自己的
       if (answer.error !== null) {
         notify(answer.error)
       }
       return
     }
+    // 观察值翻新成这次发给核心的那份：随后的轮询是回声，不动框。HEX 发送核心
+    // 回填显示格式，轮询会把框对齐成显示格式（与接口语义一致）。
+    echoRef.current = { ...echoRef.current, known: String(params.text ?? params.hex ?? text) }
     const result = answer.result as { sent?: number } | null
     notify(`已发送 ${result?.sent ?? 0} 字节`)
   }
@@ -634,9 +681,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     })
   }, [updateOptions])
   const clearSend = useCallback(() => {
-    adoptSendText('')
-    void updateOptions({ send_text: '' })
-  }, [adoptSendText, updateOptions])
+    syncSendBox('')
+  }, [syncSendBox])
   const selectAllSend = useCallback(() => sendRef.current?.select(), [])
   const flipTxCharset = useCallback(() => {
     setTxCharset((prev) => {
@@ -762,35 +808,72 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </datalist>
             </label>
-            {/* 全参数表单。M3 的 connect 现在只带设备路径（波特率等无处可传），
-                连接按核心默认参数建立，控件如实显示生效值并禁用：接口补上参数
-                字段后解锁，表单结构先立在这里。 */}
-            <span className="conn-serial-params" title="connect 接口现只带设备路径，连接按核心默认参数建立；参数字段进接口后解锁">
+            {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。
+                默认 115200 8N1 无流控（旧版界面的默认值）。 */}
+            <span className="conn-serial-params">
               <label>
-                波特率 <input className="serial-baud" value="115200" readOnly disabled />
+                波特率{' '}
+                <input
+                  className="serial-baud"
+                  value={serialParams.baud}
+                  onChange={(event) =>
+                    setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
+                  }
+                />
               </label>
               <label>
                 数据位{' '}
-                <select className="serial-data-bits" disabled value="8">
-                  <option>8</option>
+                <select
+                  className="serial-data-bits"
+                  value={serialParams.dataBits}
+                  onChange={(event) =>
+                    setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
+                  }
+                >
+                  {['5', '6', '7', '8'].map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
                 </select>
               </label>
               <label>
                 停止位{' '}
-                <select className="serial-stop-bits" disabled value="1">
+                <select
+                  className="serial-stop-bits"
+                  value={serialParams.stopBits}
+                  onChange={(event) =>
+                    setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
+                  }
+                >
                   <option>1</option>
+                  <option>2</option>
                 </select>
               </label>
               <label>
                 校验{' '}
-                <select className="serial-parity" disabled value="无">
-                  <option>无</option>
+                <select
+                  className="serial-parity"
+                  value={serialParams.parity}
+                  onChange={(event) =>
+                    setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
+                  }
+                >
+                  <option value="none">无</option>
+                  <option value="odd">奇</option>
+                  <option value="even">偶</option>
                 </select>
               </label>
               <label>
                 流控{' '}
-                <select className="serial-flow-control" disabled value="无">
-                  <option>无</option>
+                <select
+                  className="serial-flow-control"
+                  value={serialParams.flowControl}
+                  onChange={(event) =>
+                    setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
+                  }
+                >
+                  <option value="none">无</option>
+                  <option value="rtscts">RTS-CTS</option>
+                  <option value="xonxoff">XON-XOFF</option>
                 </select>
               </label>
             </span>
@@ -1131,7 +1214,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           className="send-text"
           value={sendText}
           placeholder="要发送的内容（Ctrl+Enter 发送）"
-          onChange={(event) => adoptSendText(event.target.value)}
+          onChange={(event) => syncSendBox(event.target.value)}
           onContextMenu={(event) => {
             event.preventDefault()
             setMenu({ x: event.clientX, y: event.clientY, target: 'tx' })
@@ -1202,6 +1285,15 @@ function parsePortText(text: string): number | null {
   }
   const value = Number(text)
   return value >= 1 && value <= 65535 ? value : null
+}
+
+/** 波特率输入的拦法：正整数才算（0 不是波特率；上限归核心的串口打开管）。 */
+function parseBaudText(text: string): number | null {
+  if (!/^\d+$/.test(text)) {
+    return null
+  }
+  const value = Number(text)
+  return value >= 1 ? value : null
 }
 
 /** UDP 远程主机字段：`IP:端口` 拆开；拆不出是 null。 */

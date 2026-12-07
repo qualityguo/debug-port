@@ -176,6 +176,57 @@ pub enum TermMode {
     Ssh,
 }
 
+/// 收发页 `connect` 的换型目标（旧版 conn_type_combo 的四格）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendReceiveType {
+    Serial,
+    TcpClient,
+    TcpServer,
+    Udp,
+}
+
+/// `connect` 的 conn_type 标签换成换型目标。页面信息里的标签是连字符
+/// （`tcp-client`），票面与旧版写法是下划线（`tcp_client`），两种都认。
+fn send_receive_type(label: &str) -> Result<SendReceiveType, String> {
+    match label.to_ascii_lowercase().replace('-', "_").as_str() {
+        "serial" => Ok(SendReceiveType::Serial),
+        "tcp_client" => Ok(SendReceiveType::TcpClient),
+        "tcp_server" => Ok(SendReceiveType::TcpServer),
+        "udp" => Ok(SendReceiveType::Udp),
+        other => Err(format!(
+            "不认识的连接类型: '{other}'(收发页可选: serial/tcp_client/tcp_server/udp)"
+        )),
+    }
+}
+
+/// `connect` 里网络目标的端口：必填，0 不算端口（旧版界面拦非法端口的接口侧等价）。
+fn connect_net_port(params: &ConnectParams) -> Result<u16, String> {
+    match params.port {
+        Some(0) | None => Err("端口非法：端口必须是 1..65535 的整数".to_owned()),
+        Some(port) => Ok(port),
+    }
+}
+
+impl SendReceiveMode {
+    /// 换型用的构造：网络三种的目标从 `connect` 的 host/port 来（旧版表单的值），
+    /// host 没给按 127.0.0.1（旧版 SSH 主机缺省的同一习惯）。
+    fn of_type(kind: SendReceiveType, params: &ConnectParams) -> Self {
+        let net = NetTarget {
+            host: params
+                .host
+                .clone()
+                .unwrap_or_else(|| "127.0.0.1".to_owned()),
+            port: connect_net_port(params).expect("换型前已校验过端口"),
+        };
+        match kind {
+            SendReceiveType::TcpClient => Self::TcpClient(net),
+            SendReceiveType::TcpServer => Self::TcpServer(net),
+            SendReceiveType::Udp => Self::Udp(net),
+            SendReceiveType::Serial => unreachable!("网络三型才走这里"),
+        }
+    }
+}
+
 /// 收发页的连接方式（旧版 conn_type_combo 的四格：串口 + 三种网络）。
 #[derive(Debug, Clone)]
 pub enum SendReceiveMode {
@@ -205,23 +256,137 @@ impl NetTarget {
     }
 }
 
-/// 串口一侧的配置：设备列表和当前选择（旧版 port_combo）。
-#[derive(Debug, Default)]
-pub struct SerialSide {
-    device: Option<String>,
-    devices: Vec<String>,
+/// 页面现在的连接方式是不是这个换型目标（同型不算换）。
+fn matches_kind(kind: &PageKind, want: SendReceiveType) -> bool {
+    match kind {
+        PageKind::SendReceive { mode, .. } => {
+            matches!(
+                mode,
+                SendReceiveMode::Serial if want == SendReceiveType::Serial
+            ) || matches!(
+                mode,
+                SendReceiveMode::TcpClient(_) if want == SendReceiveType::TcpClient
+            ) || matches!(
+                mode,
+                SendReceiveMode::TcpServer(_) if want == SendReceiveType::TcpServer
+            ) || matches!(
+                mode,
+                SendReceiveMode::Udp(_) if want == SendReceiveType::Udp
+            )
+        }
+        PageKind::Terminal { .. } => false,
+    }
 }
 
-impl SerialSide {
-    /// 用默认参数建一条串口连接（115200 8N1 无流控，旧版界面的默认值）。
-    fn spec(&self) -> Option<Spec> {
-        Some(Spec::Serial(SerialSpec {
-            port: self.device.clone()?,
+/// 串口一侧的连接参数（旧版收发页的波特率/数据位/停止位/校验/流控五个控件）。
+/// 默认 115200 8N1 无流控（旧版界面的默认值）；`connect` 给了就换。
+#[derive(Debug, Clone)]
+struct SerialParams {
+    baud: u32,
+    data_bits: DataBits,
+    stop_bits: StopBits,
+    parity: Parity,
+    flow_control: FlowControl,
+}
+
+impl Default for SerialParams {
+    fn default() -> Self {
+        SerialParams {
             baud: 115_200,
             data_bits: DataBits::Eight,
             parity: Parity::None,
             stop_bits: StopBits::One,
             flow_control: FlowControl::None,
+        }
+    }
+}
+
+impl SerialParams {
+    /// `connect` 给的串口参数填进来，非法值报错（报错时状态一个不动）。
+    /// 回来动没动：动了且连接开着，调用方先断旧连接（旧版「换参数先断开」
+    /// 与换设备同一语义）。
+    fn apply(
+        &mut self,
+        baud: Option<u32>,
+        data_bits: Option<u8>,
+        stop_bits: Option<u8>,
+        parity: Option<&str>,
+        flow_control: Option<&str>,
+    ) -> Result<bool, String> {
+        let mut changed = false;
+        if let Some(baud) = baud {
+            if baud == 0 {
+                return Err("波特率必须是正整数".to_owned());
+            }
+            changed |= self.baud != baud;
+            self.baud = baud;
+        }
+        if let Some(bits) = data_bits {
+            let value = match bits {
+                5 => DataBits::Five,
+                6 => DataBits::Six,
+                7 => DataBits::Seven,
+                8 => DataBits::Eight,
+                other => return Err(format!("数据位必须是 5、6、7 或 8，收到 {other}")),
+            };
+            changed |= self.data_bits != value;
+            self.data_bits = value;
+        }
+        if let Some(bits) = stop_bits {
+            let value = match bits {
+                1 => StopBits::One,
+                2 => StopBits::Two,
+                other => return Err(format!("停止位必须是 1 或 2，收到 {other}")),
+            };
+            changed |= self.stop_bits != value;
+            self.stop_bits = value;
+        }
+        if let Some(label) = parity {
+            let value = match label {
+                "none" => Parity::None,
+                "odd" => Parity::Odd,
+                "even" => Parity::Even,
+                other => {
+                    return Err(format!("校验必须是 none、odd 或 even，收到 {other}"));
+                }
+            };
+            changed |= self.parity != value;
+            self.parity = value;
+        }
+        if let Some(label) = flow_control {
+            let value = match label {
+                "none" => FlowControl::None,
+                "rtscts" => FlowControl::Hardware,
+                "xonxoff" => FlowControl::Software,
+                other => {
+                    return Err(format!("流控必须是 none、rtscts 或 xonxoff，收到 {other}"));
+                }
+            };
+            changed |= self.flow_control != value;
+            self.flow_control = value;
+        }
+        Ok(changed)
+    }
+}
+
+/// 串口一侧的配置：设备列表、当前选择和连接参数（旧版 port_combo 加参数控件）。
+#[derive(Debug, Default)]
+pub struct SerialSide {
+    device: Option<String>,
+    devices: Vec<String>,
+    params: SerialParams,
+}
+
+impl SerialSide {
+    /// 按页面存着的参数建一条串口连接（默认 115200 8N1 无流控，`connect` 可换）。
+    fn spec(&self) -> Option<Spec> {
+        Some(Spec::Serial(SerialSpec {
+            port: self.device.clone()?,
+            baud: self.params.baud,
+            data_bits: self.params.data_bits,
+            parity: self.params.parity,
+            stop_bits: self.params.stop_bits,
+            flow_control: self.params.flow_control,
         }))
     }
 
@@ -231,6 +396,18 @@ impl SerialSide {
             self.devices.push(device.to_owned());
         }
         self.device = Some(device.to_owned());
+    }
+
+    /// `connect` 给的串口参数填进来。非法值报错（状态一个不动）；回来动没动——
+    /// 动了且连接开着，调用方先断旧连接（换设备/换模式的同一语义）。
+    fn apply_params(&mut self, params: &ConnectParams) -> Result<bool, String> {
+        self.params.apply(
+            params.baud,
+            params.data_bits,
+            params.stop_bits,
+            params.parity.as_deref(),
+            params.flow_control.as_deref(),
+        )
     }
 }
 
@@ -281,6 +458,13 @@ impl PageKind {
                 serial: SerialSide {
                     device: Some(serial.port.clone()),
                     devices: vec![serial.port.clone()],
+                    params: SerialParams {
+                        baud: serial.baud,
+                        data_bits: serial.data_bits,
+                        parity: serial.parity,
+                        stop_bits: serial.stop_bits,
+                        flow_control: serial.flow_control,
+                    },
                 },
                 ssh: SshSide::default(),
                 mode: TermMode::Serial,
@@ -476,6 +660,10 @@ impl PageSession {
             Phase::Open { .. } => (PageState::Open, None, true),
         };
         let (rx_count, tx_count) = counts.unwrap_or((0, 0));
+        let send_text = match &self.kind {
+            PageKind::SendReceive { sr, .. } => sr.send_edit().to_owned(),
+            PageKind::Terminal { .. } => String::new(),
+        };
         PageInfo {
             id,
             title: self.title.clone(),
@@ -491,6 +679,7 @@ impl PageSession {
             rx_count,
             tx_count,
             selected_path: self.selected_path.clone(),
+            send_text,
         }
     }
 
@@ -863,27 +1052,33 @@ impl PageSession {
     }
 
     /// `connect` 的全语义（旧版 ipc.py `_connect`，一步步照搬）：
+    /// 收发页按 conn_type 切四型（换型先断旧连接）、填网络目标与串口参数；
     /// 终端页先切 serial/ssh 并填凭据；指定设备时不在列表里就补进去再选，
-    /// 换设备或换模式先断旧连接；最后按 `open` 开关连接。
+    /// 换设备或换目标先断旧连接；最后按 `open` 开关连接。
     pub fn connect(&mut self, params: &ConnectParams, core: &CoreHandle) -> Result<bool, String> {
-        // 终端页：远程切换串口/SSH 模式（换模式先断开旧连接），
-        // 再填 SSH 凭据（等同人在界面上选择与输入）。
+        // 这次调用动手前的目标：收发页用它判断目标/参数动没动（动了且开着，旧连接先断）。
+        let before = self.current_device();
+        // conn_type：收发页切四型，终端页切串口/SSH（换型都先断开旧连接）。
         if let Some(conn_type) = &params.conn_type {
-            let want = if conn_type.eq_ignore_ascii_case("ssh") {
-                TermMode::Ssh
+            if matches!(self.kind, PageKind::SendReceive { .. }) {
+                self.switch_send_receive(conn_type, params)?;
             } else {
-                TermMode::Serial
-            };
-            let switching = matches!(
-                &self.kind,
-                PageKind::Terminal { mode, .. } if *mode != want
-            );
-            if switching {
-                if self.is_busy() {
-                    self.disconnect(); // 换模式先断开旧连接
-                }
-                if let PageKind::Terminal { mode, .. } = &mut self.kind {
-                    *mode = want;
+                let want = if conn_type.eq_ignore_ascii_case("ssh") {
+                    TermMode::Ssh
+                } else {
+                    TermMode::Serial
+                };
+                let switching = matches!(
+                    &self.kind,
+                    PageKind::Terminal { mode, .. } if *mode != want
+                );
+                if switching {
+                    if self.is_busy() {
+                        self.disconnect(); // 换模式先断开旧连接
+                    }
+                    if let PageKind::Terminal { mode, .. } = &mut self.kind {
+                        *mode = want;
+                    }
                 }
             }
         }
@@ -906,14 +1101,19 @@ impl PageSession {
                 ssh.password = password.clone();
             }
         }
+        // 收发页：网络目标与串口参数（等同人在界面上填写），换型没带的目标从这里补。
+        let refilled = self.refill_send_receive(params)?;
 
         let current = self.current_device();
         let need_switch = params
             .device
             .as_ref()
             .is_some_and(|device| Some(device.as_str()) != current.as_deref());
-        if self.is_open() && need_switch {
-            self.disconnect(); // 换设备先断开旧连接
+        // 收发页的目标或参数在这次调用里变了也算换（旧版「换设备或换模式先断旧连接」）；
+        // 终端页的凭据改动不算换（M0 起的语义，下次打开才生效）。
+        let changed = refilled && current != before;
+        if self.is_open() && (need_switch || changed) {
+            self.disconnect(); // 换设备/换目标先断开旧连接
         }
         if need_switch {
             let serial = match &mut self.kind {
@@ -928,6 +1128,61 @@ impl PageSession {
         }
         // 连接开关翻完之后连接在不在路上，调用方据此决定马上回答还是等事件。
         Ok(waits)
+    }
+
+    /// 收发页的 conn_type 换型（旧版 `_connect` 的切换对收发页这一半）：
+    /// 换型先断旧连接，网络三种的目标从 host/port 来（端口必填，等同旧版
+    /// 打开前拦非法端口）。
+    fn switch_send_receive(&mut self, label: &str, params: &ConnectParams) -> Result<(), String> {
+        let want = send_receive_type(label)?;
+        let switching = !matches_kind(&self.kind, want);
+        if !switching {
+            return Ok(());
+        }
+        // 网络三型的目标端口先校验：缺了或非法就报错，页面状态一个不动。
+        if want != SendReceiveType::Serial {
+            connect_net_port(params)?;
+        }
+        if self.is_busy() {
+            self.disconnect(); // 换型先断开旧连接
+        }
+        let PageKind::SendReceive { mode, .. } = &mut self.kind else {
+            unreachable!("调用方查过是收发页")
+        };
+        *mode = match want {
+            SendReceiveType::Serial => SendReceiveMode::Serial,
+            other => SendReceiveMode::of_type(other, params),
+        };
+        Ok(())
+    }
+
+    /// 收发页在同型下补填目标与串口参数：给了 host/port 就换网络目标，
+    /// 给了波特率等就换串口参数（等同人在界面上填写）。回来动没动——
+    /// 动了且连接开着，调用方先断旧连接（旧版换设备/换模式的同一语义）。
+    /// 终端页没有这些（返回没动）。
+    fn refill_send_receive(&mut self, params: &ConnectParams) -> Result<bool, String> {
+        let PageKind::SendReceive { mode, serial, .. } = &mut self.kind else {
+            return Ok(false);
+        };
+        let mut changed = false;
+        if let SendReceiveMode::TcpClient(net)
+        | SendReceiveMode::TcpServer(net)
+        | SendReceiveMode::Udp(net) = mode
+        {
+            if let Some(host) = &params.host {
+                net.host = host.clone();
+                changed = true;
+            }
+            if let Some(port) = params.port {
+                if port == 0 {
+                    return Err("端口非法：端口必须是 1..65535 的整数".to_owned());
+                }
+                changed |= net.port != port;
+                net.port = port;
+            }
+        }
+        changed |= serial.apply_params(params)?;
+        Ok(changed)
     }
 
     /// 当前连的是什么（旧版 `current_device`）：串口设备路径，SSH 是 ssh:// 形状。
@@ -1165,4 +1420,119 @@ fn spawn_guard(key: PageKey, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 空的 `connect` 参数，测试各自补要看的字段（`open:false`：纯配置，不碰连接）。
+    fn connect_params(patch: impl FnOnce(&mut ConnectParams)) -> ConnectParams {
+        let mut params = ConnectParams {
+            page: "gui:0".to_owned(),
+            open: false,
+            device: None,
+            conn_type: None,
+            host: None,
+            port: None,
+            user: None,
+            password: None,
+            baud: None,
+            data_bits: None,
+            stop_bits: None,
+            parity: None,
+            flow_control: None,
+        };
+        patch(&mut params);
+        params
+    }
+
+    #[test]
+    fn serial_params_from_connect_land_in_the_spec_that_gets_opened() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::send_receive(SendReceiveMode::Serial),
+            "收发".to_owned(),
+        );
+        let params = connect_params(|p| {
+            p.device = Some("/dev/ttyTEST".to_owned());
+            p.baud = Some(9600);
+            p.data_bits = Some(7);
+            p.stop_bits = Some(2);
+            p.parity = Some("even".to_owned());
+            p.flow_control = Some("rtscts".to_owned());
+        });
+        session.connect(&params, &core).unwrap();
+
+        let Some(Spec::Serial(serial)) = session.connection_spec() else {
+            panic!("串口页的 spec 该是串口");
+        };
+        assert_eq!(serial.port, "/dev/ttyTEST");
+        assert_eq!(serial.baud, 9600);
+        assert_eq!(serial.data_bits, DataBits::Seven);
+        assert_eq!(serial.stop_bits, StopBits::Two);
+        assert_eq!(serial.parity, Parity::Even);
+        assert_eq!(serial.flow_control, FlowControl::Hardware);
+    }
+
+    /// 只填给的是哪几样：没给的保持原样。
+    #[test]
+    fn serial_params_fill_only_the_given_fields() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::send_receive(SendReceiveMode::Serial),
+            "收发".to_owned(),
+        );
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.device = Some("/dev/ttyTEST".to_owned());
+                    p.baud = Some(4800);
+                }),
+                &core,
+            )
+            .unwrap();
+        let Some(Spec::Serial(serial)) = session.connection_spec() else {
+            panic!("串口页的 spec 该是串口");
+        };
+        assert_eq!(serial.baud, 4800, "给了的换上");
+        assert_eq!(serial.data_bits, DataBits::Eight, "没给的保持默认");
+        assert_eq!(serial.parity, Parity::None);
+    }
+
+    /// 非法值报错且状态一个不动（界面照错误拦下，连接按原参数开）。
+    #[test]
+    fn illegal_serial_params_are_rejected_and_change_nothing() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::send_receive(SendReceiveMode::Serial),
+            "收发".to_owned(),
+        );
+        session
+            .connect(
+                &connect_params(|p| p.device = Some("/dev/ttyTEST".to_owned())),
+                &core,
+            )
+            .unwrap();
+        for patch in [
+            |p: &mut ConnectParams| p.baud = Some(0),
+            |p: &mut ConnectParams| p.data_bits = Some(9),
+            |p: &mut ConnectParams| p.stop_bits = Some(3),
+            |p: &mut ConnectParams| p.parity = Some("mark".to_owned()),
+            |p: &mut ConnectParams| p.flow_control = Some("dtrdsr".to_owned()),
+        ] {
+            session
+                .connect(&connect_params(patch), &core)
+                .expect_err("非法参数该报错");
+        }
+        // 状态没被动过：spec 还是默认参数。
+        let Some(Spec::Serial(serial)) = session.connection_spec() else {
+            panic!("串口页的 spec 该是串口");
+        };
+        assert_eq!(serial.baud, 115_200);
+        assert_eq!(serial.data_bits, DataBits::Eight);
+    }
 }
