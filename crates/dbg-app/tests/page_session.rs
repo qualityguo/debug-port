@@ -328,7 +328,6 @@ fn serial_spec(board: &PtyPair) -> Spec {
     })
 }
 
-
 /// 板子那一头是不是已经看到挂断（先放掉夹具自己那份从端）。
 async fn wait_hung_up(board: &mut PtyPair) {
     board.release_slave();
@@ -546,7 +545,10 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
     // pages 里的编号跟着位置走。
     let listed = pages(&client).await;
     assert_eq!(
-        listed.iter().map(|page| page.id.as_str()).collect::<Vec<_>>(),
+        listed
+            .iter()
+            .map(|page| page.id.as_str())
+            .collect::<Vec<_>>(),
         ["gui:0", "gui:1", "gui:2", "gui:3"]
     );
 
@@ -579,16 +581,8 @@ async fn new_page_rejects_unknown_kinds_and_lists_the_choices() {
         .await
         .unwrap();
 
-    let error = call_err(
-        &client,
-        "new_page",
-        serde_json::json!({ "plugin": "foo" }),
-    )
-    .await;
-    assert_eq!(
-        error,
-        "未知插件: 'foo'(可选: ['send_receive', 'terminal'])"
-    );
+    let error = call_err(&client, "new_page", serde_json::json!({ "plugin": "foo" })).await;
+    assert_eq!(error, "未知插件: 'foo'(可选: ['send_receive', 'terminal'])");
 
     instance.shutdown().await;
 }
@@ -792,7 +786,129 @@ async fn tcp_server_clients_show_up_in_the_page_state_and_can_be_disconnected() 
     let _ = second; // second 只是占着一个客户端名额
 }
 
-// ---- `read_at` 补字节：留给后续小步。
+// ---- 字节流订阅定稿：按偏移补字节、界面和 MCP 走同一份订阅 ----
+
+use dbg_core::wire::Frame;
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// 照界面的方式连一个 WebSocket 外壳（带令牌；界面的来源是实例自己的地址）。
+async fn connect_ws(instance: &dbg_app::Instance) -> Ws {
+    let url = format!("ws://{}/ws?token={}", instance.addr(), instance.token());
+    let (ws, _response) = connect_async(url).await.unwrap();
+    ws
+}
+
+/// 外壳收到的下一帧流帧（文本回答跳过）。
+async fn next_stream_frame(ws: &mut Ws) -> Frame {
+    loop {
+        let message = tokio::time::timeout(WAIT, ws.next())
+            .await
+            .expect("等流帧超时")
+            .expect("外壳断了")
+            .unwrap();
+        if let WsMessage::Binary(bytes) = message {
+            return Frame::decode(bytes).expect("流帧解得开");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_shell_can_refill_missed_bytes_by_offset() {
+    let fixture = start().await;
+    let early = fixture.client().await;
+
+    // 早来的读者先把旧数据读走，晚来的外壳从这里才开始订阅。
+    fixture.ssh_board.write(b"0123456789");
+    let recv = dbg_core::wire::RecvParams {
+        page: "gui:1".into(),
+        max_bytes: 64,
+        timeout: 5.0,
+        peek: false,
+        clean: false,
+    };
+    assert_eq!(early.recv(recv.clone()).await.unwrap().text, "0123456789");
+    let mut late = connect_ws(&fixture.instance).await;
+    assert!(
+        matches!(tokio::time::timeout(WAIT, late.next()).await, Err(_)),
+        "晚来的外壳不该收到订阅之前的数据"
+    );
+
+    // 新数据照常推（帧里的偏移接在字节流的当前位置上）。
+    fixture.ssh_board.write(b"abc");
+    let Frame::Stream { offset, data, .. } = next_stream_frame(&mut late).await else {
+        panic!("该是流帧");
+    };
+    assert_eq!((offset, data.as_ref()), (10, &b"abc"[..]));
+
+    // 缺口从这里补：按偏移把订阅之前（或丢了帧）的那段读回来。
+    let head = call(
+        &late_client(&fixture).await,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 0, "max_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(head["offset"], 0);
+    assert_eq!(head["bytes"], 13);
+    assert_eq!(head["text"], "0123456789abc");
+    assert_eq!(head["hex"], dbg_core::hex::to_hex_display(b"0123456789abc"));
+
+    // 从中间读、越过结尾是空的。
+    let mid = call(
+        &late_client(&fixture).await,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 11, "max_bytes": 2 }),
+    )
+    .await;
+    assert_eq!(mid["text"], "bc");
+    let past = call(
+        &late_client(&fixture).await,
+        "read_at",
+        serde_json::json!({ "page": "gui:1", "offset": 999, "max_bytes": 10 }),
+    )
+    .await;
+    assert_eq!(past["bytes"], 0);
+
+    fixture.instance.shutdown().await;
+}
+
+/// 再连一个本地接口客户端（调用方法用）。
+async fn late_client(fixture: &Fixture) -> LocalClient {
+    LocalClient::connect(fixture.instance.addr(), fixture.instance.token())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_ui_and_the_mcp_service_get_the_same_stream_subscription() {
+    let fixture = start().await;
+    let mut ui = connect_ws(&fixture.instance).await;
+    let mut mcp = connect_ws(&fixture.instance).await;
+
+    fixture.ssh_board.write(b"shared");
+    let Frame::Stream {
+        offset: uo,
+        data: ud,
+        ..
+    } = next_stream_frame(&mut ui).await
+    else {
+        panic!("该是流帧");
+    };
+    let Frame::Stream {
+        offset: mo,
+        data: md,
+        ..
+    } = next_stream_frame(&mut mcp).await
+    else {
+        panic!("该是流帧");
+    };
+    assert_eq!((uo, ud.as_ref()), (mo, md.as_ref()), "两种外壳吃同一份订阅");
+
+    fixture.instance.shutdown().await;
+}
 
 // ---- 类型化命令按页面种类分发 ----
 
