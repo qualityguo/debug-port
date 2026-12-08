@@ -135,6 +135,12 @@ export function TerminalPage({ page, token, active, notify }: Props) {
   const [sshUser, setSshUser] = useState('root')
   const [sshPassword, setSshPassword] = useState('')
   const [recording, setRecording] = useState(false)
+  // 记录勾选框绑定页面状态（票 26）：核心报的就是勾选框的值，外壳刷新后
+  // 核心还开着记录时如实勾着（只在 recording 变化的沿上对齐，流程里的乐观
+  // 更新不受影响）。
+  useEffect(() => {
+    void Promise.resolve().then(() => setRecording(info.recording))
+  }, [info.recording])
   // 收到过数据就没有空态；换目标清屏（清屏帧）之后空态回来，直到新数据。
   const [everData, setEverData] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
