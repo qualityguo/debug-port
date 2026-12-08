@@ -12,6 +12,8 @@ import type { CoreEvent } from '../../generated/CoreEvent'
 import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
 import type { SendChecksum } from '../../generated/SendChecksum'
+import type { Settings } from '../../generated/Settings'
+import type { Window } from '../../generated/Window'
 import { CoreConnection } from '../../protocol/connection'
 import { pageNumberOf } from '../../protocol/pages'
 import { FileDialog } from '../FileDialog'
@@ -84,12 +86,10 @@ interface SerialPort {
   description: string | null
 }
 
-interface SettingsShape {
-  net: { port: string; remote_hosts: string[]; udp_remotes: string[] }
-  input: { wrap_interval: string; loop_interval: string }
-  /** 分隔条的位置（票 23）：[接收区高度, 发送区高度]，像素。全局一份，所有收发页共用。 */
-  window?: { splitter?: number[] }
-  [key: string]: unknown
+/** 设置快照只收发页用得到的键（评审 E：从生成的 Settings 派生，不再手抄一份）。
+ *  window.splitter 可缺是读回形状的宽容（旧快照没有这键时也能落）。 */
+type SettingsShape = Pick<Settings, 'net' | 'input'> & {
+  window?: Partial<Pick<Window, 'splitter'>>
 }
 
 export function SendReceivePage({ page, token, active, notify }: Props) {
