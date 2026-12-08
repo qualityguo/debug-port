@@ -275,3 +275,26 @@ test.describe('把标签全部关掉，空壳不被拦', () => {
     await expect(page.locator('.page-area')).toContainText('没有页面')
   })
 })
+
+test.describe('加号菜单钳制在视口内（验收修复：原先落在静态位置，可能探出窗口顶）', () => {
+  // 小视口让回归有意义：菜单再想往上/往下探就看得见。
+  test.use({ viewport: { width: 480, height: 320 } })
+
+  test('点加号，种类菜单整块落在视口内：不越过窗口顶或底', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    await page.locator('.tab-add').click()
+    const menu = page.locator('.tab-menu')
+    await expect(menu).toBeVisible()
+
+    const box = await menu.boundingBox()
+    expect(box).not.toBeNull()
+    const viewport = page.viewportSize()
+    expect(viewport).not.toBeNull()
+    expect(box!.y).toBeGreaterThanOrEqual(0)
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
+  })
+})
