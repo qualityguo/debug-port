@@ -3,9 +3,9 @@
 //! `send`+`recv` 两个长成现在的样子；本句是双轴评审后改写的自我描述，M0 原话
 //! 不再对得上，如实披露）。
 //!
-//! 三块主体：工具面（经本地接口连到活实例）、等待引擎（[`clock::Clock`] +
-//! OSC 3008 帧状态机驱动的 wait_for/send_and_wait）、自愈（`autostart` 的
-//! 自动拉起 + 看门狗，`gui_restart` 手动兜底）。
+//! 三块主体：工具面（经本地接口连到活实例，本文件）、等待引擎（[`wait`] 模块：
+//! [`clock::Clock`] + OSC 3008 帧状态机驱动的 wait_for/send_and_wait）、自愈
+//! （`autostart` 的自动拉起 + 看门狗，`gui_restart` 手动兜底）。
 //!
 //! 协议出错（参数不对、页面不存在、实例不在）都回成带原因的错误，agent 看得到为什么。
 
@@ -15,7 +15,7 @@ pub mod autostart;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use dbg_core::osc::{FrameMemory, Pattern, WaitMachine, WaitOutcome};
+use dbg_core::osc::{FrameMemory, Pattern, WaitMachine};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ServerCapabilities, ServerConfig};
@@ -33,18 +33,11 @@ pub use clock::{Clock, FakeClock};
 /// （双轴评审第 8 条：原话「已在后台进行」在跳过场景下不真实）。
 const NO_INSTANCE: &str = "调试助手没有在运行：没有找到活着的实例。已尝试后台自动拉起（无显示环境如 SSH 远程、或开关 DBGMCP_AUTOSTART_GUI 关着时会跳过，详情见 gui-autostart.log），稍等重试；或先运行 debug-port 起一个。";
 
-/// 等待循环每轮 recv 的时限（秒），也是拨表的步距（旧版 0.5s recv + 0.05s 睡）。
-const POLL_SLICE: f64 = 0.1;
-
-/// `frame_memory` 里查本页那条的固定说辞（两处调用共用，评审第 9 条去重）。
-const FRAME_ENTRY_PROMISE: &str = "frame_memory 已把本页的记下";
-
 /// pattern 编译 + 失败翻成给 agent 的参数错误（wait_for / send_and_wait 共用，
-/// 评审第 9 条去重）。
-fn compile_pattern(pattern: &str, is_regex: bool) -> Result<dbg_core::osc::Pattern, McpError> {
-    dbg_core::osc::Pattern::compile(pattern, is_regex)
-        .map_err(|error| McpError::invalid_params(format!("pattern 编译失败: {error}"), None))
-}
+/// 评审第 9 条去重；实现与说辞在 `wait` 模块）。
+use wait::{FRAME_ENTRY_PROMISE, compile_pattern};
+
+pub mod wait;
 
 /// `gui_restart` 拉起后等实例回到发现文件的上限（旧版 10 秒）与轮询步距。
 const RESTART_READY_TIMEOUT: f64 = 10.0;
@@ -612,115 +605,6 @@ impl DebugPortMcp {
         }
         .map_err(|reason| McpError::invalid_params(reason, None))?;
         self.run_wait(page, machine).await.map(Json)
-    }
-
-    /// 这个页面的帧记忆（旧版 `_FRAME_SEEN` 每连接一份）。
-    async fn frame_memory(
-        &self,
-        page: &str,
-    ) -> tokio::sync::MutexGuard<'_, HashMap<String, FrameMemory>> {
-        let mut map = self.frames.lock().await;
-        map.entry(page.to_owned()).or_default();
-        map
-    }
-
-    /// 原始增量读一段（不清洗：状态机要的是带 OSC 标记的原文）。
-    async fn recv_raw(&self, page: &str, timeout: f64) -> Result<String, McpError> {
-        let client = self
-            .client
-            .as_ref()
-            .ok_or_else(|| McpError::internal_error(NO_INSTANCE, None))?;
-        let result = client
-            .recv(dbg_core::wire::RecvParams {
-                page: page.to_owned(),
-                max_bytes: 65536,
-                timeout,
-                peek: false,
-                clean: false,
-            })
-            .await
-            .map_err(|reason| McpError::internal_error(reason, None))?;
-        Ok(result.text)
-    }
-
-    /// 等待循环（旧版 `_gui_wait` 的骨架）：轮询 recv，把新文本喂给状态机。
-    /// 时刻一律问时钟——真钟生产真睡，假钟测试拨表推进，判定不靠真实延时。
-    async fn run_wait(&self, page: String, mut machine: WaitMachine) -> Result<Value, McpError> {
-        let mut frames = self.frame_memory(&page).await;
-        let memory = frames.get_mut(&page).expect(FRAME_ENTRY_PROMISE);
-        loop {
-            let slice_start = self.clock.now();
-            // 最后一轮 recv 的时限卡在超时点上，不越过它干等。
-            let text = self.recv_raw(&page, POLL_SLICE).await?;
-            let now = self.clock.now();
-            if let Some(outcome) = machine.feed(&text, now, memory) {
-                return Ok(wait_result(outcome, &page));
-            }
-            self.clock.wait_until(slice_start + POLL_SLICE).await;
-        }
-    }
-}
-
-/// 等待结局 → 给 agent 的 JSON（字段形状照旧版 `_gui_wait` / `_frame_result`）。
-fn wait_result(outcome: WaitOutcome, page: &str) -> Value {
-    match outcome {
-        WaitOutcome::FrameDone(result) => {
-            let mut out = json!({
-                "matched": result.matched,
-                "frame": true,
-                "exit": result.exit,
-                "conn_id": page,
-                "text": result.text,
-                "bytes": result.bytes,
-            });
-            if let Some(matched) = result.matched_text {
-                out["match"] = json!(matched);
-            }
-            if let Some(reason) = result.reason {
-                out["reason"] = json!(reason);
-            }
-            out
-        }
-        WaitOutcome::PatternHit {
-            matched,
-            text,
-            note,
-        } => {
-            let mut out = json!({
-                "matched": true,
-                "match": matched,
-                "conn_id": page,
-                "text": text,
-                "bytes": text.len(),
-            });
-            if let Some(note) = note {
-                out["note"] = json!(note);
-            }
-            out
-        }
-        WaitOutcome::IdleSettled { text, reason } => json!({
-            "matched": false,
-            "reason": reason,
-            "conn_id": page,
-            "text": text,
-            "bytes": text.len(),
-        }),
-        WaitOutcome::Timeout {
-            reason,
-            recent_tail,
-            note,
-        } => {
-            let mut out = json!({
-                "matched": false,
-                "conn_id": page,
-                "reason": reason,
-                "recent_tail": recent_tail,
-            });
-            if let Some(note) = note {
-                out["note"] = json!(note);
-            }
-            out
-        }
     }
 }
 
