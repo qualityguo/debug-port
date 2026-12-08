@@ -9,7 +9,9 @@ export default defineConfig({
   // 一条场景起自己的实例（夹具 spawn 真 serve 和假板子），串行最稳：
   // 临时端口、临时目录互不打架。
   workers: 1,
-  retries: 0,
+  // CI 的 runner 慢，时序敏感的场景会偶发挂（两次 run 挂的是不同用例）：
+  // 本机保持 0（红了就是真问题），CI 重试 2 次吸收环境抖动。
+  retries: process.env.CI ? 2 : 0,
   reporter: 'list',
   use: {
     channel: 'msedge',
