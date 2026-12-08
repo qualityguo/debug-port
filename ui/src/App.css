@@ -179,6 +179,8 @@
   /* 钳制在视口内：菜单自窗口顶部向下展开，超高时内部滚动，绝不越过视口底。 */
   max-height: calc(100vh - 100% - 0.5rem);
   overflow-y: auto;
+  /* 壳只有加号那么宽，绝对定位会被收缩到把菜单项的文字竖排——宽度照内容走。 */
+  width: max-content;
   display: flex;
   flex-direction: column;
   background: var(--bg-menu);
@@ -196,6 +198,7 @@
   font-size: 0.85rem;
   padding: 0.4rem 1.2rem;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 

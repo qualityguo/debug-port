@@ -302,5 +302,10 @@ test.describe('加号菜单钳制在视口内（验收修复：原先落在静�
     expect(add).not.toBeNull()
     expect(Math.abs(box!.x - add!.x)).toBeLessThanOrEqual(2)
     expect(box!.y).toBeGreaterThanOrEqual(add!.y + add!.height - 1)
+
+    // 验收反馈第三刀：壳只有加号宽，菜单曾被收缩到文字竖排——每个菜单项单行不折行。
+    const heights = await menu.locator('button').evaluateAll((els) =>
+      els.map((el) => el.getBoundingClientRect().height))
+    for (const h of heights) expect(h).toBeLessThan(40)
   })
 })
