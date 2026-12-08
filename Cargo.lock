@@ -684,6 +684,8 @@ dependencies = [
  "dbg-app",
  "dbg-core",
  "dbg-transport",
+ "jiff",
+ "libc",
  "rmcp",
  "schemars",
  "serde",

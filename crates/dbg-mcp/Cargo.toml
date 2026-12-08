@@ -9,6 +9,8 @@ publish.workspace = true
 anyhow = "1"
 dbg-app = { version = "0.1.0", path = "../dbg-app" }
 dbg-core = { version = "0.1.0", path = "../dbg-core" }
+jiff = "1"
+libc = "0.2"
 rmcp = { version = "3.12", default-features = false, features = ["macros", "server", "client", "transport-io"] }
 schemars = "1"
 serde = "1"

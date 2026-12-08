@@ -3,6 +3,7 @@
 //!
 //! 协议出错（参数不对、页面不存在、实例不在）都回成带原因的错误，agent 看得到为什么。
 
+pub mod autostart;
 use std::path::Path;
 
 use anyhow::Result;
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// 实例不在时替它回答的那句，各个工具共用。
-const NO_INSTANCE: &str = "调试助手没有在运行：没有找到活着的实例。先运行 debug-port 起一个，再调用工具。（M0 还没有自动拉起，M5 再加。）";
+const NO_INSTANCE: &str = "调试助手没有在运行：没有找到活着的实例。自动拉起已在后台进行，稍等重试；或先运行 debug-port 起一个。";
 
 #[derive(Clone)]
 pub struct DebugPortMcp {
@@ -461,6 +462,24 @@ impl ServerHandler for DebugPortMcp {
 /// 起服务，经 stdio 和 MCP 客户端说话，直到对方断开。
 pub async fn run_stdio() -> Result<()> {
     let dir = dbg_app::discovery::default_dir()?;
+    // 自动拉起照旧版走后台线程：先起服务应答，核心在旁边慢慢起来。
+    // 守卫顺序、锁和等就绪都在里面；任何失败只记 gui-autostart.log。
+    if let Err(error) = std::thread::Builder::new()
+        .name("gui-autostart".to_owned())
+        .spawn({
+            let dir = dir.clone();
+            let log_dir = std::env::var("DBGMCP_LOG_DIR")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("/tmp/dbg-mcp"));
+            move || {
+                let _ = autostart::maybe_autostart(&autostart::production_config(dir, log_dir));
+            }
+        })
+    {
+        tracing::warn!(%error, "自动拉起线程起不来，跳过");
+    }
     let service = DebugPortMcp::connect(&dir).await?.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
