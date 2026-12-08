@@ -4,7 +4,7 @@
 
 **Blocked by:** 30 (自动拉起 + 拉起锁).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Spec:** `.scratch/migration/spec.md` Solution「自动拉起与看门狗」；方案第 5 节 M5 三点不同第一、二条、附录 A.2 看门狗常量表、附录 C 第 1 条。先例：票 30 的假实现与注入时钟。
 
