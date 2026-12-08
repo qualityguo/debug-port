@@ -38,6 +38,10 @@
 
 **验收**：合并 m5-integration（fa35567）后 `CARGO_INCREMENTAL=0 just check` 全绿（fmt、clippy、workspace 测试、deny、前端类型检查/lint/测试/构建、Playwright 59 条 e2e）。
 
+### 更正（2026-12-08）
+
+上文「循环本体归票 32」系笔误：看门狗循环本体归票 31（`31-watchdog-and-zombie-reaping.md`），票 32 是 M5 收口。
+
 ## Notes
 
 - 锁路径常量照旧版语义，落到新版实例目录约定下；具体路径定稿写进本票 Comments。
