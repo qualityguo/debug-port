@@ -4,7 +4,7 @@
 
 **Blocked by:** 26 (PageInfo 读回), 27, 28, 29, 30, 31.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Spec:** `.scratch/migration/spec.md` Testing Decisions；方案第 5 节 M5 关卡原文。对照先例：票 24 的四道关卡与映射总表格式、票 17 的断言归属表。
 
