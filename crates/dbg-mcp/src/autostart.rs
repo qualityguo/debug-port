@@ -183,6 +183,7 @@ pub type NowFn = Arc<dyn Fn() -> f64 + Send + Sync>;
 pub type SleepFn = Arc<dyn Fn(f64) + Send + Sync>;
 
 /// 编排的一切输入。字段全可注入，测试不碰真实环境、真实进程和真实时间。
+#[derive(Clone)]
 pub struct Config {
     /// 实例发现文件的目录（也是拉起锁的目录）。
     pub instance_dir: PathBuf,

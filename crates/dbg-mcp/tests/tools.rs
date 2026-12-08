@@ -89,6 +89,7 @@ async fn the_client_can_list_send_and_recv() {
         [
             "gui_close_page",
             "gui_new_page",
+            "gui_restart",
             "log_export",
             "recv",
             "screen",
@@ -186,7 +187,7 @@ async fn without_a_running_instance_the_tools_can_still_be_listed_and_say_why_th
     let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 12);
+    assert_eq!(tools.len(), 13);
 
     let error = call(&client, "send", json!({ "conn_id": "gui:0", "text": "a" }))
         .await
@@ -543,6 +544,226 @@ async fn a_new_reader_starts_from_the_current_end_of_the_stream() {
 
     client.close().await.unwrap();
     instance.shutdown().await;
+}
+
+// ---------- gui_restart（票 29）：收尾照 exit 同路、拉起可注入、看门狗复位 ----------
+
+mod restart {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+
+    use dbg_mcp::autostart::{Config, EnvFn, LaunchFn, NowFn};
+    use dbg_mcp::{Clock, DebugPortMcp, FakeClock};
+
+    use super::*;
+
+    /// `gui_restart` 测试用的重新拉起编排：显示器算有、命令走自定义的假词
+    /// （真跑起来也不存在）、拉起动作注入、时钟真走（maybe_autostart 的内部
+    /// 等就绪在真钟下立即放弃，等待由 gui_restart 自己的循环承担）。
+    pub fn config(dir: &Path, launch: LaunchFn) -> Config {
+        let env: EnvFn = Arc::new(|key: &str| match key {
+            "DISPLAY" => Some(":0".to_owned()),
+            "DBGMCP_GUI_CMD" => Some("fake-gui serve".to_owned()),
+            _ => None,
+        });
+        let now: NowFn = Arc::new(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64()
+        });
+        Config {
+            instance_dir: dir.to_path_buf(),
+            log_dir: dir.to_path_buf(),
+            env,
+            now,
+            sleep: Arc::new(|_| {}),
+            launch,
+        }
+    }
+
+    /// 拉起调用的记录：每条是（命令、日志路径）。
+    pub type LaunchCalls = Arc<Mutex<Vec<(Vec<String>, PathBuf)>>>;
+
+    /// 记下每次拉起的（命令、日志路径），零真子进程。
+    pub fn fake_launcher() -> (LaunchFn, LaunchCalls) {
+        let calls: LaunchCalls = Arc::default();
+        let record = calls.clone();
+        let launch: LaunchFn = Arc::new(move |command: &[String], log_path: &Path| {
+            record
+                .lock()
+                .unwrap()
+                .push((command.to_vec(), log_path.to_path_buf()));
+            Ok(4321)
+        });
+        (launch, calls)
+    }
+
+    /// 假拉起顺手把一个活实例放进发现文件（进程号是本进程，is_alive 算真）：
+    /// 模拟「核心起来了」，gui_restart 的等待于是能在第一轮就看到 gui=true。
+    pub fn launching_and_listing(dir: &Path) -> (LaunchFn, LaunchCalls) {
+        let (launch, calls) = fake_launcher();
+        let listing = dir.to_path_buf();
+        let launch: LaunchFn = Arc::new(move |command: &[String], log_path: &Path| {
+            let info = dbg_app::discovery::InstanceInfo {
+                pid: std::process::id(),
+                id: "restarted".to_owned(),
+                addr: "127.0.0.1:1".parse().unwrap(),
+                token: "t".to_owned(),
+            };
+            dbg_app::discovery::write(&listing, &info).unwrap();
+            launch(command, log_path)
+        });
+        (launch, calls)
+    }
+
+    /// 注入假钟的服务（gui_restart 的等待循环拨表推进，不真等 10 秒）。
+    pub async fn mcp_with_restart(
+        dir: &Path,
+        launch: LaunchFn,
+    ) -> (DebugPortMcp, FakeClock, RunningService<RoleClient, ()>) {
+        let fake = FakeClock::new();
+        let server = DebugPortMcp::connect_with_restart(
+            dir,
+            Clock::Fake(fake.clone()),
+            Some(config(dir, launch)),
+        )
+        .await
+        .unwrap();
+        let client = mcp_client(server.clone()).await;
+        (server, fake, client)
+    }
+
+    /// 在旁边拨表：gui_restart 的等待循环问几点，这里就往前推。
+    pub async fn advance_while_waiting(fake: FakeClock) {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            fake.advance(0.5);
+        }
+    }
+}
+
+/// 收尾照 exit 同路：gui_restart 之后实例退出、板子那头看到挂断、
+/// 记录文件完整不截断、发现文件删掉——不另写第二套收尾。
+#[tokio::test]
+async fn gui_restart_tears_the_instance_down_through_the_exit_path() {
+    let dir = instance_dir();
+    let (instance, board) = start_an_instance_in(&dir).await;
+
+    // 开上记录（接缝 1 的话本地接口开），板子说话落盘，给收尾留可验证的痕迹。
+    let path = dir.join("records").join("restart_record.log");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let shell = dbg_app::client::LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    let answer = shell
+        .call(
+            "select_path",
+            json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+        )
+        .await;
+    assert!(answer.ok, "select_path 该成功：{:?}", answer.error);
+    let answer = shell
+        .call(
+            "record",
+            json!({ "page": "gui:0", "on": true, "kind": "log" }),
+        )
+        .await;
+    assert!(answer.ok, "record 该成功：{:?}", answer.error);
+    board.write(b"BEFORE RESTART\n");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .contains("BEFORE RESTART")
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "记录一直没落盘");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let (launch, calls) = restart::fake_launcher();
+    let (_server, fake, mut client) = restart::mcp_with_restart(&dir, launch).await;
+    let advancer = tokio::spawn(restart::advance_while_waiting(fake));
+
+    let result = call(&client, "gui_restart", json!({})).await.unwrap();
+    advancer.abort();
+
+    // 拉起被触发了（假实现没起真核心，所以等待到点如实报 gui=false）。
+    {
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded.len(), 1, "拉起该被触发一次");
+        assert_eq!(
+            recorded[0].0,
+            vec!["fake-gui".to_owned(), "serve".to_owned()]
+        );
+        assert_eq!(recorded[0].1, dir.join("gui-autostart.log"));
+    }
+    assert_eq!(result["gui"], false);
+    assert!(result["note"].as_str().unwrap().contains("10s 内未见"));
+
+    // 收尾是 exit 的那条路：发现文件没了、实例退出、板子看到挂断。
+    assert!(
+        dbg_app::discovery::find_alive(&dir).is_empty(),
+        "gui_restart 后不该再有活着的实例"
+    );
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        board.wait_for_disconnect(),
+    )
+    .await
+    .expect("收尾该断开板子那头的连接");
+    // 记录文件完整不截断（照 exit 的收尾语义）。
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains("BEFORE RESTART"),
+        "记录文件该写完整：{text:?}"
+    );
+
+    client.close().await.unwrap();
+}
+
+/// 没有实例也照常重新拉起（旧版是掉线后的手动手段，不该先报「实例不在」）：
+/// 假拉起把实例放进发现文件，gui_restart 等到它并报 gui=true 带日志路径。
+#[tokio::test]
+async fn gui_restart_without_an_instance_still_triggers_the_launch() {
+    let dir = instance_dir();
+    let (launch, calls) = restart::launching_and_listing(&dir);
+    let (_server, _fake, mut client) = restart::mcp_with_restart(&dir, launch).await;
+
+    let result = call(&client, "gui_restart", json!({})).await.unwrap();
+
+    assert_eq!(result["gui"], true);
+    assert_eq!(
+        result["log"],
+        dir.join("gui-autostart.log").to_str().unwrap()
+    );
+    let recorded = { calls.lock().unwrap().clone() };
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(
+        recorded[0].0,
+        vec!["fake-gui".to_owned(), "serve".to_owned()]
+    );
+
+    client.close().await.unwrap();
+}
+
+/// 附录 B.7 第 6 条：看门狗的放弃标志置位后，gui_restart 手动介入把它复位，
+/// 自动自愈恢复（循环本体归票 31，这里验标志本身）。
+#[tokio::test]
+async fn gui_restart_resets_the_watchdog_gave_up_flag() {
+    let dir = instance_dir();
+    let (launch, _calls) = restart::launching_and_listing(&dir);
+    let (server, _fake, mut client) = restart::mcp_with_restart(&dir, launch).await;
+    server.watchdog().lock().unwrap().gave_up = true;
+
+    call(&client, "gui_restart", json!({})).await.unwrap();
+
+    let gave_up = server.watchdog().lock().unwrap().gave_up;
+    assert!(!gave_up, "手动拉起后放弃标志该复位");
+
+    client.close().await.unwrap();
 }
 
 /// 游标语义：只消费新数据、紧接着再读 0 字节、历史不重复出现。
