@@ -168,6 +168,12 @@
 /* 加号的种类菜单：收发页、终端页两项（指令页不在迁移范围，不出现在菜单）。 */
 .tab-menu {
   position: absolute;
+  /* 锚在标签栏正下方（验收修复：原先无 top/left，落在静态位置，可能探出窗口顶被地址栏挡住）。 */
+  top: 100%;
+  right: 0.6rem;
+  /* 钳制在视口内：菜单自窗口顶部向下展开，超高时内部滚动，绝不越过视口底。 */
+  max-height: calc(100vh - 100% - 0.5rem);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   background: var(--bg-menu);
@@ -540,7 +546,10 @@
 }
 
 .send-text {
-  height: 4.5rem;
+  /* 随发送区伸缩：分隔条拖动时发送框跟着变高/变矮（验收修复，原为 4.5rem 定高）。 */
+  flex: 1 1 auto;
+  min-height: 2.5rem;
+  height: auto;
   background: var(--bg-code);
   color: var(--text);
   border: 1px solid var(--border);
