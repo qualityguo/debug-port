@@ -4,7 +4,7 @@
 
 **Blocked by:** None (interfaces and pages are on main).
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 维护者验收）
 
 **Spec:** `.scratch/migration/spec.md` User Stories 30–33、44–45、56–57。缺口现场：票 22 `## Comments` 第 10 条（2026-12-07 实现）。字段与测试的样式先例：票 25 的 `PageInfo.send_text`（`page_session::send_text_is_page_state_readable_back_after_an_ai_send`）。
 

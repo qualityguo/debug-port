@@ -4,7 +4,7 @@
 
 **Blocked by:** 26 (PageInfo 读回), 27, 28, 29, 30, 31.
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 维护者验收）
 
 **Spec:** `.scratch/migration/spec.md` Testing Decisions；方案第 5 节 M5 关卡原文。对照先例：票 24 的四道关卡与映射总表格式、票 17 的断言归属表。
 
@@ -14,8 +14,8 @@
 - [x] 关卡三：OpenCode 注册走通完整调试流程一遍（transport_open → send_and_wait → screen → log_export），VS Code 同样一遍；经过记 Comments（走真板子或回环均可，如实记环境——本次走 SSH 假板子回环；**VS Code 维护者决定保留待后续实现（2026-12-08），不阻塞收口**）
 - [x] 关卡四：接口回归——M3/M4 的接缝测试照旧全绿；`CARGO_INCREMENTAL=0 just measure` 复跑，M0 关卡数字不退化
 - [x] `board_info` 经 MCP 工具复验一条（票 07 Notes 留给 M5 的复验）
-- [ ] `m5-gate` 标签打在收口提交上；推送前跟维护者确认（四道关卡证据齐备；标签由合并者打，本票按分工不自己打；VS Code 人工注册待后续在有 Copilot Chat 的环境补走）
-- [ ] `just check` 全绿
+- [x] `m5-gate` 标签打在收口提交上；推送前跟维护者确认（2026-12-08 维护者确认推送，标签打在 2b5cf7b）
+- [x] `just check` 全绿
 
 ## Notes
 

@@ -4,7 +4,7 @@
 
 **Blocked by:** 27 (工具面与 recv 语义), 06 (纯状态机本体).
 
-**Status: claimed
+**Status:** resolved（2026-12-08 维护者验收）
 
 **Spec:** `.scratch/migration/spec.md` User Stories MCP 段；方案第 5 节 M5 原文、附录 A.2 的 `_OSC_GRACE` 表、附录 C 第 3 条。先例：票 06 的状态机测试形状。
 
