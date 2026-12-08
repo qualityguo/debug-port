@@ -216,6 +216,16 @@ impl SendReceiveState {
         self.record = None;
     }
 
+    /// 记录开着没有（[`PageInfo::recording`] 的来源，票 26）。
+    pub fn recording(&self) -> bool {
+        self.record.is_some()
+    }
+
+    /// 文件数据源开着没有（[`PageInfo::send_file`] 的来源，票 26）。
+    pub fn send_file(&self) -> bool {
+        self.send_file
+    }
+
     /// 一帧落记录文件（旧 `_write_log`）：数据文件只写原始数据，
     /// 日志文件写带时间戳、方向、字符集的整行。写不进去就停下，别反复报。
     ///

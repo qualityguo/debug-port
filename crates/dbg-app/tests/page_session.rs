@@ -2309,6 +2309,99 @@ async fn send_text_is_page_state_readable_back_after_an_ai_send() {
 }
 
 #[tokio::test]
+async fn record_and_send_file_state_is_readable_back_through_pages() {
+    // 记录与数据源是页面状态（票 26，性质同票 25 的 send_text）：勾上之后
+    // `pages` 带回如实——外壳刷新后界面勾选框照它渲染，不再是说谎的「没勾」。
+    let (instance, _addr, client, _ui, _probe) = start_sr().await;
+
+    // 没开之前两个开关都是没勾。
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert!(!page.recording);
+    assert!(!page.send_file);
+
+    // 勾记录（select_path 存路径，record 开）：recording 如实，路径可见。
+    let dir = std::env::temp_dir().join(format!("dbg-port-t26-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let record_path = dir.join("record.log");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": record_path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &client,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "log" }),
+    )
+    .await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert!(page.recording);
+    assert_eq!(
+        page.selected_path.as_deref(),
+        Some(record_path.to_str().unwrap())
+    );
+
+    // 挂数据源（路径已在核心）：send_file 如实，记录不受影响。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_source": true })),
+    )
+    .await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert!(page.recording);
+    assert!(page.send_file);
+
+    // 停记录：recording 回落，数据源不受影响。
+    call(&client, "record", json!({ "page": "gui:0", "on": false })).await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert!(!page.recording);
+    assert!(page.send_file);
+
+    // 关数据源：send_file 回落。
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_source": false })),
+    )
+    .await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert!(!page.send_file);
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn terminal_recording_is_readable_back_through_pages() {
+    // 终端页的记录同样带回（票 26）：refresh 后勾选框照 recording 渲染。
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    let dir = std::env::temp_dir().join(format!("dbg-port-t26-term-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let record_path = dir.join("term-record.log");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": record_path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &client,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "log" }),
+    )
+    .await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert!(page.recording);
+    // 终端页没有发送文件数据源。
+    assert!(!page.send_file);
+
+    std::fs::remove_dir_all(&dir).ok();
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
 async fn ai_sends_leave_exactly_one_tx_line_whether_log_mode_is_on_or_off() {
     let (instance, addr, client, mut ui, _probe) = start_sr().await;
     let mut board = Board::connect(addr).await;

@@ -357,6 +357,106 @@ test.describe('路径保留', () => {
   })
 })
 
+test.describe('刷新后的勾选框如实', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('刷新后勾选框如实：核心在记录 → 勾着且路径可见；取消流程照旧；再勾不撞「已在记录中」', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    await withFiles({}, async (dir) => {
+      // 先把记录开起来（对话框流程照票 22）。
+      const target = join(dir, 'kept-recording.log')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await vis(page, '.file-dialog-name').fill(target)
+      await vis(page, '.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await expect(page.locator('.notice')).toContainText('记录中')
+
+      // 刷新网页（外壳重开，核心还在记录）：勾选框如实勾着，状态栏没有
+      // 「已在记录中」的报错——人重新核对时勾选框不再说谎。
+      await page.reload()
+      await expect(page.locator('.status')).toHaveText('已连接')
+      await expect(vis(page, '.opt-record')).toBeChecked({ timeout: 10_000 })
+      await expect(page.locator('.notice')).toHaveCount(0)
+
+      // 取消流程照旧：取消勾选，核心停记录。
+      await vis(page, '.opt-record').uncheck()
+      await expect(vis(page, '.opt-record')).not.toBeChecked()
+      await expect(page.locator('.notice')).toContainText('记录已停止')
+
+      // 再勾选：路径还在（核心 selected_path），对话框如实带着它；保存即开，
+      // 不撞「已在记录中」。
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-log').click()
+      await expect(vis(page, '.file-dialog-name')).toHaveValue(target)
+      await vis(page, '.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await expect(page.locator('.notice')).toContainText(`记录中：${target}`)
+      await expect(page.locator('.notice')).not.toContainText('已在记录中，先停止记录')
+    })
+  })
+
+  test('刷新后勾选框如实：挂着数据源 → 勾着，发送照旧取文件字节', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    await withFiles({ 'payload.bin': Buffer.from([0xde, 0xad]) }, async (dir) => {
+      await vis(page, '.opt-hex').check()
+      await vis(page, '.opt-send-file').click()
+      const dialog = vis(page, '.file-dialog')
+      await dialog.locator('.file-dialog-name').fill(join(dir, 'payload.bin'))
+      await dialog.locator('.file-dialog-ok').click()
+      await expect(vis(page, '.opt-send-file')).toBeChecked()
+
+      // 刷新网页：核心的数据源还挂着，勾选框如实勾着。
+      await page.reload()
+      await expect(page.locator('.status')).toHaveText('已连接')
+      await expect(vis(page, '.opt-send-file')).toBeChecked({ timeout: 10_000 })
+
+      // 发送照旧取文件的原始字节（核心的数据源没因刷新丢）。
+      await vis(page, '.send-button').click()
+      await expect
+        .poll(() => vis(page, '.receive-text').inputValue(), { timeout: 10_000 })
+        .toContain('DE AD')
+    })
+  })
+})
+
+test.describe('终端页记录刷新', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('刷新后终端页记录勾选框如实：核心在记录 → 勾着', async ({ shell }) => {
+    await withFiles({}, async (dir) => {
+      const { page } = shell
+      await waitOpen(shell)
+      const target = join(dir, 'term-kept.log')
+      await page.locator('.term-record input').click()
+      const dialog = page.locator('.term-page .file-dialog')
+      await expect(dialog).toBeVisible()
+      await dialog.locator('.file-dialog-name').fill(target)
+      await dialog.locator('.file-dialog-ok').click()
+      await expect(page.locator('.term-record input')).toBeChecked()
+
+      // 刷新网页：核心还在记录，终端页的勾选框如实勾着（票 26）。
+      await page.reload()
+      await waitOpen(shell)
+      await expect(page.locator('.term-record input')).toBeChecked({ timeout: 10_000 })
+    })
+  })
+})
+
 test.describe('发送文件数据源', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
