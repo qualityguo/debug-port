@@ -1,0 +1,57 @@
+# 全量检查 + release 构建都在这里跑；本机日常开发只跑 `just quick`。
+# 分工见 .scratch/ci-offload/spec.md。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml 钉了 1.100.1，runner 上的 rustup 会自动选它，补上检查要的组件。
+      - name: Rust 工具链（rust-toolchain.toml）
+        run: rustup show active-toolchain && rustup component add rustfmt clippy
+
+      - name: Rust 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: Node（.nvmrc）
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      # just 和 cargo-deny 用预编译二进制装，比 cargo install 快得多。
+      - name: 装 just 和 cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-deny
+
+      - name: e2e 用的系统 Edge
+        run: cd ui && npx playwright install msedge
+
+      # deny 是 --offline 模式，先把漏洞库拉到本地。
+      - name: 刷新 cargo-deny 漏洞库
+        run: cargo deny fetch all
+
+      - name: 全量检查
+        run: just check
+
+      - name: release 构建
+        run: |
+          cargo build --release
+          cargo build --release -p dbg-transport --features testutil --example fake_board
+
+      - name: 上传二进制
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-port
+          path: |
+            target/release/debug-port
+            target/release/examples/fake_board

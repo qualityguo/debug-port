@@ -1,5 +1,9 @@
-# 一条命令跑完全部检查，提交前必须全绿。
+# 一条命令跑完全部检查：CI 上跑（.github/workflows/ci.yml），本机只在提交前做最终确认。
 check: fmt clippy test deny ui-typecheck ui-lint ui-test ui-build e2e
+
+# 本机日常入口：只跑快检查（Rust 三件套 + 前端三件套），不跑 deny、ui-build、e2e。
+# release 构建、e2e 和依赖审计交给 CI。分工见 .scratch/ci-offload/spec.md。
+quick: fmt clippy test ui-typecheck ui-lint ui-test
 
 fmt:
     cargo fmt --all --check
