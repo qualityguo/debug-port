@@ -203,6 +203,9 @@ async fn without_a_running_instance_the_tools_can_still_be_listed_and_say_why_th
     let listed = call(&client, "transport_list", json!({})).await.unwrap();
     assert_eq!(listed["gui_pages"], json!([]));
     assert!(listed["gui_note"].as_str().unwrap().contains("未运行"));
+    // 没有实例就没有网址（票 gui-url/01：字段恒在，值可为 null）。
+    assert!(listed.get("gui_url").is_some());
+    assert!(listed["gui_url"].is_null());
     assert!(listed["serial_ports"].is_array());
     assert!(listed["boards"].is_array());
     assert!(listed.get("board_info_file").is_some());
@@ -264,6 +267,10 @@ async fn transport_list_reports_pages_serial_ports_and_board_info() {
     assert!(listed["boards"].is_array());
     // 这台机器未必有 board_info.json：字段在就行，板子列表可为空。
     assert!(listed.get("board_info_file").is_some());
+    // 有实例就有给人打开的网址：addr 加 # 片段令牌（票 gui-url/01）。
+    let url = listed["gui_url"].as_str().unwrap();
+    assert!(url.starts_with("http://"), "{url}");
+    assert!(url.contains('#'), "令牌要在 # 片段里: {url}");
 
     client.close().await.unwrap();
     instance.shutdown().await;
