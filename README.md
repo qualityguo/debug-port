@@ -22,7 +22,7 @@
 
 | 工具 | 用途 |
 |---|---|
-| `transport_list` | 枚举界面页面（gui: 前缀 id）、可用串口设备和 board_info.json 里的板子 |
+| `transport_list` | 枚举界面页面（gui: 前缀 id）、可用串口设备和 board_info.json 里记录的调试机 |
 | `transport_open` | 打开/切换界面页面的连接（等同按「打开连接」按钮），`kind` 仅支持 `'gui'` |
 | `transport_close` | 断开页面连接（页面保留） |
 | `transport_status` | 页面状态：种类、连接类型、连接状态、目标设备、字符集 |
