@@ -18,6 +18,8 @@ function page(id: string, title: string, plugin: string): PageInfo {
     rx_count: 0,
     tx_count: 0,
     send_text: '',
+    recording: false,
+    send_file: false,
   }
 }
 

@@ -701,6 +701,17 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     }
   }, [page.selected_path])
 
+  // 记录与数据源的勾选框绑定页面状态（票 26，性质同票 25 的 send_text）：
+  // 核心报的就是勾选框的值——外壳刷新后核心还开着记录/数据源时勾选框如实，
+  // 不再说「没勾」。只在页面状态变化的沿上对齐，流程里的乐观更新（对话框
+  // 保存后才勾上、失败弹回）不受影响：轮询值反映的已是操作后的真相。
+  useEffect(() => {
+    void Promise.resolve().then(() => setRecordOn(page.recording))
+  }, [page.recording])
+  useEffect(() => {
+    void Promise.resolve().then(() => setSendFile(page.send_file))
+  }, [page.send_file])
+
   // ---- 记录：勾选先弹类型选择（旧版 on_record_toggled 的弹窗语义：数据文件/
   // 日志文件两个按钮），选完进文件对话框挑位置；保存 = select_path 存进核心再
   // 开记录。取消选择（类型弹窗或文件对话框）则「记录」自动取消勾选——界面状态
