@@ -208,22 +208,44 @@ fn connect_net_port(params: &ConnectParams) -> Result<u16, String> {
 }
 
 impl SendReceiveMode {
+    /// 这个连接方式对应哪个换型目标（评审 F：type↔mode 配对的读方向，
+    /// matches_kind 走它，不再另写一份级联）。
+    fn kind(&self) -> SendReceiveType {
+        match self {
+            Self::Serial => SendReceiveType::Serial,
+            Self::TcpClient(_) => SendReceiveType::TcpClient,
+            Self::TcpServer(_) => SendReceiveType::TcpServer,
+            Self::Udp(_) => SendReceiveType::Udp,
+        }
+    }
+
     /// 换型用的构造：网络三种的目标从 `connect` 的 host/port 来（旧版表单的值），
     /// host 没给按 127.0.0.1（旧版 SSH 主机缺省的同一习惯）。
     fn of_type(kind: SendReceiveType, params: &ConnectParams) -> Self {
-        let net = NetTarget {
-            host: params
-                .host
-                .clone()
-                .unwrap_or_else(|| "127.0.0.1".to_owned()),
-            port: connect_net_port(params).expect("换型前已校验过端口"),
+        kind.to_mode(params).expect("换型前已校验过端口")
+    }
+}
+
+impl SendReceiveType {
+    /// type↔mode 配对的唯一翻译处（评审 F）：换型目标落到连接方式只此一份——
+    /// 串口不带网络目标；网络三型的目标从 `connect` 的 host/port 来（端口必填）。
+    /// 端口的懒校验保住原语义：换去串口时不查 port。
+    fn to_mode(self, params: &ConnectParams) -> Result<SendReceiveMode, String> {
+        let net = || -> Result<NetTarget, String> {
+            Ok(NetTarget {
+                host: params
+                    .host
+                    .clone()
+                    .unwrap_or_else(|| "127.0.0.1".to_owned()),
+                port: connect_net_port(params)?,
+            })
         };
-        match kind {
-            SendReceiveType::TcpClient => Self::TcpClient(net),
-            SendReceiveType::TcpServer => Self::TcpServer(net),
-            SendReceiveType::Udp => Self::Udp(net),
-            SendReceiveType::Serial => unreachable!("网络三型才走这里"),
-        }
+        Ok(match self {
+            Self::Serial => SendReceiveMode::Serial,
+            Self::TcpClient => SendReceiveMode::TcpClient(net()?),
+            Self::TcpServer => SendReceiveMode::TcpServer(net()?),
+            Self::Udp => SendReceiveMode::Udp(net()?),
+        })
     }
 }
 
@@ -259,21 +281,7 @@ impl NetTarget {
 /// 页面现在的连接方式是不是这个换型目标（同型不算换）。
 fn matches_kind(kind: &PageKind, want: SendReceiveType) -> bool {
     match kind {
-        PageKind::SendReceive { mode, .. } => {
-            matches!(
-                mode,
-                SendReceiveMode::Serial if want == SendReceiveType::Serial
-            ) || matches!(
-                mode,
-                SendReceiveMode::TcpClient(_) if want == SendReceiveType::TcpClient
-            ) || matches!(
-                mode,
-                SendReceiveMode::TcpServer(_) if want == SendReceiveType::TcpServer
-            ) || matches!(
-                mode,
-                SendReceiveMode::Udp(_) if want == SendReceiveType::Udp
-            )
-        }
+        PageKind::SendReceive { mode, .. } => mode.kind() == want,
         PageKind::Terminal { .. } => false,
     }
 }
@@ -1149,10 +1157,7 @@ impl PageSession {
         let PageKind::SendReceive { mode, .. } = &mut self.kind else {
             unreachable!("调用方查过是收发页")
         };
-        *mode = match want {
-            SendReceiveType::Serial => SendReceiveMode::Serial,
-            other => SendReceiveMode::of_type(other, params),
-        };
+        *mode = want.to_mode(params)?;
         Ok(())
     }
 
