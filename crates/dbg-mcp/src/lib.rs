@@ -193,6 +193,37 @@ pub struct SendAndWaitArgs {
     pub is_regex: Option<bool>,
 }
 
+/// 界面页面的 id（'gui:0' 这类）。裸 `String` 收成新类型（票 32 评审缓办的
+/// Primitive Obsession）：构造即校验，"MCP 只认 gui: 前缀"这条规则只活在
+/// [`GuiPageId::parse`] 一处。线上保持普通字符串：13 个工具的参数结构仍是
+/// `String`（serde/schemars 的 wire 形状不动），进了工具层才收成新类型。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GuiPageId(String);
+
+impl GuiPageId {
+    /// 校验并返回 `gui:` 页面 id：MCP 只认界面上的页面。
+    pub(crate) fn parse(conn_id: &str) -> Result<Self, McpError> {
+        if conn_id.starts_with("gui:") {
+            Ok(Self(conn_id.to_owned()))
+        } else {
+            Err(McpError::invalid_params(
+                format!(
+                    "MCP 已是纯 GUI 模式：连接 id 必须是界面页面（如 'gui:0'），收到：{conn_id:?}"
+                ),
+                None,
+            ))
+        }
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub(crate) fn into_inner(self) -> String {
+        self.0
+    }
+}
+
 /// MCP 服务的实现。
 impl std::fmt::Debug for DebugPortMcp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -252,20 +283,6 @@ impl DebugPortMcp {
         self.watchdog.clone()
     }
 
-    /// 校验并返回 `gui:` 页面 id：MCP 只认界面上的页面。
-    fn page(conn_id: &str) -> Result<String, McpError> {
-        if conn_id.starts_with("gui:") {
-            Ok(conn_id.to_owned())
-        } else {
-            Err(McpError::invalid_params(
-                format!(
-                    "MCP 已是纯 GUI 模式：连接 id 必须是界面页面（如 'gui:0'），收到：{conn_id:?}"
-                ),
-                None,
-            ))
-        }
-    }
-
     async fn call(&self, method: &str, params: Value) -> Result<Value, McpError> {
         let client = self
             .client
@@ -287,12 +304,12 @@ impl DebugPortMcp {
 
     #[tool(description = SEND_DOC)]
     async fn send(&self, Parameters(args): Parameters<SendArgs>) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
+        let page = GuiPageId::parse(&args.conn_id)?;
         let result = self
             .call(
                 "send",
                 serde_json::json!({
-                    "page": page,
+                    "page": page.as_str(),
                     "text": args.text,
                     "hex": args.hex,
                     "append_newline": args.append_newline.unwrap_or(false),
@@ -304,14 +321,14 @@ impl DebugPortMcp {
 
     #[tool(description = RECV_DOC)]
     async fn recv(&self, Parameters(args): Parameters<RecvArgs>) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
+        let page = GuiPageId::parse(&args.conn_id)?;
         let client = self
             .client
             .as_ref()
             .ok_or_else(|| McpError::internal_error(NO_INSTANCE, None))?;
         let mut result = client
             .recv(dbg_core::wire::RecvParams {
-                page: page.clone(),
+                page: page.as_str().to_owned(),
                 max_bytes: args.max_bytes.unwrap_or(8192),
                 timeout: args.timeout.unwrap_or(1.0),
                 peek: args.peek.unwrap_or(false),
@@ -319,7 +336,7 @@ impl DebugPortMcp {
             })
             .await
             .map_err(|reason| McpError::internal_error(reason, None))?;
-        result.conn_id = page;
+        result.conn_id = page.into_inner();
         Ok(Json(
             serde_json::to_value(result).expect("结果一定能转成 JSON"),
         ))
@@ -427,9 +444,9 @@ impl DebugPortMcp {
         &self,
         Parameters(args): Parameters<TransportCloseArgs>,
     ) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
+        let page = GuiPageId::parse(&args.conn_id)?;
         let info = self
-            .call("connect", json!({ "page": page, "open": false }))
+            .call("connect", json!({ "page": page.as_str(), "open": false }))
             .await?;
         Ok(Json(json!({
             "closed": args.conn_id,
@@ -442,7 +459,7 @@ impl DebugPortMcp {
         &self,
         Parameters(args): Parameters<TransportStatusArgs>,
     ) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
+        let page = GuiPageId::parse(&args.conn_id)?;
         let pages = self
             .call("pages", json!({}))
             .await?
@@ -456,7 +473,7 @@ impl DebugPortMcp {
             }
         }
         Err(McpError::internal_error(
-            format!("GUI 页面不存在: {page}(现有 {} 个)", list.len()),
+            format!("GUI 页面不存在: {}(现有 {} 个)", page.as_str(), list.len()),
             None,
         ))
     }
@@ -466,8 +483,10 @@ impl DebugPortMcp {
         &self,
         Parameters(args): Parameters<ScreenArgs>,
     ) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
-        let mut result = self.call("screen", json!({ "page": page })).await?;
+        let page = GuiPageId::parse(&args.conn_id)?;
+        let mut result = self
+            .call("screen", json!({ "page": page.as_str() }))
+            .await?;
         result["conn_id"] = json!(args.conn_id);
         Ok(Json(result))
     }
@@ -477,8 +496,8 @@ impl DebugPortMcp {
         &self,
         Parameters(args): Parameters<LogExportArgs>,
     ) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
-        let result = self.call("log", json!({ "page": page })).await?;
+        let page = GuiPageId::parse(&args.conn_id)?;
+        let result = self.call("log", json!({ "page": page.as_str() })).await?;
         let text = result.get("text").and_then(Value::as_str).unwrap_or("");
         if let Err(error) = std::fs::write(&args.path, text) {
             return Err(McpError::internal_error(format!("写入失败: {error}"), None));
@@ -510,8 +529,10 @@ impl DebugPortMcp {
         &self,
         Parameters(args): Parameters<GuiClosePageArgs>,
     ) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.page)?;
-        let mut info = self.call("close_page", json!({ "page": page })).await?;
+        let page = GuiPageId::parse(&args.page)?;
+        let mut info = self
+            .call("close_page", json!({ "page": page.as_str() }))
+            .await?;
         info["note"] = json!("其余页面的 gui: 序号已前移,请重新 transport_list 获取最新页面映射");
         Ok(Json(info))
     }
@@ -558,7 +579,7 @@ impl DebugPortMcp {
         &self,
         Parameters(args): Parameters<WaitForArgs>,
     ) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
+        let page = GuiPageId::parse(&args.conn_id)?;
         let timeout = args.timeout.unwrap_or(30.0);
         let pattern = compile_pattern(&args.pattern, args.is_regex.unwrap_or(true))?;
         let machine = WaitMachine::new(pattern, None, false, self.clock.now(), timeout)
@@ -571,15 +592,16 @@ impl DebugPortMcp {
         &self,
         Parameters(args): Parameters<SendAndWaitArgs>,
     ) -> Result<Json<Value>, McpError> {
-        let page = Self::page(&args.conn_id)?;
+        let page = GuiPageId::parse(&args.conn_id)?;
         let timeout = args.timeout.unwrap_or(30.0);
         let idle = args.idle.unwrap_or(2.0);
         // 发送前排空残留字节并把其中帧 uuid 记入记忆：否则上一条被 pattern 提前
         // 返回、帧还开着的命令，其残留起始标记会被本轮误认领（照旧版）。
+        let id = page.as_str().to_owned();
         {
-            let mut frames = self.frame_memory(&page).await;
-            let memory = frames.get_mut(&page).expect(FRAME_ENTRY_PROMISE);
-            if let Ok(leftover) = self.recv_raw(&page, 0.0).await {
+            let mut frames = self.frame_memory(&id).await;
+            let memory = frames.get_mut(&id).expect(FRAME_ENTRY_PROMISE);
+            if let Ok(leftover) = self.recv_raw(&id, 0.0).await {
                 memory.memorize_in_text(&leftover);
             }
         }
@@ -587,7 +609,7 @@ impl DebugPortMcp {
         self.call(
             "send",
             json!({
-                "page": page,
+                "page": page.as_str(),
                 "text": args.text,
                 "hex": args.hex,
                 "append_newline": args.append_newline.unwrap_or(true),

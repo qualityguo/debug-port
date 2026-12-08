@@ -9,7 +9,7 @@ use dbg_core::osc::{FrameMemory, Pattern, WaitMachine, WaitOutcome};
 use rmcp::model::ErrorData as McpError;
 use serde_json::{Value, json};
 
-use crate::{DebugPortMcp, NO_INSTANCE};
+use crate::{DebugPortMcp, GuiPageId, NO_INSTANCE};
 
 /// 等待循环每轮 recv 的时限（秒），也是拨表的步距（旧版 0.5s recv + 0.05s 睡）。
 const POLL_SLICE: f64 = 0.1;
@@ -58,18 +58,19 @@ impl DebugPortMcp {
     /// 时刻一律问时钟——真钟生产真睡，假钟测试拨表推进，判定不靠真实延时。
     pub(crate) async fn run_wait(
         &self,
-        page: String,
+        page: GuiPageId,
         mut machine: WaitMachine,
     ) -> Result<Value, McpError> {
-        let mut frames = self.frame_memory(&page).await;
-        let memory = frames.get_mut(&page).expect(FRAME_ENTRY_PROMISE);
+        let id = page.into_inner();
+        let mut frames = self.frame_memory(&id).await;
+        let memory = frames.get_mut(&id).expect(FRAME_ENTRY_PROMISE);
         loop {
             let slice_start = self.clock.now();
             // 最后一轮 recv 的时限卡在超时点上，不越过它干等。
-            let text = self.recv_raw(&page, POLL_SLICE).await?;
+            let text = self.recv_raw(&id, POLL_SLICE).await?;
             let now = self.clock.now();
             if let Some(outcome) = machine.feed(&text, now, memory) {
-                return Ok(wait_result(outcome, &page));
+                return Ok(wait_result(outcome, &id));
             }
             self.clock.wait_until(slice_start + POLL_SLICE).await;
         }
