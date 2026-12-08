@@ -4,7 +4,7 @@
 
 **Blocked by:** None (M4 已收口，接口面在 main).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Spec:** `.scratch/migration/spec.md` User Stories MCP 段；方案第 5 节 M5 原文、第 8 节 13 工具清单、附录 A.2（`test_mcp_server.py` 断言归属）、附录 C 第 2、13 条。先例：票 02 的工具壳与命名、`dbg-mcp/tests/tools.rs` 现有 5 条。
 
