@@ -67,6 +67,13 @@ pub struct PageInfo {
     /// 循环发送按它发，界面（M4）的发送框绑定它。终端页没有发送框，一直是空串。
     #[serde(default)]
     pub send_text: String,
+    /// 核心在记录（收发页或终端页的记录开着）。外壳刷新后照它渲染「记录」
+    /// 勾选框（票 26：句柄在核心，外壳刷新不知道就得说谎）。
+    #[serde(default)]
+    pub recording: bool,
+    /// 文件数据源开着（收发页；终端页没有发送框，恒 false）。
+    #[serde(default)]
+    pub send_file: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
