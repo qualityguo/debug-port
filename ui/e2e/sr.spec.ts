@@ -8,8 +8,10 @@
 //   场景只钉「启动时与点开下拉框时扫描」。
 // - 接收区裁剪（两百万字符）：外壳渲染侧的裁剪与核心同一条规则，2M 字符的
 //   端到端构造不值得，规则归 vitest（trimDisplay 的向量）。
-// 另有一处接口侧的观察记在票面 Comments：核心的暂停只挡接收路径（显示、计数、
-// 记录的 RX 半边），TX 行在暂停期间照旧落显示——场景按接口现状断言 RX 半边。
+// 评审 B 的裁决：核心的暂停现在对 TX 也是全停（spec story 34「显示、计数和
+// 记录都停住」的字面义）。票 20 Comments 记的「只挡接收路径」是观察不是裁决
+// （旧版行为查不到，当年写着「由接口侧定」）——没有既成决定，spec 胜出；
+// 字节照常写到板子，停的是本地回显、计数与记录。
 // 票 25 落地后，收发页的 connect 换型/串口全参数/网络目标都是接口语义了，
 // 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。
 
@@ -296,10 +298,13 @@ test.describe('接收区六项', () => {
     await page.locator('.opt-paused').check()
     const frozen = await page.locator('.receive-text').inputValue()
     const frozenRx = await page.locator('.rx-count').innerText()
+    const frozenTx = await page.locator('.tx-count').innerText()
     await page.locator('.send-text').fill('while-paused')
     await page.locator('.send-button').click()
     await page.waitForTimeout(700)
+    // 评审 B：暂停对 TX 也是全停——TX 计数与回显都不动（字节照常出去）。
     expect(await page.locator('.rx-count').innerText()).toBe(frozenRx)
+    expect(await page.locator('.tx-count').innerText()).toBe(frozenTx)
     // 取消恢复：暂停期间板子回的话不会补上来，新的一帧才上屏。
     await page.locator('.opt-paused').uncheck()
     await page.locator('.send-text').fill('after-pause')
@@ -307,8 +312,8 @@ test.describe('接收区六项', () => {
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]after-pause')
-    // 冻结断言放在恢复后：恢复时那句 TX 行可以补（TX 不归暂停挡，见文件头注释），
-    // 但正文仍包含暂停前的全部内容。
+    // 冻结断言放在恢复后：暂停期间的 TX 行不再补（评审 B，见文件头注释），
+    // 正文仍包含暂停前的全部内容。
     expect((await page.locator('.receive-text').inputValue()).startsWith(frozen.slice(0, 40))).toBe(
       true,
     )
