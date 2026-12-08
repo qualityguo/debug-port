@@ -746,7 +746,9 @@ mod tests {
     fn pause_stops_tx_display_count_and_record_too() {
         let mut state = sr();
         let path = record_path("pause-tx");
-        state.start_record(&path.to_str().unwrap(), RecordKind::Log).unwrap();
+        state
+            .start_record(path.to_str().unwrap(), RecordKind::Log)
+            .unwrap();
         state
             .set_options(
                 &dbg_core::wire::UpdateOptionsParams {
@@ -785,7 +787,10 @@ mod tests {
         state.note_sent(3, "abc", "");
         assert_eq!(state.counters().1, 3, "恢复后计数照常");
         let text = state.log_text();
-        assert!(text.ends_with("[TX][GBK]abc\n"), "恢复后 TX 行照常上屏：{text:?}");
+        assert!(
+            text.ends_with("[TX][GBK]abc\n"),
+            "恢复后 TX 行照常上屏：{text:?}"
+        );
     }
 
     #[test]

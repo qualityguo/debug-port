@@ -218,12 +218,6 @@ impl SendReceiveMode {
             Self::Udp(_) => SendReceiveType::Udp,
         }
     }
-
-    /// 换型用的构造：网络三种的目标从 `connect` 的 host/port 来（旧版表单的值），
-    /// host 没给按 127.0.0.1（旧版 SSH 主机缺省的同一习惯）。
-    fn of_type(kind: SendReceiveType, params: &ConnectParams) -> Self {
-        kind.to_mode(params).expect("换型前已校验过端口")
-    }
 }
 
 impl SendReceiveType {
