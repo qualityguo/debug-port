@@ -4,7 +4,7 @@
 
 **Blocked by:** 20 (收发页界面).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md` User Stories 13–20、81。对应方案第 6 节对齐清单「收发页」段连接区条目、票 17 映射表第 6 条。测试走接缝 1（接口）+ 接缝 3（场景，板子那头接缝 4 充当）。
 
@@ -34,3 +34,5 @@
 6. **TCP Server 端到端**（b9df67c）：新场景「起 TCP Server 页，本机 client 连入，客户端栏可见、选断生效」——表单选本机地址（**明确选 127.0.0.1：`list_addresses` 回环排最后、默认选第一个枚举地址，那往往是本机网卡地址，绑在它上面 127.0.0.1 连不进——场景踩过这个坑**）、占端口点打开、node client 连入、客户端栏可见（轮询的 PageInfo.clients）、选中断开真断（client 看到 close，列表少它）。
 7. **各项记忆照旧**：票 20 的记忆场景改了一处点击次序——tcp-client 的「打开」点击现在是真的发起连接（127.0.0.1:1 马上被拒），等页面回已关闭再换型，否则「连接中」会把下一次点击吃成关闭；记忆键与断言一字未动（历史首项改成了场景里填的 127.0.0.1）。
 8. **给合并者/后续票的三则**：其一，票 18 的 `pageArea.test.ts` 夹具补了 `send_text: ''`（PageInfo 新必填字段，类型层的连锁，一行）；其二，`SendReceivePage` 的读回依赖 App 的 500 毫秒轮询带 `page.send_text`，票 19 的页面列表事件若替换轮询，事件载荷里必须继续带 PageInfo（含 send_text），不然读回断流；其三，**共享 target 的坑（本机多人并发时）**：多个 worktree 共用一个 CARGO_TARGET_DIR 时，同元数据的 rlib 与最终二进制的规范名互相踩（后链的盖先链的，dep-info 也被改写），本票 e2e 一度跑在别的 worktree 的核心上——`just e2e`/`just check` 的 e2e 步骤要用 worktree 自己的 target（本票把 CARGO_TARGET_DIR 留空、CARGO_INCREMENTAL=0，本地 target 约 1.7G）。
+
+**2026-12-08 M4 收口：接口三缺口全落、双轴评审与修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54）。评审修复 A/C 触及本票表单与解析（serialOptions/portInput 共享模块），回归全绿。翻 ready-for-human，待维护者验收。**

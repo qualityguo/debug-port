@@ -4,7 +4,7 @@
 
 **Blocked by:** 23, 25.
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md` Testing Decisions「界面测试的下限」；方案第 5 节 M4 的关卡原文、第 6 节对齐清单。对照先例：票 17 的 50 条映射总表与关卡证据格式。
 
@@ -110,3 +110,5 @@
 
 - 四道关卡全绿，收口条件满足。`m4-gate` 标签由**合并者**打在收口合并提交上（本票按分工不自己打）；推送前跟维护者确认照方案约定。
 - 已知 flake（先在的，与本次收口无关）：`sr.spec.ts` 接收区/发送区六项两条在满载下可能因 PTY 选项应用竞速挂——若恰好这两条挂，`just e2e` 重试一次；`net_loopback` 可能 flake，重试该套件一次。e2e 起的是 `target/debug/debug-port` 硬编码路径——行为看着陈旧先 `touch build.rs` 重编再怀疑真的失败。
+
+**2026-12-08 M4 收口追记：评审修复并入 main 77a09f1（在标签快照之后），check 复跑全绿 vitest 113 / e2e 54。新测量事实：e2e 的 sr 接收区/发送区六项场景满载下敏感（对照实验：负载下 pristine main 同样 19/54 失败，隔离重跑 3/3 过）——关卡证据以标签快照为准，环境敏感记此供维护者参考。翻 ready-for-human，待维护者验收；m4-gate 推送前请确认。**

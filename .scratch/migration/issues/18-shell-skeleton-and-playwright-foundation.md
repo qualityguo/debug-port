@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md`（迁移）User Stories 11、12（提示与收尾）、Implementation Decisions「工程与外壳」「实例的生命周期」。对应方案第 5 节 M4 一节、第 6 节对齐清单。测试走接缝 3（Playwright 对 `serve` 模式，板子那头接缝 4 充当）；`exit` 方法走接缝 1。
 
@@ -37,3 +37,5 @@
 7. **场景**（`ui/e2e/shell.spec.ts`，6 条全绿）：开壳后状态栏到「已连接」；`--serial`/`--ssh` 启动页时标签栏可见对应标签（两条；serial 用编造的设备路径——启动页不挑设备在不在，页面照开）；终端页占位保住 M0 的键入路径（真实键入 hi⏎，板子回显 you typed it；报时行先证流帧在进——夹具给假板子加了 `--say-every 2`，外壳加入前的字节流不回放，晚到的外壳靠报时看数据在流）；收发页占位显示页面信息（经接口 new_page 后刷新——外壳还没有页面列表事件，归 19）；退出入口调 exit 显示已断开态。M0 量测的接缝未动：`.status`/`.terminal` 类名保留、单页启动时终端默认选中并聚焦，`measure.mjs` 无需改。
 8. **场景约定成文**：`docs/场景约定.md`（一条非纯外观要点 = 一条场景、命名贴清单原文、纯逻辑归 vitest、接口断言归接缝 1、跑法）；`docs/人工核对清单.md` 起档（本票无登记项，骨架每条要点都是行为；票 23 主题时逐条登记，24 汇总）。
 9. **`just check` 全绿**（67ce6d1 后复跑）：fmt / clippy -D warnings / cargo test --workspace / cargo deny --offline / ui-typecheck / ui-lint / vitest（41 条）/ ui-build / e2e（6 场景）。
+
+**2026-12-08 M4 收口：实现、双轴评审、评审修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54），评审对本票无专项发现。翻 ready-for-human，待维护者验收。**

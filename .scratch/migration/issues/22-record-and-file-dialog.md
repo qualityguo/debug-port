@@ -4,7 +4,7 @@
 
 **Blocked by:** 20, 21.
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md` User Stories 30–33、44–45、56–57、71。对应方案第 5 节 M4、第 6 节对齐清单「收发页」「终端页」段的记录条目；ADR 0005。测试走接缝 3；落盘内容的断言读临时目录文件。
 
@@ -40,3 +40,5 @@
 9. **场景**（`ui/e2e/record.spec.ts` 8 条，名字贴本票 checklist 原文）：对话框（列目录/上级/进入/取消）、记录类型选择、收发页记录流程、落盘内容、终端页记录流程、发送文件数据源流程、路径保留、暂停期间的记录。复用夹具的 `send-receive`/`send-receive-pty`/`ssh` 启动档，夹具本身没动。**票 20 场景的两处挂点断言换成对话框流程**（`sr.spec.ts` 接收区六项的「记录未选拒绝」、发送区六项的「数据源未选拒绝」——那两个核心拒绝路径在新流程里界面走不到了，勾选先开对话框；核心侧的保护原样在，AI 绕过界面直调 update_options 还是会被拒）。
 10. **界面侧的一处如实缺口**：刷新网页后核心可能还开着记录（记录句柄在 PageSession，外壳刷新不影响），但 `PageInfo` 不带 recording 标志，界面勾选框无从如实显示——刷新后勾选框如实显示没勾（重勾会走完整选择流程；已在记录中时核心拒「已在记录中，先停止记录」原文进状态栏）。同类：`send_file` 开关也没有读回路，刷新后核心若还开着数据源，界面勾选框不知道（人重新勾一遍走对话框即可）。**接口补 recording/send_file 读回后可整段换掉**，与票 20 的 send_text 读回同一性质。
 11. **合并者必读——共享 target 的两个坑**（这台机器三张票共用 `CARGO_TARGET_DIR`）：其一，谁最后 `cargo build`，`target/debug/debug-port` 就嵌着谁的 `ui/dist`——build.rs 的 `rerun-if-changed` 记的是绝对路径，另一棵树 build 过之后，我这边的 `cargo build` 会按那边的路径判「新鲜」直接跳过，**我的 dist 永远嵌不进去**。对策：跑 e2e 前 `touch build.rs` 强制 debug-port 重编（本票所有 e2e 都这么跑的）。其二，跨树 artifact 有 mtime 新鲜度误判（源文件 mtime 老于 rlib 就当没改），撞上 `E0609/E0063`（别家的字段名）时 `find crates -name '*.rs' -exec touch {} +` 再编即愈。磁盘 91%，全程没 cargo clean。
+
+**2026-12-08 M4 收口：实现、双轴评审、评审修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54）。Comments 10 的 PageInfo 读回缺口立为票 26（M5 前落）；暂停与记录的裁决见票 20/B。翻 ready-for-human，待维护者验收。**

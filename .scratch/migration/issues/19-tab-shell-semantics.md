@@ -4,7 +4,7 @@
 
 **Blocked by:** 18.
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md` User Stories 1–10、12。对应方案第 5 节 M4、第 6 节对齐清单「标签壳」段。测试走接缝 3；重排接口与恢复逻辑走接缝 1。
 
@@ -42,3 +42,5 @@
 10. **合并 main（fa6fc83 及跟进）的三个并集决定**：(a) 连接层两边并一家——`onEvent`（我的 pages_changed + 票 20 的 page_log 分流）与 `onClear`（票 21 的清屏帧）都在，各自的测试都留；(b) 夹具并一家——`startServe` 抓手支持全部启动页种类、Shell 递两边的字段，票 20 的收发页场景改走「存下来的标签」恢复路径起页（恰好一条收发页，单页定位器不再撞上首启默认的另外两页）；(c) **票 20 过渡用的 500 毫秒轮询请了回来**——计数这类高频数值不在事件里，轮询只刷数据不动选中（轮询还整表重置选中会和用户点选打架，所以只取 pages）。票 21 的 SSH 记忆测试认它自己开出来的页面 id（默认两页在，页面不再从 gui:0 数起）。
 11. **关键发现**：核心广播排在回答前（外壳两头都认，清单以事件为准）；TerminalPage 对 hidden 容器不重画——重新可见时按当前行列 `resize` 一下（票 21 重写的终端页里保留，393 行附近）；`gui:N` 前移会让终端页的连接重挂（画面不回放，等新字节恢复），位置编号的固有代价，终端页健壮性归票 21。
 12. **`just check` 全绿**（合并 main 后复跑）：fmt / clippy -D warnings / cargo test --workspace / cargo deny --offline / ui-typecheck / ui-lint / vitest（80 条）/ ui-build / e2e（41 条：票 19 的 7 条对齐场景 + 票 18 的冒烟 + 票 20/21 的场景）。
+
+**2026-12-08 M4 收口：实现、双轴评审、评审修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54），评审对本票无专项发现。翻 ready-for-human，待维护者验收。**

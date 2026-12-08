@@ -4,7 +4,7 @@
 
 **Blocked by:** 18.
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md` User Stories 58–75。对应方案第 5 节 M4、第 6 节对齐清单「终端页」段。测试走接缝 3（板子那头接缝 4 充当：伪终端对、进程内 SSH 测试服务器）；SSH 记忆的设置键走接缝 1。
 
@@ -42,3 +42,5 @@
 8. **关键发现**：(a) xterm.js 的 onData 已逐键编好旧版键位表的全套字节（Tab \t、Shift+Tab \x1b[Z、F1–F4 SS3、Ctrl+字母控制符、回车 \r、退格 \x7f），键位映射表在新架构里是 xterm 的活，界面只剩剪贴板两条快捷键——键位逐字节的钉子落在假板子的 --echo-keys 场景上。(b) 页面状态还没有事件广播（票 19 落），已打开的页面按秒轮询 `pages`，远端断开、串口拔出才能到界面上；connect 的回答本身带扣答后的页面信息，认证失败当场就有——轮询是过渡，19 落事件后可拆。(c) xterm 6 的滚动条是自绘的（`.xterm-scrollable-element`），原生 scrollTop/scrollHeight 恒为视口大小，「在不在底部」从画面看（最后一行非空的是不是提示符）；上翻不被拽回是 xterm 原生行为。(d) 假板子的回显必须按批凑齐字节，否则 \x1b[A 这类序列被拆成单字节回显成 `[ESC][A`；命令回音按序拼进回显缓冲（旧假板子的字节顺序一字不差）。(e) 连接回答带原因的提示要强制上报（forceReason）——同样的认证失败再试一次也该再报一次，按秒轮询拿到的同一份原因才去重。
 9. **接口缺口如实报**：串口全参数（波特率/数据位/停止位/校验/流控）的接口通路还没有——`ConnectParams` 只有 `device`，核心侧 `SerialSide::spec()` 固定 115200 8N1（票 11 语义）。终端页表单的五参数行照收发页的选项与默认值就位，连接按现有接口传设备路径；波特率等真正生效要等接口长出参数（与票 20 同一缺口，收发页 Comments 已记）。
 10. **`just check` 全绿**（并入 main tip 7081b6b 后复验）：fmt / clippy -D warnings / cargo test --workspace / cargo deny --offline / ui-typecheck / ui-lint / vitest（73 条，含票 20 的 logic.test.ts）/ ui-build / e2e（33 场景 = 票 18 的 6 + 票 20 的 13 + 本票 14）。与票 20 的合并冲突两处都取并集：harness（SSH 拒收密码/killBoard/boardAddr/configDir 与收发页启动页/PTY 板子共存，假板子进程改名 `fakeBoardProc` 让开 `PtyBoard`）、CoreConnection（`onEvent` 与 `onClear` 并存）。
+
+**2026-12-08 M4 收口：实现、双轴评审、评审修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54）。串口全参数缺口与票 20 同源，由票 25 收口；评审无本票专项发现。翻 ready-for-human，待维护者验收。**

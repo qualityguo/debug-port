@@ -4,7 +4,7 @@
 
 **Blocked by:** 19, 20, 21, 22.
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/migration/spec.md` User Stories 54–56、124–125。对应方案第 5 节 M4、第 6 节对齐清单「外观与约定」段。测试走接缝 3；主题接口走接缝 1。
 
@@ -55,3 +55,5 @@
 **Playwright 场景（checklist 7）** — `ui/e2e/theme.spec.ts` 三条 + `ui/e2e/splitter.spec.ts` 一条，名字贴对齐清单原文（124/125/55）：跟随系统（浅→深→浅往返、计算色真换、记号证明没刷新、reload 首屏即深色）、强制深色不跟随、强制浅色在深色系统里也是浅色（防解析串值）、分隔条记忆。夹具 `harness.ts` 的 `ServeOptions.env` 带环境变量起实例（强制主题场景用）。全套 e2e 54 条绿（票 25 并入后）。
 
 **给下一双（票 24 汇总）的话：** ① `App.tsx` 的主题偏好是外壳连接起来后经 `theme` 方法拉的，首屏到回答之间按系统深浅色顶住（matchMedia 初值），人看不出闪；② 强制主题的实例用 e2e 夹具 `env: { DEBUG_ASSISTANT_THEME: 'dark' }` 就能起，不用碰机器环境；③ 分隔条的最小高度常量（`SPLITTER_MIN_RECV_PX`/`SPLITTER_MIN_SEND_PX`）对着 App.css 两块的最小内容高度，改样式记得对一眼；④ `themeCss.test.ts` 会拦住任何想往 App.css 里写死颜色的手——加新配色先进变量块。
+
+**2026-12-08 M4 收口：实现、双轴评审、评审修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54）。评审 H 项（Options 字面量加 Default）有据跳过：各测试字面量都覆写隔离字段，构造器省不了临时目录。翻 ready-for-human，待维护者验收。**
