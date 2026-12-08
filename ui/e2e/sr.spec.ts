@@ -8,8 +8,10 @@
 //   场景只钉「启动时与点开下拉框时扫描」。
 // - 接收区裁剪（两百万字符）：外壳渲染侧的裁剪与核心同一条规则，2M 字符的
 //   端到端构造不值得，规则归 vitest（trimDisplay 的向量）。
-// 另有一处接口侧的观察记在票面 Comments：核心的暂停只挡接收路径（显示、计数、
-// 记录的 RX 半边），TX 行在暂停期间照旧落显示——场景按接口现状断言 RX 半边。
+// 评审 B 的裁决：核心的暂停现在对 TX 也是全停（spec story 34「显示、计数和
+// 记录都停住」的字面义）。票 20 Comments 记的「只挡接收路径」是观察不是裁决
+// （旧版行为查不到，当年写着「由接口侧定」）——没有既成决定，spec 胜出；
+// 字节照常写到板子，停的是本地回显、计数与记录。
 // 票 25 落地后，收发页的 connect 换型/串口全参数/网络目标都是接口语义了，
 // 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。
 
@@ -58,14 +60,19 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await expect(page.locator('.status')).toHaveText('已连接')
 
     // 串口表单：设备 + 全参数（票 25：五样控件解锁，参数进 connect）。
+    // 选项表两页共用 serialOptions.ts（评审 A）：数据位四档照旧版顺序，
+    // 停止位是诚实集合（核心只收 1/2，旧版的 1.5 核心不支持，两页都不给）。
     await expect(page.locator('[data-conn-form="serial"]')).toBeVisible()
     await expect(page.locator('.serial-baud')).toBeEnabled()
     await expect(page.locator('.serial-baud')).toHaveValue('115200')
-    await expect(page.locator('.serial-data-bits')).toBeEnabled()
-    await expect(page.locator('.serial-data-bits')).toHaveValue('8')
-    await expect(page.locator('.serial-stop-bits')).toBeEnabled()
-    await expect(page.locator('.serial-parity')).toBeEnabled()
-    await expect(page.locator('.serial-flow-control')).toBeEnabled()
+    await expect(page.locator('.serial-data-bits option')).toHaveText(['8', '7', '6', '5'])
+    await expect(page.locator('.serial-stop-bits option')).toHaveText(['1', '2'])
+    await expect(page.locator('.serial-parity option')).toHaveText(['无', '奇', '偶'])
+    await expect(page.locator('.serial-flow-control option')).toHaveText([
+      '无',
+      'RTS-CTS',
+      'XON-XOFF',
+    ])
 
     // 切到 TCP Client：远程主机 + 端口。
     await page.locator('.conn-type').selectOption('tcp-client')
@@ -103,9 +110,20 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await expect(page.locator('[data-conn-form="tcp-server"]')).toBeVisible()
     await expect(page.locator('.client-bar')).toBeVisible()
 
-    // UDP：远程主机（IP:端口）。
+    // UDP：远程主机（IP:端口）。没填就点打开：提示拦下，不发连接请求
+    // （story 20 的「没填时得到提示」；拆不开的判定归 splitRemote 的向量）。
     await page.locator('.conn-type').selectOption('udp')
     await expect(page.locator('[data-conn-form="udp"]')).toBeVisible()
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.notice')).toContainText('远程主机要填成 IP:端口')
+    await expect(page.locator('.conn-state')).toContainText('已关闭')
+    // UDP 绑定的就是这主机（open_udp 把远端当本地地址 bind），得是本机可绑的：
+    // 127.0.0.1，不能拿 192.0.2.x（TEST-NET，绑不上）。
+    await page.locator('.conn-udp-remote').fill('127.0.0.1:6100')
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
   })
 })
 
@@ -282,10 +300,13 @@ test.describe('接收区六项', () => {
     await page.locator('.opt-paused').check()
     const frozen = await page.locator('.receive-text').inputValue()
     const frozenRx = await page.locator('.rx-count').innerText()
+    const frozenTx = await page.locator('.tx-count').innerText()
     await page.locator('.send-text').fill('while-paused')
     await page.locator('.send-button').click()
     await page.waitForTimeout(700)
+    // 评审 B：暂停对 TX 也是全停——TX 计数与回显都不动（字节照常出去）。
     expect(await page.locator('.rx-count').innerText()).toBe(frozenRx)
+    expect(await page.locator('.tx-count').innerText()).toBe(frozenTx)
     // 取消恢复：暂停期间板子回的话不会补上来，新的一帧才上屏。
     await page.locator('.opt-paused').uncheck()
     await page.locator('.send-text').fill('after-pause')
@@ -293,8 +314,8 @@ test.describe('接收区六项', () => {
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]after-pause')
-    // 冻结断言放在恢复后：恢复时那句 TX 行可以补（TX 不归暂停挡，见文件头注释），
-    // 但正文仍包含暂停前的全部内容。
+    // 冻结断言放在恢复后：暂停期间的 TX 行不再补（评审 B，见文件头注释），
+    // 正文仍包含暂停前的全部内容。
     expect((await page.locator('.receive-text').inputValue()).startsWith(frozen.slice(0, 40))).toBe(
       true,
     )

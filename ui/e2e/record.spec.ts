@@ -274,7 +274,7 @@ test.describe('落盘内容', () => {
 test.describe('暂停期间的记录', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('暂停期间记录语义：暂停显示时到点的帧不落盘、恢复后继续（票 15 核心语义的界面侧验证；TX 半边核心不挡，见票 20 Comments）', async ({
+  test('暂停期间记录语义：暂停显示时收发的帧都不落盘、恢复后继续（票 15 核心语义的界面侧验证；评审 B：暂停对 TX 也全停，spec story 34）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -299,13 +299,14 @@ test.describe('暂停期间的记录', () => {
         .poll(() => readFileSync(target, 'utf8'), { timeout: 10_000 })
         .toContain('[RX][GBK]one')
 
-      // 暂停：TX 行照旧落盘（核心只挡接收路径），但到点的 RX 帧（回显）不落。
+      // 暂停：收发的帧都不落盘（评审 B：TX 半边也停——spec story 34「显示、
+      // 计数和记录都停住」对两个方向都算数；回显 RX 照旧不落）。
       await vis(page, '.opt-paused').check()
       await vis(page, '.send-text').fill('two')
       await vis(page, '.send-button').click()
       await page.waitForTimeout(700)
       const during = readFileSync(target, 'utf8')
-      expect(during).toContain('[TX][GBK]two')
+      expect(during).not.toContain('[TX][GBK]two')
       expect(during).not.toContain('[RX][GBK]two')
 
       // 恢复：新的 RX 帧接着落盘，暂停期间那句不会补上来。

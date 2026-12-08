@@ -12,16 +12,31 @@ import type { CoreEvent } from '../../generated/CoreEvent'
 import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
 import type { SendChecksum } from '../../generated/SendChecksum'
+import type { Settings } from '../../generated/Settings'
+import type { Window } from '../../generated/Window'
 import { CoreConnection } from '../../protocol/connection'
 import { pageNumberOf } from '../../protocol/pages'
 import { FileDialog } from '../FileDialog'
 import {
+  DATA_BITS,
+  DEFAULT_BAUD,
+  DEFAULT_DATA_BITS,
+  DEFAULT_FLOW_CONTROL,
+  DEFAULT_PARITY,
+  DEFAULT_STOP_BITS,
+  FLOW_CONTROL,
+  PARITY,
+  STOP_BITS,
+} from '../serialOptions'
+import {
   clampSplitter,
   escapeForCore,
   intervalOr,
+  parsePort,
   receiveSendText,
   rememberHistory,
   serialScanNotice,
+  splitRemote,
   splitterFromSettings,
   splitterToSettings,
   trimDisplay,
@@ -71,12 +86,10 @@ interface SerialPort {
   description: string | null
 }
 
-interface SettingsShape {
-  net: { port: string; remote_hosts: string[]; udp_remotes: string[] }
-  input: { wrap_interval: string; loop_interval: string }
-  /** 分隔条的位置（票 23）：[接收区高度, 发送区高度]，像素。全局一份，所有收发页共用。 */
-  window?: { splitter?: number[] }
-  [key: string]: unknown
+/** 设置快照只收发页用得到的键（评审 E：从生成的 Settings 派生，不再手抄一份）。
+ *  window.splitter 可缺是读回形状的宽容（旧快照没有这键时也能落）。 */
+type SettingsShape = Pick<Settings, 'net' | 'input'> & {
+  window?: Partial<Pick<Window, 'splitter'>>
 }
 
 export function SendReceivePage({ page, token, active, notify }: Props) {
@@ -87,11 +100,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
   const [device, setDevice] = useState('')
   const [serialParams, setSerialParams] = useState({
-    baud: '115200',
-    dataBits: '8',
-    stopBits: '1',
-    parity: 'none',
-    flowControl: 'none',
+    baud: DEFAULT_BAUD,
+    dataBits: DEFAULT_DATA_BITS,
+    stopBits: DEFAULT_STOP_BITS,
+    parity: DEFAULT_PARITY,
+    flowControl: DEFAULT_FLOW_CONTROL,
   })
   const [remoteHost, setRemoteHost] = useState('')
   const [port, setPort] = useState('')
@@ -533,7 +546,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       host = split.host
       portValue = split.port
     } else if (connType !== 'serial') {
-      const parsed = parsePortText(port)
+      const parsed = parsePort(port)
       if (parsed === null) {
         notify('端口非法：端口必须是 1..65535 的整数')
         return
@@ -948,7 +961,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                     setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
                   }
                 >
-                  {['5', '6', '7', '8'].map((value) => (
+                  {DATA_BITS.map((value) => (
                     <option key={value}>{value}</option>
                   ))}
                 </select>
@@ -962,8 +975,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                     setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
                   }
                 >
-                  <option>1</option>
-                  <option>2</option>
+                  {STOP_BITS.map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
                 </select>
               </label>
               <label>
@@ -975,9 +989,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                     setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
                   }
                 >
-                  <option value="none">无</option>
-                  <option value="odd">奇</option>
-                  <option value="even">偶</option>
+                  {PARITY.map((choice) => (
+                    <option key={choice.value} value={choice.value}>
+                      {choice.label}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label>
@@ -989,9 +1005,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                     setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
                   }
                 >
-                  <option value="none">无</option>
-                  <option value="rtscts">RTS-CTS</option>
-                  <option value="xonxoff">XON-XOFF</option>
+                  {FLOW_CONTROL.map((choice) => (
+                    <option key={choice.value} value={choice.value}>
+                      {choice.label}
+                    </option>
+                  ))}
                 </select>
               </label>
             </span>
@@ -1417,15 +1435,6 @@ function asConnType(label: string): ConnType {
   return 'serial'
 }
 
-/** 端口输入的拦法（1..=65535）。 */
-function parsePortText(text: string): number | null {
-  if (!/^\d+$/.test(text)) {
-    return null
-  }
-  const value = Number(text)
-  return value >= 1 && value <= 65535 ? value : null
-}
-
 /** 波特率输入的拦法：正整数才算（0 不是波特率；上限归核心的串口打开管）。 */
 function parseBaudText(text: string): number | null {
   if (!/^\d+$/.test(text)) {
@@ -1433,18 +1442,4 @@ function parseBaudText(text: string): number | null {
   }
   const value = Number(text)
   return value >= 1 ? value : null
-}
-
-/** UDP 远程主机字段：`IP:端口` 拆开；拆不出是 null。 */
-function splitRemote(text: string): { host: string; port: number } | null {
-  const at = text.lastIndexOf(':')
-  if (at <= 0) {
-    return null
-  }
-  const host = text.slice(0, at)
-  const port = parsePortText(text.slice(at + 1))
-  if (host === '' || port === null) {
-    return null
-  }
-  return { host, port }
 }

@@ -27,9 +27,8 @@ import {
   FLOW_CONTROL,
   PARITY,
   STOP_BITS,
-  parseSshPort,
-  unifyNewlines,
-} from './terminalForm'
+} from './serialOptions'
+import { parseSshPort, unifyNewlines } from './terminalForm'
 import { gridFromViewport } from './termGrid'
 
 // 和 xterm 实例一致的字体；行列换算、格子探针都用它。
@@ -565,7 +564,9 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                   onChange={(event) => setParity(event.target.value)}
                 >
                   {PARITY.map((choice) => (
-                    <option key={choice}>{choice}</option>
+                    <option key={choice.value} value={choice.value}>
+                      {choice.label}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -577,7 +578,9 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                   onChange={(event) => setFlow(event.target.value)}
                 >
                   {FLOW_CONTROL.map((choice) => (
-                    <option key={choice}>{choice}</option>
+                    <option key={choice.value} value={choice.value}>
+                      {choice.label}
+                    </option>
                   ))}
                 </select>
               </label>

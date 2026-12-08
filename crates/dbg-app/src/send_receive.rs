@@ -448,8 +448,13 @@ impl SendReceiveState {
     }
 
     /// 发送成功后的记账（旧 do_send 的 `n > 0` 分支）：TX 计数加实发字节；
-    /// 日志模式开时发送也回显一行，格式与界面一致。
+    /// 日志模式开时发送也回显一行，格式与界面一致。暂停期间全停（spec story 34
+    /// 「显示、计数和记录都停住」对两个方向都算数；票 20 Comments 只是观察，
+    /// 不是裁决）——字节照常写出去，这半边归会话那层。
     pub(crate) fn note_sent(&mut self, sent: usize, display: &str, peer: &str) {
+        if self.paused {
+            return;
+        }
         self.tx_count += sent as u64;
         // 发送也落记录文件（旧 do_send 的 `_write_log(sent, line)`）：数据文件存发送
         // 文本原文，日志文件加 TX 前缀；与显示模式无关，和接收同一条规则。
@@ -463,9 +468,10 @@ impl SendReceiveState {
 
     /// send 命令的收尾（旧 `_send` 的补行规则）：日志模式关时发送路径不回显 TX，
     /// AI 发的内容必须留在界面日志里供人核对，补一行与界面格式一致的 TX 行
-    /// （正文用发送框原文，对端一栏照旧留空）。没发出去就不补。
+    /// （正文用发送框原文，对端一栏照旧留空）。没发出去就不补；暂停期间也不补
+    /// （显示停住对 TX 同样算数，见 note_sent 的注释）。
     pub fn supplement_tx_line(&mut self, sent: u64) {
-        if sent == 0 || self.log_mode {
+        if sent == 0 || self.log_mode || self.paused {
             return; // 没发出去不补；日志模式开时 do_send 已回显，不重复
         }
         let prefix = log_prefix("TX", &self.tx_charset, "", None);
@@ -717,6 +723,73 @@ mod tests {
         assert!(
             armed >= Duration::from_millis(150) && armed <= Duration::from_millis(250),
             "出界间隔（<10）按非法回 200 毫秒，实际 {armed:?}"
+        );
+    }
+
+    // ---- 暂停对 TX 也是全停（spec story 34「显示、计数和记录都停住」；评审 B） ----
+    // 旧实现只挡接收路径（票 20 Comments 记的是观察，不是裁决）；没有接口侧的
+    // 既有决定，spec 的字面义胜出：note_sent 与补行在暂停期间不再动显示/计数/记录。
+
+    /// 一条测试一个自己的记录文件路径：互不踩，测完自己扫。
+    fn record_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "debug-port-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn pause_stops_tx_display_count_and_record_too() {
+        let mut state = sr();
+        let path = record_path("pause-tx");
+        state
+            .start_record(path.to_str().unwrap(), RecordKind::Log)
+            .unwrap();
+        state
+            .set_options(
+                &dbg_core::wire::UpdateOptionsParams {
+                    page: "gui:0".into(),
+                    paused: Some(true),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+
+        state.note_sent(3, "abc", "");
+        state.supplement_tx_line(3);
+
+        assert_eq!(state.counters().1, 0, "TX 计数也停");
+        assert_eq!(state.log_text(), "", "TX 显示行也停");
+        assert!(state.drain_appends().is_empty(), "推给外壳的 TX 行也停");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap_or_default(),
+            "",
+            "TX 记录也停"
+        );
+        std::fs::remove_file(&path).ok();
+
+        // 恢复后 TX 照常记账、照常上屏。
+        state
+            .set_options(
+                &dbg_core::wire::UpdateOptionsParams {
+                    page: "gui:0".into(),
+                    paused: Some(false),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        state.note_sent(3, "abc", "");
+        assert_eq!(state.counters().1, 3, "恢复后计数照常");
+        let text = state.log_text();
+        assert!(
+            text.ends_with("[TX][GBK]abc\n"),
+            "恢复后 TX 行照常上屏：{text:?}"
         );
     }
 

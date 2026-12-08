@@ -5,6 +5,7 @@
 // 写回设置；页面清单跟着核心的 pages_changed 事件走。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
+import type { JsonValue } from './generated/serde_json/JsonValue'
 import type { PageInfo } from './generated/PageInfo'
 import type { CoreEvent } from './generated/CoreEvent'
 import type { Settings } from './generated/Settings'
@@ -23,6 +24,10 @@ const STATUS_TEXT: Record<Status, string> = {
   connected: '已连接',
   disconnected: '和核心的连接断了。重新启动 debug-port，再刷新这一页。',
 }
+
+/** pages 回答里的页面清单；字段缺了就空（评审 D：同一形状此前抄了两处）。 */
+const pagesOf = (result: unknown): PageInfo[] =>
+  ((result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
 
 export default function App() {
   // 地址的 `#` 片段里就是令牌，第一帧渲染前就知道了。
@@ -94,7 +99,7 @@ export default function App() {
           setThemePreference(result.theme)
         }
       }
-      const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+      const list = pagesOf(answer.result)
       // 重启后的初始选中：存下的 tabs.current 落回现在的清单（页面归核心重建，
       // 选中是外壳自己的事）。
       const settings: Response = await connection.call('get_settings', {})
@@ -119,7 +124,7 @@ export default function App() {
           if (!answer.ok) {
             return
           }
-          const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+          const list = pagesOf(answer.result)
           setPages(list)
           dismissConfirmForGonePages(list)
         })
@@ -214,50 +219,52 @@ export default function App() {
       .catch(() => connection.close())
   }
 
-  // 加号新建：点选种类就 new_page，标签出现（pages_changed 事件带着来），
-  // 新页面成为当前页，状态栏提示一声。
-  const addPage = (plugin: 'send_receive' | 'terminal') => {
-    setMenuOpen(false)
+  // 页面命令的通用收发（评审 D）：回答不 ok 提示核心原话，连接断了也提示一声；
+  // 成功的后续（选中新页等）归 onOk。reorder 与设置写回的形状不同，不硬套。
+  const callNotifying = (
+    method: 'new_page' | 'close_page',
+    params: JsonValue,
+    label: string,
+    onOk?: (answer: Response) => void,
+  ): void => {
     const connection = connectionRef.current
     if (connection === null) {
       return
     }
     connection
-      .call('new_page', { plugin })
+      .call(method, params)
       .then((answer: Response) => {
         if (!answer.ok) {
-          notices.show(`新建失败：${answer.error ?? '没说原因'}`)
+          notices.show(`${label}：${answer.error ?? '没说原因'}`)
           return
         }
-        const created = answer.result as { id?: string; title?: string } | null
-        if (created?.id !== undefined) {
-          setSelected(created.id)
-        }
-        if (created?.title !== undefined) {
-          notices.show(`已新建「${created.title}」`)
-        }
+        onOk?.(answer)
       })
-      .catch(() => notices.show('新建失败：和核心的连接断了'))
+      .catch(() => notices.show(`${label}：和核心的连接断了`))
+  }
+
+  // 加号新建：点选种类就 new_page，标签出现（pages_changed 事件带着来），
+  // 新页面成为当前页，状态栏提示一声。
+  const addPage = (kind: 'send_receive' | 'terminal') => {
+    setMenuOpen(false)
+    callNotifying('new_page', { plugin: kind }, '新建失败', (answer: Response) => {
+      const created = answer.result as { id?: string; title?: string } | null
+      if (created?.id !== undefined) {
+        setSelected(created.id)
+      }
+      if (created?.title !== undefined) {
+        notices.show(`已新建「${created.title}」`)
+      }
+    })
   }
 
   // 关页：close_page 发出去，标签随 pages_changed 事件消失（MCP 远程关闭也是
   // 这条事件路——不经外壳的 ×，自然不弹确认），状态栏提示一声。
   const closePage = (page: PageInfo) => {
     setConfirmClose(null)
-    const connection = connectionRef.current
-    if (connection === null) {
-      return
-    }
-    connection
-      .call('close_page', { page: page.id })
-      .then((answer: Response) => {
-        if (!answer.ok) {
-          notices.show(`关闭失败：${answer.error ?? '没说原因'}`)
-          return
-        }
-        notices.show(`已关闭「${page.title}」`)
-      })
-      .catch(() => notices.show('关闭失败：和核心的连接断了'))
+    callNotifying('close_page', { page: page.id }, '关闭失败', () => {
+      notices.show(`已关闭「${page.title}」`)
+    })
   }
 
   // 标签上的 ×：未连接直接关（少点一步）；连接还没断（已打开或在路上）先弹确认，

@@ -60,8 +60,8 @@ test.describe('终端页：连接表单双模式', () => {
     await expect(shell.page.locator('label.term-row', { hasText: '波特率' }).locator('select')).toHaveValue('115200')
     await expect(shell.page.locator('label.term-row', { hasText: '数据位' }).locator('select')).toHaveValue('8')
     await expect(shell.page.locator('label.term-row', { hasText: '停止位' }).locator('select')).toHaveValue('1')
-    await expect(shell.page.locator('label.term-row', { hasText: '校验位' }).locator('select')).toHaveValue('None')
-    await expect(shell.page.locator('label.term-row', { hasText: '流控' }).locator('select')).toHaveValue('无')
+    await expect(shell.page.locator('label.term-row', { hasText: '校验位' }).locator('select')).toHaveValue('none')
+    await expect(shell.page.locator('label.term-row', { hasText: '流控' }).locator('select')).toHaveValue('none')
     // 切到 SSH：四行凭据，密码密文。
     await shell.page.locator('.term-mode').selectOption('ssh')
     await expect(shell.page.locator('label.term-row', { hasText: '主机' }).locator('input')).toHaveValue('127.0.0.1')

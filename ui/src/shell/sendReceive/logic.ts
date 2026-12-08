@@ -2,6 +2,8 @@
 // 这里只放界面这一侧的规则：历史记忆、间隔与端口的校验、转义预加倍、显示裁剪、
 // 串口扫描提示、TX 行剥前缀。行为权威是旧代码（ADR 0004），向量见附录 A.3/B。
 
+import { parsePortNumber } from '../portInput'
+
 /** 历史列表上限（旧版 `hosts[:8]`，与核心 settings 的 HISTORY_LIMIT 同值）。 */
 export const HISTORY_LIMIT = 8
 
@@ -17,15 +19,28 @@ export function rememberHistory(history: ReadonlyArray<string>, entry: string): 
 }
 
 /**
- * 端口输入的拦法：1..=65535 的整数才算端口（「非法端口被拦」）。
+ * 端口输入的拦法（「非法端口被拦」）：1..=65535 的整数才算端口。
+ * 与终端页的 SSH 端口框共用一份规则（portInput.ts，评审 C）；
  * 合法返回数值，其余 null——调用方拦下这次连接并提示。
  */
-export function parsePort(text: string): number | null {
-  if (!/^\d+$/.test(text)) {
+export { parsePortNumber as parsePort } from '../portInput'
+
+/**
+ * UDP 远程主机字段的拆法（评审 I 从页面搬进纯逻辑）：`IP:端口` 按最后一个
+ * 冒号拆开，主机空着或端口不是 1..65535 的整数都拆不开（null）——调用方提示
+ * 「远程主机要填成 IP:端口」，拦下这次连接，什么都不发。
+ */
+export function splitRemote(text: string): { host: string; port: number } | null {
+  const at = text.lastIndexOf(':')
+  if (at <= 0) {
     return null
   }
-  const port = Number(text)
-  return port >= 1 && port <= 65535 ? port : null
+  const host = text.slice(0, at)
+  const port = parsePortNumber(text.slice(at + 1))
+  if (host === '' || port === null) {
+    return null
+  }
+  return { host, port }
 }
 
 /** 周期类输入的合法范围与回退值（附录 A.3：默认 200/3000，范围 10..=3,600,000）。 */
