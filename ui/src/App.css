@@ -540,7 +540,10 @@
 }
 
 .send-text {
-  height: 4.5rem;
+  /* 随发送区伸缩：分隔条拖动时发送框跟着变高/变矮（验收修复，原为 4.5rem 定高）。 */
+  flex: 1 1 auto;
+  min-height: 2.5rem;
+  height: auto;
   background: var(--bg-code);
   color: var(--text);
   border: 1px solid var(--border);

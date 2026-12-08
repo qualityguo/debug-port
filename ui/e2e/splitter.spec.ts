@@ -106,3 +106,50 @@ test.describe('分隔条的位置被记住（所有页面共用最后调的那�
     }
   })
 })
+
+test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，拖分隔条看不出变化）', () => {
+  test('分隔条往上拖，发送框跟着变高，且和发送区高度对得上', async ({ page }) => {
+    const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-sendtext-'))
+    try {
+      const serve = await startServe({
+        configDir: join(work, 'config'),
+        instanceDir: join(work, 'instances'),
+        startup: { kind: 'send-receive' },
+      })
+      try {
+        await page.goto(serve.url)
+        await expect(page.locator('.status')).toHaveText('已连接')
+
+        const sendTextHeight = (page: Page) =>
+          page.evaluate(() => {
+            const el = document.querySelector('.page-slot:not([hidden]) .send-text')
+            return el === null ? 0 : el.getBoundingClientRect().height
+          })
+
+        const before = await sendTextHeight(page)
+        await dragSplitter(page, -100)
+        const after = await sendTextHeight(page)
+        expect(after).toBeGreaterThan(before)
+
+        // 窗格和输入域一致：textarea + 设置行 + 间距 ≈ 发送区总高（看得见的对齐）。
+        const disagreement = await page.evaluate(() => {
+          const slot = '.page-slot:not([hidden])'
+          const area = document.querySelector(`${slot} .send-area`)
+          const text = document.querySelector(`${slot} .send-text`)
+          const row = document.querySelector(`${slot} .options-row`)
+          if (area === null || text === null || row === null) return Number.NaN
+          const areaBox = area.getBoundingClientRect()
+          const textBox = text.getBoundingClientRect()
+          const rowBox = row.getBoundingClientRect()
+          const gap = parseFloat(getComputedStyle(area).rowGap)
+          return Math.abs(rowBox.height + gap + textBox.height - areaBox.height)
+        })
+        expect(disagreement).toBeLessThan(2)
+      } finally {
+        await serve.stop()
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+})
