@@ -58,14 +58,19 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await expect(page.locator('.status')).toHaveText('已连接')
 
     // 串口表单：设备 + 全参数（票 25：五样控件解锁，参数进 connect）。
+    // 选项表两页共用 serialOptions.ts（评审 A）：数据位四档照旧版顺序，
+    // 停止位是诚实集合（核心只收 1/2，旧版的 1.5 核心不支持，两页都不给）。
     await expect(page.locator('[data-conn-form="serial"]')).toBeVisible()
     await expect(page.locator('.serial-baud')).toBeEnabled()
     await expect(page.locator('.serial-baud')).toHaveValue('115200')
-    await expect(page.locator('.serial-data-bits')).toBeEnabled()
-    await expect(page.locator('.serial-data-bits')).toHaveValue('8')
-    await expect(page.locator('.serial-stop-bits')).toBeEnabled()
-    await expect(page.locator('.serial-parity')).toBeEnabled()
-    await expect(page.locator('.serial-flow-control')).toBeEnabled()
+    await expect(page.locator('.serial-data-bits option')).toHaveText(['8', '7', '6', '5'])
+    await expect(page.locator('.serial-stop-bits option')).toHaveText(['1', '2'])
+    await expect(page.locator('.serial-parity option')).toHaveText(['无', '奇', '偶'])
+    await expect(page.locator('.serial-flow-control option')).toHaveText([
+      '无',
+      'RTS-CTS',
+      'XON-XOFF',
+    ])
 
     // 切到 TCP Client：远程主机 + 端口。
     await page.locator('.conn-type').selectOption('tcp-client')

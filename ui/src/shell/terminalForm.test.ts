@@ -1,21 +1,8 @@
 // 终端页表单的纯逻辑（票 21）。旧版权威是 terminal.py：粘贴换行统一转回车、
-// SSH 目标的 ssh:// 形状、串口参数的选项与默认值。纯逻辑归 vitest，不进 Playwright。
+// SSH 目标的 ssh:// 形状、SSH 端口校验。纯逻辑归 vitest，不进 Playwright。
+// 串口参数选项表的向量在 serialOptions.test.ts（两页共用，评审 A）。
 import { describe, expect, it } from 'vitest'
-import {
-  BAUD_RATES,
-  DATA_BITS,
-  DEFAULT_BAUD,
-  DEFAULT_DATA_BITS,
-  DEFAULT_FLOW_CONTROL,
-  DEFAULT_PARITY,
-  DEFAULT_STOP_BITS,
-  FLOW_CONTROL,
-  PARITY,
-  STOP_BITS,
-  parseSshPort,
-  sshTarget,
-  unifyNewlines,
-} from './terminalForm'
+import { parseSshPort, sshTarget, unifyNewlines } from './terminalForm'
 
 describe('粘贴换行统一转回车（旧版 paste_to_device）', () => {
   it('CRLF 和 LF 都转成回车', () => {
@@ -49,6 +36,12 @@ describe('SSH 端口输入框的文字转数字（旧版 1~65535 校验）', () 
     expect(parseSshPort('65536')).toBeNull()
     expect(parseSshPort('-1')).toBeNull()
   })
+
+  it('科学计数与正负号不是端口：数字字面量混进来也算无效（评审 C）', () => {
+    expect(parseSshPort('2e2')).toBeNull()
+    expect(parseSshPort('+22')).toBeNull()
+    expect(parseSshPort('0x16')).toBeNull()
+  })
 })
 
 describe('SSH 目标的展示形状（旧版 current_device 的 ssh://[user@]host:port）', () => {
@@ -60,35 +53,5 @@ describe('SSH 目标的展示形状（旧版 current_device 的 ssh://[user@]hos
   it('主机空着按 127.0.0.1，两端空白剪掉', () => {
     expect(sshTarget('', 22, '')).toBe('ssh://127.0.0.1:22')
     expect(sshTarget(' board.local ', 22, ' root ')).toBe('ssh://root@board.local:22')
-  })
-})
-
-describe('串口参数选项照旧版 send_receive.py（与收发页一致）', () => {
-  it('波特率数值升序，默认 115200', () => {
-    expect(BAUD_RATES).toEqual([
-      '1200',
-      '2400',
-      '4800',
-      '9600',
-      '19200',
-      '38400',
-      '57600',
-      '115200',
-      '230400',
-      '460800',
-      '921600',
-    ])
-    expect(DEFAULT_BAUD).toBe('115200')
-  })
-
-  it('数据位、停止位、校验位、流控的选项与默认值', () => {
-    expect(DATA_BITS).toEqual(['8', '7', '6', '5'])
-    expect(DEFAULT_DATA_BITS).toBe('8')
-    expect(STOP_BITS).toEqual(['1', '1.5', '2'])
-    expect(DEFAULT_STOP_BITS).toBe('1')
-    expect(PARITY).toEqual(['None', 'Even', 'Odd'])
-    expect(DEFAULT_PARITY).toBe('None')
-    expect(FLOW_CONTROL).toEqual(['无', '硬件 RTS/CTS', '软件 XON/XOFF'])
-    expect(DEFAULT_FLOW_CONTROL).toBe('无')
   })
 })
