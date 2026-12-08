@@ -93,10 +93,12 @@ async fn the_client_can_list_send_and_recv() {
             "recv",
             "screen",
             "send",
+            "send_and_wait",
             "transport_close",
             "transport_list",
             "transport_open",
             "transport_status",
+            "wait_for",
         ]
     );
     assert!(
@@ -184,7 +186,7 @@ async fn without_a_running_instance_the_tools_can_still_be_listed_and_say_why_th
     let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 12);
 
     let error = call(&client, "send", json!({ "conn_id": "gui:0", "text": "a" }))
         .await
