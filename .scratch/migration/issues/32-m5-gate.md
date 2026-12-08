@@ -168,4 +168,3 @@ boards: [{"build_on_board": null, "desc": "", "name": "peer", "serial": ["/dev/t
     - page-id 的 Primitive Obsession（裸 `String`，宜 `GuiPageId` 新类型）：13 个工具的参数结构 + serde/schemars 派生都要跟着改，属大面积机械改动；现有 `Self::page()` 单点校验已把风险收在一处，新类型收益暂不抵改动面。
 
 **测试证据**：`CARGO_INCREMENTAL=0 just check` 全绿——cargo workspace 431（其中 dbg-mcp 56：autostart 14〔含新增慢启动 1〕、watchdog 7、tools 18、wait 8、discovery 1、单元 8）+ vitest 全绿 + Playwright e2e 59 passed（1.8m）。负载下未见已知 flake（2M 字符压测、sr.spec.ts 字符集）。
->>>>>>> m5-integration
