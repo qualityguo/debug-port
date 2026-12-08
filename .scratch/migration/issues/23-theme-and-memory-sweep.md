@@ -57,3 +57,5 @@
 **给下一双（票 24 汇总）的话：** ① `App.tsx` 的主题偏好是外壳连接起来后经 `theme` 方法拉的，首屏到回答之间按系统深浅色顶住（matchMedia 初值），人看不出闪；② 强制主题的实例用 e2e 夹具 `env: { DEBUG_ASSISTANT_THEME: 'dark' }` 就能起，不用碰机器环境；③ 分隔条的最小高度常量（`SPLITTER_MIN_RECV_PX`/`SPLITTER_MIN_SEND_PX`）对着 App.css 两块的最小内容高度，改样式记得对一眼；④ `themeCss.test.ts` 会拦住任何想往 App.css 里写死颜色的手——加新配色先进变量块。
 
 **2026-12-08 M4 收口：实现、双轴评审、评审修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54）。评审 H 项（Options 字面量加 Default）有据跳过：各测试字面量都覆写隔离字段，构造器省不了临时目录。翻 ready-for-human，待维护者验收。**
+
+**2026-12-08 验收反馈：分隔条拖动「看不到变化」实为发送框定高（修复记在票 20），分隔条逻辑 recvHeight/clampSplitter 语义不变；存档的 [收,发] 与真实窗格一致。**

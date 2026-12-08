@@ -44,3 +44,5 @@
 12. **`just check` 全绿**（合并 main 后复跑）：fmt / clippy -D warnings / cargo test --workspace / cargo deny --offline / ui-typecheck / ui-lint / vitest（80 条）/ ui-build / e2e（41 条：票 19 的 7 条对齐场景 + 票 18 的冒烟 + 票 20/21 的场景）。
 
 **2026-12-08 M4 收口：实现、双轴评审、评审修复全落（77a09f1 已并入 main，复跑 check 全绿 vitest 113 / e2e 54），评审对本票无专项发现。翻 ready-for-human，待维护者验收。**
+
+**2026-12-08 验收反馈修复（01f06a8 并入 main）：加号菜单原是静态位置的 absolute、无钳制，窗口矮时探出窗口顶被浏览器地址栏盖住——改为锚在加号下方（top:100% 右对齐）+ 视口内钳制，回归场景用 480×320 视口断言 boundingBox 全在视口内（tab-shell.spec 新增 1 条）。**
