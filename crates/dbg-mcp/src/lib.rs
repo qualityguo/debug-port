@@ -13,7 +13,7 @@ use rmcp::transport::stdio;
 use rmcp::{ErrorData as McpError, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// 实例不在时替它回答的那句，各个工具共用。
 const NO_INSTANCE: &str = "调试助手没有在运行：没有找到活着的实例。先运行 debug-port 起一个，再调用工具。（M0 还没有自动拉起，M5 再加。）";
@@ -49,6 +49,77 @@ pub struct RecvArgs {
     pub peek: Option<bool>,
     /// 把控制序列洗成可读文本。
     pub clean: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TransportListArgs {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TransportOpenArgs {
+    /// 仅支持 'gui'——纯 GUI 模式，不存在无头连接。
+    #[serde(default = "default_gui_kind")]
+    pub kind: Option<String>,
+    /// 'gui:0' 这类页面 id（transport_list 里查）。
+    pub page: Option<String>,
+    /// 可选，把该页切到指定串口设备（如 /dev/ttyUSB0）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// 可选，终端页切换连接模式 'serial'/'ssh'。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conn_type: Option<String>,
+    /// conn_type='ssh' 时填入界面 SSH 栏；host/user 省略时用界面记住的上次值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// 密码密文显示、不落盘；优先从 board_info.json 读，不要在对话里明文传。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+fn default_gui_kind() -> Option<String> {
+    Some("gui".to_owned())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TransportCloseArgs {
+    /// 连接 id：必须是界面页面，如 "gui:0"（见 transport_list）。
+    pub conn_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TransportStatusArgs {
+    /// 连接 id：必须是界面页面，如 "gui:0"（见 transport_list）。
+    pub conn_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ScreenArgs {
+    /// 连接 id：必须是界面页面，如 "gui:0"（见 transport_list）。
+    pub conn_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct LogExportArgs {
+    /// 连接 id：必须是界面页面，如 "gui:0"（见 transport_list）。
+    pub conn_id: String,
+    /// 导出到的本地文件路径。
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GuiNewPageArgs {
+    /// 页面种类：'terminal' 终端 / 'send_receive' 收发；省略时新建收发页。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GuiClosePageArgs {
+    /// 'gui:0' 这类页面 id（transport_list 里查）。
+    pub page: String,
 }
 
 /// MCP 服务的实现。
@@ -155,10 +226,230 @@ impl DebugPortMcp {
             serde_json::to_value(result).expect("结果一定能转成 JSON"),
         ))
     }
+
+    #[tool(description = TRANSPORT_LIST_DOC)]
+    async fn transport_list(
+        &self,
+        Parameters(_args): Parameters<TransportListArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        // 页面：实例在就列，不在就空（旧 transport_list 在 GUI 未运行时也能回答）。
+        let gui_pages = if self.client.is_some() {
+            self.call("pages", json!({}))
+                .await?
+                .get("pages")
+                .cloned()
+                .unwrap_or_else(|| json!([]))
+        } else {
+            json!([])
+        };
+        let running = gui_pages.as_array().is_some_and(|pages| !pages.is_empty());
+        // 串口：枚举本机设备，形状照旧（device/description，hwid 新版没有就不编）。
+        let serial_ports = if self.client.is_some() {
+            let result = self.call("list_serial_ports", json!({})).await?;
+            let ports = result.get("ports").cloned().unwrap_or_else(|| json!([]));
+            ports
+                .as_array()
+                .map(|ports| {
+                    Value::Array(
+                        ports
+                            .iter()
+                            .map(|port| {
+                                json!({
+                                    "device": port.get("port").cloned().unwrap_or(Value::Null),
+                                    "description": port
+                                        .get("description")
+                                        .cloned()
+                                        .unwrap_or(Value::Null),
+                                })
+                            })
+                            .collect(),
+                    )
+                })
+                .unwrap_or_else(|| json!([]))
+        } else {
+            json!([])
+        };
+        // 板子：从当前目录向上找 board_info.json；解析坏了按旧版吞掉列空。
+        let (board_info_file, boards) = board_summary();
+        let gui_note = if running {
+            "GUI 运行中,操作 gui: 页面(人和 AI 共享屏幕)"
+        } else {
+            "调试助手 GUI 未运行:连接类操作会报错;服务入口已自动拉起 GUI,稍等重试"
+        };
+        Ok(Json(json!({
+            "gui_pages": gui_pages,
+            "gui_note": gui_note,
+            "serial_ports": serial_ports,
+            "board_info_file": board_info_file,
+            "boards": boards,
+        })))
+    }
+
+    #[tool(description = TRANSPORT_OPEN_DOC)]
+    async fn transport_open(
+        &self,
+        Parameters(args): Parameters<TransportOpenArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        let kind = args.kind.unwrap_or_else(|| "gui".to_owned());
+        if kind != "gui" {
+            return Err(McpError::invalid_params(
+                format!("仅支持 kind='gui'(纯 GUI 模式,没有无头连接),收到: {kind:?}"),
+                None,
+            ));
+        }
+        let Some(page) = args.page else {
+            return Err(McpError::invalid_params(
+                "需要 page 参数(如 'gui:0',见 transport_list 的 gui_pages)".to_owned(),
+                None,
+            ));
+        };
+        let mut info = self
+            .call(
+                "connect",
+                json!({
+                    "page": page,
+                    "open": true,
+                    "device": args.device,
+                    "conn_type": args.conn_type,
+                    "host": args.host,
+                    "port": args.port,
+                    "user": args.user,
+                    "password": args.password,
+                }),
+            )
+            .await?;
+        info["hint"] = json!(
+            "send/recv/wait_for/screen/log_export 都用这个 gui: id;用户在界面上能看到你的每一步操作"
+        );
+        Ok(Json(info))
+    }
+
+    #[tool(description = TRANSPORT_CLOSE_DOC)]
+    async fn transport_close(
+        &self,
+        Parameters(args): Parameters<TransportCloseArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        let page = Self::page(&args.conn_id)?;
+        let info = self
+            .call("connect", json!({ "page": page, "open": false }))
+            .await?;
+        Ok(Json(json!({
+            "closed": args.conn_id,
+            "connected": info.get("connected").cloned().unwrap_or(Value::Null),
+        })))
+    }
+
+    #[tool(description = TRANSPORT_STATUS_DOC)]
+    async fn transport_status(
+        &self,
+        Parameters(args): Parameters<TransportStatusArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        let page = Self::page(&args.conn_id)?;
+        let pages = self
+            .call("pages", json!({}))
+            .await?
+            .get("pages")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let list = pages.as_array().expect("pages 一定是数组");
+        for info in list {
+            if info.get("id").and_then(Value::as_str) == Some(page.as_str()) {
+                return Ok(Json(info.clone()));
+            }
+        }
+        Err(McpError::internal_error(
+            format!("GUI 页面不存在: {page}(现有 {} 个)", list.len()),
+            None,
+        ))
+    }
+
+    #[tool(description = SCREEN_DOC)]
+    async fn screen(
+        &self,
+        Parameters(args): Parameters<ScreenArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        let page = Self::page(&args.conn_id)?;
+        let mut result = self.call("screen", json!({ "page": page })).await?;
+        result["conn_id"] = json!(args.conn_id);
+        Ok(Json(result))
+    }
+
+    #[tool(description = LOG_EXPORT_DOC)]
+    async fn log_export(
+        &self,
+        Parameters(args): Parameters<LogExportArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        let page = Self::page(&args.conn_id)?;
+        let result = self.call("log", json!({ "page": page })).await?;
+        let text = result.get("text").and_then(Value::as_str).unwrap_or("");
+        if let Err(error) = std::fs::write(&args.path, text) {
+            return Err(McpError::internal_error(format!("写入失败: {error}"), None));
+        }
+        let mut out = json!({
+            "exported": args.path,
+            "conn_id": args.conn_id,
+            "chars": text.chars().count(),
+        });
+        if let Some(note) = result.get("note") {
+            out["note"] = note.clone();
+        }
+        Ok(Json(out))
+    }
+
+    #[tool(description = GUI_NEW_PAGE_DOC)]
+    async fn gui_new_page(
+        &self,
+        Parameters(args): Parameters<GuiNewPageArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        let result = self
+            .call("new_page", json!({ "plugin": args.plugin }))
+            .await?;
+        Ok(Json(result))
+    }
+
+    #[tool(description = GUI_CLOSE_PAGE_DOC)]
+    async fn gui_close_page(
+        &self,
+        Parameters(args): Parameters<GuiClosePageArgs>,
+    ) -> Result<Json<Value>, McpError> {
+        let page = Self::page(&args.page)?;
+        let mut info = self.call("close_page", json!({ "page": page })).await?;
+        info["note"] = json!("其余页面的 gui: 序号已前移,请重新 transport_list 获取最新页面映射");
+        Ok(Json(info))
+    }
 }
 
-const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入（M0 不做转义，控制字符请用 hex）。\n\nhex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个 \\r，等同按一次 Enter（pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。";
-const RECV_DOC: &str = "读取页面新到的数据（游标语义：只返回上次没读过的，不重复）。\n\ntimeout>0 时最多等这么久；peek=true 只看不动游标。clean 现在还不支持（M5 再加），给了会报错。hex 字段始终是原始字节。";
+const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入（收发页填进发送框再点发送，输入框与 TX 日志都可见）。\n\nhex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个 \\r，等同按一次 Enter（pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。";
+const RECV_DOC: &str = "读取页面新到的数据（游标语义：只返回上次没读过的，不重复；与用户看到的界面同源）。\n\ntimeout>0 时最多等这么久；peek=true 只看不动游标。clean=true 时把 ANSI/OSC 控制序列洗成可读文本（状态跨调用连续，请始终用同模式读取同一页面；peek+clean 为逐次近似）。hex 字段始终是原始字节。文本按页面字符集增量解码，跨片的半个多字节字符会拼起来。";
+const TRANSPORT_LIST_DOC: &str = "枚举调试助手界面页面（gui: 前缀 id）、可用串口设备和 board_info.json 里的板子。\n\n所有操作都以界面页面为单位：对 gui: 页面用 send/recv/screen 即可像人一样操作界面，人和 AI 共享同一份屏幕。串口/板子列表用于选择页面里要打开的设备。";
+const TRANSPORT_OPEN_DOC: &str = "选中并打开界面页面的连接（等同人按\"打开连接\"按钮），返回页面信息。\n\n- kind: 仅支持 'gui'——纯 GUI 模式，不存在无头连接\n- page: 'gui:0' 这类页面 id（transport_list 里查）\n- device: 可选，把该页切到指定串口设备（如 /dev/ttyUSB0）。已连接且设备不同时先断旧再换新\n- conn_type: 可选，终端页切换连接模式 'serial'/'ssh'\n- host/port/user/password: conn_type='ssh' 时填入界面 SSH 栏；host/user 省略时用界面记住的上次值，密码密文显示、不落盘\n之后 send/recv/screen/log_export 都用这个 gui: id，AI 输入在界面上可见。";
+const TRANSPORT_CLOSE_DOC: &str =
+    "断开界面页面的连接（等同用户按关闭按钮），页面本身保留；要连标签页一起删除用 gui_close_page。";
+const TRANSPORT_STATUS_DOC: &str = "查看界面页面状态：页面种类、连接类型（serial/ssh/tcp-*/udp）、连接状态、目标设备（target，终端页 SSH 模式为 ssh://user@host:port）、字符集、支持的操作。";
+const SCREEN_DOC: &str = "看界面页面的当前屏幕：终端页返回仿真的屏幕内容（人眼所见，已去 ANSI 颜色/控制序列），收发页返回接收日志尾部。\n\n适合全屏程序（vim/htop/menu）和查看\"看不见光标在哪\"的场景；滚动的命令输出优先用 recv。";
+const LOG_EXPORT_DOC: &str = "把界面页面的日志导出到指定路径留档，作为调试证据。\n\n收发页导出完整收发日志（含 AI 与人发送的 TX 记录）；终端页没有滚动历史，导出当前屏幕内容。";
+const GUI_NEW_PAGE_DOC: &str = "在调试助手界面新建一个标签页（等同人点加号选种类），返回新页面信息。\n\nplugin: 'terminal' 终端 / 'send_receive' 收发；省略时新建收发页。新标签追加到末尾，具体 gui: 序号以返回值为准。之后用 transport_open(page=新 id, ...) 打开连接再收发。";
+const GUI_CLOSE_PAGE_DOC: &str = "删除调试助手界面的一个标签页（等同人点标签上的 ×），页面连同其连接一并销毁。\n\n- page: 'gui:0' 这类页面 id（transport_list 里查）；连接未断开时自动先断开，不弹确认\n- 与 transport_close（只断开连接、保留页面）不同，本工具直接删掉标签页；关闭后其余页面的 gui: 序号会前移，请重新 transport_list 刷新映射";
+
+/// 从当前目录向上找 board_info.json，列成给 AI 挑设备用的摘要；解析坏了按旧
+/// `transport_list` 的写法吞掉列空。
+fn board_summary() -> (Value, Value) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let Some(path) = dbg_core::board_info::find_board_file(&cwd) else {
+        return (Value::Null, json!([]));
+    };
+    let boards = match dbg_core::board_info::load_boards(&path) {
+        Ok(boards) => boards,
+        Err(_) => return (json!(path.to_string_lossy()), json!([])),
+    };
+    let summaries: Value = json!(
+        boards
+            .iter()
+            .map(dbg_core::board_info::summarize)
+            .collect::<Vec<_>>()
+    );
+    (json!(path.to_string_lossy()), summaries)
+}
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for DebugPortMcp {
