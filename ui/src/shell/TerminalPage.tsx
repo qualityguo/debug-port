@@ -94,6 +94,13 @@ export function TerminalPage({ page, token, active, notify }: Props) {
   if (active && !everActive) {
     setEverActive(true)
   }
+  // active 的镜像，给只挂一次的连接效果读：隐藏的槽位量出来是 0 尺寸，
+  // ResizeObserver 不能在切走后把行列缩到下限（远端 pty 会真的按 4 列折行，
+  // 提示符碎成竖条，切回来也还原不了——issue 01）。
+  const activeRef = useRef(active)
+  useEffect(() => {
+    activeRef.current = active
+  }, [active])
 
   // 页面信息自己留一份：connect 的回答、按秒轮询的 pages 都更新它。
   // props.page 只管初值（App 的页面列表还没有事件，见 poll）。
@@ -305,6 +312,12 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       resizeTimer = setTimeout(() => {
         resizeTimer = null
         if (host.current === null) {
+          return
+        }
+        // 切走的页面（hidden 槽位量出来是 0 尺寸）不重算行列：xterm 和核心
+        // 的行列保持切走前的值，远端 pty 不会被缩成 4 列把输出折成碎条；
+        // 切回来时槽位恢复尺寸，这里的守卫放行，照常落到新行列（issue 01）。
+        if (!activeRef.current || host.current.clientWidth <= 10 || host.current.clientHeight <= 10) {
           return
         }
         const next = gridFromViewport(
