@@ -187,11 +187,12 @@ fn 放弃后复位标志_自动自愈恢复_照票30的状态() {
     let (state, patrol) = fixture.run_until(6);
     assert!(state.gave_up);
     assert_eq!(patrol.count("重拉"), 3);
-    // gui_restart（票 29）手动拉起后调复位：放弃标志和连败计数一起清。
+    // gui_restart（票 29）手动拉起后调复位：放弃标志清掉，连败计数不动（照旧
+    // 版 reset_watchdog，双轴评审第 6 条）。
     fixture.state.lock().unwrap().reset();
     let reset = fixture.state.lock().unwrap().clone();
     assert!(!reset.gave_up);
-    assert_eq!(reset.consecutive_failures, 0);
+    assert_eq!(reset.consecutive_failures, 3);
     // 复位之后自动自愈恢复：下一轮掉线巡检会再重拉，这次成功，不再放弃。
     fixture.run(2);
     let state = fixture.state.lock().unwrap().clone();

@@ -1,5 +1,11 @@
-//! MCP：stdio 服务。M0 只有 `send`、`recv` 两个工具，经本地接口连到已经运行的实例；
-//! 自动拉起和看门狗在 M5。
+//! MCP：stdio 服务，13 个工具的全集（send/recv/transport 五件/screen/log_export/
+//! gui_new_page/gui_close_page/gui_restart/wait_for/send_and_wait——自 M0 的
+//! `send`+`recv` 两个长成现在的样子；本句是双轴评审后改写的自我描述，M0 原话
+//! 不再对得上，如实披露）。
+//!
+//! 三块主体：工具面（经本地接口连到活实例）、等待引擎（[`clock::Clock`] +
+//! OSC 3008 帧状态机驱动的 wait_for/send_and_wait）、自愈（`autostart` 的
+//! 自动拉起 + 看门狗，`gui_restart` 手动兜底）。
 //!
 //! 协议出错（参数不对、页面不存在、实例不在）都回成带原因的错误，agent 看得到为什么。
 
@@ -22,11 +28,23 @@ use serde_json::{Value, json};
 pub mod clock;
 pub use clock::{Clock, FakeClock};
 
-/// 实例不在时替它回答的那句，各个工具共用。
-const NO_INSTANCE: &str = "调试助手没有在运行：没有找到活着的实例。自动拉起已在后台进行，稍等重试；或先运行 debug-port 起一个。";
+/// 实例不在时替它回答的那句，各个工具共用。如实说：自动拉起是「尝试」——
+/// 无显示环境（SSH 远程）会跳过、开关关着也不拉，详情都在 gui-autostart.log
+/// （双轴评审第 8 条：原话「已在后台进行」在跳过场景下不真实）。
+const NO_INSTANCE: &str = "调试助手没有在运行：没有找到活着的实例。已尝试后台自动拉起（无显示环境如 SSH 远程、或开关 DBGMCP_AUTOSTART_GUI 关着时会跳过，详情见 gui-autostart.log），稍等重试；或先运行 debug-port 起一个。";
 
 /// 等待循环每轮 recv 的时限（秒），也是拨表的步距（旧版 0.5s recv + 0.05s 睡）。
 const POLL_SLICE: f64 = 0.1;
+
+/// `frame_memory` 里查本页那条的固定说辞（两处调用共用，评审第 9 条去重）。
+const FRAME_ENTRY_PROMISE: &str = "frame_memory 已把本页的记下";
+
+/// pattern 编译 + 失败翻成给 agent 的参数错误（wait_for / send_and_wait 共用，
+/// 评审第 9 条去重）。
+fn compile_pattern(pattern: &str, is_regex: bool) -> Result<dbg_core::osc::Pattern, McpError> {
+    dbg_core::osc::Pattern::compile(pattern, is_regex)
+        .map_err(|error| McpError::invalid_params(format!("pattern 编译失败: {error}"), None))
+}
 
 /// `gui_restart` 拉起后等实例回到发现文件的上限（旧版 10 秒）与轮询步距。
 const RESTART_READY_TIMEOUT: f64 = 10.0;
@@ -520,23 +538,20 @@ impl DebugPortMcp {
         // 重新拉起：走票 30 的自动拉起路径（守卫顺序、拉起锁、等就绪都在里面），
         // `serve` 模式的核心，不开浏览器。编排可注入，测试用假拉起。
         let config = self.restart.clone().unwrap_or_else(|| {
-            let log_dir = std::env::var("DBGMCP_LOG_DIR")
-                .ok()
-                .filter(|value| !value.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::path::PathBuf::from("/tmp/dbg-mcp"));
-            autostart::production_config(self.instance_dir.clone(), log_dir)
+            autostart::production_config(self.instance_dir.clone(), autostart::log_dir_from_env())
         });
         let log = config.log_dir.join("gui-autostart.log");
         autostart::maybe_autostart(&config);
         // 等实例回到发现文件（旧版等套接字 10 秒、每 0.5 秒查一次）。
-        let deadline = self.clock.now() + RESTART_READY_TIMEOUT;
-        while self.clock.now() < deadline {
-            if !dbg_app::discovery::find_alive(&self.instance_dir).is_empty() {
-                return Ok(Json(json!({ "gui": true, "log": log.to_string_lossy() })));
-            }
-            let slice_start = self.clock.now();
-            self.clock.wait_until(slice_start + RESTART_POLL).await;
+        // 等待形状与 autostart::wait_for_ready 同一个（评审第 9 条：一处轮询骨架）。
+        if self
+            .clock
+            .wait_for(RESTART_READY_TIMEOUT, RESTART_POLL, || {
+                !dbg_app::discovery::find_alive(&self.instance_dir).is_empty()
+            })
+            .await
+        {
+            return Ok(Json(json!({ "gui": true, "log": log.to_string_lossy() })));
         }
         Ok(Json(json!({
             "gui": false,
@@ -552,10 +567,7 @@ impl DebugPortMcp {
     ) -> Result<Json<Value>, McpError> {
         let page = Self::page(&args.conn_id)?;
         let timeout = args.timeout.unwrap_or(30.0);
-        let pattern =
-            Pattern::compile(&args.pattern, args.is_regex.unwrap_or(true)).map_err(|error| {
-                McpError::invalid_params(format!("pattern 编译失败: {error}"), None)
-            })?;
+        let pattern = compile_pattern(&args.pattern, args.is_regex.unwrap_or(true))?;
         let machine = WaitMachine::new(pattern, None, false, self.clock.now(), timeout)
             .map_err(|reason| McpError::invalid_params(reason, None))?;
         self.run_wait(page, machine).await.map(Json)
@@ -573,7 +585,7 @@ impl DebugPortMcp {
         // 返回、帧还开着的命令，其残留起始标记会被本轮误认领（照旧版）。
         {
             let mut frames = self.frame_memory(&page).await;
-            let memory = frames.get_mut(&page).expect("frame_memory 已把本页的记下");
+            let memory = frames.get_mut(&page).expect(FRAME_ENTRY_PROMISE);
             if let Ok(leftover) = self.recv_raw(&page, 0.0).await {
                 memory.memorize_in_text(&leftover);
             }
@@ -592,10 +604,7 @@ impl DebugPortMcp {
         let now = self.clock.now();
         let machine = match &args.pattern {
             Some(pattern) => {
-                let pattern =
-                    Pattern::compile(pattern, args.is_regex.unwrap_or(true)).map_err(|error| {
-                        McpError::invalid_params(format!("pattern 编译失败: {error}"), None)
-                    })?;
+                let pattern = compile_pattern(pattern, args.is_regex.unwrap_or(true))?;
                 WaitMachine::new(pattern, Some(idle), false, now, timeout)
             }
             // 永不匹配：帧边界（帧结束即命中）或 idle 停稳说了算。
@@ -638,7 +647,7 @@ impl DebugPortMcp {
     /// 时刻一律问时钟——真钟生产真睡，假钟测试拨表推进，判定不靠真实延时。
     async fn run_wait(&self, page: String, mut machine: WaitMachine) -> Result<Value, McpError> {
         let mut frames = self.frame_memory(&page).await;
-        let memory = frames.get_mut(&page).expect("frame_memory 已把本页的记下");
+        let memory = frames.get_mut(&page).expect(FRAME_ENTRY_PROMISE);
         loop {
             let slice_start = self.clock.now();
             // 最后一轮 recv 的时限卡在超时点上，不越过它干等。
@@ -724,11 +733,11 @@ const TRANSPORT_CLOSE_DOC: &str =
 const TRANSPORT_STATUS_DOC: &str = "查看界面页面状态：页面种类、连接类型（serial/ssh/tcp-*/udp）、连接状态、目标设备（target，终端页 SSH 模式为 ssh://user@host:port）、字符集、支持的操作。";
 const SCREEN_DOC: &str = "看界面页面的当前屏幕：终端页返回仿真的屏幕内容（人眼所见，已去 ANSI 颜色/控制序列），收发页返回接收日志尾部。\n\n适合全屏程序（vim/htop/menu）和查看\"看不见光标在哪\"的场景；滚动的命令输出优先用 recv。";
 const LOG_EXPORT_DOC: &str = "把界面页面的日志导出到指定路径留档，作为调试证据。\n\n收发页导出完整收发日志（含 AI 与人发送的 TX 记录）；终端页没有滚动历史，导出当前屏幕内容。";
-const GUI_NEW_PAGE_DOC: &str = "在调试助手界面新建一个标签页（等同人点加号选种类），返回新页面信息。\n\nplugin: 'terminal' 终端 / 'send_receive' 收发；省略时新建收发页。新标签追加到末尾，具体 gui: 序号以返回值为准。之后用 transport_open(page=新 id, ...) 打开连接再收发。";
-const GUI_CLOSE_PAGE_DOC: &str = "删除调试助手界面的一个标签页（等同人点标签上的 ×），页面连同其连接一并销毁。\n\n- page: 'gui:0' 这类页面 id（transport_list 里查）；连接未断开时自动先断开，不弹确认\n- 与 transport_close（只断开连接、保留页面）不同，本工具直接删掉标签页；关闭后其余页面的 gui: 序号会前移，请重新 transport_list 刷新映射";
+const GUI_NEW_PAGE_DOC: &str = "在调试助手界面新建一个页面（界面上多一个标签，等同人点加号选种类），返回新页面信息。\n\nplugin: 'terminal' 终端 / 'send_receive' 收发；省略时新建收发页。新标签追加到末尾，具体 gui: 序号以返回值为准。之后用 transport_open(page=新 id, ...) 打开连接再收发。";
+const GUI_CLOSE_PAGE_DOC: &str = "删除调试助手界面的一个页面（等同人点该页标签上的 ×），页面连同其连接一并销毁。\n\n- page: 'gui:0' 这类页面 id（transport_list 里查）；连接未断开时自动先断开，不弹确认\n- 与 transport_close（只断开连接、保留页面）不同，本工具直接删掉页面；关闭后其余页面的 gui: 序号会前移，请重新 transport_list 刷新映射";
 const GUI_RESTART_DOC: &str = "重启调试助手 GUI（GUI 掉线、自动重拉已放弃时的手动手段）。\n\n- 先把当前实例收尾再重新拉起：收尾与退出同一条路（连接断开、记录文件写完整、发现文件删掉）；拉起走自动拉起路径——serve 模式的核心，不开浏览器\n- 手动介入会复位看门狗的放弃标志，恢复自动自愈\n- 拉起过程细节见返回的 log 路径（gui-autostart.log）；10 秒内实例没回到发现文件就如实报 gui=false";
-const WAIT_FOR_DOC: &str = "等界面页面的输出里出现 pattern（只在游标之后的新数据里找，历史绝不重复匹配），命中后消费全部新数据并返回。\n\n- pattern 默认按正则（多行模式 re.M 语义）编译；is_regex=false 当字面量子串。常用 pattern: shell 提示符 r'[$#] $'、登录 r'login:'、关键词 'READY'\n- 有 OSC 3008 shell 集成的设备：命令帧边界是权威结束——帧结束立即返回（matched 随 pattern 是否出现在帧输出，带 exit 退出码），不再傻等超时；帧未结束时 pattern 命中提前返回并带提示（输出可能不完整）\n- 无集成（串口板子等）自动回退老路径：pattern 匹配或超时\n- matched=false 时带 recent_tail（末尾 1500 字符）便于判断板子状态";
-const SEND_AND_WAIT_DOC: &str = "在界面页面上发一条命令并等它执行完（最常用）：发送走界面（人看得见），再等命令结束。\n\n- 有 OSC 3008 shell 集成：以命令帧边界为权威结束，返回 exit 退出码与去噪后的完整输出（frame=true），pattern 可省略，天然免疫回显/残留误匹配\n- 无集成（串口板子等）自动回退：pattern 匹配，或 idle 输出停稳判据（pattern 省略时输出停稳 idle 秒即认为结束，适合输出长度未知的命令）\n- pattern 缺省时 idle 也可省略（按 2s）；pattern 与 idle 都不给则报错\n- 命令本身要发 \\n 时，传 append_newline=False 并把 \\n 写进 text\n- append_newline=true（默认）在末尾补一个回车：终端页发 \\r 等同按一次 Enter（不会像 \\r\\n 那样经 pty icrnl 变成两个换行），收发页补 \\r\\n\n- matched=false 时带 recent_tail（末尾 1500 字符）便于判断板子状态";
+const WAIT_FOR_DOC: &str = "等界面页面的输出里出现 pattern（只在游标之后的新数据里找，历史绝不重复匹配），命中后消费全部新数据并返回。\n\n- pattern 默认按正则（多行模式 re.M 语义）编译；is_regex=false 当字面量子串。常用 pattern: shell 提示符 r'[$#] $'、登录 r'login:'、关键词 'READY'\n- 有 OSC 3008 shell 集成的设备：命令帧边界是权威结束——帧结束立即返回（matched 随 pattern 是否出现在帧输出，带 exit 退出码），不再傻等超时；帧未结束时 pattern 命中提前返回并带提示（输出可能不完整）\n- 无集成（串口连接的调试机等）自动回退老路径：pattern 匹配或超时\n- matched=false 时带 recent_tail（末尾 1500 字符）便于判断调试机状态";
+const SEND_AND_WAIT_DOC: &str = "在界面页面上发一条命令并等它执行完（最常用）：发送走界面（人看得见），再等命令结束。\n\n- 有 OSC 3008 shell 集成：以命令帧边界为权威结束，返回 exit 退出码与去噪后的完整输出（frame=true），pattern 可省略，天然免疫回显/残留误匹配\n- 无集成（串口连接的调试机等）自动回退：pattern 匹配，或 idle 输出停稳判据（pattern 省略时输出停稳 idle 秒即认为结束，适合输出长度未知的命令）\n- pattern 缺省时 idle 也可省略（按 2s）；pattern 与 idle 都不给则报错\n- 命令本身要发 \\n 时，传 append_newline=False 并把 \\n 写进 text\n- append_newline=true（默认）在末尾补一个回车：终端页发 \\r 等同按一次 Enter（不会像 \\r\\n 那样经 pty icrnl 变成两个换行），收发页补 \\r\\n\n- matched=false 时带 recent_tail（末尾 1500 字符）便于判断调试机状态";
 
 /// 从当前目录向上找 board_info.json，列成给 AI 挑设备用的摘要；解析坏了按旧
 /// `transport_list` 的写法吞掉列空。
@@ -763,11 +772,7 @@ pub async fn run_stdio() -> Result<()> {
     // 自动拉起照旧版走后台线程：先起服务应答，核心在旁边慢慢起来。
     // 守卫顺序、锁和等就绪都在里面；任何失败只记 gui-autostart.log。
     // 拉起的子进程交给看门狗的回收器，掉线重拉前好收尸。
-    let log_dir = std::env::var("DBGMCP_LOG_DIR")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/tmp/dbg-mcp"));
+    let log_dir = autostart::log_dir_from_env();
     let reaper = Arc::new(autostart::Reaper::default());
     let mut config = autostart::production_config(dir.clone(), log_dir.clone());
     config.launch = autostart::watchdog_launcher(reaper.clone());

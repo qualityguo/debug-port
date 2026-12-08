@@ -75,18 +75,23 @@ fn fake_clock(on_tick: impl Fn(f64) + Send + Sync + 'static) -> (NowFn, SleepFn)
 }
 
 fn config(dir: &Path, launch: LaunchFn, env: EnvFn) -> Config {
-    let now: NowFn = Arc::new(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs_f64()
-    });
+    // 时钟种子取真实墙钟（拉起锁的陈旧判定要和文件 mtime 同一刻度），sleep
+    // 推进同一份虚拟时间：就绪等待零真等，修好期限语义（评审第 3 条）后也不
+    // 会空转真 15 秒。
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let time = Arc::new(std::sync::RwLock::new(seed));
+    let clock_time = time.clone();
+    let now: NowFn = Arc::new(move || *clock_time.read().unwrap());
+    let sleep_time = time;
     Config {
         instance_dir: dir.to_path_buf(),
         log_dir: dir.to_path_buf(),
         env,
         now,
-        sleep: Arc::new(|_| {}),
+        sleep: Arc::new(move |step: f64| *sleep_time.write().unwrap() += step),
         launch,
     }
 }
@@ -252,19 +257,24 @@ fn 释放锁校验归属_别人的锁不删() {
 fn 陈旧锁二十秒后接管_新鲜锁不动() {
     let dir = temp_dir("lock-stale");
     let start = 1_000_000.0f64;
-    let now: NowFn = Arc::new(move || start);
-    // 时间冻结在 start，此刻拿的锁就是「现在」的参照。
+    // 冻结的钟配不动时间的 sleep 会把（修好期限语义后的）就绪等待卡死成空转：
+    // 用同一份可推进的虚拟时钟（起点 start，sleep 前进它），就绪等待零真等。
+    let time = Arc::new(std::sync::RwLock::new(start));
+    let clock_time = time.clone();
+    let now: NowFn = Arc::new(move || *clock_time.read().unwrap());
+    // 时间此刻拿的锁就是「现在」的参照。
     std::fs::write(autostart::lock_path(&dir), "1\n").unwrap();
     let stale_time = std::time::UNIX_EPOCH
         + std::time::Duration::from_secs_f64(start - autostart::LOCK_STALE_SECONDS - 1.0);
     set_mtime(&autostart::lock_path(&dir), stale_time);
     let (launch, calls) = fake_launcher();
+    let sleep_time = time;
     let stale_config = Config {
         instance_dir: dir.clone(),
         log_dir: dir.clone(),
         env: env_from(&[("DISPLAY", ":0")]),
         now,
-        sleep: Arc::new(|_| {}),
+        sleep: Arc::new(move |step: f64| *sleep_time.write().unwrap() += step),
         launch,
     };
     assert!(
@@ -324,6 +334,27 @@ fn 等就绪_超时报未就绪() {
     // 15 秒 / 0.5 秒一轮，正好 30 次等待后放弃。
     assert_eq!(sleeps.get(), 30);
     assert!(time.get() >= autostart::READY_TIMEOUT);
+}
+
+#[test]
+fn 重拉慢启动_就绪上限内出现_算成功_零真等() {
+    // 慢启动的核心：12 假秒（< READY_TIMEOUT=15）才在发现文件里露面。
+    // 看门狗的 respawn 路径等就绪用的是同一个 wait_for_ready：期限自起点起算，
+    // 慢启动不烧连败预算（双轴评审第 3/4 条）。
+    let dir = temp_dir("respawn-slow-start");
+    let appear_dir = dir.clone();
+    let (now, sleep) = fake_clock(move |t| {
+        if t >= 12.0 && dbg_app::discovery::find_alive(&appear_dir).is_empty() {
+            put_live_instance(&appear_dir, "slow");
+        }
+    });
+    let dir_for_probe = dir.clone();
+    let ready = autostart::wait_for_ready(
+        move || !dbg_app::discovery::find_alive(&dir_for_probe).is_empty(),
+        &mut move || now(),
+        &mut move |step| sleep(step),
+    );
+    assert!(ready, "15 秒内起来的慢核心该算重拉成功");
 }
 
 #[test]

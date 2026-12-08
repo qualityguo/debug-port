@@ -135,3 +135,32 @@ boards: [{"build_on_board": null, "desc": "", "name": "peer", "serial": ["/dev/t
 
 - 四道关卡的证据齐备：关卡一/二/四全绿带数字，关卡三 OpenCode 走通（VS Code 未走 + 原因如实记在关卡三段，留维护者补走）。`m5-gate` 标签由**合并者**打在收口合并提交上（本票按分工不自己打）；推送前跟维护者确认照方案约定。
 - 本票之后的提交只动 `.scratch/` 的票面文件，不影响 `just check`（关卡一的绿就是代码终态的绿）。
+
+## Comments
+
+### 2026-12-08 双轴评审修复（评审实施票，分支 `m5-review-fix`）
+
+双轴评审（标准轴 + 规格轴）的两轴发现全部处置完毕，`CARGO_INCREMENTAL=0 just check` 全绿（cargo workspace 431 测试 + vitest + Playwright e2e 59 条）。逐条：
+
+**规格轴（评审定性 highest priority）**
+
+1. `wait_for_ready` 生产从不等待：循环拿时刻直接比 `READY_TIMEOUT` 常量，生产传墙钟秒（~1.8e9）循环一遍不进。改为照旧版算期限：`deadline = clock() + READY_TIMEOUT`。假钟测试从 0 起拨，语义不变、零真等。连带修了 `tests/autostart.rs` 两处配了「冻结钟 + 空 sleep」的测试（陈旧锁、`config()` 助手）——期限语义修好后它们会空转真 15 秒，改成 sleep 推进同一份虚拟时钟。
+2. 看门狗 respawn 一查定生死：`spawn_watchdog` 的重拉闭包改为照旧版 `_respawn_once` 走完整 `wait_for_ready`（15 秒轮询），慢启动的核心不再烧连败预算。新增测试 `重拉慢启动_就绪上限内出现_算成功_零真等`（12 假秒才露面，算成功）；既有放弃贯通测试（`连败贯通…`）语义修好后原样通过。
+3. `run_watchdog` 的 `catch_unwind` 出岔就停循环：照旧版改为记日志、`continue`（ADR 0004，看门狗自愈不能被一步异常打断）。
+4. `WatchdogState::reset()` 连败计数一起清：对齐旧版 `reset_watchdog()` 只清放弃标志；计数留给重拉成功清零（既有测试已钉）。两处测试断言随之更正，`gui_restart` 复位测试（`tools::gui_restart_resets_the_watchdog_gave_up_flag`）保持绿。
+5. 误入库的 `test-results/.last-run.json`：`git rm --cached` 移出（`.gitignore` 已有条目，Playwright 现场痕迹不入库）。
+6. `NO_INSTANCE` 消息「自动拉起已在后台进行」在无显示环境被守卫跳过时不真实：改为如实说「已尝试后台自动拉起（无显示环境如 SSH 远程、或开关 DBGMCP_AUTOSTART_GUI 关着时会跳过，详情见 gui-autostart.log）」。错误/消息路径，非 doc 字符串，允许改写。
+
+**标准轴（HARD）**
+
+7. GLOSSARY 用词进工具 doc：`GUI_NEW_PAGE_DOC`/`GUI_CLOSE_PAGE_DOC` 的「标签页」改为「页面（标签）」措辞；`WAIT_FOR_DOC`/`SEND_AND_WAIT_DOC`/`GUI_NEW_PAGE_DOC`/`GUI_CLOSE_PAGE_DOC` 的「板子」改「调试机」。判断与披露：这四条是 M5 写的新工具 doc，与旧版 `server.py` 的 docstring 本就逐字有出入（非逐字节老对齐件），改词不破坏任何「逐字节老对齐」承诺；`TRANSPORT_LIST_DOC` 等同样含「板子」的串不在评审清单里、且属更早口径，未动。
+8. crate 章程（`lib.rs` //! 头）改写为现状自述：13 个工具全集 + 三块主体（工具面/等待引擎/自愈）。披露写在章程本句里（M0 原话已对不上，如实注明）。
+
+**判断项（便宜的修，贵的披露缓办）**
+
+9. 去重四处：等就绪轮询骨架并成一个形状（`clock.rs::Clock::wait_for`，`gui_restart` 复用；与 `autostart::wait_for_ready` 同一期限语义，`clock.rs` 加一行注释区分两条时间缝——`Clock` 异步单调、`NowFn`/`SleepFn` 同步墙钟）；`DBGMCP_LOG_DIR` 解析收进 `autostart::log_dir_from_env()`；pattern 编译 `map_err` 收进 `compile_pattern()`；`frames.get_mut(...).expect` 说辞收进常量 `FRAME_ENTRY_PROMISE`。
+10. 两项判断缓办（如实记录，非遗漏）：
+    - `lib.rs` ~1000 行的 Divergent Change（等待引擎可拆独立模块）：等引擎已由 `clock.rs`+`WaitMachine` 承担一半，拆分动 13 个工具的接线面，收益是组织性的、风险是回归性的——留待 M5 后专门一次纯重构（届时无行为变更包袱）。
+    - page-id 的 Primitive Obsession（裸 `String`，宜 `GuiPageId` 新类型）：13 个工具的参数结构 + serde/schemars 派生都要跟着改，属大面积机械改动；现有 `Self::page()` 单点校验已把风险收在一处，新类型收益暂不抵改动面。
+
+**测试证据**：`CARGO_INCREMENTAL=0 just check` 全绿——cargo workspace 431（其中 dbg-mcp 56：autostart 14〔含新增慢启动 1〕、watchdog 7、tools 18、wait 8、discovery 1、单元 8）+ vitest 全绿 + Playwright e2e 59 passed（1.8m）。负载下未见已知 flake（2M 字符压测、sr.spec.ts 字符集）。

@@ -4,6 +4,10 @@
 use tokio::sync::watch;
 
 /// 等待循环的时钟：`now` 问当前时刻（单调秒），`wait_until` 等到时刻 `t`。
+///
+/// 与 `autostart.rs` 的 `NowFn`/`SleepFn` 是两条缝，别混：`Clock` 是异步的、
+/// 时刻从构造起算单调秒（等待引擎和 `gui_restart` 用）；`NowFn`/`SleepFn` 是
+/// 同步的、时刻是墙钟（看门狗后台线程和拉起编排用，锁的陈旧判定要墙钟）。
 #[derive(Debug, Clone)]
 pub enum Clock {
     /// 真钟：从构造时刻起的单调秒，`wait_until` 真睡。
@@ -31,6 +35,21 @@ impl Clock {
             }
             Self::Fake(fake) => fake.wait_until(t).await,
         }
+    }
+
+    /// 轮询直到 `check` 为真或 `timeout` 用尽（每轮间隔 `poll`），返回最后一查的
+    /// 结果。`gui_restart` 的等就绪与 `autostart::wait_for_ready` 共用这一个骨架
+    /// （评审第 9 条）：期限 = 起点加 timeout，逐轮查、逐轮等，超时末尾再查一次。
+    pub async fn wait_for(&self, timeout: f64, poll: f64, mut check: impl FnMut() -> bool) -> bool {
+        let deadline = self.now() + timeout;
+        while self.now() < deadline {
+            if check() {
+                return true;
+            }
+            let slice_start = self.now();
+            self.wait_until(slice_start + poll).await;
+        }
+        check()
     }
 }
 

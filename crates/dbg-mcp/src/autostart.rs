@@ -143,12 +143,18 @@ pub fn release_lock(instance_dir: &Path) -> bool {
 
 /// 每 0.5 秒查一次实例发现文件，15 秒内出现就绪返回 true，否则放弃返回 false。
 /// 时钟和等待都可注入：`clock` 报当前时刻（秒），`sleeper` 推进到下一轮。
+///
+/// 期限照旧版：起点 = 进入本函数那一刻的 `clock()`，上限再加
+/// [`READY_TIMEOUT`]（双轴评审第 3 条修正——原写法拿时刻直接比常量，生产传
+/// 墙钟秒（约 1.8e9）时循环根本不进，一遍都不查）。测试的假钟从小值起拨，
+/// 语义不变、零真等。
 pub fn wait_for_ready(
     mut is_ready: impl FnMut() -> bool,
     mut clock: impl FnMut() -> f64,
     mut sleeper: impl FnMut(f64),
 ) -> bool {
-    while clock() < READY_TIMEOUT {
+    let deadline = clock() + READY_TIMEOUT;
+    while clock() < deadline {
         if is_ready() {
             return true;
         }
@@ -178,10 +184,11 @@ pub struct WatchdogState {
 }
 
 impl WatchdogState {
-    /// 复位放弃标志和连败计数（供 `gui_restart` 手动拉起后恢复自动自愈，票 29 接线）。
+    /// 复位放弃标志（供 `gui_restart` 手动拉起后恢复自动自愈，票 29 接线）。
+    /// 只清标志，连败计数不动——照旧版 `reset_watchdog()`；计数在重拉成功时
+    /// 清零（双轴评审第 6 条：原 `reset` 连计数一起清，与新表意不符）。
     pub fn reset(&mut self) {
         self.gave_up = false;
-        self.consecutive_failures = 0;
     }
 }
 
@@ -221,7 +228,7 @@ pub fn watchdog_tick(
 /// （生产传 `u64::MAX`，一直转）。注入：`sleep` 接一个间隔的等待——生产真睡，
 /// 测试拨假表或直接空过，循环跑再多轮也没有一处真实 5 秒等待。状态在锁里，
 /// 每步巡检各拿一次——巡检间隙 `gui_restart` 能进来复位（票 29）。照旧版，
-/// 看门狗自身绝不能把 MCP 拖死：巡检一步出了岔子只记日志、停循环。
+/// 看门狗自身绝不能把 MCP 拖死：巡检一步出了岔子只记日志、循环继续（照旧版）。
 pub fn run_watchdog(
     state: &Mutex<WatchdogState>,
     is_alive: impl Fn() -> bool,
@@ -238,15 +245,19 @@ pub fn run_watchdog(
             watchdog_tick(&mut state, &is_alive, &mut *reap, &mut *respawn);
         }));
         if step.is_err() {
-            log_line(log_dir, "watchdog 异常退出");
-            return;
+            // 照旧版：巡检一步出了岔子只记日志，循环继续转，不把自愈停掉
+            // （双轴评审第 5 条：原来 here 直接 return，一步异常就停整个看门狗）。
+            log_line(log_dir, "watchdog 巡检一步异常，继续下一轮");
+            continue;
         }
     }
 }
 
 /// 生产接线：后台线程里一直转的看门狗。重拉走票 30 的完整拉起路径
-/// [`maybe_autostart`]（守卫顺序、锁、等就绪全复用），重拉完查发现文件
-/// 算成败（照旧版 `_respawn_once` 的判定）；收尸用 [`Reaper`] 持着的子进程。
+/// [`maybe_autostart`]（守卫顺序、锁全复用），拉起后照旧版 `_respawn_once`
+/// 自己等就绪：[`wait_for_ready`] 查发现文件 [`READY_TIMEOUT`] 秒——慢启动的
+/// 核心不烧连败预算（双轴评审第 4 条：原来只查一遍就下结论）。收尸用
+/// [`Reaper`] 持着的子进程。
 pub fn spawn_watchdog(config: Config, state: Arc<Mutex<WatchdogState>>, reaper: Arc<Reaper>) {
     let log_dir = config.log_dir.clone();
     let spawned = std::thread::Builder::new()
@@ -258,7 +269,15 @@ pub fn spawn_watchdog(config: Config, state: Arc<Mutex<WatchdogState>>, reaper: 
             let mut reap = move || reaper.reap();
             let mut respawn = move || {
                 maybe_autostart(&run_config);
-                !dbg_app::discovery::find_alive(&probe_dir).is_empty()
+                // 等就绪再下结论（照旧版 `_respawn_once`）：maybe_autostart 可能
+                // 因守卫早退没等，这里自己补一轮 READY_TIMEOUT 的轮询。
+                let now = run_config.now.clone();
+                let sleep = run_config.sleep.clone();
+                wait_for_ready(
+                    || !dbg_app::discovery::find_alive(&probe_dir).is_empty(),
+                    move || now(),
+                    move |step| sleep(step),
+                )
             };
             run_watchdog(
                 &state,
@@ -495,6 +514,16 @@ pub fn real_spawn(command: &[String], log_path: &Path) -> std::io::Result<std::p
     Ok(child)
 }
 
+/// `DBGMCP_LOG_DIR` 解析的唯一去处：设了且非空用之，否则回退 `/tmp/dbg-mcp`
+/// （评审第 9 条去重：原来 run_stdio 和 gui_restart 各写一份）。
+pub fn log_dir_from_env() -> PathBuf {
+    std::env::var("DBGMCP_LOG_DIR")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp/dbg-mcp"))
+}
+
 /// 生产环境的一整套注入：读真实环境、真系统时钟、真睡、真拉起。
 pub fn production_config(instance_dir: PathBuf, log_dir: PathBuf) -> Config {
     Config {
@@ -561,7 +590,9 @@ mod tests {
         assert!(state.gave_up);
         state.reset();
         assert!(!state.gave_up);
-        assert_eq!(state.consecutive_failures, 0, "复位连败计数一起清");
+        // 照旧版 reset_watchdog()：复位只清放弃标志，连败计数留给重拉成功清零
+        // （双轴评审第 6 条对齐）。
+        assert_eq!(state.consecutive_failures, 3);
     }
 
     #[test]
