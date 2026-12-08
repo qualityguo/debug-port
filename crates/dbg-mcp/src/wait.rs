@@ -36,21 +36,37 @@ impl DebugPortMcp {
     }
 
     /// 原始增量读一段（不清洗：状态机要的是带 OSC 标记的原文）。
+    /// 连接层失败（实例换了）时重绑一次再用新客户端重试本轮读取。
     pub(crate) async fn recv_raw(&self, page: &str, timeout: f64) -> Result<String, McpError> {
-        let client = self
-            .client
-            .as_ref()
-            .ok_or_else(|| McpError::internal_error(NO_INSTANCE, None))?;
-        let result = client
-            .recv(dbg_core::wire::RecvParams {
-                page: page.to_owned(),
-                max_bytes: 65536,
-                timeout,
-                peek: false,
-                clean: false,
-            })
-            .await
-            .map_err(|reason| McpError::internal_error(reason, None))?;
+        // 没连着先试着重扫（实例可能后来才起来），再读。
+        let client = match self.current_client().await {
+            Some(client) => client,
+            None => self
+                .rebind()
+                .await
+                .ok_or_else(|| McpError::internal_error(NO_INSTANCE, None))?,
+        };
+        let params = dbg_core::wire::RecvParams {
+            page: page.to_owned(),
+            max_bytes: 65536,
+            timeout,
+            peek: false,
+            clean: false,
+        };
+        let result = match client.recv(params.clone()).await {
+            Ok(result) => result,
+            Err(reason) if reason == dbg_app::client::core_gone().error.unwrap_or_default() => {
+                let client = self
+                    .rebind()
+                    .await
+                    .ok_or_else(|| McpError::internal_error(reason, None))?;
+                client
+                    .recv(params)
+                    .await
+                    .map_err(|reason| McpError::internal_error(reason, None))?
+            }
+            Err(reason) => return Err(McpError::internal_error(reason, None)),
+        };
         Ok(result.text)
     }
 
@@ -62,12 +78,14 @@ impl DebugPortMcp {
         mut machine: WaitMachine,
     ) -> Result<Value, McpError> {
         let id = page.into_inner();
-        let mut frames = self.frame_memory(&id).await;
-        let memory = frames.get_mut(&id).expect(FRAME_ENTRY_PROMISE);
         loop {
             let slice_start = self.clock.now();
             // 最后一轮 recv 的时限卡在超时点上，不越过它干等。
+            // 帧记忆只在喂状态机时拿：recv_raw 里可能发生重绑（换实例要清空
+            // 记忆），不能攥着记忆的锁跨过它。
             let text = self.recv_raw(&id, POLL_SLICE).await?;
+            let mut frames = self.frame_memory(&id).await;
+            let memory = frames.get_mut(&id).expect(FRAME_ENTRY_PROMISE);
             let now = self.clock.now();
             if let Some(outcome) = machine.feed(&text, now, memory) {
                 return Ok(wait_result(outcome, &id));

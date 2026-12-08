@@ -44,8 +44,24 @@ impl InstanceInfo {
     pub fn is_alive(&self) -> bool {
         // 信号 0 只查进程在不在，不发任何东西。
         // SAFETY: kill 对任意 pid 都安全，这里只是查询。
-        unsafe { libc::kill(self.pid as i32, 0) == 0 }
+        if unsafe { libc::kill(self.pid as i32, 0) } != 0 {
+            return false;
+        }
+        // pid 在，再查 `/proc` 的进程状态：僵尸（父进程还没收尸）不算活着，
+        // 否则死实例的发现文件永远占坑。
+        match std::fs::read_to_string(format!("/proc/{}/stat", self.pid)) {
+            Ok(stat) => stat_state(&stat) != Some('Z'),
+            // 读不到 `/proc`（极端环境）时退回 kill 的结论：在就是活着。
+            Err(_) => true,
+        }
     }
+}
+
+/// `/proc/<pid>/stat` 里的进程状态字段。字段 2 的 comm 可能带括号甚至 `)`，
+/// 所以状态取最后一个 `)` 之后的第一个字符；解析不了返回 `None`。
+fn stat_state(stat: &str) -> Option<char> {
+    let after_comm = stat.rsplit_once(')')?.1.trim_start();
+    after_comm.chars().next()
 }
 
 /// 默认的目录：`$XDG_RUNTIME_DIR/debug-port`，没有运行时目录就用临时目录下按用户分的那一份。
@@ -152,4 +168,85 @@ pub fn find_alive(dir: &Path) -> Vec<InstanceInfo> {
         .filter_map(|slot| read_slot(&slot_path(dir, slot)))
         .filter(InstanceInfo::is_alive)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 起一个子进程并给它 SIGKILL、父进程不收尸，得到一个僵尸 pid：
+    /// 子进程死了，但还占着 pid 等父进程 `wait`。
+    fn zombie_pid() -> u32 {
+        let child = std::process::Command::new("sleep")
+            .arg("300")
+            .spawn()
+            .expect("sleep 一定能起");
+        let pid = child.id();
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        // 故意不 `child.wait()` 就把它丢掉：没人收尸，子进程成僵尸。
+        drop(child);
+        // 等它真的变成僵尸（SIGKILL 送达要一小会儿），超时就算失败。
+        for _ in 0..100 {
+            if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                && stat_state(&stat) == Some('Z')
+            {
+                return pid;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("子进程 1 秒内没变成僵尸");
+    }
+
+    /// 起一个子进程并收尸，得到一个确定不再存在的 pid。
+    fn reaped_pid() -> u32 {
+        let mut child = std::process::Command::new("sleep")
+            .arg("300")
+            .spawn()
+            .expect("sleep 一定能起");
+        let pid = child.id();
+        child.kill().expect("kill 刚起的子进程一定成功");
+        child.wait().expect("wait 刚起的子进程一定成功");
+        pid
+    }
+
+    #[test]
+    fn zombie_process_is_not_alive() {
+        let info = InstanceInfo {
+            pid: zombie_pid(),
+            id: new_id(),
+            addr: "127.0.0.1:1".parse().unwrap(),
+            token: String::new(),
+        };
+        assert!(!info.is_alive(), "僵尸进程不该算活着");
+    }
+
+    #[test]
+    fn own_process_is_alive() {
+        let info = InstanceInfo {
+            pid: std::process::id(),
+            id: new_id(),
+            addr: "127.0.0.1:1".parse().unwrap(),
+            token: String::new(),
+        };
+        assert!(info.is_alive());
+    }
+
+    #[test]
+    fn missing_process_is_not_alive() {
+        let info = InstanceInfo {
+            pid: reaped_pid(),
+            id: new_id(),
+            addr: "127.0.0.1:1".parse().unwrap(),
+            token: String::new(),
+        };
+        assert!(!info.is_alive(), "收过尸的 pid 不该算活着");
+    }
+
+    #[test]
+    fn stat_state_reads_the_field_after_comm() {
+        // 字段 3 是进程状态；comm 可能带括号甚至 `)`，状态取最后一个 `)` 后面那个。
+        assert_eq!(stat_state("1 (systemd) S 0 0 0 0"), Some('S'));
+        assert_eq!(stat_state("7 (a)b) Z 1 2 3 4"), Some('Z'));
+        assert_eq!(stat_state("没有括号的乱串"), None);
+    }
 }
