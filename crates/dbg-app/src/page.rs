@@ -666,6 +666,11 @@ impl PageSession {
             PageKind::SendReceive { sr, .. } => sr.send_edit().to_owned(),
             PageKind::Terminal { .. } => String::new(),
         };
+        // 记录与数据源的状态（票 26）：收发页各看各的开关，终端页只有记录。
+        let (recording, send_file) = match &self.kind {
+            PageKind::SendReceive { sr, .. } => (sr.recording(), sr.send_file()),
+            PageKind::Terminal { .. } => (self.terminal_record.is_some(), false),
+        };
         PageInfo {
             id,
             title: self.title.clone(),
@@ -682,6 +687,8 @@ impl PageSession {
             tx_count,
             selected_path: self.selected_path.clone(),
             send_text,
+            recording,
+            send_file,
         }
     }
 
