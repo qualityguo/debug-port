@@ -4,7 +4,7 @@
 
 **Blocked by:** 27 (工具面), 30 (自动拉起路径).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Spec:** `.scratch/migration/spec.md` User Stories MCP 段；方案第 5 节 M5 三点不同的第二条（gui_restart 补测试）、附录 B.7「放弃标志置位后调用复位」行。先例：票 30 的可注入拉起。
 
