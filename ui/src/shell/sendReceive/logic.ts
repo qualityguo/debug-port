@@ -17,16 +17,11 @@ export function rememberHistory(history: ReadonlyArray<string>, entry: string): 
 }
 
 /**
- * 端口输入的拦法：1..=65535 的整数才算端口（「非法端口被拦」）。
+ * 端口输入的拦法（「非法端口被拦」）：1..=65535 的整数才算端口。
+ * 与终端页的 SSH 端口框共用一份规则（portInput.ts，评审 C）；
  * 合法返回数值，其余 null——调用方拦下这次连接并提示。
  */
-export function parsePort(text: string): number | null {
-  if (!/^\d+$/.test(text)) {
-    return null
-  }
-  const port = Number(text)
-  return port >= 1 && port <= 65535 ? port : null
-}
+export { parsePortNumber as parsePort } from '../portInput'
 
 /** 周期类输入的合法范围与回退值（附录 A.3：默认 200/3000，范围 10..=3,600,000）。 */
 export interface IntervalRule {

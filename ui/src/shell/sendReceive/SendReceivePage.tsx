@@ -30,6 +30,7 @@ import {
   clampSplitter,
   escapeForCore,
   intervalOr,
+  parsePort,
   receiveSendText,
   rememberHistory,
   serialScanNotice,
@@ -544,7 +545,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       host = split.host
       portValue = split.port
     } else if (connType !== 'serial') {
-      const parsed = parsePortText(port)
+      const parsed = parsePort(port)
       if (parsed === null) {
         notify('端口非法：端口必须是 1..65535 的整数')
         return
@@ -1433,29 +1434,6 @@ function asConnType(label: string): ConnType {
   return 'serial'
 }
 
-/** 端口输入的拦法（1..=65535）。 */
-function parsePortText(text: string): number | null {
-  if (!/^\d+$/.test(text)) {
-    return null
-  }
-  const value = Number(text)
-  return value >= 1 && value <= 65535 ? value : null
-}
-
-/** UDP 远程主机字段：`IP:端口` 拆开；拆不出是 null。 */
-function splitRemote(text: string): { host: string; port: number } | null {
-  const at = text.lastIndexOf(':')
-  if (at <= 0) {
-    return null
-  }
-  const host = text.slice(0, at)
-  const port = parsePortText(text.slice(at + 1))
-  if (host === '' || port === null) {
-    return null
-  }
-  return { host, port }
-}
-
 /** 波特率输入的拦法：正整数才算（0 不是波特率；上限归核心的串口打开管）。 */
 function parseBaudText(text: string): number | null {
   if (!/^\d+$/.test(text)) {
@@ -1463,4 +1441,18 @@ function parseBaudText(text: string): number | null {
   }
   const value = Number(text)
   return value >= 1 ? value : null
+}
+
+/** UDP 远程主机字段：`IP:端口` 拆开；拆不出是 null（端口规则共用 parsePort）。 */
+function splitRemote(text: string): { host: string; port: number } | null {
+  const at = text.lastIndexOf(':')
+  if (at <= 0) {
+    return null
+  }
+  const host = text.slice(0, at)
+  const port = parsePort(text.slice(at + 1))
+  if (host === '' || port === null) {
+    return null
+  }
+  return { host, port }
 }
