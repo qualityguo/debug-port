@@ -117,7 +117,9 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.notice')).toContainText('远程主机要填成 IP:端口')
     await expect(page.locator('.conn-state')).toContainText('已关闭')
-    await page.locator('.conn-udp-remote').fill('192.0.2.9:6100')
+    // UDP 绑定的就是这主机（open_udp 把远端当本地地址 bind），得是本机可绑的：
+    // 127.0.0.1，不能拿 192.0.2.x（TEST-NET，绑不上）。
+    await page.locator('.conn-udp-remote').fill('127.0.0.1:6100')
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
     await page.locator('.conn-toggle').click()
