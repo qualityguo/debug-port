@@ -4,7 +4,7 @@
 
 **Blocked by:** 27 (dbg-mcp 工具壳与发现已有).
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Spec:** `.scratch/migration/spec.md` Solution「自动拉起与看门狗」；方案第 5 节 M5 三点不同第三条、附录 A.2 `gui_autostart` 常量表、附录 B.7 纯逻辑向量、附录 C 第 9、10 条。先例：M3 发现文件的槽位测试（`discovery.rs`）。
 
