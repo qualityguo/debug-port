@@ -9,9 +9,13 @@
 //! `DBGMCP_GUI_CMD` 自定义启动命令、`DBGMCP_LOG_DIR` 下落 `gui-autostart.log`。
 //! 旧版的 `DEBUG_ASSISTANT_GUI_SOCK` 由 M3 的实例发现文件取代，不再读取。
 //! 等就绪查发现文件的槽位（15 秒上限、0.5 秒一轮），时钟可注入，测试不真等。
+//!
+//! 看门狗（票 31）也在这份文件里：实例掉线自动重拉，连败
+//! `WATCHDOG_MAX_FAILURES`（3）次才放弃置标志（附录 C 第 1 条修正），成功一次
+//! 清零；重拉前对上一具子进程 wait 收尸（[`Reaper`]），不留活死进程。
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// 拉起锁超过这么久没释放视为陈旧（拉起方崩溃残留），由后来者接管。
 pub const LOCK_STALE_SECONDS: f64 = 20.0;
@@ -153,20 +157,154 @@ pub fn wait_for_ready(
     is_ready()
 }
 
-// ---------- 看门狗共用的状态（票 32 接线，先立状态和复位） ----------
+// ---------- 看门狗（票 31）：循环、连败计数、僵尸回收 ----------
+
+/// 巡检间隔（秒），照旧版 `WATCHDOG_INTERVAL`。
+pub const WATCHDOG_INTERVAL: f64 = 5.0;
+/// 连续重拉失败上限：第 3 次失败才放弃置标志（附录 C 第 1 条修正——
+/// 旧版失败一次就放弃、常量从未被读）。
+pub const WATCHDOG_MAX_FAILURES: u32 = 3;
 
 /// 看门狗的放弃标志。连续重拉失败置位后不再自动重拉，`gui_restart` 复位。
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct WatchdogState {
     /// 连续失败放弃标志：置位后看门狗不再自动重拉。
     pub gave_up: bool,
+    /// 是否见过实例活着：见过才值得掉线重拉；没见过时交给启动时的一次性拉起
+    /// （旧版 `_seen_live`）。
+    pub seen_live: bool,
+    /// 连续重拉失败计数：第 `WATCHDOG_MAX_FAILURES` 次置放弃标志，成功清零。
+    pub consecutive_failures: u32,
 }
 
 impl WatchdogState {
-    /// 复位放弃标志（供 `gui_restart` 手动拉起后恢复自动自愈）。
+    /// 复位放弃标志和连败计数（供 `gui_restart` 手动拉起后恢复自动自愈，票 29 接线）。
     pub fn reset(&mut self) {
         self.gave_up = false;
+        self.consecutive_failures = 0;
     }
+}
+
+/// 巡检一步（旧版 `_watchdog_loop` 的一轮，时间由 [`run_watchdog`] 驱动）：
+/// 实例活着就什么都不做（并清零连败、清除放弃标志，照旧版）；死着时——
+/// 从未见过实例活着、或已放弃，都不动；否则先对上一具子进程收尸（不留僵尸），
+/// 再重走票 30 的拉起路径。重拉成功清零连败计数；失败计数加一，第
+/// `WATCHDOG_MAX_FAILURES` 次置放弃标志。
+pub fn watchdog_tick(
+    state: &mut WatchdogState,
+    is_alive: impl FnOnce() -> bool,
+    mut reap: impl FnMut(),
+    mut respawn: impl FnMut() -> bool,
+) {
+    if is_alive() {
+        state.seen_live = true;
+        state.consecutive_failures = 0;
+        state.gave_up = false;
+        return;
+    }
+    if !state.seen_live || state.gave_up {
+        return;
+    }
+    // 掉线了：先把上一具子进程 wait 收尸，再重拉。
+    reap();
+    if respawn() {
+        state.consecutive_failures = 0;
+    } else {
+        state.consecutive_failures += 1;
+        if state.consecutive_failures >= WATCHDOG_MAX_FAILURES {
+            state.gave_up = true;
+        }
+    }
+}
+
+/// 看门狗循环：每 [`WATCHDOG_INTERVAL`] 巡检一步，最多 `max_ticks` 轮
+/// （生产传 `u64::MAX`，一直转）。注入：`sleep` 接一个间隔的等待——生产真睡，
+/// 测试拨假表或直接空过，循环跑再多轮也没有一处真实 5 秒等待。状态在锁里，
+/// 每步巡检各拿一次——巡检间隙 `gui_restart` 能进来复位（票 29）。照旧版，
+/// 看门狗自身绝不能把 MCP 拖死：巡检一步出了岔子只记日志、停循环。
+pub fn run_watchdog(
+    state: &Mutex<WatchdogState>,
+    is_alive: impl Fn() -> bool,
+    reap: &mut dyn FnMut(),
+    respawn: &mut dyn FnMut() -> bool,
+    mut sleep: impl FnMut(f64),
+    max_ticks: u64,
+    log_dir: &Path,
+) {
+    for _ in 0..max_ticks {
+        sleep(WATCHDOG_INTERVAL);
+        let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut state = state.lock().expect("看门狗状态锁");
+            watchdog_tick(&mut state, &is_alive, &mut *reap, &mut *respawn);
+        }));
+        if step.is_err() {
+            log_line(log_dir, "watchdog 异常退出");
+            return;
+        }
+    }
+}
+
+/// 生产接线：后台线程里一直转的看门狗。重拉走票 30 的完整拉起路径
+/// [`maybe_autostart`]（守卫顺序、锁、等就绪全复用），重拉完查发现文件
+/// 算成败（照旧版 `_respawn_once` 的判定）；收尸用 [`Reaper`] 持着的子进程。
+pub fn spawn_watchdog(config: Config, state: Arc<Mutex<WatchdogState>>, reaper: Arc<Reaper>) {
+    let log_dir = config.log_dir.clone();
+    let spawned = std::thread::Builder::new()
+        .name("gui-watchdog".to_owned())
+        .spawn(move || {
+            let instance_dir = config.instance_dir.clone();
+            let probe_dir = instance_dir.clone();
+            let run_config = config;
+            let mut reap = move || reaper.reap();
+            let mut respawn = move || {
+                maybe_autostart(&run_config);
+                !dbg_app::discovery::find_alive(&probe_dir).is_empty()
+            };
+            run_watchdog(
+                &state,
+                move || !dbg_app::discovery::find_alive(&instance_dir).is_empty(),
+                &mut reap,
+                &mut respawn,
+                |seconds| std::thread::sleep(std::time::Duration::from_secs_f64(seconds)),
+                u64::MAX,
+                &log_dir,
+            );
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "看门狗线程起不来，跳过");
+    }
+}
+
+/// 僵尸回收器：攥着最近一次拉起的子进程，重拉前对它 `wait` 收尸，
+/// 不留活死进程。生产由 [`watchdog_launcher`] 喂子进程。
+#[derive(Default)]
+pub struct Reaper {
+    child: Mutex<Option<std::process::Child>>,
+}
+
+impl Reaper {
+    /// 收尸：上一具子进程还在就 `wait` 掉；没有（首拉前、已收过）就什么都不做。
+    pub fn reap(&self) {
+        if let Some(mut child) = self.child.lock().expect("回收器锁").take() {
+            let _ = child.wait();
+        }
+    }
+
+    /// 记下新拉起的子进程，供下次收尸。
+    fn track(&self, child: std::process::Child) {
+        *self.child.lock().expect("回收器锁") = Some(child);
+    }
+}
+
+/// 生产看门狗用的拉起动作：和 [`real_launcher`] 同一套子进程姿态，但把
+/// 子进程记进 [`Reaper`]，掉线重拉前好收尸。
+pub fn watchdog_launcher(reaper: Arc<Reaper>) -> LaunchFn {
+    Arc::new(move |command: &[String], log_path: &Path| {
+        let child = real_spawn(command, log_path)?;
+        let pid = child.id();
+        reaper.track(child);
+        Ok(pid)
+    })
 }
 
 // ---------- 编排：守卫顺序五步，拉起动作可注入 ----------
@@ -183,6 +321,7 @@ pub type NowFn = Arc<dyn Fn() -> f64 + Send + Sync>;
 pub type SleepFn = Arc<dyn Fn(f64) + Send + Sync>;
 
 /// 编排的一切输入。字段全可注入，测试不碰真实环境、真实进程和真实时间。
+#[derive(Clone)]
 pub struct Config {
     /// 实例发现文件的目录（也是拉起锁的目录）。
     pub instance_dir: PathBuf,
@@ -310,46 +449,50 @@ pub fn log_line(log_dir: &Path, message: &str) {
 /// 生产用的拉起动作：子进程照旧版姿态——脱离会话组、stdin 接空设备、
 /// stdout/err 进日志文件（不占 MCP 的 stdio 通道）。
 pub fn real_launcher() -> LaunchFn {
-    Arc::new(|command: &[String], log_path: &Path| {
-        use std::os::unix::process::CommandExt;
-        let Some(program) = command.first() else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "拉起命令是空的",
-            ));
-        };
-        let Some(directory) = log_path.parent() else {
-            return Err(std::io::Error::other("日志路径没有父目录"));
-        };
-        let _ = std::fs::create_dir_all(directory);
-        let log_file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)?;
-        let mut cmd = std::process::Command::new(program);
-        // SAFETY: pre_exec 的闭包在 fork 后 exec 前运行；setsid 只改会话，
-        // 对子进程没有别的影响，失败也不该拦住拉起。
-        let detach = || {
-            #[allow(unsafe_code)]
-            // SAFETY: setsid 在 fork 后 exec 前调用，这里只改会话。
-            unsafe {
-                libc::setsid()
-            };
-            Ok(())
-        };
-        cmd.args(command.iter().skip(1))
-            .stdin(std::process::Stdio::null())
-            .stdout(log_file.try_clone()?)
-            .stderr(log_file)
-            // 脱离会话组：MCP 进程退出，拉起的核心不跟着死。
-            .process_group(0);
-        // SAFETY: pre_exec 的闭包在 fork 后 exec 前运行；setsid 只改会话。
+    Arc::new(|command: &[String], log_path: &Path| Ok(real_spawn(command, log_path)?.id()))
+}
+
+/// [`real_launcher`] 的本体：按旧版姿态起一个子进程，把 [`std::process::Child`]
+/// 给回来（看门狗的 [`Reaper`] 靠它收尸）。
+pub fn real_spawn(command: &[String], log_path: &Path) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    let Some(program) = command.first() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "拉起命令是空的",
+        ));
+    };
+    let Some(directory) = log_path.parent() else {
+        return Err(std::io::Error::other("日志路径没有父目录"));
+    };
+    let _ = std::fs::create_dir_all(directory);
+    let log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    let mut cmd = std::process::Command::new(program);
+    // SAFETY: pre_exec 的闭包在 fork 后 exec 前运行；setsid 只改会话，
+    // 对子进程没有别的影响，失败也不该拦住拉起。
+    let detach = || {
+        #[allow(unsafe_code)]
+        // SAFETY: setsid 在 fork 后 exec 前调用，这里只改会话。
         unsafe {
-            cmd.pre_exec(detach);
-        }
-        let child = cmd.spawn()?;
-        Ok(child.id())
-    })
+            libc::setsid()
+        };
+        Ok(())
+    };
+    cmd.args(command.iter().skip(1))
+        .stdin(std::process::Stdio::null())
+        .stdout(log_file.try_clone()?)
+        .stderr(log_file)
+        // 脱离会话组：MCP 进程退出，拉起的核心不跟着死。
+        .process_group(0);
+    // SAFETY: pre_exec 的闭包在 fork 后 exec 前运行；setsid 只改会话。
+    unsafe {
+        cmd.pre_exec(detach);
+    }
+    let child = cmd.spawn()?;
+    Ok(child)
 }
 
 /// 生产环境的一整套注入：读真实环境、真系统时钟、真睡、真拉起。
@@ -410,10 +553,21 @@ mod tests {
 
     #[test]
     fn 放弃标志置位后调用复位_清除() {
-        let mut state = WatchdogState { gave_up: true };
+        let mut state = WatchdogState {
+            gave_up: true,
+            seen_live: true,
+            consecutive_failures: 3,
+        };
         assert!(state.gave_up);
         state.reset();
         assert!(!state.gave_up);
+        assert_eq!(state.consecutive_failures, 0, "复位连败计数一起清");
+    }
+
+    #[test]
+    fn 回收器空手收尸_什么都不做() {
+        let reaper = Reaper::default();
+        reaper.reap(); // 没有子进程也不该出岔子
     }
 
     #[test]

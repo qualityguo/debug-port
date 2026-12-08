@@ -4,6 +4,7 @@
 //! 协议出错（参数不对、页面不存在、实例不在）都回成带原因的错误，agent 看得到为什么。
 
 use std::collections::HashMap;
+use std::sync::Arc;
 pub mod autostart;
 use std::path::Path;
 
@@ -686,22 +687,30 @@ pub async fn run_stdio() -> Result<()> {
     let dir = dbg_app::discovery::default_dir()?;
     // 自动拉起照旧版走后台线程：先起服务应答，核心在旁边慢慢起来。
     // 守卫顺序、锁和等就绪都在里面；任何失败只记 gui-autostart.log。
+    // 拉起的子进程交给看门狗的回收器，掉线重拉前好收尸。
+    let log_dir = std::env::var("DBGMCP_LOG_DIR")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/tmp/dbg-mcp"));
+    let reaper = Arc::new(autostart::Reaper::default());
+    let watchdog_state = Arc::new(std::sync::Mutex::new(autostart::WatchdogState::default()));
+    let mut config = autostart::production_config(dir.clone(), log_dir.clone());
+    config.launch = autostart::watchdog_launcher(reaper.clone());
     if let Err(error) = std::thread::Builder::new()
         .name("gui-autostart".to_owned())
         .spawn({
-            let dir = dir.clone();
-            let log_dir = std::env::var("DBGMCP_LOG_DIR")
-                .ok()
-                .filter(|value| !value.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::path::PathBuf::from("/tmp/dbg-mcp"));
+            let config = config.clone();
             move || {
-                let _ = autostart::maybe_autostart(&autostart::production_config(dir, log_dir));
+                let _ = autostart::maybe_autostart(&config);
             }
         })
     {
         tracing::warn!(%error, "自动拉起线程起不来，跳过");
     }
+    // 看门狗：实例掉线自动重拉，连败 3 次放弃；gui_restart（票 29）用
+    // watchdog_state 的 reset 复位放弃标志。
+    autostart::spawn_watchdog(config, watchdog_state, reaper);
     let service = DebugPortMcp::connect(&dir).await?.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
