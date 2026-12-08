@@ -17,12 +17,13 @@ export function resolveSelection(
   return pages[0]?.id ?? null
 }
 
-/** 页面区按种类挂组件：终端页、收发页各一种，其余种类显示占位说明。 */
-export function pageKindOf(plugin: string): 'terminal' | 'send_receive' | 'unknown' {
-  if (plugin === 'terminal') {
+/** 页面区按种类挂组件：终端页、收发页各一种，其余种类显示占位说明。
+ *  参数是外壳这边的「种类」叫法；wire 上的字段名照旧叫 plugin（只在这里翻译）。 */
+export function pageKindOf(kind: string): 'terminal' | 'send_receive' | 'unknown' {
+  if (kind === 'terminal') {
     return 'terminal'
   }
-  if (plugin === 'send_receive') {
+  if (kind === 'send_receive') {
     return 'send_receive'
   }
   return 'unknown'
