@@ -34,6 +34,7 @@ import {
   receiveSendText,
   rememberHistory,
   serialScanNotice,
+  splitRemote,
   splitterFromSettings,
   splitterToSettings,
   trimDisplay,
@@ -1441,18 +1442,4 @@ function parseBaudText(text: string): number | null {
   }
   const value = Number(text)
   return value >= 1 ? value : null
-}
-
-/** UDP 远程主机字段：`IP:端口` 拆开；拆不出是 null（端口规则共用 parsePort）。 */
-function splitRemote(text: string): { host: string; port: number } | null {
-  const at = text.lastIndexOf(':')
-  if (at <= 0) {
-    return null
-  }
-  const host = text.slice(0, at)
-  const port = parsePort(text.slice(at + 1))
-  if (host === '' || port === null) {
-    return null
-  }
-  return { host, port }
 }

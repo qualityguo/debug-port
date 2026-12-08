@@ -108,9 +108,18 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await expect(page.locator('[data-conn-form="tcp-server"]')).toBeVisible()
     await expect(page.locator('.client-bar')).toBeVisible()
 
-    // UDP：远程主机（IP:端口）。
+    // UDP：远程主机（IP:端口）。没填就点打开：提示拦下，不发连接请求
+    // （story 20 的「没填时得到提示」；拆不开的判定归 splitRemote 的向量）。
     await page.locator('.conn-type').selectOption('udp')
     await expect(page.locator('[data-conn-form="udp"]')).toBeVisible()
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.notice')).toContainText('远程主机要填成 IP:端口')
+    await expect(page.locator('.conn-state')).toContainText('已关闭')
+    await page.locator('.conn-udp-remote').fill('192.0.2.9:6100')
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
   })
 })
 

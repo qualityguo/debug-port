@@ -15,6 +15,7 @@ import {
   splitterToSettings,
   SPLITTER_MIN_RECV_PX,
   SPLITTER_MIN_SEND_PX,
+  splitRemote,
   trimDisplay,
 } from './logic'
 
@@ -47,6 +48,28 @@ describe('parsePort（非法端口被拦：1..=65535 的整数才算端口）', 
     expect(parsePort('0')).toBeNull()
     expect(parsePort('65536')).toBeNull()
     expect(parsePort('-1')).toBeNull()
+  })
+})
+
+describe('splitRemote（UDP 远程主机 IP:端口 拆不开就拦：没填提示的判定，评审 I）', () => {
+  it('拆得开的给主机与端口', () => {
+    expect(splitRemote('192.0.2.10:6100')).toEqual({ host: '192.0.2.10', port: 6100 })
+    expect(splitRemote('board.local:22')).toEqual({ host: 'board.local', port: 22 })
+    // IPv6 写法不带方括号也认：按最后一个冒号拆。
+    expect(splitRemote('::1:6100')).toEqual({ host: '::1', port: 6100 })
+  })
+
+  it('没填（空串）拆不开——调用方提示「远程主机要填成 IP:端口」，不发连接请求', () => {
+    expect(splitRemote('')).toBeNull()
+  })
+
+  it('缺主机、缺冒号、缺端口、端口非法都拆不开', () => {
+    expect(splitRemote('192.0.2.10')).toBeNull() // 没有冒号
+    expect(splitRemote(':6100')).toBeNull() // 主机空着
+    expect(splitRemote('192.0.2.10:')).toBeNull() // 端口空着
+    expect(splitRemote('192.0.2.10:abc')).toBeNull() // 端口不是数字
+    expect(splitRemote('192.0.2.10:0')).toBeNull() // 0 不是端口
+    expect(splitRemote('192.0.2.10:99999')).toBeNull() // 出界
   })
 })
 
