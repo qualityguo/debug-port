@@ -11,7 +11,7 @@
 - [x] 映射总表落在本票 Comments：附录 A.2 里 `test_mcp_server.py` 的断言逐条 → `dbg-mcp` 协议层测试名；`test_gui_autostart.py` 纯逻辑/系统 IO 断言 → 票 30/31 的测试名
 - [x] 关卡一：`CARGO_INCREMENTAL=0 just check` 全绿
 - [x] 关卡二：MCP 检查器列出 13 个工具，截图/清单记 Comments（检查器未装，按票 24 先例用等价协议层证明：tools/list 断言测试 + 原始 JSON-RPC 交换实录）
-- [x] 关卡三：OpenCode 注册走通完整调试流程一遍（transport_open → send_and_wait → screen → log_export），VS Code 同样一遍；经过记 Comments（走真板子或回环均可，如实记环境——本次走 SSH 假板子回环；**VS Code 维护者决定保留待后续实现（2026-12-08），不阻塞收口**）
+- [x] 关卡三：OpenCode 注册走通完整调试流程一遍（transport_open → send_and_wait → screen → log_export），VS Code 同样一遍；经过记 Comments（走真板子或回环均可，如实记环境——本次走 SSH 假板子回环；VS Code 一项**维护者决定 wontfix（2026-12-08）：日常 AI 侧为 OpenCode 且已走通，可移植性已由 OpenCode 走通 + 协议层对拍覆盖，注册写法留在 Comments 备将来换客户端用**）
 - [x] 关卡四：接口回归——M3/M4 的接缝测试照旧全绿；`CARGO_INCREMENTAL=0 just measure` 复跑，M0 关卡数字不退化
 - [x] `board_info` 经 MCP 工具复验一条（票 07 Notes 留给 M5 的复验）
 - [x] `m5-gate` 标签打在收口提交上；推送前跟维护者确认（2026-12-08 维护者确认推送，标签打在 2b5cf7b）
@@ -168,3 +168,5 @@ boards: [{"build_on_board": null, "desc": "", "name": "peer", "serial": ["/dev/t
     - page-id 的 Primitive Obsession（裸 `String`，宜 `GuiPageId` 新类型）：13 个工具的参数结构 + serde/schemars 派生都要跟着改，属大面积机械改动；现有 `Self::page()` 单点校验已把风险收在一处，新类型收益暂不抵改动面。
 
 **测试证据**：`CARGO_INCREMENTAL=0 just check` 全绿——cargo workspace 431（其中 dbg-mcp 56：autostart 14〔含新增慢启动 1〕、watchdog 7、tools 18、wait 8、discovery 1、单元 8）+ vitest 全绿 + Playwright e2e 59 passed（1.8m）。负载下未见已知 flake（2M 字符压测、sr.spec.ts 字符集）。
+
+**2026-12-08 维护者决定：VS Code 注册项 wontfix。** 日常 AI 侧为 OpenCode，关卡三已在其上走通；可移植性由协议层对拍（`test_mcp_server.py` 全量断言 + 原始 JSON-RPC 13 工具实录）覆盖。第二家编辑器的增量证明价值不大，不再追。注册写法照 OpenCode 那次留在本 Comments（`.vscode/mcp.json`，命令 `debug-port mcp`），将来换 MCP 客户端时照贴即可，无需重新验证。
