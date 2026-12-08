@@ -296,5 +296,11 @@ test.describe('加号菜单钳制在视口内（验收修复：原先落在静�
     expect(box!.x).toBeGreaterThanOrEqual(0)
     expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
     expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
+
+    // 验收反馈第二刀：菜单要跟着加号走，不是贴窗口右缘——菜单左缘与加号左缘对齐（±2px）。
+    const add = await page.locator('.tab-add').boundingBox()
+    expect(add).not.toBeNull()
+    expect(Math.abs(box!.x - add!.x)).toBeLessThanOrEqual(2)
+    expect(box!.y).toBeGreaterThanOrEqual(add!.y + add!.height - 1)
   })
 })

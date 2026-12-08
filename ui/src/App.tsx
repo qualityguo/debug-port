@@ -349,25 +349,27 @@ export default function App() {
             </button>
           </div>
         ))}
-        <button
-          className="tab-add"
-          onClick={() => setMenuOpen((open) => !open)}
-          title="新建页面"
-          aria-label="新建页面"
-          aria-expanded={menuOpen}
-        >
-          +
-        </button>
-        {menuOpen && (
-          <div className="tab-menu" role="menu">
-            <button role="menuitem" onClick={() => addPage('send_receive')}>
-              收发页
-            </button>
-            <button role="menuitem" onClick={() => addPage('terminal')}>
-              终端页
-            </button>
-          </div>
-        )}
+        <div className="tab-add-wrap">
+          <button
+            className="tab-add"
+            onClick={() => setMenuOpen((open) => !open)}
+            title="新建页面"
+            aria-label="新建页面"
+            aria-expanded={menuOpen}
+          >
+            +
+          </button>
+          {menuOpen && (
+            <div className="tab-menu" role="menu">
+              <button role="menuitem" onClick={() => addPage('send_receive')}>
+                收发页
+              </button>
+              <button role="menuitem" onClick={() => addPage('terminal')}>
+                终端页
+              </button>
+            </div>
+          )}
+        </div>
       </header>
       <section className="page-area">
         {current === null ? (
