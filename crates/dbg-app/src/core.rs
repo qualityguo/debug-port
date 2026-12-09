@@ -772,8 +772,7 @@ impl Core {
     }
 
     /// 广播「AI 写」开关的变化（票 ai-input-visibility/04）：所有外壳一起翻状态，
-    /// 界面的状态栏按钮不靠轮询（票 05）。事件走在 set 的回答前面（与
-    /// `pages_changed` 同约定）；值没变的 set 不到这里。
+    /// 界面的状态栏按钮不靠轮询（票 05）。值没变的 set 不到这里。
     fn broadcast_ai_write_changed(&mut self) {
         let event = CoreEvent::AiWriteChanged {
             allowed: self.ai_write_allowed,
@@ -882,8 +881,7 @@ impl Core {
             request.params
         };
         let id = request.id;
-        // 进门时的清单指纹：出门时变了（新建、关闭、排序、connect 的三态）
-        // 就广播 pages_changed。
+        // 进门时的清单指纹：收银台出门时再算一遍，变了就广播 pages_changed。
         let before = pages_signature(&self.pages);
         let answer = match request.method.as_str() {
             "ping" => Response::ok(id, json!({ "pong": true, "gui": true })),
@@ -902,13 +900,9 @@ impl Core {
             "clear_screen" => self.clear_screen(id, params),
             "set_term_size" => self.set_term_size(id, params),
             "connect" => {
-                // connect 可能要等连接事件才有答案，回答由它自己发（同步路当场
-                // 发，异步路扣到连接事件）。三态在这里变完，按现状广播；
-                // 外壳两头都认，次序不打架。
-                self.connect(id, params, reply);
-                if pages_signature(&self.pages) != before {
-                    self.broadcast_pages();
-                }
+                // connect 可能要等连接事件才有答案：同步路当场答，异步路扣到
+                // 连接事件（settle_connects 那头答）。广播与回答的次序归收银台。
+                self.connect(id, params, &before, reply);
                 return;
             }
             "new_page" => self.new_page(id, params),
@@ -956,12 +950,29 @@ impl Core {
             }
             other => Response::error(id, format!("未知方法: '{other}'({})", METHODS.join("/"))),
         };
-        // 页面清单的模样变了就先广播事件再回答：外壳两头都认，但清单以事件为准，
-        // 让它走在引起它的回答前面，次序就定死了。
+        // 收银台：广播先于回答，从这里出。
+        self.settle_and_reply(&before, Some(answer), Some(reply));
+    }
+
+    /// 收银台：「改状态 → 算指纹 → 广播 → 回答」的唯一出口。
+    ///
+    /// 进门时的清单指纹 `before` 与此刻一比，变了就先广播
+    /// [`CoreEvent::PagesChanged`]——外壳两头都认次序，但清单以事件为准，事件
+    /// 定要走在引起它的回答前面；顺序在这里定死，调用方不用各自记得。之后才发
+    /// 回答。`answer` 为 `None` 是 connect 的扣回答特例：回答已押进
+    /// `pending_connects` 等连接事件，只广播不发。
+    fn settle_and_reply(
+        &mut self,
+        before: &[PageSignatureItem],
+        answer: Option<Response>,
+        reply: Option<oneshot::Sender<Response>>,
+    ) {
         if pages_signature(&self.pages) != before {
             self.broadcast_pages();
         }
-        let _ = reply.send(answer);
+        if let (Some(answer), Some(reply)) = (answer, reply) {
+            let _ = reply.send(answer);
+        }
     }
 
     /// 找页面（旧版 `ipc.py` 的 `_find_page`：id 形状、序号、范围各说各的错）。
@@ -986,8 +997,9 @@ impl Core {
     /// 页面方法的公共骨架——旧版每个方法各抄一遍的「参数解析→找页面→执行→
     /// 包装回答」。`method` 只进参数报错的文案；`run` 在找到的页面上办事，
     /// 返回的 `Value` 包成 ok、`Err` 的原因包成 error。命令真清了屏幕的
-    /// （只有 `clear_screen`）在这里广播清屏通知，通知走在回答前面；
-    /// 其余命令从不清屏，这一眼是空操作。
+    /// （只有 `clear_screen`）在这里广播清屏通知；AI 的 send 真落到页面上的
+    /// 广播 ai_input。页面事件的广播与回答的次序都归收银台管（见
+    /// [`Core::settle_and_reply`]），骨架本身不 发回答。
     fn page_request<P, F>(
         &mut self,
         id: Option<u64>,
@@ -1011,19 +1023,24 @@ impl Core {
         let answer = run(&mut self.pages[index], params, &page_ref);
         match answer {
             Ok(value) => {
-                if self.pages[index].take_screen_cleared() {
-                    let key = self.pages[index].key();
-                    self.broadcast_screen_clear(key);
-                }
-                // AI 的 send 真落到页面上了（票 02）：ai_input 事件走在回答前面，
-                // 调用方拿到回答时各外壳都该已经收到。
-                if let Some(text) = self.pages[index].take_ai_input() {
-                    let key = self.pages[index].key();
-                    self.broadcast_ai_input(key, text);
-                }
+                self.settle_page_events(index);
                 Response::ok(id, value)
             }
             Err(error) => Response::error(id, error),
+        }
+    }
+
+    /// 页面事件广播的共用半截（[`Core::page_request`] 和 `connect` 同走这一份）：
+    /// 命令真清了屏幕的发清屏通知，AI 的 send 真落到页面上的发 ai_input。
+    /// 事件与回答的次序由收银台结构保证，这里不声明。
+    fn settle_page_events(&mut self, index: usize) {
+        if self.pages[index].take_screen_cleared() {
+            let key = self.pages[index].key();
+            self.broadcast_screen_clear(key);
+        }
+        if let Some(text) = self.pages[index].take_ai_input() {
+            let key = self.pages[index].key();
+            self.broadcast_ai_input(key, text);
         }
     }
 
@@ -1233,18 +1250,26 @@ impl Core {
     /// 同步打开，回答里 connected 已经是真的），只有 TCP Client 打开立即返回。
     /// 这里照这个语义：同步建立的 connect 扣下回答，等连接事件来了再答；
     /// TCP Client 的马上答「连接中」。
-    fn connect(&mut self, id: Option<u64>, params: Value, reply: oneshot::Sender<Response>) {
+    fn connect(
+        &mut self,
+        id: Option<u64>,
+        params: Value,
+        before: &[PageSignatureItem],
+        reply: oneshot::Sender<Response>,
+    ) {
         let params: ConnectParams = match serde_json::from_value(params) {
             Ok(params) => params,
             Err(error) => {
-                let _ = reply.send(Response::error(id, format!("connect 的参数不对：{error}")));
+                let answer = Response::error(id, format!("connect 的参数不对：{error}"));
+                self.settle_and_reply(before, Some(answer), Some(reply));
                 return;
             }
         };
         let index = match self.find_page(&params.page) {
             Ok(index) => index,
             Err(error) => {
-                let _ = reply.send(Response::error(id, error));
+                let answer = Response::error(id, error);
+                self.settle_and_reply(before, Some(answer), Some(reply));
                 return;
             }
         };
@@ -1252,26 +1277,29 @@ impl Core {
         self.settle_connects(self.pages[index].key());
         let key = self.pages[index].key();
         let opened = self.pages[index].connect(&params, &self.handle);
-        // 换目标重开清了屏幕的话，先广播清屏通知再回答（外壳先清再收到回话）。
-        if self.pages[index].take_screen_cleared() {
-            self.broadcast_screen_clear(key);
-        }
+        // 换目标重开清了屏幕的话，清屏通知与 page_request 同一条路（settle_page_events）。
+        self.settle_page_events(index);
         match opened {
             Err(error) => {
-                let _ = reply.send(Response::error(id, error));
+                let answer = Response::error(id, error);
+                self.settle_and_reply(before, Some(answer), Some(reply));
             }
             Ok(false) => {
                 // 马上能答的：开关动作已经翻完（关闭、TCP Client 的打开），拿现状回答。
                 let info = self.pages[index].info(params.page.clone());
-                let _ = reply.send(Response::ok(id, serde_json::to_value(info).unwrap()));
+                let answer = Response::ok(id, serde_json::to_value(info).unwrap());
+                self.settle_and_reply(before, Some(answer), Some(reply));
             }
             Ok(true) => {
+                // 扣回答：等连接事件（settle_connects 那头答）。三态变化照常
+                // 先广播（收银台的扣回答特例）。
                 self.pending_connects.push(PendingConnect {
                     key,
                     id,
                     page_ref: params.page,
                     reply,
                 });
+                self.settle_and_reply(before, None, None);
             }
         }
     }
@@ -1538,7 +1566,7 @@ impl Core {
 
     /// `set_ai_write_allowed`（票 ai-input-visibility/04）：翻全局「AI 写」开关。
     /// 界面外壳（状态栏按钮，票 05）和 MCP 都可调。存核心、不落盘，重启复位
-    /// 「允许」。值真变了才广播 `ai_write_changed`，事件走在回答前面。
+    /// 「允许」。值真变了才广播 `ai_write_changed`（次序归收银台）。
     fn set_ai_write_allowed(&mut self, id: Option<u64>, params: Value) -> Response {
         let params: SetAiWriteAllowedParams = match serde_json::from_value(params) {
             Ok(params) => params,
@@ -1616,9 +1644,13 @@ fn page_ref(index: usize) -> String {
     format!("gui:{index}")
 }
 
+/// 清单指纹的单页条目（收银台 [`Core::settle_and_reply`] 前后各比一整份）。
+type PageSignatureItem = (PageKey, PageState, Option<String>, usize);
+
 /// 页面清单的便宜指纹：位置、稳定键、三态、回到已关闭的原因、客户端个数。
 /// [`Core::handle_message`] 前后各算一遍，指纹变了才广播 [`CoreEvent::PagesChanged`]。
-fn pages_signature(pages: &[PageSession]) -> Vec<(PageKey, PageState, Option<String>, usize)> {
+/// 指纹认哪些字段由下面的 diff 测试钉住（`pages_signature_tells_apart_...`）。
+fn pages_signature(pages: &[PageSession]) -> Vec<PageSignatureItem> {
     pages
         .iter()
         .map(|session| {
@@ -1631,6 +1663,7 @@ fn pages_signature(pages: &[PageSession]) -> Vec<(PageKey, PageState, Option<Str
         })
         .collect()
 }
+
 
 /// 页面种类的 key 建出对应种类的页面：`new_page`、恢复、首次默认共用这一份
 /// 对照。未知 key 给不出页面（调用方各按自己的语义报错或跳过）。
@@ -1664,5 +1697,87 @@ fn to_response<T: serde::Serialize>(id: Option<u64>, result: T) -> Response {
     match serde_json::to_value(result) {
         Ok(value) => Response::ok(id, value),
         Err(error) => Response::error(id, format!("结果转不成 JSON：{error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::SendReceiveMode;
+
+    /// 一份「清单模样」素净的页面：收发页、串口、没开连接。
+    fn session(key: u32) -> PageSession {
+        PageSession::new(
+            PageKey(key),
+            PageKind::SendReceive {
+                mode: SendReceiveMode::Serial,
+                serial: Default::default(),
+                sr: Box::new(crate::send_receive::SendReceiveState::new()),
+            },
+            "收发".to_owned(),
+        )
+    }
+
+    /// connect 参数：串口打开动作，设备用假名（连不上也行，本测试只看三态）。
+    fn connect_open() -> dbg_core::wire::ConnectParams {
+        let mut params: dbg_core::wire::ConnectParams =
+            serde_json::from_value(json!({ "page": "gui:0", "open": true })).unwrap();
+        params.device = Some("/dev/ttyTEST".to_owned());
+        params
+    }
+
+    /// 外壳可见的「清单模样」字段，一条一条登记在这里：每条构造只差这一个
+    /// 字段的两份会话，断言指纹必不同。
+    ///
+    /// 扩展方式（将来加字段的占位说明）：给 [`PageSession`] 加了任何外壳看得到、
+    /// 影响清单模样的字段时，在这里补一条只差它的登记，再让 [`pages_signature`]
+    /// 认它——本测试当场红灯逼你两处一起动，外壳不再失明。例如将来给页面加
+    /// 「录制中」标记：
+    ///
+    /// ```ignore
+    /// // 登记处：两份会话只差 recording
+    /// let (mut a, mut b) = (session(1), session(1));
+    /// a.start_recording(...);
+    /// assert_ne!(pages_signature(&[a]), pages_signature(&[b]), "录制中不进指纹");
+    /// ```
+    #[tokio::test]
+    async fn pages_signature_tells_apart_sessions_differing_in_any_visible_field() {
+        let (core, _rx) = test_handle();
+
+        // 稳定 key：同位置不同会话分得开。
+        assert_ne!(
+            pages_signature(&[session(1)]),
+            pages_signature(&[session(2)]),
+            "稳定 key 不进指纹"
+        );
+
+        // 三态：一条在连接中，一条没开。
+        let mut connecting = session(1);
+        connecting.connect(&connect_open(), &core).unwrap();
+        assert_eq!(connecting.state(), PageState::Connecting);
+        assert_ne!(
+            pages_signature(&[connecting]),
+            pages_signature(&[session(1)]),
+            "三态不进指纹"
+        );
+
+        // 回到已关闭的原因：主动关闭（无原因）与废了（带原因）分得开。
+        let mut torn_down = session(1);
+        torn_down.note_closed("串口拔了".to_owned());
+        assert_eq!(torn_down.reason(), Some("串口拔了"));
+        assert_ne!(
+            pages_signature(&[torn_down]),
+            pages_signature(&[session(1)]),
+            "关闭原因不进指纹"
+        );
+
+        // 客户端个数：TCP Server 页有客户端连着与空着分得开。
+        let mut with_client = session(1);
+        with_client.set_clients(vec!["127.0.0.1:5000".to_owned()]);
+        assert_ne!(
+            pages_signature(&[with_client]),
+            pages_signature(&[session(1)]),
+            "客户端个数不进指纹"
+        );
     }
 }
