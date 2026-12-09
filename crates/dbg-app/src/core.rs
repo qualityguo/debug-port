@@ -9,6 +9,7 @@
 //!   （旧版约定）。
 //! - **流帧头上的页号**是位置 + 1（0 是核心自留的，界面按这个换算）。核心内部路由
 //!   用会话自己的稳定键（[`PageKey`]），三套换算只在无关页关闭时才恰好相等。
+//!   「key → 页号」的换算收在 [`crate::page_ref`]，核心别处不再手写。
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -36,6 +37,7 @@ use tokio::task::JoinHandle;
 use crate::page::{
     ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode, WriteSource,
 };
+use crate::page_ref::{FramePage, frame_page_of};
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
@@ -623,11 +625,20 @@ impl Core {
 
     /// 把各页面攒下的日志增量推给订阅的外壳。
     fn flush_appends(&mut self) {
-        for (index, session) in self.pages.iter_mut().enumerate() {
-            let appends = session.drain_appends();
+        // 先攒后推：推送要借 `self.shells`，清单的借用得先放开。
+        let drained: Vec<(PageKey, Vec<_>)> = self
+            .pages
+            .iter_mut()
+            .map(|session| (session.key(), session.drain_appends()))
+            .collect();
+        for (key, appends) in drained {
+            // 页号现查（刚还在清单里，一定查得到）。
+            let Some(page) = frame_page_of(&self.pages, key) else {
+                continue;
+            };
             for append in appends {
                 let event = CoreEvent::PageLog {
-                    page: PageId(index as u32 + 1),
+                    page: page.into(),
                     seq: append.seq,
                     text: append.text,
                 };
@@ -749,12 +760,11 @@ impl Core {
     /// 广播 AI 输入事件（票 02）：AI 的 send 落页后叫一声，各外壳都收到
     /// （界面拿它给回显着色，票 03）。只是通知：不进字节流，不影响 `recv`。
     fn broadcast_ai_input(&mut self, key: PageKey, text: String) {
-        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
+        let Some(page) = frame_page_of(&self.pages, key) else {
             return;
         };
-        // 流帧头上的页号按位置编：页号 = 位置 + 1。
         let event = CoreEvent::AiInput {
-            page: PageId(index as u32 + 1),
+            page: page.into(),
             text,
         };
         self.shells
@@ -804,11 +814,11 @@ impl Core {
         self.pages[index].receive(&data, peer.as_deref());
         // 屏幕状态不影响字节流本身：游标、read_at 补字节照常。
         self.pages[index].note_data(&data);
-        // 流帧头上的页号按位置编：页号 = 位置 + 1。稳定 key 跟着会话走
+        // 流帧头上的页号按位置编（换算在 page_ref）：稳定 key 跟着会话走
         // （评审修复）：换位前后同一页号上可能换了会话，外壳的连接层拿
         // key 分认换位窗口里的帧。
         let frame = Frame::Stream {
-            page: PageId(index as u32 + 1),
+            page: FramePage::at(index).into(),
             offset,
             key: key.0,
             data,
@@ -847,14 +857,14 @@ impl Core {
         }
     }
 
-    /// 屏幕清了：给每个外壳发一条清屏帧（页号照流帧的编法：位置 + 1）。
+    /// 屏幕清了：给每个外壳发一条清屏帧（页号照流帧的编法，换算在 page_ref）。
     /// 字节流不动，这只是屏幕状态的通知。
     fn broadcast_screen_clear(&mut self, key: PageKey) {
-        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
+        let Some(page) = frame_page_of(&self.pages, key) else {
             return;
         };
         let frame = Frame::Clear {
-            page: PageId(index as u32 + 1),
+            page: page.into(),
         };
         self.shells
             .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());

@@ -6,6 +6,7 @@ pub(crate) mod core;
 pub mod discovery;
 pub mod local_interface;
 pub(crate) mod page;
+pub(crate) mod page_ref;
 pub(crate) mod record;
 pub(crate) mod send_receive;
 pub mod settings;
