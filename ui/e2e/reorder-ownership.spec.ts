@@ -6,6 +6,10 @@
 //   3. 混合排布（终端 + 收发）换位互不串位。
 //   4. 连续快速拖拽多次，最终顺序与内容对应关系始终正确。
 //   5. 某页断开状态下拖拽，各页连接状态显示跟对页面。
+// 评审修复补的两条（票 02 交接清单点名、票 03 没落的）：
+//   6. 选中页换位后选中态跟对页面（高亮与可见页面槽都跟页面走）。
+//   7. 确认框开着时换位，确认关掉的还是原来那页（close_page 按 key 现查；
+//      模态盖住标签栏、人的手拖不了，换位走接口 reorder_pages——MCP 的手）。
 // 断言全走外壳的外部视图：点开一个标签，看它名下（当前可见页面槽）的画面/日志/
 // 连接状态——内容跟不跟着标签走，人眼就是这么看的。既有 tab-shell 的拖拽排序
 // 场景只断言标签次序，这里把「内容归属」钉上。
@@ -454,5 +458,71 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
     await tabOf(page, '终端').click()
     await expect(vis(page, '.term-state')).toHaveText('● 已关闭')
+  })
+})
+
+test.describe('拖拽换位后：选中态与关闭确认跟页面走（评审修复补的两条）', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('选中页换位后选中态跟对页面：高亮与可见页面槽都跟着页面走，不跟槽位走', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    const procs: ChildProcess[] = []
+    try {
+      await twoEchoingTerminals(shell, procs)
+
+      // 换位前：选中「终端」，高亮与画面都对着 A。
+      await tabOf(page, '终端').click()
+      await expect(tabOf(page, '终端')).toHaveClass(/tab-current/)
+
+      // 拖拽交换：终端 拖到 终端 2 上，次序翻转。
+      await tabOf(page, '终端').dragTo(tabOf(page, '终端 2'))
+      await expect(tabTitles(page)).toHaveText(['终端 2', '终端'])
+
+      // 选中态跟对页面：「终端」挪到了第二个位置，选中还跟着它（选中存的是
+      // 稳定 key，不跟 gui:N 槽位走）；可见页面槽里是 A 的画面，B 的一字不在。
+      await expect(tabOf(page, '终端')).toHaveClass(/tab-current/)
+      await expect(tabOf(page, '终端 2')).not.toHaveClass(/tab-current/)
+      await expect.poll(async () => termText(page), { timeout: 15_000 }).toContain('swap-mark-A')
+      expect(await termText(page)).not.toContain('swap-mark-B')
+    } finally {
+      for (const proc of procs) proc.kill('SIGKILL')
+    }
+  })
+
+  test('确认框开着时换位（经接口，MCP 的手）：确认关掉的还是原来那页——close_page 按 key 现查', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    const procs: ChildProcess[] = []
+    try {
+      await twoEchoingTerminals(shell, procs)
+
+      // 「终端」连着（已打开）：点 ×，先弹确认。
+      await tabOf(page, '终端').click()
+      await tabOf(page, '终端').locator('.tab-close').click()
+      await expect(page.locator('.confirm')).toBeVisible()
+
+      // 确认框开着时清单换位。模态盖住标签栏，人的手拖不了；经接口 reorder_pages
+      // 是 MCP（AI）的手——这正是 close_page 要扛的竞态：确认框攥着的页面快照，
+      // 它的 gui:N 在换位后已经是别人家的坑位。
+      await rpc(page, 'reorder_pages', { page: 'gui:1', to: 0 })
+      await waitTabsSettled(page)
+      await expect(tabTitles(page)).toHaveText(['终端 2', '终端'])
+      await expect(page.locator('.confirm')).toBeVisible()
+
+      // 确认：close_page 的页参数从最新清单按 key 现查——关掉的是原来那页
+      // （「终端」，A），活下来的是「终端 2」（B）。关错的话标签栏里剩的就是「终端」。
+      await page.locator('.confirm-yes').click()
+      await expect(tabTitles(page)).toHaveText(['终端 2'], { timeout: 15_000 })
+
+      // 活下来的标签下是 B 的画面；A 的标记只在那张已关闭的会话里，不在了。
+      await tabOf(page, '终端 2').click()
+      await expect.poll(async () => termText(page), { timeout: 15_000 }).toContain('swap-mark-B')
+      expect(await termText(page)).not.toContain('swap-mark-A')
+    } finally {
+      for (const proc of procs) proc.kill('SIGKILL')
+    }
   })
 })
