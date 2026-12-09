@@ -15,7 +15,25 @@
 
 ## Acceptance
 
-- [ ] PageInfo（Rust + TS 生成物）带稳定 key，reorder 前后不变。
-- [ ] `gui:N` 位置语义不变（既有 tab_shell / core 测试不回退）。
-- [ ] settings 折叠不含 key（tabsFor 相关测试钉住）。
-- [ ] `cargo test --workspace` 全绿，`just quick` 全绿。
+- [x] PageInfo（Rust + TS 生成物）带稳定 key，reorder 前后不变。
+- [x] `gui:N` 位置语义不变（既有 tab_shell / core 测试不回退）。
+- [x] settings 折叠不含 key（tabsFor 相关测试钉住）。
+- [x] `cargo test --workspace` 全绿，`just quick` 全绿。
+
+## Comments
+
+- **分支 / 提交**：`reorder/01-core-stable-page-key` @ `8159cc7`（基于 integration tip `25d19e2`；收尾时 integration 无新提交，merge 为 already up to date）。
+- **实现**：`PageInfo` 加 `#[serde(default)] pub key: u32`（`crates/dbg-core/src/wire/methods.rs`；dbg-core 不依赖 dbg-app，故为裸 u32 而非 `PageKey` 新类型，语义写在字段文档里）；`PageSession::info` 填 `self.key.0`（`crates/dbg-app/src/page.rs`），一行即绿——核心内部本就按 key 认路。`just gen-types` 更新生成物：票面点名的 `ui/src/generated/PageInfo.ts` 之外，仓库机制还会写 `crates/dbg-core/bindings/` 一份，两处都随类型走（连带 `NewPageResult`/`ClearCountersResult`/`SelectPathResult`/`UpdateOptionsResult` 里内嵌的 PageInfo 定义）。`gui:N`、`find_page`、流帧寻址、`pages_changed` 形状零改动，事件带 key 是 PageInfo 增量的自然结果。
+- **测试证据**（票面清单逐条，全在 `crates/dbg-app/tests/tab_shell.rs` 的 Fixture 缝）：
+  - reorder 前后 key 不变：`reorder_keeps_the_stable_keys_with_their_sessions`（本票第一个用例，红→绿驱动字段落地）。
+  - 新建分配没用过的 key：`a_new_page_takes_a_key_nobody_has_used`。
+  - 关页不回收：`a_closed_pages_key_is_not_recycled`。
+  - 重启重建重新分配：`a_restart_hands_out_fresh_keys_to_the_rebuilt_pages`（重启前位置 0/1 的 key 是 2/3，重建后整表是 1/2/3，证全新分配不接旧号）。
+  - list 与 pages_changed 一一对应：`pages_changed_carries_the_same_keys_as_the_listing`（事件与清单同页同 key、key 互异、reorder 事件仍对号）。
+  - settings 折叠不含 key：`ui/src/shell/tabs.test.ts` 新增「never folds the stable key」钉住用例（keys 只折种类、折叠对象仅 keys/titles/current 三键）。
+  - 数字：tab_shell 11 passed（原 6 + 新 5）；`cargo test --workspace` 459 passed；vitest 16 文件 133 用例全绿（`--maxWorkers=2`）；`just quick` 的 fmt/clippy/ui-typecheck/ui-lint 全绿。
+- **偏离**：
+  1. 预存抖动按票面口径处理未修：`tests/cli.rs` 的 `mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails` 在本 worktree 交替复现失败（含整二进制与单跑），已 stash 本票改动在基线 `25d19e2` 复跑——同样失败，与本票无关，留 cli-test-isolation 票。
+  2. ui 侧 `tabs.test.ts`/`pageArea.test.ts` 的 PageInfo 字面量 helper 补了必填的 `key` 字段：TS 生成物里该字段非可选（Rust 侧 `#[serde(default)]` 只管反序列化兼容，ts-rs 照常出必填），属类型更新的机械连带。
+- **给票 02 的交接**：`page.key` 已可从事件/轮询两条路拿到（App.tsx 的 `pages_changed` setPages 与 500ms 轮询同源）；`reason`/`clients` 等 `#[serde(default, skip_serializing_if)]` 字段的先例说明 wire 增量向后兼容无虞。
+
