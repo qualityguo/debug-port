@@ -79,10 +79,16 @@
   align-items: center;
   gap: 0.25rem;
   border: 1px solid var(--border);
-  border-bottom: none;
-  border-radius: 6px 6px 0 0;
+  /* 底边的两像素是选中态强调色的位置（票 ui-polish/01）：平时透明，负 margin
+   * 把它压到 tabbar 的 border-bottom 上（tabbar 高度不变）；背景裁到 padding
+   * 盒，未选中时这两像素透出 tabbar 的灰线，不至于把线盖断。 */
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
   background: var(--bg-panel);
-  color: var(--text-muted);
+  background-clip: padding-box;
+  border-radius: 6px 6px 0 0;
+  /* 未选中的标签文字比 muted 再暗一档（票 ui-polish/01），选中那块翻回 --text。 */
+  color: var(--text-faint);
   padding: 0.25rem 0.5rem 0.25rem 0.9rem;
   font-size: 0.85rem;
   cursor: pointer;
@@ -92,6 +98,8 @@
 .tab-current {
   background: var(--bg);
   color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 
 /* 标签本体：标题加 ×（旧版 setTabsClosable 的实物；拖动排序的把手也在这）。 */
