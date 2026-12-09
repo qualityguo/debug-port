@@ -54,3 +54,45 @@ describe('tab selection emphasis (票 ui-polish/01)', () => {
     expect(ruleBody('App.css', '.tab')).toContain('color: var(--text-faint)')
   })
 })
+
+describe('terminal visual polish (票 ui-polish/04)', () => {
+  // 终端美化的机器缝，同一条先例：观感归人工（截图随票），这里钉不变量——
+  // 连接三态的色点必须各走各的主题变量（一眼可读靠它），断开遮罩必须用
+  // 主题化的半透明色，滚动条轨道必须接主题变量，终端的衬垫与工具栏分割线
+  // 是票面点名的两处呼吸感。
+  const ruleBody = (name: string, selector: string): string => {
+    const rule = topLevelRules(readSrc(name)).find((candidate) => candidate.selector === selector)
+    expect(rule, `${name} 里没有 ${selector} 这条规则`).toBeDefined()
+    return rule!.body
+  }
+
+  it('连接三态的色点各走各的主题变量（未连灰、连接中黄、已连绿）', () => {
+    expect(ruleBody('App.css', '.term-state-closed::before')).toContain('var(--text-faint)')
+    expect(ruleBody('App.css', '.term-state-connecting::before')).toContain('var(--warn)')
+    expect(ruleBody('App.css', '.term-state-open::before')).toContain('var(--ok)')
+  })
+
+  it('断开遮罩用主题化的半透明色铺底', () => {
+    expect(ruleBody('App.css', '.terminal-offline')).toContain('var(--terminal-offline)')
+  })
+
+  it('xterm 的滚动条轨道接主题变量（xterm 6 自绘滚动条的轨道底色）', () => {
+    expect(
+      ruleBody('App.css', '.terminal .xterm .xterm-scrollable-element > .scrollbar.visible'),
+    ).toContain('var(--terminal-scroll-track)')
+  })
+
+  it('xterm 容器有 8–12px 的衬垫（票面给 10px）', () => {
+    expect(ruleBody('App.css', '.terminal')).toMatch(/padding\s*:\s*10px\b/)
+  })
+
+  it('工具栏与终端区之间有细分割线', () => {
+    expect(ruleBody('App.css', '.term-bar')).toContain('border-bottom: 1px solid var(--border)')
+  })
+
+  it('xterm 自带的黑底（.xterm-viewport）盖成主题的终端底色', () => {
+    expect(ruleBody('App.css', '.terminal .xterm .xterm-viewport')).toContain(
+      'background-color: var(--terminal-bg)',
+    )
+  })
+})

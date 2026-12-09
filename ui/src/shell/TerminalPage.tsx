@@ -31,11 +31,15 @@ import {
   STOP_BITS,
 } from './serialOptions'
 import { parseSshPort, unifyNewlines } from './terminalForm'
-import { gridFromViewport } from './termGrid'
+import { gridFromViewport, xtermCellHeight } from './termGrid'
+import { terminalTheme } from './terminalTheme'
 
-// 和 xterm 实例一致的字体；行列换算、格子探针都用它。
-const FONT_FAMILY = 'Consolas, "Cascadia Mono", "Courier New", monospace'
-const FONT_SIZE = 15
+// 和 xterm 实例一致的字体与行高（票 ui-polish/04）：行列换算、格子探针都用它。
+// 等宽栈带 CJK 回退（调试机输出常含中文）；App.css 的 .terminal 一字不差地
+// 配着同一份。字号取票面 13–14px 的上档（从 15 收一档），行高 1.3。
+const FONT_FAMILY = 'ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, "Noto Sans Mono CJK SC", monospace'
+const FONT_SIZE = 14
+const LINE_HEIGHT = 1.3
 // 拖动窗口停下 150 毫秒后才重算行列（旧版 RESIZE_DELAY_MS）。
 const RESIZE_DELAY_MS = 150
 // 回显匹配的空闲冲刷（票 03 评审修复）：输出停了 150 毫秒就把攒着的半截
@@ -50,11 +54,12 @@ const POLL_MS = 1000
 const EMPTY_HINT =
   '未连接 —— 在左侧选择「串口 / SSH」并点击「打开」。\n连接后直接在黑框内键入：Enter 发送，Ctrl+C 中断，Ctrl+V 粘贴。'
 
-/** 连接三态的药丸文案（旧版 ● 已关闭 / ● 连接中… / ● 已打开）。 */
+/** 连接三态的药丸文案（旧版 ● 已关闭 / ● 连接中… / ● 已打开；圆点改由 CSS
+ *  画成主题色色点，见 .term-state::before——票 ui-polish/04）。 */
 const STATE_TEXT: Record<string, string> = {
-  closed: '● 已关闭',
-  connecting: '● 连接中…',
-  open: '● 已打开',
+  closed: '已关闭',
+  connecting: '连接中…',
+  open: '已打开',
 }
 
 interface Props {
@@ -67,20 +72,40 @@ interface Props {
   notify: (text: string, durationMs?: number) => void
 }
 
-/** 量一个字符格子的尺寸：同字体的探针 span，量完就摘。 */
+/** 量一个字符格子的尺寸：同字体的探针，量完就摘。高度按 xterm 6 的取整链
+ *  折算（xtermCellHeight）：行高进了 Terminal 的 lineHeight 之后行距归它算，
+ *  探针必须折出同一个数，行列换算才和它画的屏幕一致。 */
 function measureCell(): { width: number; height: number } {
   const probe = document.createElement('span')
   probe.style.position = 'absolute'
   probe.style.visibility = 'hidden'
   probe.style.whiteSpace = 'pre'
   probe.style.font = `${FONT_SIZE}px ${FONT_FAMILY}`
+  // font 简写会把 line-height 归位 normal，显式写一遍，和 xterm 的量法对齐。
+  probe.style.lineHeight = 'normal'
   probe.textContent = 'W'
   document.body.appendChild(probe)
   const width = probe.getBoundingClientRect().width
   probe.textContent = 'W\nW'
-  const height = probe.getBoundingClientRect().height / 2
+  const natural = probe.getBoundingClientRect().height / 2
   probe.remove()
-  return { width, height }
+  return {
+    width,
+    height: xtermCellHeight(natural, LINE_HEIGHT, window.devicePixelRatio || 1),
+  }
+}
+
+/** 容器内容盒换算行列：衬垫（.terminal 的 10px 呼吸感）不算格子，量不到
+ *  内容尺寸时兜底 80×24（隐藏槽位量出来是 0）。 */
+function gridForHost(host: HTMLElement, cell: { width: number; height: number }) {
+  const style = getComputedStyle(host)
+  const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+  const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+  const width = host.clientWidth - padX
+  const height = host.clientHeight - padY
+  return width > 10 && height > 10
+    ? gridFromViewport(width, height, cell.width, cell.height)
+    : { cols: 80, rows: 24 }
 }
 
 /** 当前生效主题的 AI 回显色折成 SGR 参数：档配在 App.css 的主题变量块
@@ -262,22 +287,34 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     connectionRef.current = connection
 
     // 行列起步就是页面的真实大小（量不到的兜底 80×24），报给核心；
-    // SSH 时核心会把它同步给远端伪终端。
+    // SSH 时核心会把它同步给远端伪终端。行列从内容盒起算（衬垫不算格子，
+    // 黑屏四边留的呼吸感是真的——票 ui-polish/04）。
     const cell = measureCell()
-    const startGrid =
-      host.current.clientWidth > 10 && host.current.clientHeight > 10
-        ? gridFromViewport(host.current.clientWidth, host.current.clientHeight, cell.width, cell.height)
-        : { cols: 80, rows: 24 }
+    const startGrid = gridForHost(host.current, cell)
     const terminal = new Terminal({
       cols: startGrid.cols,
       rows: startGrid.rows,
       fontFamily: FONT_FAMILY,
       fontSize: FONT_SIZE,
+      lineHeight: LINE_HEIGHT,
       scrollback: 5000,
+      // 光标闪烁（票面的「轮廓或闪烁」取闪烁；失焦的轮廓是 xterm 的默认态），
+      // 主题色从变量现折（terminalTheme）；滚动条细一档（10px，粗细的选项
+      // 挂在 overviewRuler.width 上——xterm 6 的自绘滚动条从它取粗细）。
+      cursorBlink: true,
+      theme: terminalTheme(),
+      overviewRuler: { width: 10 },
     })
     terminal.open(host.current)
     terminalRef.current = terminal
     void connection.call('set_term_size', { page: pageId(), ...startGrid })
+
+    // 中途切主题（系统深浅色翻转、核心的 theme 偏好变了都落在 data-theme 上）
+    // 时把 xterm 的主题重灌一遍：色值是构造时现读的，不跟着翻就留在旧档。
+    const themeWatcher = new MutationObserver(() => {
+      terminal.options.theme = terminalTheme()
+    })
+    themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 
     // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
     // 随后的回显字节里 best-effort 找出来整段染青。一个页面一份（连接本来就
@@ -403,15 +440,10 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         // 切走的页面（hidden 槽位量出来是 0 尺寸）不重算行列：xterm 和核心
         // 的行列保持切走前的值，远端 pty 不会被缩成 4 列把输出折成碎条；
         // 切回来时槽位恢复尺寸，这里的守卫放行，照常落到新行列（issue 01）。
-        if (!activeRef.current || host.current.clientWidth <= 10 || host.current.clientHeight <= 10) {
+        if (!activeRef.current) {
           return
         }
-        const next = gridFromViewport(
-          host.current.clientWidth,
-          host.current.clientHeight,
-          cell.width,
-          cell.height,
-        )
+        const next = gridForHost(host.current, cell)
         if (next.cols !== terminal.cols || next.rows !== terminal.rows) {
           terminal.resize(next.cols, next.rows)
           void connection.call('set_term_size', { page: pageId(), ...next })
@@ -427,6 +459,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       if (echoIdle !== null) {
         clearTimeout(echoIdle)
       }
+      themeWatcher.disconnect()
       observer.disconnect()
       clearInterval(poll)
       terminalRef.current = null
@@ -616,22 +649,25 @@ export function TerminalPage({ page, token, active, notify }: Props) {
           </label>
           {mode === 'serial' ? (
             <>
-              <select
-                className="term-port"
-                value={device}
-                disabled={!closed}
-                onFocus={() => void refreshPorts()}
-                onChange={(event) => setDevice(event.target.value)}
-              >
-                {portOptions.length === 0 && <option value="">(未检测到串口设备)</option>}
-                {portOptions.map((candidate) => (
-                  <option key={candidate.port} value={candidate.port}>
-                    {candidate.description === null
-                      ? candidate.port
-                      : `${candidate.port}  ${candidate.description}`}
-                  </option>
-                ))}
-              </select>
+              <label className="term-row">
+                <span>设备</span>
+                <select
+                  className="term-port"
+                  value={device}
+                  disabled={!closed}
+                  onFocus={() => void refreshPorts()}
+                  onChange={(event) => setDevice(event.target.value)}
+                >
+                  {portOptions.length === 0 && <option value="">(未检测到串口设备)</option>}
+                  {portOptions.map((candidate) => (
+                    <option key={candidate.port} value={candidate.port}>
+                      {candidate.description === null
+                        ? candidate.port
+                        : `${candidate.port}  ${candidate.description}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="term-row">
                 <span>波特率</span>
                 <select value={baud} disabled={!closed} onChange={(event) => setBaud(event.target.value)}>
@@ -754,12 +790,22 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         <div
           className="terminal-wrap"
           onContextMenu={(event) => {
+            // 断开时终端区盖着遮罩、交互全禁（票 ui-polish/04）：右键菜单
+            // 不开，把原生的菜单还给浏览器。
+            if (closed) {
+              return
+            }
             event.preventDefault()
             setMenu({ x: event.clientX, y: event.clientY })
           }}
         >
           <div ref={host} className="terminal" />
           {!everData && <div className="terminal-empty">{EMPTY_HINT}</div>}
+          {closed && (
+            <div className="terminal-offline">
+              <span className="terminal-offline-pill">未连接</span>
+            </div>
+          )}
           {menu !== null && (
             <div className="term-menu" style={{ left: menu.x, top: menu.y }} role="menu">
               <button

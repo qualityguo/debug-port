@@ -26,7 +26,7 @@ async function waitLive(shell: Shell): Promise<void> {
 /** 等页面连接到「已打开」。 */
 async function waitOpen(shell: Shell): Promise<void> {
   await expect(shell.page.locator('.status')).toHaveText('已连接')
-  await expect(shell.page.locator('.term-state')).toHaveText('● 已打开', { timeout: 20_000 })
+  await expect(shell.page.locator('.term-state')).toHaveText('已打开', { timeout: 20_000 })
 }
 
 /** 敲一行命令（换行用回车发）。 */
@@ -130,7 +130,7 @@ test.describe('终端页：连接语义', () => {
     await shell.page.locator('.term-open').click()
     // 错误提示先到（3 秒后自动消失），页面回已关闭、原因如实亮出来。
     await expect(shell.page.locator('.notice')).toContainText('认证失败', { timeout: 10_000 })
-    await expect(shell.page.locator('.term-state')).toHaveText('● 已关闭')
+    await expect(shell.page.locator('.term-state')).toHaveText('已关闭')
     await expect(shell.page.locator('.term-reason')).toContainText('认证失败')
   })
 })
@@ -143,7 +143,7 @@ test.describe('终端页：连接语义（远端断开）', () => {
     shell.killBoard()
     // 核心发现远端断了，页面回已关闭；状态栏提示说清原因（按秒轮询看见）。
     await expect(shell.page.locator('.notice')).toContainText('远程主机关闭了连接', { timeout: 10_000 })
-    await expect(shell.page.locator('.term-state')).toHaveText('● 已关闭')
+    await expect(shell.page.locator('.term-state')).toHaveText('已关闭')
   })
 })
 
@@ -268,20 +268,20 @@ test.describe('终端页：重连保留画面', () => {
 
     // 关闭：画面保留。
     await shell.page.locator('.term-open').click()
-    await expect(shell.page.locator('.term-state')).toHaveText('● 已关闭')
+    await expect(shell.page.locator('.term-state')).toHaveText('已关闭')
     expect(await rowsText(shell)).toContain('marker-77')
 
     // 同目标重开：画面还在（重连不清屏）。
     await shell.page.locator('.term-open').click()
-    await expect(shell.page.locator('.term-state')).toHaveText('● 已打开', { timeout: 10_000 })
+    await expect(shell.page.locator('.term-state')).toHaveText('已打开', { timeout: 10_000 })
     expect(await rowsText(shell)).toContain('marker-77')
 
     // 换目标（换个用户名，目标串就变了）：清屏重来。
     await shell.page.locator('.term-open').click()
-    await expect(shell.page.locator('.term-state')).toHaveText('● 已关闭')
+    await expect(shell.page.locator('.term-state')).toHaveText('已关闭')
     await shell.page.locator('label.term-row', { hasText: '用户' }).locator('input').fill('root2')
     await shell.page.locator('.term-open').click()
-    await expect(shell.page.locator('.term-state')).toHaveText('● 已打开', { timeout: 10_000 })
+    await expect(shell.page.locator('.term-state')).toHaveText('已打开', { timeout: 10_000 })
     await expect.poll(async () => rowsText(shell), { timeout: 10_000 }).not.toContain('marker-77')
   })
 })

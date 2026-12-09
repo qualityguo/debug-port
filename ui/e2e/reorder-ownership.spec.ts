@@ -412,7 +412,7 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
 
     // 连接状态跟对页面：终端标签下是已关闭，收发标签下是已打开且标记还在。
     await tabOf(page, '终端').click()
-    await expect(vis(page, '.term-state')).toHaveText('● 已关闭')
+    await expect(vis(page, '.term-state')).toHaveText('已关闭')
     await tabOf(page, '收发').click()
     await expect(vis(page, '.conn-state')).toContainText('已打开', { timeout: 10_000 })
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
@@ -431,7 +431,7 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     await expect(vis(page, '.conn-reason')).not.toBeEmpty()
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
     await tabOf(page, '终端').click()
-    await expect(vis(page, '.term-state')).toHaveText('● 已关闭')
+    await expect(vis(page, '.term-state')).toHaveText('已关闭')
   })
 })
 

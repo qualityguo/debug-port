@@ -21,3 +21,16 @@ export function gridFromViewport(
   const rows = Math.max(2, Math.floor(height / Math.max(1, cellHeight)))
   return { cols, rows }
 }
+
+/**
+ * 一个格子在 CSS 像素里的高度：与 xterm 6 的 DOM 渲染器对表（票 ui-polish/04）。
+ * 行高进了 Terminal 的 lineHeight 之后，行距归 xterm 算——它先量自然行高
+ * （line-height: normal 的探针），再按设备像素域取整链折算：
+ * ceil(自然行高 × dpr) → ×lineHeight → floor → ÷dpr。
+ * 我们的字体探针必须折出同一个数，行列换算（gridFromViewport）才和它画的
+ * 屏幕一致；公式取自 xterm 6 源码 _updateDimensions。
+ */
+export function xtermCellHeight(naturalHeight: number, lineHeight: number, dpr: number): number {
+  const deviceCharHeight = Math.ceil(naturalHeight * dpr)
+  return Math.floor(deviceCharHeight * lineHeight) / dpr
+}
