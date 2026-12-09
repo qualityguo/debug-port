@@ -18,6 +18,13 @@ const readSrc = (name: string): string => {
   return text
 }
 
+/** 取一条顶层规则的规则体：没有这条规则就红（选择器被改 name/删掉都算漂移）。 */
+const ruleBody = (name: string, selector: string): string => {
+  const rule = topLevelRules(readSrc(name)).find((candidate) => candidate.selector === selector)
+  expect(rule, `${name} 里没有 ${selector} 这条规则`).toBeDefined()
+  return rule!.body
+}
+
 describe('theme coverage of App.css', () => {
   it('keeps every color literal inside the theme variable blocks', () => {
     expect(strayColors(readSrc('App.css'))).toEqual([])
@@ -38,12 +45,6 @@ describe('tab selection emphasis (票 ui-polish/01)', () => {
   // 选中态的机器缝照本文件的先例：对 App.css 源文本做纯文本检查。观感本身
   // （强调色压不压得住、字重显不显）归人工，截图随票；这里钉的是两条不变量：
   // 选中 tab 必须带主题强调色与加重的字，未选中 tab 的文字必须比 muted 再暗一档。
-  const ruleBody = (name: string, selector: string): string => {
-    const rule = topLevelRules(readSrc(name)).find((candidate) => candidate.selector === selector)
-    expect(rule, `${name} 里没有 ${selector} 这条规则`).toBeDefined()
-    return rule!.body
-  }
-
   it('marks the current tab with the themed accent line and heavier text', () => {
     const body = ruleBody('App.css', '.tab-current')
     expect(body).toContain('var(--accent)')
@@ -60,12 +61,6 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
   // 连接三态的色点必须各走各的主题变量（一眼可读靠它），断开遮罩必须用
   // 主题化的半透明色，滚动条轨道必须接主题变量，终端的衬垫与工具栏分割线
   // 是票面点名的两处呼吸感。
-  const ruleBody = (name: string, selector: string): string => {
-    const rule = topLevelRules(readSrc(name)).find((candidate) => candidate.selector === selector)
-    expect(rule, `${name} 里没有 ${selector} 这条规则`).toBeDefined()
-    return rule!.body
-  }
-
   it('连接三态的色点各走各的主题变量（未连灰、连接中黄、已连绿）', () => {
     expect(ruleBody('App.css', '.term-state-closed::before')).toContain('var(--text-faint)')
     expect(ruleBody('App.css', '.term-state-connecting::before')).toContain('var(--warn)')
