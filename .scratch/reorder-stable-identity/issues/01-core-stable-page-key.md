@@ -36,4 +36,9 @@
   1. 预存抖动按票面口径处理未修：`tests/cli.rs` 的 `mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails` 在本 worktree 交替复现失败（含整二进制与单跑），已 stash 本票改动在基线 `25d19e2` 复跑——同样失败，与本票无关，留 cli-test-isolation 票。
   2. ui 侧 `tabs.test.ts`/`pageArea.test.ts` 的 PageInfo 字面量 helper 补了必填的 `key` 字段：TS 生成物里该字段非可选（Rust 侧 `#[serde(default)]` 只管反序列化兼容，ts-rs 照常出必填），属类型更新的机械连带。
 - **给票 02 的交接**：`page.key` 已可从事件/轮询两条路拿到（App.tsx 的 `pages_changed` setPages 与 500ms 轮询同源）；`reason`/`clients` 等 `#[serde(default, skip_serializing_if)]` 字段的先例说明 wire 增量向后兼容无虞。
+- **评审修复（分支 reorder/review-fixes）——spec Testing Decisions 的核心缺口补齐** @ `4bae767`：票面与上轮实现只钉了 key 不变性五用例，「reorder 后各会话的流帧与 read_at 按会话各归各；关闭、清屏、记录等页参数调用落对会话」没落进 `tab_shell.rs`。补三条钉子（Fixture 缝，先例 `reorder_pages_moves_the_page_and_the_refs_follow`）：
+  1. `after_a_reorder_reads_and_read_at_follow_each_sessions_own_stream`：两块板子各吐带记号的字节，换位后 `read_at` 按位置各读到挪上来/挪下去会话的字节；读流 `recv`（每外壳按会话各一份读游标）同样各归各。
+  2. `after_a_reorder_the_page_addressed_calls_land_on_the_session_at_that_position`：清屏只清 gui:0（此刻位置上会话）的屏幕、隔壁原样；记录只亮 gui:0 的会话（recording 一真一假）；关页关掉的是此刻位置上的会话、留下的 key 对得上。
+  3. `after_a_reorder_clear_counters_lands_on_the_session_at_that_position`：双回声调试机各连一条收发页、计数都亮着，换位后 `clear_counters gui:0` 的归零落在挪上来的会话头上（回答带它的 key、RX 归 0），隔壁计数原样。
+  这三条钉的是修复后依然正确的既有语义（属补覆盖，非红→绿的 bug 驱动，如实记下）；stream 帧本身的各归各与带 key 由票 02 的评审修复测试钉住。数字：tab_shell 11→15（+1 票 02 评审修复的流帧 key 测试、+3 本条），`cargo test --workspace` 464 passed。
 
