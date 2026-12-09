@@ -504,7 +504,7 @@ impl PageKind {
         }
     }
 
-    fn send_receive(mode: SendReceiveMode) -> Self {
+    pub(crate) fn send_receive(mode: SendReceiveMode) -> Self {
         PageKind::SendReceive {
             mode,
             serial: SerialSide::default(),
