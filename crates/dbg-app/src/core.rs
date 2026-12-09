@@ -33,7 +33,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::page::{
-    ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode,
+    ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode, WriteSource,
 };
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
@@ -74,6 +74,17 @@ struct PendingConnect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShellId(pub u64);
 
+/// 外壳的种类（本地接口握手时定，票 ai-input-visibility/02）：Origin 是浏览器
+/// WebSocket 必带的头，带了（`access.rs` 校验过是本工具自己的来源）就是界面外壳；
+/// 不带的是 MCP 服务这类非浏览器外壳——它的「写」按 AI 对待。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellKind {
+    /// 浏览器界面：人的键入从这里来。
+    Ui,
+    /// 非浏览器外壳：MCP 服务、集成测试，写路径按 AI 对待。
+    Ai,
+}
+
 /// 送给核心的一条消息。
 #[derive(Debug)]
 pub enum ToCore {
@@ -92,10 +103,12 @@ pub enum ToCore {
     BoardError { page: PageKey, reason: String },
     /// TCP Server 页的客户端列表变了，带当前的存活客户端。
     BoardClients { page: PageKey, clients: Vec<String> },
-    /// 一个外壳握完手了，从这一刻起页面新到的字节都发给它。
+    /// 一个外壳握完手了，从这一刻起页面新到的字节都发给它。种类是握手时定的
+    /// （[`ShellKind`]），写路径拿它打来源标（票 02）。
     ShellJoined {
         shell: ShellId,
         out: mpsc::UnboundedSender<ToShell>,
+        kind: ShellKind,
     },
     /// 一个外壳断开了。
     ShellLeft { shell: ShellId },
@@ -264,6 +277,8 @@ impl ReaderState {
 
 struct Shell {
     id: ShellId,
+    /// 握手时定的种类（[`ShellKind`]）：写路径的来源标从这里来（票 02）。
+    kind: ShellKind,
     out: mpsc::UnboundedSender<ToShell>,
     /// 每个页面一份读取状态（按会话的稳定键记账）：`recv` 只给这个外壳上次没读过的。
     readers: HashMap<PageKey, ReaderState>,
@@ -662,9 +677,10 @@ impl Core {
                     session.set_clients(clients);
                 }
             }
-            ToCore::ShellJoined { shell, out } => {
+            ToCore::ShellJoined { shell, out, kind } => {
                 self.shells.push(Shell {
                     id: shell,
+                    kind,
                     out,
                     readers: HashMap::new(),
                 });
@@ -721,8 +737,35 @@ impl Core {
             .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
     }
 
+    /// 广播 AI 输入事件（票 02）：AI 的 send 落页后叫一声，各外壳都收到
+    /// （界面拿它给回显着色，票 03）。只是通知：不进字节流，不影响 `recv`。
+    fn broadcast_ai_input(&mut self, key: PageKey, text: String) {
+        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
+            return;
+        };
+        // 流帧头上的页号按位置编：页号 = 位置 + 1。
+        let event = CoreEvent::AiInput {
+            page: PageId(index as u32 + 1),
+            text,
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+    }
+
     fn session_mut(&mut self, key: PageKey) -> Option<&mut PageSession> {
         self.pages.iter_mut().find(|session| session.key() == key)
+    }
+
+    /// 这个外壳的「写」算谁的（票 02）：浏览器界面是人，其余外壳是 AI。
+    /// 外壳不在册（刚好断线）按人算：断掉的壳发不出新请求，不该触发 AI 事件。
+    fn shell_source(&self, shell: ShellId) -> WriteSource {
+        match self.shells.iter().find(|registered| registered.id == shell) {
+            Some(registered) => match registered.kind {
+                ShellKind::Ui => WriteSource::Human,
+                ShellKind::Ai => WriteSource::Ai,
+            },
+            None => WriteSource::Human,
+        }
     }
 
     /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，
@@ -812,7 +855,11 @@ impl Core {
         let answer = match request.method.as_str() {
             "ping" => Response::ok(id, json!({ "pong": true, "gui": true })),
             "pages" => self.list_pages(id),
-            "send" => self.send(id, params),
+            "send" => {
+                // 来源标（票 02）：这次写算 AI 的还是人的，按请求的外壳定。
+                let source = self.shell_source(shell);
+                self.send(id, params, source)
+            }
             "recv" => {
                 // 手头没数据时扣着不答，新数据或超时到了再答。
                 self.recv(shell, id, params, reply);
@@ -928,6 +975,12 @@ impl Core {
                     let key = self.pages[index].key();
                     self.broadcast_screen_clear(key);
                 }
+                // AI 的 send 真落到页面上了（票 02）：ai_input 事件走在回答前面，
+                // 调用方拿到回答时各外壳都该已经收到。
+                if let Some(text) = self.pages[index].take_ai_input() {
+                    let key = self.pages[index].key();
+                    self.broadcast_ai_input(key, text);
+                }
                 Response::ok(id, value)
             }
             Err(error) => Response::error(id, error),
@@ -945,13 +998,14 @@ impl Core {
     }
 
     /// `send`：类型化命令，按页面种类分发（终端页是键入；收发页给错就报错）。
-    fn send(&mut self, id: Option<u64>, params: Value) -> Response {
+    /// `source` 是这次写的来源标（票 02）：AI 的 send 落页后核心广播 `ai_input`。
+    fn send(&mut self, id: Option<u64>, params: Value, source: WriteSource) -> Response {
         self.page_request(
             id,
             "send",
             params,
             |session, params: SendParams, page_ref| {
-                session.command(PageCommand::Send(params), page_ref)
+                session.command(PageCommand::Send { params, source }, page_ref)
             },
         )
     }

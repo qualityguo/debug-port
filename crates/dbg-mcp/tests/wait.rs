@@ -359,6 +359,57 @@ async fn send_and_wait_sends_then_settles_on_the_frame_boundary() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// send_and_wait 的发送半边走 send 的路（票 ai-input-visibility/02）：
+/// ai_input 事件一样广播，原文一致。
+#[tokio::test]
+async fn send_and_wait_announces_ai_input_like_send() {
+    let (dir, instance, board, mut client, clock) = env().await;
+    // 观察者在 send_and_wait 出发前就连上：广播走在回答前面，回答到了事件必已排队。
+    let observer = dbg_app::client::LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(observer.call("ping", serde_json::json!({})).await.ok);
+    let writer = board.writer();
+    drive(
+        clock.clone(),
+        writer,
+        &[(3, frame("u8", "file1\r\nfile2\r\n", "success"))],
+        40,
+    );
+    let out = call(
+        &client,
+        "send_and_wait",
+        json!({ "conn_id": "gui:0", "text": "ls" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["matched"], true, "{out}");
+    // 发送半边真落页：板子收到命令（含补的回车）。
+    assert_eq!(board.received(3).await, b"ls\r");
+    // 同一条路、同样广播：观察者收到 ai_input，原文一致（不含补的回车）。
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match observer.next_event().await.unwrap() {
+                event @ dbg_core::wire::CoreEvent::AiInput { .. } => return event,
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .expect("等不到 ai_input 事件");
+    match event {
+        dbg_core::wire::CoreEvent::AiInput { page, text } => {
+            assert_eq!(page, dbg_core::wire::PageId(1));
+            assert_eq!(text, "ls");
+        }
+        other => panic!("该是 ai_input 事件，来的是 {other:?}"),
+    }
+
+    client.close().await.unwrap();
+    instance.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 没有实例在运行：wait_for 一调就报错，说清为什么。
 #[tokio::test]
 async fn wait_for_without_an_instance_says_why() {

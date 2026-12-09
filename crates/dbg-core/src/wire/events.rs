@@ -34,4 +34,14 @@ pub enum CoreEvent {
         /// 全量页面清单，次序就是标签的次序；`id` 已按位置重算。
         pages: Vec<PageInfo>,
     },
+    /// AI 经 MCP 的 `send` 落到页面上了（票 ai-input-visibility/02）：`text` 是
+    /// 发送的原文（hex 发送没有原文，不广播；`append_newline` 补的 `\r` 不在
+    /// 里面）。只是通知：不进字节流、不改 stream 帧、不影响 `recv`/`read_at`。
+    /// 界面拿它在随后的回显里匹配 AI 打的字（票 03）。
+    AiInput {
+        /// 页号，和字节流二进制帧同一套（页号 = 位置 + 1）。
+        page: PageId,
+        /// AI 发送的原文。
+        text: String,
+    },
 }

@@ -61,10 +61,25 @@ pub enum ConnMsg {
     },
 }
 
+/// 「写」的来源标（票 ai-input-visibility/02）：字节流里没有「谁打的」信息，
+/// 核心在写入口把来源记住。`ai_input` 事件（票 02）、屏蔽 AI 写（票 04）、
+/// 记录的 `[AI]` 前缀（票 06）都认这个标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteSource {
+    /// AI 经 MCP 外壳的 send/send_and_wait 写入。
+    Ai,
+    /// 人经界面外壳键入。
+    Human,
+}
+
 /// 页面上的类型化命令。每种页面种类各有一套，给错的报错。
 pub enum PageCommand {
     /// `send`：终端页是键入（旧版 send_bytes）；收发页的发送路径在票 14 落。
-    Send(SendParams),
+    /// 来源标跟着命令走（票 02）：AI 的 send 落页后广播 `ai_input` 事件。
+    Send {
+        params: SendParams,
+        source: WriteSource,
+    },
     /// `update_options`：收发页的选项更新（接收设置加字符集；发送侧选项随票 14）。
     UpdateOptions(dbg_core::wire::UpdateOptionsParams),
     /// `clear_counters`：把 RX/TX 计数归零。
@@ -550,6 +565,10 @@ pub struct PageSession {
     selected_path: Option<String>,
     /// 终端页开着的记录。收发页的记录在 [`SendReceiveState`] 里（接收/发送路径都要写）。
     terminal_record: Option<TerminalRecord>,
+    /// 攒着没广播的 AI 输入原文（票 02）：AI 的 send 真写到连接上了才记，核心
+    /// 在回答 send 之前取走广播 [`CoreEvent::AiInput`]。人的写、hex 发送（没有
+    /// 原文）、没发出去的（`sent == 0`）都不记。
+    pending_ai_input: Option<String>,
 }
 
 impl PageSession {
@@ -566,6 +585,7 @@ impl PageSession {
             last_target: None,
             selected_path: None,
             terminal_record: None,
+            pending_ai_input: None,
         }
     }
 
@@ -783,7 +803,7 @@ impl PageSession {
     /// 页面上的一条类型化命令。按种类分发：给错命令报错，不静默忽略。
     pub fn command(&mut self, command: PageCommand, page_ref: &str) -> Result<Value, String> {
         match command {
-            PageCommand::Send(params) => self.send(params, page_ref),
+            PageCommand::Send { params, source } => self.send(params, source, page_ref),
             PageCommand::UpdateOptions(params) => self.update_options(&params),
             PageCommand::ClearCounters => self.clear_counters(),
             PageCommand::Screen => self.screen(),
@@ -947,6 +967,11 @@ impl PageSession {
         std::mem::take(&mut self.screen_cleared)
     }
 
+    /// 取走攒着的 AI 输入原文：核心在回答 send 之前广播 [`CoreEvent::AiInput`]。
+    pub fn take_ai_input(&mut self) -> Option<String> {
+        self.pending_ai_input.take()
+    }
+
     /// `send` 的两半（旧版 ipc.py `_send`）：
     ///
     /// - 终端页是键入（旧版 send_bytes，M0 原样迁入）：未连接报错、`append_newline`
@@ -954,14 +979,19 @@ impl PageSession {
     /// - 收发页是「填发送框再点发送」（票 14）：改页面状态（发送框内容、转义、
     ///   回车选项）再走与人工点击同一条发送路径，返回实发字节数（计数差）。
     ///   人在界面上看得见 AI 发了什么（人机共享屏幕）。
-    fn send(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
+    fn send(
+        &mut self,
+        params: SendParams,
+        source: WriteSource,
+        page_ref: &str,
+    ) -> Result<Value, String> {
         if params.text.is_some() == params.hex.is_some() {
             return Err("text 和 hex 必须二选一".to_owned());
         }
         let open = self.is_open();
         // 终端页是键入；收发页先填发送框和选项（旧 `_send` 的填法）。
         if !matches!(&self.kind, PageKind::SendReceive { .. }) {
-            return self.send_terminal(params, page_ref);
+            return self.send_terminal(params, source, page_ref);
         }
         if !open {
             return Err("收发页未连接".to_owned());
@@ -987,6 +1017,13 @@ impl PageSession {
         if let PageKind::SendReceive { sr, .. } = &mut self.kind {
             sr.supplement_tx_line(sent as u64);
         }
+        // AI 的 send 真发出去才记（`sent == 0` 是没有收件人或写失败，没落页）。
+        if source == WriteSource::Ai
+            && sent > 0
+            && let Some(text) = params.text
+        {
+            self.pending_ai_input = Some(text);
+        }
         Ok(json!(SendResult {
             sent,
             note: "内容已填入发送框并按界面当前设置发送".to_owned(),
@@ -995,7 +1032,12 @@ impl PageSession {
 
     /// `send` 的终端页语义（旧版 ipc.py `_send` 的 send_bytes 路径，M0 原样迁入）：
     /// 等同键入、未连接报错、`append_newline` 只补 `\r`。
-    fn send_terminal(&mut self, params: SendParams, page_ref: &str) -> Result<Value, String> {
+    fn send_terminal(
+        &mut self,
+        params: SendParams,
+        source: WriteSource,
+        page_ref: &str,
+    ) -> Result<Value, String> {
         let Phase::Open { writer } = &self.phase else {
             return Err("终端页未连接".to_owned());
         };
@@ -1015,6 +1057,12 @@ impl PageSession {
         writer
             .send(ConnMsg::Data(Bytes::from(data)))
             .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
+        // AI 键入的原文留个标记，核心取走广播 ai_input（票 02）；hex 没有原文不记。
+        if source == WriteSource::Ai
+            && let Some(text) = params.text
+        {
+            self.pending_ai_input = Some(text);
+        }
         Ok(json!(SendResult {
             sent,
             note: "字节已按键盘输入写入连接".to_owned(),
