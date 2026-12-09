@@ -1,6 +1,6 @@
 # 1: tab 选中态可视化
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-09 维护者验收：直接同意）
 
 **Spec:** `.scratch/ui-polish/spec.md`（决定 1）
 
@@ -38,3 +38,7 @@
 
 - 分支 `ui-polish-integration`；评审修复 commits：bae7cc7（resize 守卫恢复「不可量则不动」）/ c895ecc（spec 入库）/ 7c5323e（票面 Comments 修正与 integration 确认）/ 353a9df、e1603d6、ccf876c（测试缝与类型收拢）——逐项记录见上文 Comments
 - 修复后全量证据：vitest 20 文件 172 用例、cargo fmt / clippy -D warnings / test --workspace 全绿、e2e 67 passed、tsc / eslint / vite build 干净
+
+## Comments
+
+- 2026-12-09 维护者验收：直接同意，四票全过（实现、双轴评审、评审修复、测试证据此前已随票落齐，收口见 6c1018d）。未另行复核。
