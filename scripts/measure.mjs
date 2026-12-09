@@ -90,14 +90,15 @@ const counterReady = send('Runtime.evaluate', { expression: `
     ws.onmessage = (e) => {
       if (!(e.data instanceof ArrayBuffer)) return;
       const b = new Uint8Array(e.data);
-      // 只数流帧（b[0]===1）里页 1 的：13 是帧头长度，0x01 + 页号 u32 + 偏移 u64（小端）。
+      // 只数流帧（b[0]===1）里页 1 的：17 是帧头长度，0x01 + 页号 u32 + 偏移 u64
+      // + 稳定 key u32（小端）。
       if (b[0] !== 1) return;
       const v = new DataView(e.data);
       if (v.getUint32(1, true) !== 1) return;
       const offset = v.getBigUint64(5, true);
       if (window.__m.next !== null && offset !== window.__m.next) window.__m.gaps++;
-      window.__m.next = offset + BigInt(b.length - 13);
-      window.__m.bytes += b.length - 13;
+      window.__m.next = offset + BigInt(b.length - 17);
+      window.__m.bytes += b.length - 17;
       window.__m.frames++;
       if (window.__m.t0 === 0) window.__m.t0 = performance.now();
       // 猝发段（cat 的洪流）的末帧：跟上一帧挨得近（<150ms）才算还在大流量里。

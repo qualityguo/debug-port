@@ -6,11 +6,13 @@ import type { StreamFrame } from './frame'
 
 function streamFrame(page: number, offset: bigint, payload: string): StreamFrame {
   const data = new TextEncoder().encode(payload)
-  const frame = new Uint8Array(13 + data.length)
+  const frame = new Uint8Array(17 + data.length)
   frame[0] = 1
   new DataView(frame.buffer).setUint32(1, page, true)
   new DataView(frame.buffer).setBigUint64(5, offset, true)
-  frame.set(data, 13)
+  // 稳定 key：统计只看页号与偏移，这里填 0。
+  new DataView(frame.buffer).setUint32(13, 0, true)
+  frame.set(data, 17)
   return decodeFrame(frame) as StreamFrame
 }
 

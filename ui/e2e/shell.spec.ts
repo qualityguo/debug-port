@@ -3,7 +3,7 @@
 // 页面区按种类渲染、退出入口的完整对齐场景由 19–23 各自积累。
 
 import { expect } from '@playwright/test'
-import { test } from './harness'
+import { callMethod, test } from './harness'
 
 test.describe('冒烟：开壳后状态栏到「已连接」', () => {
   test('开壳后状态栏到「已连接」', async ({ shell }) => {
@@ -47,19 +47,7 @@ test.describe('冒烟：收发页占位', () => {
   test('收发页显示连接区与已关闭态（票 20 的表单落地后替掉占位断言）', async ({ shell }) => {
     // 外壳还没有加号（票 19），页面区路由得有别的办法见到收发页：经接口开一页，
     // 刷新让外壳重取页面列表（页面列表事件广播也是票 19 的）。
-    await shell.page.evaluate(
-      () =>
-        new Promise<string>((resolve, reject) => {
-          const ws = new WebSocket(`ws://${location.host}/ws?token=${location.hash.slice(1)}`)
-          ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'new_page', params: { plugin: 'send_receive' } }))
-          ws.onmessage = (event) => {
-            const answer = JSON.parse(String(event.data)) as { ok: boolean; error: string | null }
-            resolve(answer.ok ? 'opened' : `failed: ${answer.error}`)
-            ws.close()
-          }
-          ws.onerror = () => reject(new Error('接口连不上'))
-        }),
-    )
+    await callMethod(shell.page, 'new_page', { plugin: 'send_receive' })
     await shell.page.reload()
     await expect(shell.page.locator('.status')).toHaveText('已连接')
     // 连接区亮出三态与类型，标签栏可见收发页。

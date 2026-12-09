@@ -4,7 +4,7 @@
 //!
 //! | 帧 | 字节 0 | 之后 |
 //! |---|---|---|
-//! | 流（核心 → 外壳） | `0x01` | 页号 u32，流偏移 u64，然后是数据 |
+//! | 流（核心 → 外壳） | `0x01` | 页号 u32，流偏移 u64，稳定 key u32，然后是数据 |
 //! | 写入（外壳 → 核心） | `0x02` | 页号 u32，然后是数据 |
 //! | 清屏（核心 → 外壳） | `0x03` | 页号 u32 |
 
@@ -23,9 +23,15 @@ pub struct PageId(pub u32);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frame {
     /// 核心 → 外壳：页面的字节流从 `offset` 起，新到了 `data`。
+    ///
+    /// `key` 是发出这条流的页面会话的稳定 key（页面信息里的那份）。页号按
+    /// 位置编，换位前后同一页号上可能换了会话；外壳的连接层拿 key 分认——
+    /// key 相符的是同一条会话的帧（含换位前在途、页号还编着旧位置的），
+    /// key 不符的是换位窗口里新占坑会话的帧，不进终端也不碰偏移记账。
     Stream {
         page: PageId,
         offset: u64,
+        key: u32,
         data: Bytes,
     },
     /// 外壳 → 核心：把 `data` 写进页面的连接。
@@ -52,11 +58,17 @@ pub enum FrameError {
 impl Frame {
     pub fn encode(&self) -> Bytes {
         match self {
-            Frame::Stream { page, offset, data } => {
-                let mut buf = BytesMut::with_capacity(13 + data.len());
+            Frame::Stream {
+                page,
+                offset,
+                key,
+                data,
+            } => {
+                let mut buf = BytesMut::with_capacity(17 + data.len());
                 buf.put_u8(STREAM);
                 buf.put_u32_le(page.0);
                 buf.put_u64_le(*offset);
+                buf.put_u32_le(*key);
                 buf.put_slice(data);
                 buf.freeze()
             }
@@ -84,13 +96,15 @@ impl Frame {
         };
         let got = bytes.len();
         match *kind {
-            STREAM if body.len() >= 12 => {
+            STREAM if body.len() >= 16 => {
                 let page = PageId(le_u32(&body[..4]));
                 let offset = le_u64(&body[4..12]);
+                let key = le_u32(&body[12..16]);
                 Ok(Frame::Stream {
                     page,
                     offset,
-                    data: bytes.slice(13..),
+                    key,
+                    data: bytes.slice(17..),
                 })
             }
             WRITE if body.len() >= 4 => Ok(Frame::Write {

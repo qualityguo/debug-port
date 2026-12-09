@@ -804,10 +804,13 @@ impl Core {
         self.pages[index].receive(&data, peer.as_deref());
         // 屏幕状态不影响字节流本身：游标、read_at 补字节照常。
         self.pages[index].note_data(&data);
-        // 流帧头上的页号按位置编：页号 = 位置 + 1。
+        // 流帧头上的页号按位置编：页号 = 位置 + 1。稳定 key 跟着会话走
+        // （评审修复）：换位前后同一页号上可能换了会话，外壳的连接层拿
+        // key 分认换位窗口里的帧。
         let frame = Frame::Stream {
             page: PageId(index as u32 + 1),
             offset,
+            key: key.0,
             data,
         };
 

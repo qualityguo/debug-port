@@ -354,6 +354,7 @@ async fn collect_stream(ws: &mut Ws, page: PageId, len: usize) -> Stream {
             page: frame_page,
             offset,
             data,
+            ..
         } = frame
         else {
             panic!("核心只会发流帧，收到的是 {frame:?}");

@@ -16,6 +16,7 @@ import { CoreConnection, readToken, type Status } from './protocol/connection'
 import { AiWriteToggle } from './shell/aiWrite'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
+import { pageOfKey } from './shell/pagePos'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { applyTheme, resolveTheme, type ThemePreference } from './shell/theme'
 import { TerminalPage } from './shell/TerminalPage'
@@ -38,7 +39,9 @@ export default function App() {
 
   const [status, setStatus] = useState<Status>('connecting')
   const [pages, setPages] = useState<PageInfo[]>([])
-  const [selected, setSelected] = useState<string | null>(null)
+  // 选中认的是稳定 key（票 reorder-stable-identity/02）：拖拽换位后 gui:N 按
+  // 新位置重编、key 不改号，选中跟着页面走，不跟着槽位走。
+  const [selected, setSelected] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -72,9 +75,10 @@ export default function App() {
   const connectionRef = useRef<CoreConnection | null>(null)
 
   // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：随事件自己收起。
+  // 对账按 key：开着的时候清单换过位也不误收（页面还在，只是挪了位置）。
   const dismissConfirmForGonePages = (list: PageInfo[]) => {
     setConfirmClose((open) =>
-      open !== null && !list.some((page) => page.id === open.id) ? null : open,
+      open !== null && !list.some((page) => page.key === open.key) ? null : open,
     )
   }
 
@@ -135,7 +139,7 @@ export default function App() {
       setPages(list)
       dismissConfirmForGonePages(list)
       if (tabs !== null) {
-        setSelected(list[initialSelectedIndex(list, tabs)]?.id ?? null)
+        setSelected(list[initialSelectedIndex(list, tabs)]?.key ?? null)
       }
       setReady(true)
     }
@@ -197,7 +201,7 @@ export default function App() {
   // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
   const current = resolveSelection(pages, selected)
-  const selectedIndex = pages.findIndex((page) => page.id === current)
+  const selectedIndex = pages.findIndex((page) => page.key === current)
 
   // 设置写回（票 19）：新建、关闭、排序、选中变化都把 tabs 折算好写回
   // `set_settings`——先读全量再改 tabs，别动别的键。写回时机：清单或选中
@@ -297,9 +301,9 @@ export default function App() {
   const addPage = (kind: 'send_receive' | 'terminal') => {
     setMenuOpen(false)
     callNotifying('new_page', { plugin: kind }, '新建失败', (answer: Response) => {
-      const created = answer.result as { id?: string; title?: string } | null
-      if (created?.id !== undefined) {
-        setSelected(created.id)
+      const created = answer.result as { key?: number; title?: string } | null
+      if (created?.key !== undefined) {
+        setSelected(created.key)
       }
       if (created?.title !== undefined) {
         notices.show(`已新建「${created.title}」`)
@@ -308,10 +312,12 @@ export default function App() {
   }
 
   // 关页：close_page 发出去，标签随 pages_changed 事件消失（MCP 远程关闭也是
-  // 这条事件路——不经外壳的 ×，自然不弹确认），状态栏提示一声。
+  // 这条事件路——不经外壳的 ×，自然不弹确认），状态栏提示一声。page 参数要的
+  // 是此刻的位置引用——确认框开着的时候清单可能换过位，按 key 现查现用。
   const closePage = (page: PageInfo) => {
     setConfirmClose(null)
-    callNotifying('close_page', { page: page.id }, '关闭失败', () => {
+    const live = pageOfKey(pages, page.key) ?? page
+    callNotifying('close_page', { page: live.id }, '关闭失败', () => {
       notices.show(`已关闭「${page.title}」`)
     })
   }
@@ -368,9 +374,9 @@ export default function App() {
           // 标签是个容器（旧版 setTabsClosable + setMovable 的实物）：点它选页，
           // 点 × 关页——两件事别叠在一起，× 自己停住冒泡；拖动排序也在这块上。
           <div
-            key={page.id}
-            className={`tab${page.id === current ? ' tab-current' : ''}`}
-            onClick={() => setSelected(page.id)}
+            key={page.key}
+            className={`tab${page.key === current ? ' tab-current' : ''}`}
+            onClick={() => setSelected(page.key)}
             draggable
             onDragStart={(event) => {
               event.dataTransfer.setData('text/plain', String(index))
@@ -431,9 +437,12 @@ export default function App() {
           )
         ) : (
           // 页面都挂着（没选中的隐藏）：终端页看过的画面不因切标签而丢。
+          // 槽位的 React key 用稳定 key：拖拽换位后组件不重挂——xterm 的
+          // 画面跟着组件走（票 reorder-stable-identity/02），页面组件自己
+          // 按 key 重指位置（同票）。
           pages.map((page) => (
-            <div key={page.id} className="page-slot" hidden={page.id !== current}>
-              {renderPage(page, page.id === current)}
+            <div key={page.key} className="page-slot" hidden={page.key !== current}>
+              {renderPage(page, page.key === current)}
             </div>
           ))
         )}

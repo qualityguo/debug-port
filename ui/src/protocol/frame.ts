@@ -1,11 +1,15 @@
 // 本地接口的二进制帧。格式定在 crates/dbg-core/src/wire/frame.rs，所有数都是小端。
 //
-//   流帧（核心发给外壳）：01 | 页号 u32 | 偏移 u64 | 负载
+//   流帧（核心发给外壳）：01 | 页号 u32 | 偏移 u64 | 稳定 key u32 | 负载
 //   写入帧（外壳发给核心）：02 | 页号 u32 | 负载
 //   清屏帧（核心发给外壳）：03 | 页号 u32
+//
+// 流帧的稳定 key 是发出这条流的页面会话的身份（页面信息里的 key）：页号按
+// 位置编，拖拽换位前后同一页号上可能换了会话；连接层拿 key 分认，换位窗口
+// 里 key 不符的帧不进终端也不碰偏移记账。
 
-/** 流帧的帧头有多长：种类、页号、偏移。 */
-export const STREAM_HEADER = 13
+/** 流帧的帧头有多长：种类、页号、偏移、稳定 key。 */
+export const STREAM_HEADER = 17
 /** 写入帧的帧头有多长：种类、页号。 */
 export const WRITE_HEADER = 5
 /** 清屏帧的帧头有多长：种类、页号。 */
@@ -18,7 +22,7 @@ const KIND_CLEAR = 0x03
 /** 页号在这个实例里的编号，从 1 起。 */
 export type Page = number
 
-export type StreamFrame = { kind: 'stream'; page: Page; offset: bigint; data: Uint8Array }
+export type StreamFrame = { kind: 'stream'; page: Page; offset: bigint; key: number; data: Uint8Array }
 export type WriteFrame = { kind: 'write'; page: Page; data: Uint8Array }
 export type ClearFrame = { kind: 'clear'; page: Page }
 export type Frame = StreamFrame | WriteFrame | ClearFrame
@@ -43,6 +47,7 @@ export function decodeFrame(bytes: Uint8Array): Frame {
       kind: 'stream',
       page: view.getUint32(1, true),
       offset: view.getBigUint64(5, true),
+      key: view.getUint32(13, true),
       data: bytes.subarray(STREAM_HEADER),
     }
   }

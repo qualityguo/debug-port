@@ -32,6 +32,12 @@ pub enum PageState {
 pub struct PageInfo {
     /// 页面的 id，别的方法用它指页面。
     pub id: PageRef,
+    /// 页面的稳定 key：创建时从 1 依次分，会话存活期间不变——排序、断开重连
+    /// 都不改号（票 reorder-stable-identity/01）。外壳按它认领页面身份；位置
+    /// 引用 [`PageInfo::id`] 的语义不动（仍是当前位置+1）。不落盘：重启后按
+    /// keys/titles 重建页面（ADR 0002），新会话拿新 key。
+    #[serde(default)]
+    pub key: u32,
     pub title: String,
     /// 页面种类：`send_receive`（收发页）或 `terminal`（终端页）。
     pub plugin: String,
