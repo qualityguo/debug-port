@@ -8,7 +8,7 @@ use std::num::NonZeroU16;
 
 use bytes::Bytes;
 use dbg_core::hex::{parse_hex_text, to_hex_display};
-use dbg_core::scrub::LogScrubber;
+use dbg_core::scrub::{LogScrubber, Scrubber};
 use dbg_core::tap::StreamLog;
 use dbg_core::wire::{
     ClearScreenParams, ClearScreenResult, ConnectParams, LogResult, PageInfo, PageState,
@@ -1075,10 +1075,16 @@ impl PageSession {
     /// AI 输入段落记录（票 ai-input-visibility/06）：终端页开着记录时，AI 发送的
     /// 文本以 `[AI] ` 前缀单独成行写进记录文件。走日志文件的独立写行，不进清洗器
     /// 的字节输入——清洗状态机照常吃回显字节，两边互不干扰。写不进去照旧停记录。
+    ///
+    /// 文本载荷落盘前独立洗一遍（评审修复）：AI 发的文本可能带 ANSI/OSC 序列，
+    /// 原样落进记录违反「记录的是 scrub 后的可读文本」。这里对这一段单开一次
+    /// 全新状态机（洗完即弃），不复用主清洗器——前缀段是注记不是流内容，它
+    /// 序列吃到一半的状态不该污染主状态机正在吃的回显。
     fn write_ai_record_segment(&mut self, text: &str) {
         if let Some(TerminalRecord { file, scrubber }) = self.terminal_record.take() {
+            let clean = Scrubber::new().scrub(text);
             self.terminal_record = file
-                .write_line_or_stop(&format!("[AI] {text}"))
+                .write_line_or_stop(&format!("[AI] {clean}"))
                 .map(|file| TerminalRecord { file, scrubber });
         }
     }

@@ -463,6 +463,58 @@ async fn human_typing_leaves_no_ai_prefix_in_the_terminal_record() {
     fixture.instance.shutdown().await;
 }
 
+/// AI 发送的文本可能带 ANSI/OSC 序列（评审修复，票 06）：`[AI] ` 前缀段的
+/// 文本载荷独立清洗后落盘——记录里没有 ESC 字节；主清洗器的状态机不吃前缀段，
+/// 随后的回显照常 scrub。
+#[tokio::test]
+async fn ai_prefix_segment_is_scrubbed_independently_of_the_stream() {
+    let fixture = start().await;
+    let actor = fixture.client().await;
+    let dir = temp_dir("scrub");
+    let path = dir.join("terminal.log");
+
+    call(
+        &actor,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &actor,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "log" }),
+    )
+    .await;
+
+    // AI 发的文本里带完整的 CSI 颜色序列：字节原样到调试机，记录里的
+    // `[AI]` 行只留可读文本，全文件没有一个 ESC 字节。
+    call(
+        &actor,
+        "send",
+        json!({ "page": "gui:0", "text": "echo \u{1b}[31mhi\u{1b}[0m", "append_newline": true }),
+    )
+    .await;
+    assert_eq!(
+        fixture.board_received(17).await,
+        b"echo \x1b[31mhi\x1b[0m\r",
+        "序列原样写出：记录洗的是落盘那份"
+    );
+    let text = wait_for_file(&path, "[AI] 段落盘", |t| t.contains("[AI] echo hi")).await;
+    assert_eq!(text.lines().next(), Some("[AI] echo hi"), "{text:?}");
+    assert!(!text.contains('\x1b'), "记录里不该有 ESC 字节：{text:?}");
+
+    // 主清洗不受前缀段影响：调试机回显带颜色码的输出，照常洗成可读文本。
+    fixture
+        .serial_board
+        .write(b"\x1b[32mok\x1b[0m\r\n")
+        .unwrap();
+    let text = wait_for_file(&path, "回显落盘", |t| t.lines().any(|l| l == "ok")).await;
+    assert!(!text.contains('\x1b'), "回显的序列也洗掉了：{text:?}");
+
+    std::fs::remove_dir_all(&dir).ok();
+    fixture.instance.shutdown().await;
+}
+
 /// 关了记录，AI 的 send 照常落页但什么都不写：文件停在关记录那一刻的样子。
 #[tokio::test]
 async fn sends_after_recording_stops_write_nothing_to_the_file() {
