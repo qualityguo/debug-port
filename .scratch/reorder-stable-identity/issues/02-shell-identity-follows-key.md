@@ -1,6 +1,6 @@
 # 2: 外壳：页面身份按稳定 key 认领，位置现查现用
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/reorder-stable-identity/spec.md`（Implementation Decisions 第 3/4 条）
 
@@ -46,3 +46,10 @@
 - **评审修复（分支 reorder/review-fixes）——换位窗口的流帧竞态，真修** @ `8a96f57`：双轴评审的最重发现。核心换位到外壳 follow 重指之间有个窗口：旧页号上新占用会话的流帧能过 `frame.page !== this.page` 滤网（ui/src/protocol/connection.ts）直接进终端画面；外帧还把 `stats.nextOffset` 改锚、后续真帧全记 gap（终端页无自愈）。修法照本特性确立的 wire 增量模式：核心 Stream 帧头带上发出会话的稳定 key（`01 | 页号 u32 | 偏移 u64 | key u32 | 负载`，帧头 13→17；`crates/dbg-core/src/wire/frame.rs`，`on_board_data` 填 `key.0`；wire.rs 金标准向量与 ui 的 frame.test.ts 两头同步改），外壳连接层 `watchPage(page, key?)` 收期望 key，已知 key 时按 key 滤帧——key 不符的直接丢、不碰偏移记账（stats 不记缺口）；换位前在途的本会话帧（旧页号、key 相符）照收，字节一个不丢。页号字段保留不动，MCP 位置契约零变化。TDD：连接层两测试先红（外帧的 key 字节被当负载上屏、在途帧被页号滤掉丢字），绿后既有重指三测试照绿（帧构造器带 key，断言原样）；Rust 侧 `tab_shell.rs` 新测试 `stream_frames_carry_the_stable_key_of_their_session` 钉住「流帧带发出会话的 key、换位后同页号的帧带新占坑会话的 key、key 跟会话不跟位置」。页组件 4 处 watchPage 调用交 `page.key`。`scripts/measure.mjs` 的帧头长度 13→17 跟着改（量卡片按旧头长解析会把 key 字节当负载）。
 - **评审修复偏离（如实记录）**：spec Implementation Decisions「stream 帧寻址照旧」的**字面**被本修复突破——流帧头加了 key 字段，外壳认帧从「只按页号」变「已知 key 时按 key」；**精神**完好：`gui:N` 位置语义、MCP 方法契约、写入/清屏帧形状一字未动。二进制帧不是 serde、无 `#[serde(default)]` 可用：旧外壳读新帧头会把 key 字节当负载——但外壳与核心同二进制出货（serve 内嵌 ui/dist），版本错位在实际交付中不存在，如实记下。
 - **评审修复——follow 抽共享 hook** @ `33b80f7`：TerminalPage 与 SendReceivePage 的重指实现近乎逐字双写，抽成 `ui/src/shell/usePageFollow.ts`（按 key 认领 → 重指 watchPage → `refollow` 补发），终端页补发 `set_term_size`（行列取终端当下值）用 refollow 参数表达，收发页不传即无；顺手消掉 `pageIdRef`+`framePageRef` 的 Data Clumps——收成单 ref（gui:N），流帧页号由它现算（`framePage()`）。vitest 151、typecheck/lint 全绿，reorder-ownership + terminal + sr 的 e2e 35 条复跑照绿。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `reorder-stable-identity-integration`；评审修复 commits：8a96f57（流帧带稳定 key、外壳按 key 滤帧）/ 4bae767（核心路由钉子）/ d8deea0（e2e 补选中态与确认框两条）/ e60e13d + e19b840（避用词与 rpc 收拢）/ 33b80f7（follow 共享 hook）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 464 passed、vitest 18 文件 151 用例、e2e 67 passed、fmt / clippy -D warnings / typecheck / eslint 干净

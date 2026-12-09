@@ -1,6 +1,6 @@
 # 3: e2e：拖拽换位后内容归属
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/reorder-stable-identity/spec.md`（Testing Decisions）
 
@@ -50,3 +50,10 @@
   2. 夹具注释避用词残留清了一处 @ `e60e13d`：`startFakeBoard` 注释首行的「假板子」→「假调试机」（同块其他句已是正词，只清这一处残留；harness.ts 其余注释里的「板子」是票 18 的既有文字，不在本票评审指认范围，未动）。
 - **评审修复——「按 id 认回答」三处并存收拢** @ `e60e13d`+`e19b840`：本票偏离 1 交代的自备 rpc 收拢进夹具——`callMethod` 升级成按 id 认回答（事件帧没有 id，跳过等带 id 的那条；票 19 的「事件走在回答前」不再接错），reorder-ownership 删本地 rpc、shell.spec 的内联 WebSocket 版（收发页占位场景）也归 callMethod；相关四文件（reorder-ownership/shell/tab-shell/splitter）场景复跑 24 条照绿。
 - **不修的（有先例，如实记录）**：pagePos.test.ts 的 PageInfo 测试字面量第三份**不合并**——上轮 aiv 评审明确认定「每测试文件一份 Fixture 是仓库既有惯例」（tabs/pageArea/pagePos 各自一份），不为它立共享夹具；本票场景文件同理不抽。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `reorder-stable-identity-integration`；评审修复 commits：8a96f57（流帧带稳定 key、外壳按 key 滤帧）/ 4bae767（核心路由钉子）/ d8deea0（e2e 补选中态与确认框两条）/ e60e13d + e19b840（避用词与 rpc 收拢）/ 33b80f7（follow 共享 hook）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 464 passed、vitest 18 文件 151 用例、e2e 67 passed、fmt / clippy -D warnings / typecheck / eslint 干净

@@ -1,6 +1,6 @@
 # 1: 核心：PageKey 进 PageInfo（稳定标识随页面信息下发）
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/reorder-stable-identity/spec.md`（Implementation Decisions 第 1/2 条）
 
@@ -42,3 +42,10 @@
   3. `after_a_reorder_clear_counters_lands_on_the_session_at_that_position`：双回声调试机各连一条收发页、计数都亮着，换位后 `clear_counters gui:0` 的归零落在挪上来的会话头上（回答带它的 key、RX 归 0），隔壁计数原样。
   这三条钉的是修复后依然正确的既有语义（属补覆盖，非红→绿的 bug 驱动，如实记下）；stream 帧本身的各归各与带 key 由票 02 的评审修复测试钉住。数字：tab_shell 11→15（+1 票 02 评审修复的流帧 key 测试、+3 本条），`cargo test --workspace` 464 passed。
 
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `reorder-stable-identity-integration`；评审修复 commits：8a96f57（流帧带稳定 key、外壳按 key 滤帧）/ 4bae767（核心路由钉子）/ d8deea0（e2e 补选中态与确认框两条）/ e60e13d + e19b840（避用词与 rpc 收拢）/ 33b80f7（follow 共享 hook）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 464 passed、vitest 18 文件 151 用例、e2e 67 passed、fmt / clippy -D warnings / typecheck / eslint 干净
