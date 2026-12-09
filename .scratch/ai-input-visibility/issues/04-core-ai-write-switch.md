@@ -1,6 +1,6 @@
 # 4: 核心：全局屏蔽 AI 写开关（存核心、不落盘、拒绝写、报错、广播）
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ai-input-visibility/spec.md`（决定 3）
 
@@ -73,3 +73,10 @@
 ### 评审修复记录（2026-12-09）
 
 - GLOSSARY 避用词机械替换（commit `136a597`，多票注记）：本特性**新增文本**里的「板子」全改「调试机」——本票 Comments 两处、`crates/dbg-app/src/core.rs` 拒绝点注释、`ai_write_switch.rs`/`ai_input.rs`/dbg-mcp 三个测试的新增注释、票 05/06 的 Comments；`ai-toggle.spec.ts` 的「标签页」按 GLOSSARY 改成「标签」。历史文件豁免不动，替换只圈本特性 diff 的新增行，未全仓库扫替换。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ai-input-visibility-integration`；评审修复 commits：136a597（避用词）/ 54b4d21（EchoMatcher 空闲即冲）/ b01079b（[AI] 段独立清洗）/ 63a3dbf（CSS 与守卫去重）/ f0d7b6a（票面追记）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 全绿（ai_input 8 条）、vitest 16 文件 132 用例、e2e 60 passed、fmt / clippy -D warnings / typecheck / eslint 干净

@@ -1,6 +1,6 @@
 # 3: 界面：回显匹配着色，AI 输入整段染青色（best-effort）
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ai-input-visibility/spec.md`（决定 1）
 
@@ -43,3 +43,10 @@
 
 - EchoMatcher 空闲即冲（commit `54b4d21`）：原实现超窗只在下一拍 `feed` 判定，流停后攒着的半截会一直押着不显示——这才是「绝不阻断显示」的真违反。修法：TerminalPage 每次 feed 后摆一个 150ms 空闲定时器，流停即调新增的 `flushIdle()` 把缓冲里未匹配完的文本原样放行、匹配状态清干净，来新输出从头再对；拆拍匹配语义不变（流没停就一直等）。vitest 新增 3 条：半截回显后流停在空闲后出现且状态清干净、空闲时没攒半截什么都不动（慢端头一拍照常着色）、连发覆盖留下的旧半截也归空闲冲刷管；既有拆拍命中、插入失配降级两条原样全绿（接线在 TerminalPage，归 e2e 管，与票 03 的既有口径一致）。
 - 验收诚实化核验（无码改）：评审提的「两条观感验收项勾了 `[x]`」与票面现状不符——第一、二条在本票所有历史版本里本就未勾，Comments 上一行已注明待维护者过目，无自相矛盾，无需改动。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ai-input-visibility-integration`；评审修复 commits：136a597（避用词）/ 54b4d21（EchoMatcher 空闲即冲）/ b01079b（[AI] 段独立清洗）/ 63a3dbf（CSS 与守卫去重）/ f0d7b6a（票面追记）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 全绿（ai_input 8 条）、vitest 16 文件 132 用例、e2e 60 passed、fmt / clippy -D warnings / typecheck / eslint 干净

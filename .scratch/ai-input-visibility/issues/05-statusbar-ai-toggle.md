@@ -1,6 +1,6 @@
 # 5: 界面：状态栏「AI 写」toggle 按钮
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ai-input-visibility/spec.md`（决定 3）
 
@@ -47,3 +47,10 @@
 - App.css 去重（commit `63a3dbf`）：`.ai-toggle` 与 `.exit` 共有的声明收成一条 `.ai-toggle, .exit` 底子，右推的 `margin-left: auto` 与屏蔽态的 `--warn` 警示各自增量，两处视觉不变（纯结构样式无单测，typecheck/lint/e2e 为证）。
 - page.rs 守卫形状去重（同一 commit）：`source == WriteSource::Ai && let Some(text)` 加 `pending_ai_input` 记账的形状在会话 `send` 与 `send_terminal` 两处，收成 `PageSession::note_ai_input` 一个 helper。这两处属核心侧接缝（票 02 的记账、票 06 的前缀写），记录记在本票只因 App.css 归外壳；`core.rs` 取走广播那半边跨模块，不强行合并。
 - 本票 Comments 的「假板子」随 GLOSSARY 避用词替换改「假调试机」（commit `136a597`，多票注记见票 04）。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ai-input-visibility-integration`；评审修复 commits：136a597（避用词）/ 54b4d21（EchoMatcher 空闲即冲）/ b01079b（[AI] 段独立清洗）/ 63a3dbf（CSS 与守卫去重）/ f0d7b6a（票面追记）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 全绿（ai_input 8 条）、vitest 16 文件 132 用例、e2e 60 passed、fmt / clippy -D warnings / typecheck / eslint 干净

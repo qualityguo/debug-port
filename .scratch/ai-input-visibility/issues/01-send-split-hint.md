@@ -1,6 +1,6 @@
 # 1: MCP 源头拆分软约束：工具说明立规矩 + send 返回拆分 hint
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ai-input-visibility/spec.md`（决定 2）
 
@@ -27,3 +27,10 @@ AI 发长命令（多管道、`&&` 链）时回显难读。约束放在输入源
 - `just gen-types` 跑过：ui/src/generated 无 diff（hint 是 MCP 层注入的动态字段，未动任何 TS 导出结构）。
 - 环境备注：本机磁盘曾满（ENOSPC），检查以 `CARGO_PROFILE_DEV_DEBUG=0` 关 debug 信息跑，检查内容与 CI 同命令同语义。
 - Status 保持 ready-for-agent，评审在 integration 层统一做。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ai-input-visibility-integration`；评审修复 commits：136a597（避用词）/ 54b4d21（EchoMatcher 空闲即冲）/ b01079b（[AI] 段独立清洗）/ 63a3dbf（CSS 与守卫去重）/ f0d7b6a（票面追记）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 全绿（ai_input 8 条）、vitest 16 文件 132 用例、e2e 60 passed、fmt / clippy -D warnings / typecheck / eslint 干净

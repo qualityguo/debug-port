@@ -1,6 +1,6 @@
 # 6: 记录文件：AI 输入段加 `[AI]` 前缀
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ai-input-visibility/spec.md`（决定 4）
 
@@ -38,3 +38,10 @@
 
 - `[AI]` 前缀段的文本载荷落盘前独立清洗（commit `b01079b`）：AI 发送文本可能带 ANSI/OSC，`[AI] {text}` 原样写行违反「记录的是 scrub 后的可读文本」。修法：`write_ai_record_segment` 对文本载荷单开一次全新状态机（`dbg_core::scrub::Scrubber::new().scrub`，洗完即弃），不复用主字节流清洗器——前缀段是注记不是流内容，独立清洗不吃、也不污染主状态机吃到一半的序列。新增 Rust 测试 1 条（TDD 先红后绿）：AI send 带 CSI 颜色序列 → 调试机收到原样字节、记录文件全篇无 ESC、`[AI]` 行只留可读文本；随后调试机回显带码输出照常洗净（主清洗不受影响）。该文件 8 条全绿。
 - 票面 Comments 的「板子」随 GLOSSARY 避用词替换改「调试机」（commit `136a597`，多票注记见票 04）。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ai-input-visibility-integration`；评审修复 commits：136a597（避用词）/ 54b4d21（EchoMatcher 空闲即冲）/ b01079b（[AI] 段独立清洗）/ 63a3dbf（CSS 与守卫去重）/ f0d7b6a（票面追记）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 全绿（ai_input 8 条）、vitest 16 文件 132 用例、e2e 60 passed、fmt / clippy -D warnings / typecheck / eslint 干净

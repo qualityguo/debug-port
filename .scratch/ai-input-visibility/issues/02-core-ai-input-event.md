@@ -1,6 +1,6 @@
 # 2: 核心：识别 AI 写入并广播 ai_input 事件
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ai-input-visibility/spec.md`（决定 1/4 的事件底座）
 
@@ -52,3 +52,10 @@
 ### Integration 确认（评审修复追记，2026-12-09）
 
 评审确认并经 integration 层追认：来源判据「WebSocket 握手**无 Origin 头 = AI**」比 spec 决定 3 的字面（「只挡 MCP 的写路径」）宽——任何非浏览器外壳（MCP 服务、将来的命令行外壳）的写都按 AI 对待。口径与 spec 精神相容：spec 的意图是「挡 AI 的打字、不误伤人」，浏览器必带 Origin 头且 `access.rs` 已校验同源，无 Origin 的写来源只能是工具侧（`ShellKind` 握手时定，见 `core.rs`），照此收口、无需改码。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ai-input-visibility-integration`；评审修复 commits：136a597（避用词）/ 54b4d21（EchoMatcher 空闲即冲）/ b01079b（[AI] 段独立清洗）/ 63a3dbf（CSS 与守卫去重）/ f0d7b6a（票面追记）——逐项记录见上文 Comments
+- 修复后全量证据：cargo test --workspace 全绿（ai_input 8 条）、vitest 16 文件 132 用例、e2e 60 passed、fmt / clippy -D warnings / typecheck / eslint 干净
