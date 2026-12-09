@@ -30,7 +30,7 @@
   4. **连接状态一眼可读**：做。`.term-state::before` 色点：未连 `--text-faint`、连接中 `--warn`、已连 `--ok`，药丸文字随点同色；断开时 `.terminal-offline` 置灰半透明遮罩（`--terminal-offline`，黑屏抬成中灰）+ 顶部「未连接」药丸。遮罩期间交互全禁（票面口径）：右键菜单不开（原生菜单还给浏览器）；关闭确认、页面切换在遮罩外，路径未动。空态提示原文保留，遮罩铺着时经 `:has` 提亮一档保持可读。
   5. **滚动条与回滚**：做，样式路子换了一版。xterm 6 的滚动条是自绘 overlay（`.xterm-scrollable-element`），票面写的 webkit 样式不适用——粗细经 `overviewRuler: { width: 10 }`（10px，xterm 6 从它取滚动条粗细），滑块三态色走 ITheme 的 `scrollbarSlider*`（变量折算），轨道色是唯一一条 CSS（高特异性压过 xterm.css）。附修一处：给了 width 后 xterm 默认用前景色画标尺边框（截图里是滚动条旁一条多余亮线），`overviewRulerBorder` 接轨道色隐没。scrollback 现状即 5000（与票面建议同值），零改动照守。
   6. **工具栏控件统一**：做。串口设备框（裸 select，全宽不齐栅格）并入 `.term-row`（label「设备」）；控件统一 hover（描边加重一档）与 focus-visible（强调色描边）；`.term-open` 补 hover/active（新变量 `--accent-hover/--accent-active`，深浅各一档）。
-- **截图**（真实 `serve` 实例 + 假板子，起法照 `ui/e2e/harness.ts`；浅色直拍、深色 `emulateMedia` 现场翻，同 theme.spec 手法；临时 playwright spec 跑完即删未进套件，照票 01 先例）：
+- **截图**（真实 `serve` 实例 + 假调试机，起法照 `ui/e2e/harness.ts`；浅色直拍、深色 `emulateMedia` 现场翻，同 theme.spec 手法；临时 playwright spec 跑完即删未进套件，照票 01 先例）：
   - 浅色已连接（绿点、分割线、衬垫、滚动条同框）：`.scratch/ui-polish/artifacts/04-terminal-light.png`
   - 深色已连接（屏幕嵌在壳里的层次、xterm 现场换肤）：`.scratch/ui-polish/artifacts/04-terminal-dark.png`
   - 浅色未连接（置灰遮罩、药丸、灰点已关闭）：`.scratch/ui-polish/artifacts/04-terminal-offline-light.png`
@@ -42,11 +42,18 @@
   - e2e：`just e2e` 全量 67 passed（2.1m，复跑一遍同样全绿）；逐键发送、Tab、粘贴复制、行列同步、重连保留画面、滚动全部原样通过（改了 xterm 构造参数，terminal.spec 与 reorder-ownership.spec 重点复跑过）。
 - **偏离与取舍**：
   1. 深色终端底换值 #141414：票面明说「略深一档」，纯黑与页面 #1e1e1e 之间差得不是一档；取 `--bg-code` 同族的 #141414。浅色恒黑是票 23 对浅色侧的交代，不动。
-  2. 行列起算点从 client 盒换成内容盒：机制（探针量格 + `gridFromViewport` 整除 + 150ms 去抖 + hidden 槽位守卫）一字未动，只是喂给它的尺寸不再包含衬垫——否则 10px 衬垫会被格子吃掉、呼吸感只在四角剩余的零头里。
-  3. 十个新主题变量（`--terminal-fg/cursor/selection/scroll-track/scroll-thumb/scroll-thumb-hover/offline` + `--accent-hover/--accent-active`）+ 深色 `--terminal-bg` 换值，两块成对，themeCss 的两条机器验自动照守。票 01 的「零新增」取舍在本票不成立：xterm 的 theme 是 JS 对象接不了 `var()`，变量名单的接缝由 `terminalTheme.test.ts` 钉住。
+  2. 行列起算点从 client 盒换成内容盒：喂给行列换算的尺寸不再包含衬垫——否则 10px 衬垫会被格子吃掉、呼吸感只在四角剩余的零头里。探针量格、`gridFromViewport` 整除、150ms 去抖这几截机制未动，但这条偏离当时的表述「hidden 槽位守卫一字未动」不属实，如实重写：旧守卫是三臂早退（页面非选中、client 宽 ≤10、client 高 ≤10，任一命中就早退——不 resize、不上报，行列保持切走前的值）；本票实现曾把 ≤10px 一臂改写成「内容盒 ≤10px 时兜底重置 80×24 并照发 `terminal.resize` + `set_term_size`」，评审定性越线（违反本票「有意不做：动 resize 同步逻辑」与 term-hidden-resize/01 验收第 2 条「宽或高 ≤10px 时不重算行列」）；已按「不可量则不动」改回——量测从内容盒起算保留（衬垫需要），守卫语义回旧口径，换算抽纯 `gridFromContentBox` 进 termGrid.ts，修复见评审修复 commit `bae7cc7`（vitest 168→170：≤10px 返回 null 与 clientWidth 11–30 段回归向量两条新钉）。
+  3. 九个新主题变量（`--terminal-fg/cursor/selection/scroll-track/scroll-thumb/scroll-thumb-hover/offline` + `--accent-hover/--accent-active`）+ 深色 `--terminal-bg` 换值（改值不算新增，所以计数是九不是十），两块成对，themeCss 的两条机器验自动照守。票 01 的「零新增」取舍在本票不成立：xterm 的 theme 是 JS 对象接不了 `var()`，变量名单的接缝由 `terminalTheme.test.ts` 钉住。
   4. 药丸的 ● 从文案改由 CSS `::before` 画：颜色才能走变量（文案里的 ● 只能随文字一色）；e2e 十处 `toHaveText('● 已打开'/'● 已关闭')` 断言随文案更新（terminal.spec 7、record.spec 1、reorder-ownership.spec 2），交互路径零改动。
   5. 断开遮罩选中 `closed` 态才铺（连接中不铺）：票面 wording 是「断开时」；连接中的反馈由黄色色点承担。
   6. 滚动条粗细 10px 与轨道色是本票仅有的两条「票面没写死、按观感定」的数值；滑块默认态 20–22% 白、hover/active 38–40% 白，黑屏上细而不隐。
   7. 已知预存抖动照票面口径未修，且补充一条观察：`cli.rs::mcp_lists_its_tools_over_stdio…` 在 `just quick` 全量挂过两次——当时自己前几轮测试留下的孤儿 serve 实例还活着，测试的 mcp 自动拉起抢答（拉起够快时 `send gui:0` 打到自动实例的未连终端页，报「终端页未连接」而非期望的「没有在运行」，纯时序）；清掉自己 worktree 的孤儿后单跑通过、全量连跑三遍绿。另 `sr.spec.ts:364 字符集` 在第一轮 e2e 全量挂过一次（单跑 1.7s 过、全量复跑绿）——该场景是收发页单页启动，终端页根本不挂载，与本票改动无关，按「不修预存抖动」的同一口径记录不修。
   8. 截图前肉眼过了四张全图加两张放大裁片（工具栏分割线、滚动条轨道/滑块、overview ruler 亮线正是从裁片里发现并修掉的）。
   9. 票文件原文此前只在主仓库工作区、分支上从未入库，本票随 Comments 一起照抄原文提交（Status 保持 ready-for-agent 不动）。
+- **评审修复（分支 `uip/review-fixes`，基于 integration `262c2e0`，2026-12-09）**：
+  - **resize 守卫越线（评审最重发现，已真修）**：偏离 2 已如实重写（见上）。修复 commit `bae7cc7`：「不可量则不动」恢复——内容盒 ≤10px 早退，不 `terminal.resize`、不发 `set_term_size`、行列保持切走前的值；量测从内容盒起算保留（衬垫需要），守卫语义回旧口径；挂载路量不到也只落 xterm 的 80×24 显示兜底、不报起步行列。换算抽纯 `gridFromContentBox` 进 termGrid.ts 作被测缝，vitest 两条新钉（≤10px 返回 null、内容盒 11px 起步照算含 clientWidth 11–30 段回归向量），168→170；e2e 的 terminal.spec（hidden/resize 场景所在）重点复跑照绿。
+  - **Comments 三处修正**（随本条所在 commit 入库）：「假板子」→「假调试机」（GLOSSARY 避用词硬违反）；偏离 3「十个新主题变量」→「九个」（`--terminal-*` 7 个 + `--accent-hover/active` 2 个；深色 `--terminal-bg` 是改值非新增）；偏离 2 的 resize 表述如实重写（引修复 commit `bae7cc7`）。
+  - **integration 确认：断开态右键菜单抑制**——`TerminalPage` 的 `onContextMenu` 在 `closed` 即 return（原生菜单还给浏览器），票面没有、是上面落点 4 自设的一条；评审确认该行为属遮罩「交互全禁」语义的一部分，保留存档。
+  - **ruleBody 去重**（commit `353a9df`）：themeCss.test 两个 describe 块逐字重复的五行走模块级一份，断言零改动。
+  - **等宽栈一致性机器缝**（commit `e1603d6`）：`FONT_FAMILY` 与 `.terminal` font-family 两份字面量的逐族相等钉 + 票面六族独立字面量防恒真；漂移即红已实测（临时改字面量两条转红、还原复绿）。
+  - **验证**：vitest 172 全绿（20 文件，`--maxWorkers=2`）；cargo fmt/clippy/test 全 workspace 全绿；e2e 67 全绿（2.2m）；`git merge --no-edit ui-polish-integration` 无变更。cli.rs 的 mcp 那条预存抖动本轮在 workspace 全量挂过三次（单跑均过，最终全量复跑绿），机制同偏离 7 的记录（mcp 自动拉起抢答的纯时序），照口径未修；每轮清掉的只有自己 worktree 路径的孤儿 serve。

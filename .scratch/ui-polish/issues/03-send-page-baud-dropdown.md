@@ -22,3 +22,4 @@
 - 偏离二：connect 参数组装抽纯 `serialConnectParams` 进 `logic.ts` 作被测缝——组装原本内联在 `toggleConnection` 的按钮回调里，node 环境的 vitest 驱动不到；抽出来生产路径就这一处调用，票面「组装处 `Number(...)`」照兑现（baud/data_bits/stop_bits 换数，parity/flow_control 的 wire 标签原样；`serialParams.baud` 状态类型不变仍存字符串）。
 - 下拉渲染的 vitest 覆盖怎么落：vite.config.ts 的测试环境是 node（仓库约定 vitest 只测不碰 WebSocket/终端的部分，没有 jsdom/testing-library），用 `react-dom/server` 的 renderToString 看首帧渲染输出，钉住「是 select 不是 input、选项升序、默认选中 115200」三条；期望值用独立字面量（不引 `BAUD_RATES`/`DEFAULT_BAUD` 常量，防「常量等于自己」的恒真断言）。交互与连接归 e2e sr.spec——既有断言 `.serial-baud` `toHaveValue('115200')` 对 select 照常成立，e2e 未改动。
 - CSS 零改动：`App.css` 里 `.conn-row input` 与 `.conn-row select` 本就共用一条底样式，换控件不带动它。
+- **评审修复（2026-12-09）**：`serialConnectParams` 的五字段内联形参（baud/dataBits/stopBits/parity/flowControl 各存字符串）与本页 `useState` 的形状原本两处各写一遍，收成 `logic.ts` 命名类型 `SerialConnectForm` 一份声明共用，组装的返回形状同步立 `SerialConnectParams`（数值类换数、wire 标签原样）。纯类型收拢零行为改动，vitest 照绿；commit `ccf876c`。
