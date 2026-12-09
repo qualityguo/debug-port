@@ -10,6 +10,7 @@ import {
   parsePort,
   receiveSendText,
   rememberHistory,
+  serialConnectParams,
   serialScanNotice,
   splitterFromSettings,
   splitterToSettings,
@@ -170,6 +171,30 @@ describe('receiveSendText（发送框绑定页面状态的读回判定：核心�
       box: 'AA BB',
       known: 'AA BB',
       pending: null,
+    })
+  })
+})
+
+describe('serialConnectParams（票 03：串口连接参数按下拉框所选值组装）', () => {
+  const form = { baud: '9600', dataBits: '7', stopBits: '2', parity: 'even', flowControl: 'rtscts' }
+
+  it('数值类的换数（baud/数据位/停止位），wire 标签原样（校验/流控）', () => {
+    expect(serialConnectParams(form)).toEqual({
+      baud: 9600,
+      data_bits: 7,
+      stop_bits: 2,
+      parity: 'even',
+      flow_control: 'rtscts',
+    })
+  })
+
+  it('默认 115200 8N1 无流控组装成核心认的那份', () => {
+    expect(serialConnectParams({ ...form, baud: '115200', dataBits: '8', stopBits: '1', parity: 'none', flowControl: 'none' })).toEqual({
+      baud: 115200,
+      data_bits: 8,
+      stop_bits: 1,
+      parity: 'none',
+      flow_control: 'none',
     })
   })
 })

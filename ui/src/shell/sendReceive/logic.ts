@@ -116,6 +116,28 @@ export function serialScanNotice(previous: number | null, current: number): stri
 }
 
 /**
+ * 串口连接参数的组装（票 03）：表单里存的字符串换核心认的那份。数值类
+ * （波特率/数据位/停止位）在此 Number 成数，wire 标签（校验/流控）原样。
+ * 波特率自票 03 起是下拉框，取值只在 BAUD_RATES 里（自由文本的界外值路径
+ * 退场），文本校验随之不需要——非法值核心的 SerialParams::apply 仍会拒。
+ */
+export function serialConnectParams(form: {
+  baud: string
+  dataBits: string
+  stopBits: string
+  parity: string
+  flowControl: string
+}): { baud: number; data_bits: number; stop_bits: number; parity: string; flow_control: string } {
+  return {
+    baud: Number(form.baud),
+    data_bits: Number(form.dataBits),
+    stop_bits: Number(form.stopBits),
+    parity: form.parity,
+    flow_control: form.flowControl,
+  }
+}
+
+/**
  * 发送框的读回观察：界面框当下的内容、上一次观察到的核心值、自己正在同步
  * 路上的一份（null = 没有）。
  */
