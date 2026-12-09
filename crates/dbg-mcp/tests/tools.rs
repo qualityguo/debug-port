@@ -106,6 +106,17 @@ async fn the_client_can_list_send_and_recv() {
         tools.iter().all(|tool| tool.description.is_some()),
         "每个工具都有说明"
     );
+    // 票 01 拆分软约束的说明半边：send/send_and_wait 的说明立「优先拆条发送」的规矩。
+    for name in ["send", "send_and_wait"] {
+        let doc = tools
+            .iter()
+            .find(|tool| tool.name.as_ref() == name)
+            .unwrap_or_else(|| panic!("{name} 该在工具列表里"))
+            .description
+            .as_deref()
+            .expect("上面查过每个工具都有说明");
+        assert!(doc.contains("分条发送"), "{name} 的说明没立拆条规矩：{doc}");
+    }
 
     // send：键入的内容到板子上。
     let sent: SendResult = serde_json::from_value(
@@ -156,6 +167,124 @@ async fn the_client_can_list_send_and_recv() {
         .unwrap();
     // `received` 给的是板子到这一刻收到的头几个字节，所以这里连上前面的一起对。
     assert_eq!(board.received(4).await, b"ls\r\x03");
+
+    client.close().await.unwrap();
+    instance.shutdown().await;
+}
+
+/// 票 01 拆分软约束的行为半边：终端页发含 &&/; 的文本，返回值附非致命 hint
+/// （不拒绝、内容原样到板子）。
+#[tokio::test]
+async fn send_hints_to_split_compound_commands_on_terminal_pages() {
+    let dir = instance_dir();
+    let (instance, board) = start_an_instance_in(&dir).await;
+    let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
+
+    // 含 &&：带 hint；字节原样到板子——软约束不动内容也不拦。
+    let sent = call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:0", "text": "make && make install", "append_newline": true }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        sent["hint"].as_str().unwrap().contains("拆成多条发送"),
+        "{sent}"
+    );
+    assert_eq!(sent["sent"], 21);
+    assert_eq!(board.received(21).await, b"make && make install\r");
+
+    // 含 ;：同样带 hint。
+    let sent = call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:0", "text": "echo a; echo b", "append_newline": true }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        sent["hint"].as_str().unwrap().contains("拆成多条发送"),
+        "{sent}"
+    );
+    assert_eq!(
+        board.received(36).await,
+        b"make && make install\recho a; echo b\r"
+    );
+
+    client.close().await.unwrap();
+    instance.shutdown().await;
+}
+
+/// 票 01：hint 只对终端页的文本发送——普通文本、hex 发送、收发页都不提示
+/// （收发页不是 shell，`&&`/`;` 是普通数据；hex 是字节不是命令行）。
+#[tokio::test]
+async fn send_only_hints_terminal_pages_and_text_sends() {
+    // gui:0 终端页（SSH 假板子）+ gui:1 收发页（TCP client 对着本地监听，
+    // 握手由内核 backlog 兜着，不用 accept）。
+    let board_side = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = board_side.local_addr().unwrap();
+    let dir = instance_dir();
+    let board = SshTestServer::start().await.unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{ "idle_exit_seconds": 0 }"#).unwrap();
+    let instance = dbg_app::serve(dbg_app::Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(dir.to_path_buf()),
+        settings_path: Some(dir.join("settings.json")),
+        theme: dbg_core::wire::Theme::System,
+        ui: Default::default(),
+        pages: vec![
+            board.spec(),
+            dbg_transport::Spec::TcpClient(dbg_transport::NetSpec {
+                host: addr.ip().to_string(),
+                port: addr.port(),
+            }),
+        ],
+    })
+    .await
+    .unwrap();
+    board.wait_for_shell().await;
+    let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
+
+    // 等收发页握手完成：连上才有得发。
+    let mut connected = false;
+    for _ in 0..40 {
+        let status = call(&client, "transport_status", json!({ "conn_id": "gui:1" }))
+            .await
+            .unwrap();
+        if status["connected"] == json!(true) {
+            connected = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(connected, "收发页该连上本地监听");
+
+    // 终端页普通文本：无 hint。
+    let sent = call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:0", "text": "ls", "append_newline": true }),
+    )
+    .await
+    .unwrap();
+    assert!(sent.get("hint").is_none(), "{sent}");
+
+    // 终端页 hex 发送：无 hint。
+    let sent = call(&client, "send", json!({ "conn_id": "gui:0", "hex": "03" }))
+        .await
+        .unwrap();
+    assert!(sent.get("hint").is_none(), "{sent}");
+
+    // 收发页发含 && 的文本：无 hint。
+    let sent = call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:1", "text": "echo a && echo b" }),
+    )
+    .await
+    .unwrap();
+    assert!(sent.get("hint").is_none(), "{sent}");
 
     client.close().await.unwrap();
     instance.shutdown().await;
