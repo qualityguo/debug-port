@@ -24,7 +24,7 @@
 import net from 'node:net'
 import type { ChildProcess } from 'node:child_process'
 import { expect, type Page } from '@playwright/test'
-import { startFakeBoard, test, waitPageState, type Shell } from './harness'
+import { callMethod, startFakeBoard, test, waitPageState, type Shell } from './harness'
 
 /** 标题恰好是这几个字的标签（tab-shell 同款）：标签块里还有个 ×，整块文本不是纯标题。 */
 const tabOf = (page: Page, title: string) =>
@@ -49,7 +49,11 @@ async function waitTabsSettled(page: Page): Promise<void> {
   await expect
     .poll(
       async () => {
-        const answer = await rpc<{ pages: { id: string; title: string }[] }>(page, 'pages', {})
+        const answer = await callMethod<{ pages: { id: string; title: string }[] }>(
+          page,
+          'pages',
+          {},
+        )
         const core = (answer.result?.pages ?? [])
           .slice()
           .sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))
@@ -60,36 +64,6 @@ async function waitTabsSettled(page: Page): Promise<void> {
       { timeout: 15_000 },
     )
     .toBe('settle')
-}
-
-/** AI 外壳的一嘴（ai-toggle 同款改进）：等带 id 的回答——事件没有 id，不接错。
- *  夹具的 callMethod 首条消息就返回，pages_changed 抢在回答前时会接错，这里按 id 认。 */
-function rpc<R = unknown>(
-  page: Page,
-  method: string,
-  params: Record<string, unknown>,
-): Promise<{ ok: boolean; error: string | null; result: R }> {
-  return page.evaluate(
-    ({ method, params }) =>
-      new Promise((resolve, reject) => {
-        const ws = new WebSocket(`ws://${location.host}/ws?token=${location.hash.slice(1)}`)
-        ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
-        ws.onmessage = (event) => {
-          const message = JSON.parse(String(event.data)) as {
-            id?: number
-            ok?: boolean
-            error?: string | null
-            result?: R
-          }
-          if (message.id === 1) {
-            resolve({ ok: message.ok === true, error: message.error ?? null, result: message.result as R })
-            ws.close()
-          }
-        }
-        ws.onerror = () => reject(new Error('接口连不上'))
-      }),
-    { method, params },
-  )
 }
 
 /** 起一台本机 TCP 回声服务：收到的字节原样写回（收发页 tcp-client 的对面），
@@ -159,7 +133,7 @@ async function twoEchoingTerminals(shell: Shell, procs: ChildProcess[]): Promise
 
   // 终端 2 经接口连到第二台调试机（SSH）。
   const [host, port] = second.addr.split(':')
-  await rpc(page, 'connect', {
+  await callMethod(page, 'connect', {
     page: 'gui:1',
     conn_type: 'ssh',
     host,
@@ -507,7 +481,7 @@ test.describe('拖拽换位后：选中态与关闭确认跟页面走（评审�
       // 确认框开着时清单换位。模态盖住标签栏，人的手拖不了；经接口 reorder_pages
       // 是 MCP（AI）的手——这正是 close_page 要扛的竞态：确认框攥着的页面快照，
       // 它的 gui:N 在换位后已经是别人家的坑位。
-      await rpc(page, 'reorder_pages', { page: 'gui:1', to: 0 })
+      await callMethod(page, 'reorder_pages', { page: 'gui:1', to: 0 })
       await waitTabsSettled(page)
       await expect(tabTitles(page)).toHaveText(['终端 2', '终端'])
       await expect(page.locator('.confirm')).toBeVisible()
