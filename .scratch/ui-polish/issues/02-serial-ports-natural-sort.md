@@ -1,6 +1,6 @@
 # 2: 串口扫描清单自然排序
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ui-polish/spec.md`（决定 2）
 
@@ -20,3 +20,10 @@
 - 偏离二：票面没规定「同位置一边数字一边非数字」的次序，实现定为数字在前（与字典序里数字小于字母一致），doc 注释里写明；`tty02`/`tty2` 这类等值数字段视为相等，先后交给稳定排序。
 - 偏离三：排序落 `available_ports()` 内部没错，但把排序本身抽成同模块 `pub fn sort_naturally(&mut [SerialPortInfo])` 作为被测缝——`available_ports()` 依赖真机端口没法注入输入，抽出来才可在单测里喂混排清单；生产路径就是这一个函数，核心与界面两层零改动照票面兑现。
 - Acceptance 第二条「收发页/终端页下拉按自然序出现」：界面从核心 `list_serial_ports` 原样接清单，核心这层排好即两处白得；现有测试对清单只断言字段不断言顺序（依赖真机），按票面口径零改动。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ui-polish-integration`；评审修复 commits：bae7cc7（resize 守卫恢复「不可量则不动」）/ c895ecc（spec 入库）/ 7c5323e（票面 Comments 修正与 integration 确认）/ 353a9df、e1603d6、ccf876c（测试缝与类型收拢）——逐项记录见上文 Comments
+- 修复后全量证据：vitest 20 文件 172 用例、cargo fmt / clippy -D warnings / test --workspace 全绿、e2e 67 passed、tsc / eslint / vite build 干净

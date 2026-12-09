@@ -1,6 +1,6 @@
 # 4: 终端页美化
 
-**Status:** ready-for-agent（2026-12-09 维护者审核：候选清单 6 条全部纳入实现范围，无砍项）
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ui-polish/spec.md`（决定 4）
 
@@ -57,3 +57,10 @@
   - **ruleBody 去重**（commit `353a9df`）：themeCss.test 两个 describe 块逐字重复的五行走模块级一份，断言零改动。
   - **等宽栈一致性机器缝**（commit `e1603d6`）：`FONT_FAMILY` 与 `.terminal` font-family 两份字面量的逐族相等钉 + 票面六族独立字面量防恒真；漂移即红已实测（临时改字面量两条转红、还原复绿）。
   - **验证**：vitest 172 全绿（20 文件，`--maxWorkers=2`）；cargo fmt/clippy/test 全 workspace 全绿；e2e 67 全绿（2.2m）；`git merge --no-edit ui-polish-integration` 无变更。cli.rs 的 mcp 那条预存抖动本轮在 workspace 全量挂过三次（单跑均过，最终全量复跑绿），机制同偏离 7 的记录（mcp 自动拉起抢答的纯时序），照口径未修；每轮清掉的只有自己 worktree 路径的孤儿 serve。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ui-polish-integration`；评审修复 commits：bae7cc7（resize 守卫恢复「不可量则不动」）/ c895ecc（spec 入库）/ 7c5323e（票面 Comments 修正与 integration 确认）/ 353a9df、e1603d6、ccf876c（测试缝与类型收拢）——逐项记录见上文 Comments
+- 修复后全量证据：vitest 20 文件 172 用例、cargo fmt / clippy -D warnings / test --workspace 全绿、e2e 67 passed、tsc / eslint / vite build 干净

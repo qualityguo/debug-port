@@ -1,6 +1,6 @@
 # 1: tab 选中态可视化
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Spec:** `.scratch/ui-polish/spec.md`（决定 1）
 
@@ -31,3 +31,10 @@
   3. `.tab-close`（×）的 `--text-muted` 未跟着降档：× 是独立控件、有自己的 hover 语义（`--danger`），票面只点名标签的文字与背景；未选中态下 × 比标题略显眼反而好找。
   4. 截图用的临时 playwright spec 跑完即删（未进套件），「e2e 不加新用例」照守。
   5. 已知预存抖动照票面口径未修：`tests/cli.rs::mcp_lists_its_tools_over_stdio…` 在 `just quick` 全量挂一次，单跑通过，后续两次全量复跑未再现。
+
+## 收口（integration）
+
+实现、双轴评审（Standards / Spec）、评审修复全部落地；随 integration 收口翻 ready-for-human，待维护者验收。
+
+- 分支 `ui-polish-integration`；评审修复 commits：bae7cc7（resize 守卫恢复「不可量则不动」）/ c895ecc（spec 入库）/ 7c5323e（票面 Comments 修正与 integration 确认）/ 353a9df、e1603d6、ccf876c（测试缝与类型收拢）——逐项记录见上文 Comments
+- 修复后全量证据：vitest 20 文件 172 用例、cargo fmt / clippy -D warnings / test --workspace 全绿、e2e 67 passed、tsc / eslint / vite build 干净
