@@ -19,13 +19,14 @@ use dbg_core::hex::to_hex_display;
 use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    AddressesResult, ClearCountersParams, ClearScreenParams, ClosePageParams, ClosePageResult,
-    ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
-    ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PageState,
-    PagesResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult,
-    ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams, SelectPathParams,
-    SendParams, SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams,
-    SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
+    AddressesResult, AiWriteAllowedResult, ClearCountersParams, ClearScreenParams, ClosePageParams,
+    ClosePageResult, ConnectParams, CoreEvent, DirEntry, DisconnectClientParams,
+    DisconnectClientResult, Frame, ListDirParams, ListDirResult, LogParams, NewPageParams,
+    NewPageResult, PageId, PageState, PagesResult, ReadAtParams, ReadAtResult, RecordParams,
+    RecvParams, RecvResult, ReorderPagesParams, ReorderPagesResult, Request, Response,
+    ScreenParams, SelectPathParams, SendParams, SerialPortInfo, SerialPortsResult,
+    SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams, SettingsResult, Theme,
+    ThemeResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -310,6 +311,10 @@ struct Core {
     /// 进程定下的主题偏好（票 23）：serve 入口读环境变量交进来，
     /// `theme` 方法原样给外壳。它是进程强制不是持久偏好，不进设置文件。
     theme: Theme,
+    /// 全局「AI 写」开关（票 ai-input-visibility/04）：false 时 AI 外壳的
+    /// `send` 在写入口就被拒。初值允许；存核心、不落盘、不进设置，重启复位
+    /// （跟 `theme` 一样是进程态，不同的是它随开关翻动并广播 `ai_write_changed`）。
+    ai_write_allowed: bool,
     /// 自己的把手，`connect` 要用它开连接。
     handle: CoreHandle,
 }
@@ -337,6 +342,8 @@ const METHODS: &[&str] = &[
     "log",
     "get_settings",
     "set_settings",
+    "get_ai_write_allowed",
+    "set_ai_write_allowed",
     "theme",
     "list_serial_ports",
     "list_addresses",
@@ -426,6 +433,8 @@ impl Core {
             idle_deadline: idle_timeout.map(|timeout| tokio::time::Instant::now() + timeout),
             exiting: false,
             theme,
+            // 开张即允许 AI 写（票 ai-input-visibility/04）：屏蔽是运行态，不落盘。
+            ai_write_allowed: true,
             handle,
         }
     }
@@ -752,6 +761,17 @@ impl Core {
             .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
     }
 
+    /// 广播「AI 写」开关的变化（票 ai-input-visibility/04）：所有外壳一起翻状态，
+    /// 界面的状态栏按钮不靠轮询（票 05）。事件走在 set 的回答前面（与
+    /// `pages_changed` 同约定）；值没变的 set 不到这里。
+    fn broadcast_ai_write_changed(&mut self) {
+        let event = CoreEvent::AiWriteChanged {
+            allowed: self.ai_write_allowed,
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+    }
+
     fn session_mut(&mut self, key: PageKey) -> Option<&mut PageSession> {
         self.pages.iter_mut().find(|session| session.key() == key)
     }
@@ -896,6 +916,13 @@ impl Core {
                 },
             ),
             "set_settings" => self.set_settings(id, params),
+            "get_ai_write_allowed" => to_response(
+                id,
+                AiWriteAllowedResult {
+                    allowed: self.ai_write_allowed,
+                },
+            ),
+            "set_ai_write_allowed" => self.set_ai_write_allowed(id, params),
             "theme" => {
                 // 主题偏好（票 23）：核心启动时从进程环境定下的那一份，原样给
                 // 外壳。system 时外壳自己跟系统深浅色，light/dark 是进程强制。
@@ -1000,6 +1027,13 @@ impl Core {
     /// `send`：类型化命令，按页面种类分发（终端页是键入；收发页给错就报错）。
     /// `source` 是这次写的来源标（票 02）：AI 的 send 落页后核心广播 `ai_input`。
     fn send(&mut self, id: Option<u64>, params: Value, source: WriteSource) -> Response {
+        // 全局屏蔽 AI 写（票 ai-input-visibility/04）：拒绝点就在写入口（02 打
+        // 来源标的地方），AI 的 send 还没进页面会话就拒掉，板子一个字节都收不到。
+        // 人（界面外壳）的 send 与键入来源标是人，不经过这条；screen/recv 等只读
+        // 方法和 connect 这类连接管理根本不走 send，照常。
+        if source == WriteSource::Ai && !self.ai_write_allowed {
+            return Response::error(id, "人已在界面屏蔽 AI 输入");
+        }
         self.page_request(
             id,
             "send",
@@ -1487,6 +1521,28 @@ impl Core {
         {
             tracing::warn!(path = %path.display(), %error, "SSH 记忆写不进设置文件");
         }
+    }
+
+    /// `set_ai_write_allowed`（票 ai-input-visibility/04）：翻全局「AI 写」开关。
+    /// 界面外壳（状态栏按钮，票 05）和 MCP 都可调。存核心、不落盘，重启复位
+    /// 「允许」。值真变了才广播 `ai_write_changed`，事件走在回答前面。
+    fn set_ai_write_allowed(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: SetAiWriteAllowedParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, format!("set_ai_write_allowed 的参数不对：{error}"));
+            }
+        };
+        if self.ai_write_allowed != params.allowed {
+            self.ai_write_allowed = params.allowed;
+            self.broadcast_ai_write_changed();
+        }
+        to_response(
+            id,
+            AiWriteAllowedResult {
+                allowed: self.ai_write_allowed,
+            },
+        )
     }
 
     /// `set_settings`：全量写回并落盘。回答里是落盘之后的全量设置。

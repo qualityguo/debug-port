@@ -1476,6 +1476,8 @@ fn event_text(event: CoreEvent) -> String {
         CoreEvent::PagesChanged { .. } => String::new(),
         // AI 输入事件（票 ai-input-visibility/02）也不是日志。
         CoreEvent::AiInput { .. } => String::new(),
+        // 「AI 写」开关事件（票 ai-input-visibility/04）也不是日志。
+        CoreEvent::AiWriteChanged { .. } => String::new(),
     }
 }
 

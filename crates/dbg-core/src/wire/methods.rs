@@ -371,6 +371,23 @@ pub struct SetSettingsParams {
     pub settings: Settings,
 }
 
+/// `set_ai_write_allowed` 的参数：全局「AI 写」开关的新值（票 ai-input-visibility/04）。
+/// 界面外壳（状态栏按钮，票 05）和 MCP 都可调。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetAiWriteAllowedParams {
+    pub allowed: bool,
+}
+
+/// `get_ai_write_allowed`/`set_ai_write_allowed` 的回答：开关的现状。外壳连上时
+/// 用 get 查一次初值，之后靠 `ai_write_changed` 事件跟着走（票 05）。开关存核心、
+/// 不进设置文件，重启复位「允许」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AiWriteAllowedResult {
+    pub allowed: bool,
+}
+
 /// `screen` 的参数：读一个页面当下的画面。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]

@@ -44,4 +44,11 @@ pub enum CoreEvent {
         /// AI 发送的原文。
         text: String,
     },
+    /// 全局「AI 写」开关变了（票 ai-input-visibility/04）：屏蔽、解除都推给
+    /// 所有外壳，界面的状态栏按钮照它就地翻（票 05）。开关存核心、不落盘，
+    /// 重启复位「允许」。值没变的 set 不广播。
+    AiWriteChanged {
+        /// 现在还允不允许 AI 写。
+        allowed: bool,
+    },
 }

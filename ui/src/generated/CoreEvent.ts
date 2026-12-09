@@ -29,4 +29,8 @@ page: PageId,
 /**
  * AI 发送的原文。
  */
-text: string, };
+text: string, } | { "event": "ai_write_changed", 
+/**
+ * 现在还允不允许 AI 写。
+ */
+allowed: boolean, };
