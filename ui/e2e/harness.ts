@@ -281,8 +281,11 @@ async function startPtyBoard(procs: ChildProcess[]): Promise<PtyBoard> {
   throw new Error(`PTY 板子 10 秒内没报出设备路径：${printed}`)
 }
 
-/** 起一块假板子（临时端口），把它的 ssh 地址和进程要回来。 */
-async function startFakeBoard(
+/** 起一块假板子（临时端口），把它的 ssh 地址和进程要回来。场景自己也能起：
+ *  假调试机的输出只伺候先到的会话（SshTestServer 的输出通道只接第一条），
+ *  第二条要有自己的回声就得再起一块（票 reorder-stable-identity/03）；
+ *  进程交给调用方收尾（procs 里自己 kill）。 */
+export async function startFakeBoard(
   procs: ChildProcess[],
   env: NodeJS.ProcessEnv,
   boardArgs: string[],
