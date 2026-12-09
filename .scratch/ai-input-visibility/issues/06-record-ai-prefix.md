@@ -33,3 +33,8 @@
 - `cargo test -p dbg-app` 与全量 `cargo test --workspace`：447 通过 0 失败；fmt / clippy `-D warnings` 干净；前端 typecheck / lint 干净，vitest（并入票 03 后 15 文件 124 用例，`--maxWorkers=2`）全绿。e2e 和 ui-build 交给 CI。
 - ⚠️ 预存问题 1（票 02 Comments 已记）：`debug-port/tests/cli.rs::mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails` 测试隔离竞态——本机全量跑仍会挂，单跑必过；本次全量 447 过、只挂它。
 - ⚠️ 预存问题 2（新观察，建议 integration 层一并立票）：票 02 的 `ui_shell_typing_and_sending_stay_human` 在全量并行负载下两次撞 `board_received` 5 秒超时（伪终端读不满）。**已在基线 `828e6c6` stash 掉本票改动复跑复现同一失败**——纯负载抖动，与本票无关；单跑 6 连全绿。
+
+### 评审修复记录（2026-12-09）
+
+- `[AI]` 前缀段的文本载荷落盘前独立清洗（commit `b01079b`）：AI 发送文本可能带 ANSI/OSC，`[AI] {text}` 原样写行违反「记录的是 scrub 后的可读文本」。修法：`write_ai_record_segment` 对文本载荷单开一次全新状态机（`dbg_core::scrub::Scrubber::new().scrub`，洗完即弃），不复用主字节流清洗器——前缀段是注记不是流内容，独立清洗不吃、也不污染主状态机吃到一半的序列。新增 Rust 测试 1 条（TDD 先红后绿）：AI send 带 CSI 颜色序列 → 调试机收到原样字节、记录文件全篇无 ESC、`[AI]` 行只留可读文本；随后调试机回显带码输出照常洗净（主清洗不受影响）。该文件 8 条全绿。
+- 票面 Comments 的「板子」随 GLOSSARY 避用词替换改「调试机」（commit `136a597`，多票注记见票 04）。

@@ -41,3 +41,9 @@
 - **TDD 的环走在外壳侧状态机上，App.tsx 接线没有组件级红测试**：仓库没有 React 组件测试设施（vitest 全是纯逻辑测试），接线行为由 e2e 钉。顺序是状态机红→绿之后接线、再写 e2e 验收——e2e 若红仍会回到环里，实际一次过。
 - 票面「失败回滚」按上面那条口径落（回权威值而非老值）；正常路径（在途没事件）两者等价。
 - 环境插曲：本 worktree 的 `target/`（5 GB）把盘占满，`just quick` 首跑出过一次 linking 失败；`cargo clean` 只清了本 worktree 后全量重跑全绿。与代码无关，未动其他目录。
+
+### 评审修复记录（2026-12-09）
+
+- App.css 去重（commit `63a3dbf`）：`.ai-toggle` 与 `.exit` 共有的声明收成一条 `.ai-toggle, .exit` 底子，右推的 `margin-left: auto` 与屏蔽态的 `--warn` 警示各自增量，两处视觉不变（纯结构样式无单测，typecheck/lint/e2e 为证）。
+- page.rs 守卫形状去重（同一 commit）：`source == WriteSource::Ai && let Some(text)` 加 `pending_ai_input` 记账的形状在会话 `send` 与 `send_terminal` 两处，收成 `PageSession::note_ai_input` 一个 helper。这两处属核心侧接缝（票 02 的记账、票 06 的前缀写），记录记在本票只因 App.css 归外壳；`core.rs` 取走广播那半边跨模块，不强行合并。
+- 本票 Comments 的「假板子」随 GLOSSARY 避用词替换改「假调试机」（commit `136a597`，多票注记见票 04）。

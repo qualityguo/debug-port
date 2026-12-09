@@ -48,3 +48,7 @@
 - 新增 `crates/dbg-mcp/tests/wait.rs` 1 条：`send_and_wait` 同样广播（观察者外壳收到）。
 - 全量：`cargo test --workspace` 一次完整运行全绿（0 失败）；fmt / clippy `-D warnings` 干净；前端 npm ci + typecheck + lint + vitest（14 文件 113 用例）全绿。e2e 与 ui-build 交给 CI。
 - ⚠️ 预存问题（与票 02 无关，基线可复现）：`debug-port/tests/cli.rs` 的 `mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails` 是测试隔离竞态——同二进制里 serve 测试的真实例写默认发现目录，cli 测试的 MCP 子进程扫到就挂；本机整二进制跑 4 次挂 3 次、基线 `79bdfd9` 同样挂、单跑必过。本机最后一次全量运行已全绿，但建议 integration 层为它立票。
+
+### Integration 确认（评审修复追记，2026-12-09）
+
+评审确认并经 integration 层追认：来源判据「WebSocket 握手**无 Origin 头 = AI**」比 spec 决定 3 的字面（「只挡 MCP 的写路径」）宽——任何非浏览器外壳（MCP 服务、将来的命令行外壳）的写都按 AI 对待。口径与 spec 精神相容：spec 的意图是「挡 AI 的打字、不误伤人」，浏览器必带 Origin 头且 `access.rs` 已校验同源，无 Origin 的写来源只能是工具侧（`ShellKind` 握手时定，见 `core.rs`），照此收口、无需改码。
