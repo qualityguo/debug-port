@@ -138,7 +138,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     framePageRef.current = nextNumber
     const connection = connectionRef.current
     if (connection !== null) {
-      connection.watchPage(nextNumber)
+      connection.watchPage(nextNumber, page.key)
       const terminal = terminalRef.current
       if (terminal !== null) {
         void connection.call('set_term_size', {
@@ -363,7 +363,9 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       }
       return true
     })
-    connection.watchPage(initialNumber)
+    // 会话的稳定 key 一并交给连接层（评审修复）：换位窗口里 key 不符的
+    // 流帧（旧页号上新占坑会话的）由连接层滤掉。
+    connection.watchPage(initialNumber, page.key)
 
     // SSH 记忆读回来（主机/端口/用户；密码从不落盘）与本机串口枚举。
     void (async () => {

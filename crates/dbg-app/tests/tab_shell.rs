@@ -9,10 +9,17 @@ use dbg_app::{
     Options, serve,
     testutil::{instance_dir, settings_file},
 };
-use dbg_core::wire::{CoreEvent, PageInfo, PageState};
+use dbg_core::wire::{CoreEvent, Frame, PageId, PageInfo, PageState};
 use dbg_transport::testutil::PtyPair;
 use dbg_transport::{SerialSpec, Spec};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+/// 界面外壳的裸 WebSocket（测试里手搓的浏览器连接，ai_input.rs 同款）。
+type UiSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// 另一头动作最多等这么久。
 const WAIT: Duration = Duration::from_secs(5);
@@ -335,6 +342,98 @@ fn key_of_title(list: &[PageInfo]) -> Vec<(String, u32)> {
         .collect();
     pairs.sort();
     pairs
+}
+
+// ---- 流帧带会话的稳定 key（评审修复：换位窗口的外帧要认得出） ----
+
+/// 照浏览器的方式连一条界面外壳的裸 WebSocket。
+async fn ui_socket(fixture: &Fixture) -> UiSocket {
+    let addr = fixture.instance.addr();
+    let request = format!("ws://{addr}/ws?token={}", fixture.instance.token())
+        .into_client_request()
+        .expect("地址是合法的 ws 地址");
+    let (socket, _response) = tokio_tungstenite::connect_async(request).await.unwrap();
+    socket
+}
+
+/// 等发给 `page` 页号、负载里含 `needle` 的下一条流帧。事件（文本帧）与别的
+/// 页号的帧都跳过；流帧把页号、稳定 key 和负载一并带回来。
+async fn wait_stream_frame(ui: &mut UiSocket, page: PageId, needle: &str) -> (u32, Vec<u8>) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut gathered: Vec<u8> = Vec::new();
+    let mut key: Option<u32> = None;
+    loop {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "等不到页 {} 上含 {needle:?} 的流帧",
+            page.0
+        );
+        let message = tokio::time::timeout(WAIT, ui.next())
+            .await
+            .expect("等不到流帧")
+            .expect("界面外壳的连接断了");
+        let Ok(WsMessage::Binary(bytes)) = message else {
+            continue;
+        };
+        let Frame::Stream {
+            page: frame_page,
+            key: frame_key,
+            data,
+            ..
+        } = Frame::decode(bytes).expect("流帧解得开")
+        else {
+            continue;
+        };
+        if frame_page != page {
+            continue;
+        }
+        if key.is_none() {
+            key = Some(frame_key);
+        }
+        assert_eq!(frame_key, key.unwrap(), "同一会话的帧 key 不变");
+        gathered.extend_from_slice(&data);
+        if String::from_utf8_lossy(&gathered).contains(needle) {
+            return (key.unwrap(), gathered);
+        }
+    }
+}
+
+/// 流帧带上发出会话的稳定 key（评审修复）：换位前后同一页号上可能换了会话，
+/// 外壳的连接层靠 key 分认——key 相符的是同一条会话（含换位前在途的帧），
+/// key 不符的是换位窗口里新占坑会话的帧，直接丢。
+#[tokio::test]
+async fn stream_frames_carry_the_stable_key_of_their_session() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+    let mut ui = ui_socket(&fixture).await;
+
+    let before = pages(&client).await;
+    let (key_a, key_b) = (before[0].key, before[1].key);
+    assert_ne!(key_a, key_b, "两页的 key 各是各的");
+
+    // 换位前：gui:0（页号 1）上 A 会话的帧带 A 的 key。
+    fixture.boards[0].write(b"from-a").unwrap();
+    let (key, _) = wait_stream_frame(&mut ui, PageId(1), "from-a").await;
+    assert_eq!(key, key_a, "流帧带的是发出会话的稳定 key");
+
+    // 换位：gui:1 挪到最前。同一个页号 1 上换成了 B 会话，它的帧带 B 的 key
+    // ——外壳据此认出「页号没变、会话换了人」。
+    call(
+        &client,
+        "reorder_pages",
+        json!({ "page": "gui:1", "to": 0 }),
+    )
+    .await;
+    fixture.boards[1].write(b"from-b").unwrap();
+    let (key, _) = wait_stream_frame(&mut ui, PageId(1), "from-b").await;
+    assert_eq!(key, key_b, "换位后同页号的帧带新占坑会话的 key");
+
+    // 挪下去的 A 会话在新页号（2）上照发，key 跟着会话走、不改号。
+    fixture.boards[0].write(b"from-a2").unwrap();
+    let (key, _) = wait_stream_frame(&mut ui, PageId(2), "from-a2").await;
+    assert_eq!(key, key_a, "key 跟着会话走，不跟着位置走");
+
+    fixture.instance.shutdown().await;
 }
 
 // ---- 页面清单事件：新建、关闭、排序、连接三态的变化整表推给外壳 ----

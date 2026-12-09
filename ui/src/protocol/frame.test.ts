@@ -11,32 +11,33 @@ function hex(data: Uint8Array): string {
 }
 
 describe('stream frames', () => {
-  it('decodes the frame the core sends: kind, page, offset, then the payload', () => {
-    const frame = decodeFrame(bytes('01 04 03 02 01 08 07 06 05 04 03 02 01 41 42'))
+  it('decodes the frame the core sends: kind, page, offset, key, then the payload', () => {
+    const frame = decodeFrame(bytes('01 04 03 02 01 08 07 06 05 04 03 02 01 44 33 22 11 41 42'))
 
     expect(frame).toEqual({
       kind: 'stream',
       page: 0x01020304,
       offset: 0x0102030405060708n,
+      key: 0x11223344,
       data: bytes('41 42'),
     })
   })
 
   it('keeps the offset exact above what a float can hold', () => {
     // 2^53 + 1：用 number 存就丢了最后一位。
-    const frame = decodeFrame(bytes('01 01 00 00 00 01 00 00 00 00 00 20 00 FF'))
+    const frame = decodeFrame(bytes('01 01 00 00 00 01 00 00 00 00 00 20 00 00 00 00 00 FF'))
 
     expect(frame.kind === 'stream' && frame.offset).toBe(2n ** 53n + 1n)
   })
 
   it('treats a zero-length payload as valid: a frame can carry no data', () => {
-    const frame = decodeFrame(bytes('01 02 00 00 00 00 00 00 00 00 00 00 00'))
+    const frame = decodeFrame(bytes('01 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00'))
 
-    expect(frame).toEqual({ kind: 'stream', page: 2, offset: 0n, data: new Uint8Array() })
+    expect(frame).toEqual({ kind: 'stream', page: 2, offset: 0n, key: 0, data: new Uint8Array() })
   })
 
   it('reads a high page id without going negative', () => {
-    const frame = decodeFrame(bytes('01 FF FF FF FF 00 00 00 00 00 00 00 00 00'))
+    const frame = decodeFrame(bytes('01 FF FF FF FF 00 00 00 00 00 00 00 00 00 00 00 00 00'))
 
     expect(frame.kind === 'stream' && frame.page).toBe(0xffffffff)
   })

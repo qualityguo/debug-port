@@ -192,7 +192,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     }
     pageIdRef.current = mine.id
     framePageRef.current = nextNumber
-    connectionRef.current?.watchPage(nextNumber)
+    connectionRef.current?.watchPage(nextNumber, page.key)
   }
   // 重指的两条路，哪条先到都一样（重指幂等）：pages_changed 到达（页面自己的
   // 连接也收这份广播，见下面的连接效果），和清单变化重渲染——App 的事件与
@@ -285,8 +285,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     const connection = new CoreConnection({ host: window.location.host, token })
     connectionRef.current = connection
     // 二进制流帧不是收发页的显示路（显示日志走 page_log 事件），但得认领下来，
-    // 不然连接层把它们当「早到的帧」攒着不放。
-    connection.watchPage(initialNumber)
+    // 不然连接层把它们当「早到的帧」攒着不放。会话的稳定 key 一并交给连接层
+    // （评审修复）：换位窗口里 key 不符的流帧由连接层滤掉。
+    connection.watchPage(initialNumber, page.key)
 
     const applyAppend = (text: string) => {
       setReceiveText((prev) => trimDisplay(prev + text, MAX_TEXT_LEN))
