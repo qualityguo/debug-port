@@ -14,10 +14,10 @@ import type { ListDirResult } from '../generated/ListDirResult'
 import type { Response } from '../generated/Response'
 import type { SerialPortInfo } from '../generated/SerialPortInfo'
 import { CoreConnection } from '../protocol/connection'
-import { pageNumberOf } from '../protocol/pages'
 import { EchoMatcher, sgrFromColor } from './echoMatch'
 import { FileDialog } from './FileDialog'
 import { pageOfKey } from './pagePos'
+import { usePageFollow } from './usePageFollow'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -118,27 +118,15 @@ export function TerminalPage({ page, token, active, notify }: Props) {
 
   // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key
   // 已按 key，换位时这个组件不重挂，key 终生不变；位置引用（gui:N 与流帧
-  // 页号）在这里现查现用，跟着最新清单走，任何地方不存位置号。
-  const pageIdRef = useRef(page.id)
-  const framePageRef = useRef(pageNumberOf(page.id))
-  // 换位重指：按 key 从最新清单认领自己的新位置，同一条连接重指 watchPage
-  // （偏移与解码状态连续，字节不丢），行列按终端当下的值补发。其余带页参数的
-  // 调用（清屏、连接、记录、选路径）都走渲染闭包里的最新 page.id——点用现查，
-  // 不归这条管。
-  const follow = (list: PageInfo[]) => {
-    const mine = pageOfKey(list, page.key)
-    if (mine === null || mine.id === pageIdRef.current) {
-      return
-    }
-    const nextNumber = pageNumberOf(mine.id)
-    if (nextNumber === null) {
-      return
-    }
-    pageIdRef.current = mine.id
-    framePageRef.current = nextNumber
-    const connection = connectionRef.current
-    if (connection !== null) {
-      connection.watchPage(nextNumber, page.key)
+  // 页号）在这里现查现用，跟着最新清单走，任何地方不存位置号。换位重指的
+  // 公共部分收拢在 usePageFollow（评审修复）：按 key 认领、同一条连接重指
+  // watchPage；终端页自己的补发是按终端当下的行列再喊一次 set_term_size。
+  // 其余带页参数的调用（清屏、连接、记录、选路径）都走渲染闭包里的最新
+  // page.id——点用现查，不归这条管。
+  const { follow, pageId, framePage } = usePageFollow(
+    page,
+    () => connectionRef.current,
+    (connection, mine) => {
       const terminal = terminalRef.current
       if (terminal !== null) {
         void connection.call('set_term_size', {
@@ -147,8 +135,8 @@ export function TerminalPage({ page, token, active, notify }: Props) {
           rows: terminal.rows,
         })
       }
-    }
-  }
+    },
+  )
   // 重指的两条路，哪条先到都一样（重指幂等）：pages_changed 到达（页面自己的
   // 连接也收这份广播，见下面的连接效果），和清单变化重渲染——App 的事件与
   // 500ms 轮询把新位置带进 props，这里跟着认领（没激活过的页面走这条攒着）。
@@ -266,7 +254,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     if (!everActive) {
       return
     }
-    const initialNumber = framePageRef.current
+    const initialNumber = framePage()
     if (initialNumber === null || host.current === null) {
       return
     }
@@ -289,7 +277,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     })
     terminal.open(host.current)
     terminalRef.current = terminal
-    void connection.call('set_term_size', { page: pageIdRef.current, ...startGrid })
+    void connection.call('set_term_size', { page: pageId(), ...startGrid })
 
     // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
     // 随后的回显字节里 best-effort 找出来整段染青。一个页面一份（连接本来就
@@ -304,7 +292,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         follow(event.pages)
         return
       }
-      if (event.event !== 'ai_input' || event.page !== framePageRef.current) {
+      if (event.event !== 'ai_input' || event.page !== framePage()) {
         return
       }
       matcher.setPending(event.text, Date.now(), aiEchoSgr())
@@ -426,7 +414,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         )
         if (next.cols !== terminal.cols || next.rows !== terminal.rows) {
           terminal.resize(next.cols, next.rows)
-          void connection.call('set_term_size', { page: pageIdRef.current, ...next })
+          void connection.call('set_term_size', { page: pageId(), ...next })
         }
       }, RESIZE_DELAY_MS)
     })

@@ -15,9 +15,8 @@ import type { SendChecksum } from '../../generated/SendChecksum'
 import type { Settings } from '../../generated/Settings'
 import type { Window } from '../../generated/Window'
 import { CoreConnection } from '../../protocol/connection'
-import { pageNumberOf } from '../../protocol/pages'
 import { FileDialog } from '../FileDialog'
-import { pageOfKey } from '../pagePos'
+import { usePageFollow } from '../usePageFollow'
 import {
   DATA_BITS,
   DEFAULT_BAUD,
@@ -172,28 +171,12 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const logRef = useRef(emptyLogFeed())
   // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key 已按
   // key，换位时组件不重挂，key 终生不变；位置引用（gui:N 与流帧页号）现查现用，
-  // 跟着最新清单走，任何地方不存位置号。
-  const pageIdRef = useRef(page.id)
-  const framePageRef = useRef(pageNumberOf(page.id))
+  // 跟着最新清单走，任何地方不存位置号。换位重指的公共部分收拢在 usePageFollow
+  // （评审修复）：按 key 认领、同一条连接重指 watchPage（流帧照旧认领下来防堆积，
+  // 偏移连续）。显示日志不必重播种——换位窗口里被页号过滤掉的增量会以 seq 缺口
+  // 现形，对账路（log 快照重来）自己接上，logFeed.test.ts 钉住这条。
   const connectionRef = useRef<CoreConnection | null>(null)
-
-  // 换位重指：按 key 从最新清单认领自己的新位置，同一条连接重指 watchPage
-  // （流帧照旧认领下来防堆积，偏移连续）。显示日志不必重播种——换位窗口里被
-  // 页号过滤掉的增量会以 seq 缺口现形，对账路（log 快照重来）自己接上，
-  // logFeed.test.ts 钉住这条。
-  const follow = (list: PageInfo[]) => {
-    const mine = pageOfKey(list, page.key)
-    if (mine === null || mine.id === pageIdRef.current) {
-      return
-    }
-    const nextNumber = pageNumberOf(mine.id)
-    if (nextNumber === null) {
-      return
-    }
-    pageIdRef.current = mine.id
-    framePageRef.current = nextNumber
-    connectionRef.current?.watchPage(nextNumber, page.key)
-  }
+  const { follow, pageId, framePage } = usePageFollow(page, () => connectionRef.current)
   // 重指的两条路，哪条先到都一样（重指幂等）：pages_changed 到达（页面自己的
   // 连接也收这份广播，见下面的连接效果），和清单变化重渲染——App 的事件与
   // 500ms 轮询把新位置带进 props，这里跟着认领。
@@ -278,7 +261,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // 依赖里没有 page.id（票 reorder-stable-identity/02）：换位不关连接不重建
   // ——重建就丢显示日志的接续；换位走 follow 重指。
   useEffect(() => {
-    const initialNumber = framePageRef.current
+    const initialNumber = framePage()
     if (initialNumber === null) {
       return
     }
@@ -296,7 +279,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     const resync = async () => {
       // 页参数现查现用（票 reorder-stable-identity/02）：换位后 log 认的是
       // key 此刻的位置引用。
-      const answer = await connection.call('log', { page: pageIdRef.current })
+      const answer = await connection.call('log', { page: pageId() })
       if (!answer.ok) {
         // 一次性重试：seed 失败多半是连接刚断，轮询那边会如实亮出来。
         return
@@ -316,7 +299,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         follow(event.pages)
         return
       }
-      if (event.event !== 'page_log' || event.page !== framePageRef.current) {
+      if (event.event !== 'page_log' || event.page !== framePage()) {
         return
       }
       const step = logFeedStep(logRef.current, event)
