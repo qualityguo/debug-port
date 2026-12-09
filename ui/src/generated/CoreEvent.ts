@@ -21,4 +21,16 @@ text: string, } | { "event": "pages_changed",
 /**
  * 全量页面清单，次序就是标签的次序；`id` 已按位置重算。
  */
-pages: Array<PageInfo>, };
+pages: Array<PageInfo>, } | { "event": "ai_input", 
+/**
+ * 页号，和字节流二进制帧同一套（页号 = 位置 + 1）。
+ */
+page: PageId, 
+/**
+ * AI 发送的原文。
+ */
+text: string, } | { "event": "ai_write_changed", 
+/**
+ * 现在还允不允许 AI 写。
+ */
+allowed: boolean, };

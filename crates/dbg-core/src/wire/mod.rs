@@ -16,13 +16,14 @@ pub use envelope::{Request, Response};
 pub use events::CoreEvent;
 pub use frame::{Frame, FrameError, PageId};
 pub use methods::{
-    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams,
-    ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams, ConnectResult, DirEntry,
-    DisconnectClientParams, DisconnectClientResult, ListDirParams, ListDirResult, LogParams,
-    LogResult, NewPageParams, NewPageResult, PageInfo, PageRef, PageState, PagesResult,
-    ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
-    ReorderPagesParams, ReorderPagesResult, ScreenParams, ScreenResult, SelectPathParams,
-    SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo, SerialPortsResult,
-    SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult, Theme, ThemeResult,
-    UpdateOptionsParams, UpdateOptionsResult,
+    AddressesResult, AiWriteAllowedResult, ClearCountersParams, ClearCountersResult,
+    ClearScreenParams, ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams,
+    ConnectResult, DirEntry, DisconnectClientParams, DisconnectClientResult, ListDirParams,
+    ListDirResult, LogParams, LogResult, NewPageParams, NewPageResult, PageInfo, PageRef,
+    PageState, PagesResult, ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult,
+    RecvParams, RecvResult, ReorderPagesParams, ReorderPagesResult, ScreenParams, ScreenResult,
+    SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo,
+    SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams,
+    SetTermSizeResult, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
+    UpdateOptionsResult,
 };

@@ -28,7 +28,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::core::{CoreHandle, RunningCore, ShellId, ToCore, ToShell};
+use crate::core::{CoreHandle, RunningCore, ShellId, ShellKind, ToCore, ToShell};
 use axum::serve::ListenerExt;
 
 /// 起一个实例时给的条件。
@@ -236,7 +236,16 @@ async fn ws_upgrade(
         return rejected(StatusCode::UNAUTHORIZED, "令牌不对".to_owned());
     }
 
-    ws.on_upgrade(move |socket| shell_session(socket, state))
+    // 外壳的种类（票 ai-input-visibility/02）：Origin 是浏览器 WebSocket 必带的
+    // 头，带了（check_handshake 已校验是本工具自己的来源）就是界面外壳；不带的是
+    // MCP 服务这类非浏览器外壳，它的「写」按 AI 对待。
+    let kind = if origin.is_some() {
+        ShellKind::Ui
+    } else {
+        ShellKind::Ai
+    };
+
+    ws.on_upgrade(move |socket| shell_session(socket, state, kind))
 }
 
 async fn ui_page(State(state): State<Arc<InterfaceState>>, uri: axum::http::Uri) -> HttpResponse {
@@ -247,8 +256,8 @@ fn rejected(status: StatusCode, reason: String) -> HttpResponse {
     (status, format!("debug-port 拒绝连接：{reason}")).into_response()
 }
 
-/// 一个外壳从握完手到断开的全程。
-async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
+/// 一个外壳从握完手到断开的全程。`kind` 是握手时定下的外壳种类（票 02）。
+async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>, kind: ShellKind) {
     let (mut sink, mut stream) = socket.split();
 
     let (out, mut out_rx) = mpsc::unbounded_channel::<ToShell>();
@@ -258,6 +267,7 @@ async fn shell_session(socket: WebSocket, state: Arc<InterfaceState>) {
         .send(ToCore::ShellJoined {
             shell,
             out: out.clone(),
+            kind,
         })
         .await;
 

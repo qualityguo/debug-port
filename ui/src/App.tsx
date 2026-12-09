@@ -1,5 +1,6 @@
 // 外壳骨架（票 18）：标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
 // 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice）
+// 「AI 写」toggle（票 ai-input-visibility/05，机制在 shell/aiWrite）
 // 和「退出」入口（调 exit，核心收尾退出）。
 // 标签的交互语义是票 19 的：加号新建（种类菜单）、关闭确认、拖动排序、
 // 写回设置；页面清单跟着核心的 pages_changed 事件走。
@@ -10,7 +11,9 @@ import type { PageInfo } from './generated/PageInfo'
 import type { CoreEvent } from './generated/CoreEvent'
 import type { Settings } from './generated/Settings'
 import type { ThemeResult } from './generated/ThemeResult'
+import type { AiWriteAllowedResult } from './generated/AiWriteAllowedResult'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
+import { AiWriteToggle } from './shell/aiWrite'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
@@ -57,6 +60,15 @@ export default function App() {
   }, [])
   // 页面（收发页、终端页）往状态栏送的临时提示都走这一个槽：新提示顶掉旧的。
   const notify = useCallback((text: string) => notices.show(text), [notices])
+  // 「AI 写」开关（票 ai-input-visibility/05）：状态存核心，外壳这份只画——
+  // 初值连上查一次，之后跟着 ai_write_changed 事件走；点击乐观翻转（机制在
+  // shell/aiWrite）。实例在外壳层起一份，不在任何页面里，所有标签共用。
+  const [aiAllowed, setAiAllowed] = useState<boolean | null>(null)
+  const aiWrite = useMemo(() => {
+    const toggle = new AiWriteToggle()
+    toggle.onChange = setAiAllowed
+    return toggle
+  }, [])
   const connectionRef = useRef<CoreConnection | null>(null)
 
   // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：随事件自己收起。
@@ -79,11 +91,16 @@ export default function App() {
     // pages_changed 事件来，MCP 远程关页也在其中——标签直接移除，不弹确认。
     // 连接开的反馈归页面自己（票 20：notify 带着目标报「已连接」），这里不抢。
     connection.onEvent = (event: CoreEvent) => {
-      if (event.event !== 'pages_changed') {
+      if (event.event === 'pages_changed') {
+        setPages(event.pages)
+        dismissConfirmForGonePages(event.pages)
         return
       }
-      setPages(event.pages)
-      dismissConfirmForGonePages(event.pages)
+      // 「AI 写」开关跟着核心走（票 ai-input-visibility/05）：别的壳翻的、
+      // 自己点击的回答带起的事件，都从这条路就地更新按钮。
+      if (event.event === 'ai_write_changed') {
+        aiWrite.follow(event.allowed)
+      }
     }
     const start = async () => {
       const answer: Response = await connection.call('pages', {})
@@ -97,6 +114,15 @@ export default function App() {
         const result = themeAnswer.result as ThemeResult | null
         if (result?.theme !== undefined) {
           setThemePreference(result.theme)
+        }
+      }
+      // 「AI 写」开关的初值（票 ai-input-visibility/05）：连上查一次，之后只听
+      // 事件。失败的回答不拦页面——按钮不画，等哪条事件把它带起来。
+      const aiAnswer: Response = await connection.call('get_ai_write_allowed', {})
+      if (aiAnswer.ok) {
+        const result = aiAnswer.result as AiWriteAllowedResult | null
+        if (result !== null) {
+          aiWrite.init(result.allowed)
         }
       }
       const list = pagesOf(answer.result)
@@ -136,7 +162,7 @@ export default function App() {
       connectionRef.current = null
       connection.close()
     }
-  }, [token, notices])
+  }, [token, notices, aiWrite])
 
   // 菜单开着时点别处收起：菜单不是常驻控件，失焦就算放弃。
   useEffect(() => {
@@ -217,6 +243,29 @@ export default function App() {
       .call('exit', {})
       .then(() => connection.close())
       .catch(() => connection.close())
+  }
+
+  // 「AI 写」toggle（票 ai-input-visibility/05）：点击即翻（乐观更新，机制在
+  // shell/aiWrite），set 失败回滚并把原因送状态栏提示。
+  const toggleAiWrite = () => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    aiWrite
+      .toggle(async (allowed) => {
+        const answer: Response = await connection.call('set_ai_write_allowed', { allowed })
+        if (!answer.ok) {
+          throw new Error(answer.error ?? '没说原因')
+        }
+        const result = answer.result as AiWriteAllowedResult | null
+        return result?.allowed ?? allowed
+      })
+      .then((reason) => {
+        if (reason !== null) {
+          notices.show(`AI 开关没翻过去：${reason}`)
+        }
+      })
   }
 
   // 页面命令的通用收发（评审 D）：回答不 ok 提示核心原话，连接断了也提示一声；
@@ -392,6 +441,18 @@ export default function App() {
       <footer className="statusbar">
         <span className={`status status-${status}`}>{STATUS_TEXT[status]}</span>
         {notice !== null && <span className="notice">{notice}</span>}
+        {/* 「AI 写」toggle（票 ai-input-visibility/05）：初值到手才画；屏蔽态
+            有警示色描边，一眼可辨（aria-pressed 表达按下=屏蔽）。 */}
+        {aiAllowed !== null && (
+          <button
+            className={`ai-toggle${aiAllowed ? '' : ' ai-toggle-blocked'}`}
+            onClick={toggleAiWrite}
+            aria-pressed={!aiAllowed}
+            title="全局屏蔽 AI 对调试机的写操作（send 类工具）；只挡 AI，人的操作不受影响"
+          >
+            {aiAllowed ? '🤖 AI: 允许' : '🤖 AI: 已屏蔽'}
+          </button>
+        )}
         <button className="exit" onClick={exit}>
           退出
         </button>

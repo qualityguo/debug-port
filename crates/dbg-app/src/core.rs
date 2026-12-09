@@ -19,13 +19,14 @@ use dbg_core::hex::to_hex_display;
 use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    AddressesResult, ClearCountersParams, ClearScreenParams, ClosePageParams, ClosePageResult,
-    ConnectParams, CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, Frame,
-    ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PageState,
-    PagesResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult,
-    ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams, SelectPathParams,
-    SendParams, SerialPortInfo, SerialPortsResult, SetSettingsParams, SetTermSizeParams,
-    SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
+    AddressesResult, AiWriteAllowedResult, ClearCountersParams, ClearScreenParams, ClosePageParams,
+    ClosePageResult, ConnectParams, CoreEvent, DirEntry, DisconnectClientParams,
+    DisconnectClientResult, Frame, ListDirParams, ListDirResult, LogParams, NewPageParams,
+    NewPageResult, PageId, PageState, PagesResult, ReadAtParams, ReadAtResult, RecordParams,
+    RecvParams, RecvResult, ReorderPagesParams, ReorderPagesResult, Request, Response,
+    ScreenParams, SelectPathParams, SendParams, SerialPortInfo, SerialPortsResult,
+    SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams, SettingsResult, Theme,
+    ThemeResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -33,7 +34,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::page::{
-    ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode,
+    ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode, WriteSource,
 };
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
@@ -74,6 +75,17 @@ struct PendingConnect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShellId(pub u64);
 
+/// 外壳的种类（本地接口握手时定，票 ai-input-visibility/02）：Origin 是浏览器
+/// WebSocket 必带的头，带了（`access.rs` 校验过是本工具自己的来源）就是界面外壳；
+/// 不带的是 MCP 服务这类非浏览器外壳——它的「写」按 AI 对待。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellKind {
+    /// 浏览器界面：人的键入从这里来。
+    Ui,
+    /// 非浏览器外壳：MCP 服务、集成测试，写路径按 AI 对待。
+    Ai,
+}
+
 /// 送给核心的一条消息。
 #[derive(Debug)]
 pub enum ToCore {
@@ -92,10 +104,12 @@ pub enum ToCore {
     BoardError { page: PageKey, reason: String },
     /// TCP Server 页的客户端列表变了，带当前的存活客户端。
     BoardClients { page: PageKey, clients: Vec<String> },
-    /// 一个外壳握完手了，从这一刻起页面新到的字节都发给它。
+    /// 一个外壳握完手了，从这一刻起页面新到的字节都发给它。种类是握手时定的
+    /// （[`ShellKind`]），写路径拿它打来源标（票 02）。
     ShellJoined {
         shell: ShellId,
         out: mpsc::UnboundedSender<ToShell>,
+        kind: ShellKind,
     },
     /// 一个外壳断开了。
     ShellLeft { shell: ShellId },
@@ -264,6 +278,8 @@ impl ReaderState {
 
 struct Shell {
     id: ShellId,
+    /// 握手时定的种类（[`ShellKind`]）：写路径的来源标从这里来（票 02）。
+    kind: ShellKind,
     out: mpsc::UnboundedSender<ToShell>,
     /// 每个页面一份读取状态（按会话的稳定键记账）：`recv` 只给这个外壳上次没读过的。
     readers: HashMap<PageKey, ReaderState>,
@@ -295,6 +311,10 @@ struct Core {
     /// 进程定下的主题偏好（票 23）：serve 入口读环境变量交进来，
     /// `theme` 方法原样给外壳。它是进程强制不是持久偏好，不进设置文件。
     theme: Theme,
+    /// 全局「AI 写」开关（票 ai-input-visibility/04）：false 时 AI 外壳的
+    /// `send` 在写入口就被拒。初值允许；存核心、不落盘、不进设置，重启复位
+    /// （跟 `theme` 一样是进程态，不同的是它随开关翻动并广播 `ai_write_changed`）。
+    ai_write_allowed: bool,
     /// 自己的把手，`connect` 要用它开连接。
     handle: CoreHandle,
 }
@@ -322,6 +342,8 @@ const METHODS: &[&str] = &[
     "log",
     "get_settings",
     "set_settings",
+    "get_ai_write_allowed",
+    "set_ai_write_allowed",
     "theme",
     "list_serial_ports",
     "list_addresses",
@@ -411,6 +433,8 @@ impl Core {
             idle_deadline: idle_timeout.map(|timeout| tokio::time::Instant::now() + timeout),
             exiting: false,
             theme,
+            // 开张即允许 AI 写（票 ai-input-visibility/04）：屏蔽是运行态，不落盘。
+            ai_write_allowed: true,
             handle,
         }
     }
@@ -662,9 +686,10 @@ impl Core {
                     session.set_clients(clients);
                 }
             }
-            ToCore::ShellJoined { shell, out } => {
+            ToCore::ShellJoined { shell, out, kind } => {
                 self.shells.push(Shell {
                     id: shell,
+                    kind,
                     out,
                     readers: HashMap::new(),
                 });
@@ -721,8 +746,46 @@ impl Core {
             .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
     }
 
+    /// 广播 AI 输入事件（票 02）：AI 的 send 落页后叫一声，各外壳都收到
+    /// （界面拿它给回显着色，票 03）。只是通知：不进字节流，不影响 `recv`。
+    fn broadcast_ai_input(&mut self, key: PageKey, text: String) {
+        let Some(index) = self.pages.iter().position(|session| session.key() == key) else {
+            return;
+        };
+        // 流帧头上的页号按位置编：页号 = 位置 + 1。
+        let event = CoreEvent::AiInput {
+            page: PageId(index as u32 + 1),
+            text,
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+    }
+
+    /// 广播「AI 写」开关的变化（票 ai-input-visibility/04）：所有外壳一起翻状态，
+    /// 界面的状态栏按钮不靠轮询（票 05）。事件走在 set 的回答前面（与
+    /// `pages_changed` 同约定）；值没变的 set 不到这里。
+    fn broadcast_ai_write_changed(&mut self) {
+        let event = CoreEvent::AiWriteChanged {
+            allowed: self.ai_write_allowed,
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+    }
+
     fn session_mut(&mut self, key: PageKey) -> Option<&mut PageSession> {
         self.pages.iter_mut().find(|session| session.key() == key)
+    }
+
+    /// 这个外壳的「写」算谁的（票 02）：浏览器界面是人，其余外壳是 AI。
+    /// 外壳不在册（刚好断线）按人算：断掉的壳发不出新请求，不该触发 AI 事件。
+    fn shell_source(&self, shell: ShellId) -> WriteSource {
+        match self.shells.iter().find(|registered| registered.id == shell) {
+            Some(registered) => match registered.kind {
+                ShellKind::Ui => WriteSource::Human,
+                ShellKind::Ai => WriteSource::Ai,
+            },
+            None => WriteSource::Human,
+        }
     }
 
     /// 页面新到了字节：记下它落在字节流的什么位置，喂给各外壳的读游标，
@@ -812,7 +875,11 @@ impl Core {
         let answer = match request.method.as_str() {
             "ping" => Response::ok(id, json!({ "pong": true, "gui": true })),
             "pages" => self.list_pages(id),
-            "send" => self.send(id, params),
+            "send" => {
+                // 来源标（票 02）：这次写算 AI 的还是人的，按请求的外壳定。
+                let source = self.shell_source(shell);
+                self.send(id, params, source)
+            }
             "recv" => {
                 // 手头没数据时扣着不答，新数据或超时到了再答。
                 self.recv(shell, id, params, reply);
@@ -849,6 +916,13 @@ impl Core {
                 },
             ),
             "set_settings" => self.set_settings(id, params),
+            "get_ai_write_allowed" => to_response(
+                id,
+                AiWriteAllowedResult {
+                    allowed: self.ai_write_allowed,
+                },
+            ),
+            "set_ai_write_allowed" => self.set_ai_write_allowed(id, params),
             "theme" => {
                 // 主题偏好（票 23）：核心启动时从进程环境定下的那一份，原样给
                 // 外壳。system 时外壳自己跟系统深浅色，light/dark 是进程强制。
@@ -928,6 +1002,12 @@ impl Core {
                     let key = self.pages[index].key();
                     self.broadcast_screen_clear(key);
                 }
+                // AI 的 send 真落到页面上了（票 02）：ai_input 事件走在回答前面，
+                // 调用方拿到回答时各外壳都该已经收到。
+                if let Some(text) = self.pages[index].take_ai_input() {
+                    let key = self.pages[index].key();
+                    self.broadcast_ai_input(key, text);
+                }
                 Response::ok(id, value)
             }
             Err(error) => Response::error(id, error),
@@ -945,13 +1025,21 @@ impl Core {
     }
 
     /// `send`：类型化命令，按页面种类分发（终端页是键入；收发页给错就报错）。
-    fn send(&mut self, id: Option<u64>, params: Value) -> Response {
+    /// `source` 是这次写的来源标（票 02）：AI 的 send 落页后核心广播 `ai_input`。
+    fn send(&mut self, id: Option<u64>, params: Value, source: WriteSource) -> Response {
+        // 全局屏蔽 AI 写（票 ai-input-visibility/04）：拒绝点就在写入口（02 打
+        // 来源标的地方），AI 的 send 还没进页面会话就拒掉，调试机一个字节都收不到。
+        // 人（界面外壳）的 send 与键入来源标是人，不经过这条；screen/recv 等只读
+        // 方法和 connect 这类连接管理根本不走 send，照常。
+        if source == WriteSource::Ai && !self.ai_write_allowed {
+            return Response::error(id, "人已在界面屏蔽 AI 输入");
+        }
         self.page_request(
             id,
             "send",
             params,
             |session, params: SendParams, page_ref| {
-                session.command(PageCommand::Send(params), page_ref)
+                session.command(PageCommand::Send { params, source }, page_ref)
             },
         )
     }
@@ -1433,6 +1521,28 @@ impl Core {
         {
             tracing::warn!(path = %path.display(), %error, "SSH 记忆写不进设置文件");
         }
+    }
+
+    /// `set_ai_write_allowed`（票 ai-input-visibility/04）：翻全局「AI 写」开关。
+    /// 界面外壳（状态栏按钮，票 05）和 MCP 都可调。存核心、不落盘，重启复位
+    /// 「允许」。值真变了才广播 `ai_write_changed`，事件走在回答前面。
+    fn set_ai_write_allowed(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: SetAiWriteAllowedParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, format!("set_ai_write_allowed 的参数不对：{error}"));
+            }
+        };
+        if self.ai_write_allowed != params.allowed {
+            self.ai_write_allowed = params.allowed;
+            self.broadcast_ai_write_changed();
+        }
+        to_response(
+            id,
+            AiWriteAllowedResult {
+                allowed: self.ai_write_allowed,
+            },
+        )
     }
 
     /// `set_settings`：全量写回并落盘。回答里是落盘之后的全量设置。

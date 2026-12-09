@@ -7,15 +7,16 @@ use std::sync::OnceLock;
 
 use dbg_core::settings::{Input, Net, Protocol, Settings, Tabs, Terminal, Window};
 use dbg_core::wire::{
-    AddressesResult, ClearCountersParams, ClearCountersResult, ClearScreenParams,
-    ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DirEntry,
-    DisconnectClientParams, DisconnectClientResult, ListDirParams, ListDirResult, LogParams,
-    LogResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState, PagesResult,
-    ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams, RecvResult,
-    ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams, ScreenResult,
-    SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo,
-    SerialPortsResult, SetSettingsParams, SetTermSizeParams, SetTermSizeResult, SettingsResult,
-    Theme, ThemeResult, UpdateOptionsParams, UpdateOptionsResult,
+    AddressesResult, AiWriteAllowedResult, ClearCountersParams, ClearCountersResult,
+    ClearScreenParams, ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams,
+    CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, ListDirParams,
+    ListDirResult, LogParams, LogResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState,
+    PagesResult, ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams,
+    RecvResult, ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams,
+    ScreenResult, SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult,
+    SerialPortInfo, SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams,
+    SetTermSizeParams, SetTermSizeResult, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
+    UpdateOptionsResult,
 };
 use ts_rs::TS;
 
@@ -115,6 +116,8 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<Terminal>(generated("Terminal"));
     check::<SettingsResult>(generated("SettingsResult"));
     check::<SetSettingsParams>(generated("SetSettingsParams"));
+    check::<SetAiWriteAllowedParams>(generated("SetAiWriteAllowedParams"));
+    check::<AiWriteAllowedResult>(generated("AiWriteAllowedResult"));
     check::<Theme>(generated("Theme"));
     check::<ThemeResult>(generated("ThemeResult"));
     check::<serde_json::Value>(json_value_path());

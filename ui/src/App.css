@@ -25,6 +25,9 @@
   --danger: #d1242f;
   --warn: #9a6700;
   --info: #0969da;
+  /* AI 输入回显的整段前景色（票 03）：青色，深浅两套各一档。浅色这档深一点，
+     黑底终端上仍分得清层次。 */
+  --ai-echo: #0891b2;
   --overlay: rgba(0, 0, 0, 0.35);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
@@ -48,6 +51,7 @@
   --danger: #f48771;
   --warn: #dcdcaa;
   --info: #9cdcfe;
+  --ai-echo: #22d3ee;
   --overlay: rgba(0, 0, 0, 0.45);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
@@ -424,9 +428,12 @@
   color: var(--warn);
 }
 
+/* 状态栏按钮的公共底子：「AI 写」toggle（票 ai-input-visibility/05，全局开关在
+   外壳层、所有标签共用一份）与退出入口是同一款小按钮，共有的声明只写一份；
+   toggle 的靠右对齐单独增量，屏蔽态用警示色描边加警示字色再增量，一眼可辨。 */
+.ai-toggle,
 .exit {
   appearance: none;
-  margin-left: auto;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: none;
@@ -434,6 +441,15 @@
   font-size: 0.8rem;
   padding: 0.15rem 0.7rem;
   cursor: pointer;
+}
+
+.ai-toggle {
+  margin-left: auto;
+}
+
+.ai-toggle-blocked {
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 /* 收发页（票 20）：连接区、接收区、发送区竖排。 */
