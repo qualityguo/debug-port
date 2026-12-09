@@ -19,6 +19,19 @@ pub(crate) enum CallFailure {
     Business(String),
 }
 
+/// 同一二分的一处翻译（评审修复）：`dbg_app::client::RecvError` 与
+/// [`CallFailure`] 本是同一条「连接层失败 / 业务失败」二分的两份平行枚举，
+/// lib.rs 的 recv 工具与 wait.rs 的 recv_raw 原先各手抄一遍逐变体翻译——
+/// 收拢成这一个 `From`，两处翻译只留这份。
+impl From<dbg_app::client::RecvError> for CallFailure {
+    fn from(error: dbg_app::client::RecvError) -> Self {
+        match error {
+            dbg_app::client::RecvError::CoreGone(reason) => CallFailure::ConnectionLost(reason),
+            dbg_app::client::RecvError::Reason(reason) => CallFailure::Business(reason),
+        }
+    }
+}
+
 /// [`call_with_rebind`] 的结局：调用方翻成给 agent 的错误。
 #[derive(Debug, PartialEq)]
 pub(crate) enum RebindOutcome {
