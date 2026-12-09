@@ -25,6 +25,9 @@
   --danger: #d1242f;
   --warn: #9a6700;
   --info: #0969da;
+  /* AI 输入回显的整段前景色（票 03）：青色，深浅两套各一档。浅色这档深一点，
+     黑底终端上仍分得清层次。 */
+  --ai-echo: #0891b2;
   --overlay: rgba(0, 0, 0, 0.35);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
@@ -48,6 +51,7 @@
   --danger: #f48771;
   --warn: #dcdcaa;
   --info: #9cdcfe;
+  --ai-echo: #22d3ee;
   --overlay: rgba(0, 0, 0, 0.45);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }

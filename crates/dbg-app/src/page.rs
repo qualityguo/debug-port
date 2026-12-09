@@ -1058,15 +1058,29 @@ impl PageSession {
             .send(ConnMsg::Data(Bytes::from(data)))
             .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
         // AI 键入的原文留个标记，核心取走广播 ai_input（票 02）；hex 没有原文不记。
+        // 开着记录时同一拍把 `[AI] ` 前缀段写进记录文件（票 06）：走日志文件的
+        // 独立写行，不进清洗器的字节输入，scrub 状态机照常吃回显，两边互不干扰。
         if source == WriteSource::Ai
             && let Some(text) = params.text
         {
-            self.pending_ai_input = Some(text);
+            self.pending_ai_input = Some(text.clone());
+            self.write_ai_record_segment(&text);
         }
         Ok(json!(SendResult {
             sent,
             note: "字节已按键盘输入写入连接".to_owned(),
         }))
+    }
+
+    /// AI 输入段落记录（票 ai-input-visibility/06）：终端页开着记录时，AI 发送的
+    /// 文本以 `[AI] ` 前缀单独成行写进记录文件。走日志文件的独立写行，不进清洗器
+    /// 的字节输入——清洗状态机照常吃回显字节，两边互不干扰。写不进去照旧停记录。
+    fn write_ai_record_segment(&mut self, text: &str) {
+        if let Some(TerminalRecord { file, scrubber }) = self.terminal_record.take() {
+            self.terminal_record = file
+                .write_line_or_stop(&format!("[AI] {text}"))
+                .map(|file| TerminalRecord { file, scrubber });
+        }
     }
 
     /// 收发页的发送本体（旧版 do_send）：按当下选项备好字节、写连接、记账回显。
