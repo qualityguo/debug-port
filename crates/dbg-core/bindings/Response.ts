@@ -4,4 +4,10 @@ import type { JsonValue } from "./serde_json/JsonValue";
 /**
  * 核心对一次调用的回答：`result` 和 `error` 只带其中一个。
  */
-export type Response = { id: number | null, ok: boolean, result: JsonValue | null, error: string | null, };
+export type Response = { id: number | null, ok: boolean, result: JsonValue | null, error: string | null, 
+/**
+ * 机器判别用的错误码（票 03）：连接层失败这类回答带 [`CODE_CORE_GONE`]，
+ * 客户端比码不比文案；核心正常回答的业务错误不带码，wire 形状不变
+ * （核心从不设它，只有壳内替核心回答时用）。
+ */
+code?: string, };

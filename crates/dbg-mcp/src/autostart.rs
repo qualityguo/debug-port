@@ -19,6 +19,10 @@ use std::sync::{Arc, Mutex};
 
 /// 拉起锁超过这么久没释放视为陈旧（拉起方崩溃残留），由后来者接管。
 pub const LOCK_STALE_SECONDS: f64 = 20.0;
+/// 自动拉起的开关名：唯一出处，别处的文案（如 NO_INSTANCE）从这里取，改名不用同步。
+pub const SWITCH_ENV: &str = "DBGMCP_AUTOSTART_GUI";
+/// 自动拉起日志的文件名：唯一出处，同上（票 03 消跨模块泄漏）。
+pub const LOG_FILE_NAME: &str = "gui-autostart.log";
 /// 等待实例就绪（发现文件出现）的上限。
 pub const READY_TIMEOUT: f64 = 15.0;
 /// 等就绪的轮询周期。
@@ -374,7 +378,7 @@ pub enum Outcome {
 /// 实例没起来也照样释放锁并记日志，不阻塞调用方太久（时钟可注入时是零等待）。
 pub fn maybe_autostart(config: &Config) -> Outcome {
     // 第一步：开关。
-    if !enabled_from((config.env)("DBGMCP_AUTOSTART_GUI").as_deref()) {
+    if !enabled_from((config.env)(SWITCH_ENV).as_deref()) {
         return Outcome::Disabled;
     }
     // 第二步：实例发现文件的槽位里已有活着实例（任一实例存活即算）。
@@ -402,7 +406,7 @@ pub fn maybe_autostart(config: &Config) -> Outcome {
         Some(custom) if !custom.trim().is_empty() => split_command(custom),
         _ => default_command(),
     };
-    let log_path = config.log_dir.join("gui-autostart.log");
+    let log_path = config.log_dir.join(LOG_FILE_NAME);
     match (config.launch)(&command, &log_path) {
         Ok(pid) => {
             log_line(
@@ -444,7 +448,7 @@ pub fn maybe_autostart(config: &Config) -> Outcome {
 /// 往 `gui-autostart.log` 追加一行带时间戳的记录；写不进去就吞掉，绝不影响服务。
 pub fn log_line(log_dir: &Path, message: &str) {
     use std::io::Write;
-    let path = log_dir.join("gui-autostart.log");
+    let path = log_dir.join(LOG_FILE_NAME);
     let _ = std::fs::create_dir_all(log_dir);
     let now = jiff::ZonedDateTime::now();
     let timestamp = format!(

@@ -9,7 +9,7 @@ use dbg_core::osc::{FrameMemory, Pattern, WaitMachine, WaitOutcome};
 use rmcp::model::ErrorData as McpError;
 use serde_json::{Value, json};
 
-use crate::{DebugPortMcp, GuiPageId, NO_INSTANCE};
+use crate::{DebugPortMcp, GuiPageId, call_with_rebind, rebind::CallFailure};
 
 /// 等待循环每轮 recv 的时限（秒），也是拨表的步距（旧版 0.5s recv + 0.05s 睡）。
 const POLL_SLICE: f64 = 0.1;
@@ -36,16 +36,8 @@ impl DebugPortMcp {
     }
 
     /// 原始增量读一段（不清洗：状态机要的是带 OSC 标记的原文）。
-    /// 连接层失败（实例换了）时重绑一次再用新客户端重试本轮读取。
+    /// 连接层失败（实例换了）时经带重绑的入口（票 03）重绑一次再重试本轮读取。
     pub(crate) async fn recv_raw(&self, page: &str, timeout: f64) -> Result<String, McpError> {
-        // 没连着先试着重扫（实例可能后来才起来），再读。
-        let client = match self.current_client().await {
-            Some(client) => client,
-            None => self
-                .rebind()
-                .await
-                .ok_or_else(|| McpError::internal_error(NO_INSTANCE, None))?,
-        };
         let params = dbg_core::wire::RecvParams {
             page: page.to_owned(),
             max_bytes: 65536,
@@ -53,20 +45,23 @@ impl DebugPortMcp {
             peek: false,
             clean: false,
         };
-        let result = match client.recv(params.clone()).await {
-            Ok(result) => result,
-            Err(reason) if reason == dbg_app::client::core_gone().error.unwrap_or_default() => {
-                let client = self
-                    .rebind()
-                    .await
-                    .ok_or_else(|| McpError::internal_error(reason, None))?;
-                client
-                    .recv(params)
-                    .await
-                    .map_err(|reason| McpError::internal_error(reason, None))?
-            }
-            Err(reason) => return Err(McpError::internal_error(reason, None)),
-        };
+        let result = call_with_rebind(
+            self.current_client(),
+            || self.rebind(),
+            |client| {
+                let params = params.clone();
+                async move {
+                    client.recv(params).await.map_err(|error| match error {
+                        dbg_app::client::RecvError::CoreGone(reason) => {
+                            CallFailure::ConnectionLost(reason)
+                        }
+                        dbg_app::client::RecvError::Reason(reason) => CallFailure::Business(reason),
+                    })
+                }
+            },
+        )
+        .await
+        .map_err(crate::rebind_outcome_to_error)?;
         Ok(result.text)
     }
 

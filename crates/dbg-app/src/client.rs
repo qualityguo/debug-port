@@ -146,7 +146,7 @@ impl LocalClient {
     /// 等在核心那边：新数据一到马上回答，不再轮询。回答在等待窗口里分批要，
     /// 每批留出调用超时的余地。核心拒绝了（页面不存在之类）回来的是原因，不
     /// panic：调用方多半是 MCP 服务，panic 了这次调用就永远没有回答。
-    pub async fn recv(&self, params: RecvParams) -> Result<RecvResult, String> {
+    pub async fn recv(&self, params: RecvParams) -> Result<RecvResult, RecvError> {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs_f64(params.timeout.max(0.0));
         loop {
@@ -162,12 +162,20 @@ impl LocalClient {
                     result: Some(result),
                     ..
                 } => result,
+                // 连接层失败按错误码判别，不比文案（票 03）。
+                response if is_core_gone(&response) => {
+                    return Err(RecvError::CoreGone(
+                        response.error.unwrap_or_else(|| "核心没说原因".to_owned()),
+                    ));
+                }
                 Response { error, .. } => {
-                    return Err(error.unwrap_or_else(|| "核心没说原因".to_owned()));
+                    return Err(RecvError::Reason(
+                        error.unwrap_or_else(|| "核心没说原因".to_owned()),
+                    ));
                 }
             };
             let result: RecvResult = serde_json::from_value(result)
-                .map_err(|error| format!("核心的 recv 回答看不懂：{error}"))?;
+                .map_err(|error| RecvError::Reason(format!("核心的 recv 回答看不懂：{error}")))?;
             if result.bytes > 0 || tokio::time::Instant::now() >= deadline {
                 return Ok(result);
             }
@@ -175,10 +183,38 @@ impl LocalClient {
     }
 }
 
-/// 连不上或者等不到回答时替核心给的回答。
+/// 连接层失败的错误码（[`crate::wire::CODE_CORE_GONE`]）的再出口：客户端比码
+/// 不比文案（票 03）。
+pub fn is_core_gone(response: &Response) -> bool {
+    response.code.as_deref() == Some(dbg_core::wire::CODE_CORE_GONE)
+}
+
+/// 连不上或者等不到回答时替核心给的回答。带结构标志（错误码），调用方比码
+/// 判别，不比文案。
 pub fn core_gone() -> Response {
-    Response::error(
+    let mut response = Response::error(
         None,
         "本地接口没有回答，实例可能已经退出。请重新运行 debug-port。",
-    )
+    );
+    response.code = Some(dbg_core::wire::CODE_CORE_GONE.to_owned());
+    response
+}
+
+/// `recv` 失败的两条出路（票 03 的枚举适配器）：连接层失败值得重绑重试，
+/// 业务失败是核心的正常回答，重试无意义。
+#[derive(Debug, Clone, PartialEq)]
+pub enum RecvError {
+    /// 连接层失败（实例不在、连接断），原因照旧带给 agent。
+    CoreGone(String),
+    /// 核心正常回答的错误（页面不存在之类）。
+    Reason(String),
+}
+
+impl RecvError {
+    /// 给 agent 的原因（两种失败都带话）。
+    pub fn reason(&self) -> &str {
+        match self {
+            RecvError::CoreGone(reason) | RecvError::Reason(reason) => reason,
+        }
+    }
 }
