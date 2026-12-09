@@ -37,6 +37,10 @@ const FONT_FAMILY = 'Consolas, "Cascadia Mono", "Courier New", monospace'
 const FONT_SIZE = 15
 // 拖动窗口停下 150 毫秒后才重算行列（旧版 RESIZE_DELAY_MS）。
 const RESIZE_DELAY_MS = 150
+// 回显匹配的空闲冲刷（票 03 评审修复）：输出停了 150 毫秒就把攒着的半截
+// 原样上屏——量级取与合并窗口同档的短空闲，比人眼的等待感短，比拆拍间隙
+// （同拍连发的两 chunk 间隔）宽。
+const ECHO_IDLE_MS = 150
 // 页面状态还没有事件广播（票 19）：已打开的页面按秒轮询 pages，
 // 远端断开、串口拔出这些「核心自己知道」的变化才能到界面上。
 const POLL_MS = 1000
@@ -258,9 +262,25 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     // 核心来的字符先过回显匹配（票 03）：命中的整段包好颜色码再交给终端，
     // 失配静默降级原样，绝不阻断显示。颜色码只进 xterm 显示——统计在这里
     // 之前（connection.stats 吃的是原始帧）、记录在核心（scrub），都不经过它。
+    // 每次 feed 后重摆空闲定时器：流停 150ms 就把攒着的半截原样上屏（评审
+    // 修复——超窗只在下一拍判定，流停了攒着的半截会一直押着不显示）。
+    let echoIdle: ReturnType<typeof setTimeout> | null = null
+    const armEchoIdle = () => {
+      if (echoIdle !== null) {
+        clearTimeout(echoIdle)
+      }
+      echoIdle = setTimeout(() => {
+        echoIdle = null
+        const rest = matcher.flushIdle()
+        if (rest !== '') {
+          terminal.write(rest)
+        }
+      }, ECHO_IDLE_MS)
+    }
     connection.onOutput = (text) => {
       setEverData(true)
       terminal.write(matcher.feed(text, Date.now()))
+      armEchoIdle()
     }
     // 清屏帧：核心那半边的屏幕被清了（clear_screen 或换目标重开），
     // 界面这半边跟着清——人和 AI 看到同一份；重连同目标没有清屏帧，画面保留。
@@ -361,6 +381,9 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     return () => {
       if (resizeTimer !== null) {
         clearTimeout(resizeTimer)
+      }
+      if (echoIdle !== null) {
+        clearTimeout(echoIdle)
       }
       observer.disconnect()
       clearInterval(poll)

@@ -89,6 +89,36 @@ describe('EchoMatcher', () => {
     // 预算吃满本次匹配已废，后面的回显不着色。
     expect(matcher.feed('aaaaa', 0)).toBe('aaaaa')
   })
+
+  it('流停了空闲冲刷：攒着的半截原样上屏，匹配状态清干净，新输出从头再对', () => {
+    const matcher = new EchoMatcher()
+    matcher.setPending('ls -la', 0, SGR)
+    // 半截回显之后流停了：没有下一拍 feed 可言，调用方的空闲定时器来冲。
+    expect(matcher.feed('ls ', 0)).toBe('')
+    expect(matcher.flushIdle()).toBe('ls ')
+    // 匹配状态已清：同样的文本接着来也不着色（显示不受任何影响）。
+    expect(matcher.feed('-la', 1)).toBe('-la')
+    // 新事件来了从头记：整段照常包色（干净重来）。
+    matcher.setPending('ls -la', 10, SGR)
+    expect(matcher.feed('ls -la', 10)).toBe(cyan('ls -la'))
+  })
+
+  it('空闲冲刷时没攒半截就什么都不交：慢端的头一拍照常等、照常着色', () => {
+    const matcher = new EchoMatcher()
+    matcher.setPending('slow', 0, SGR)
+    // 一拍回显都还没来：冲了个寂寞，什么都不动（时间窗还管着这段）。
+    expect(matcher.flushIdle()).toBe('')
+    expect(matcher.feed('slow', 100)).toBe(cyan('slow'))
+  })
+
+  it('连发覆盖留下的旧半截也归空闲冲刷管：流停了原样交出', () => {
+    const matcher = new EchoMatcher()
+    matcher.setPending('one', 0, SGR)
+    matcher.feed('o', 0)
+    // 第二条覆盖：旧的 'o' 进 orphan 等下一拍补交，可下一拍没来。
+    matcher.setPending('two', 1, SGR)
+    expect(matcher.flushIdle()).toBe('o')
+  })
 })
 
 describe('sgrFromColor', () => {
