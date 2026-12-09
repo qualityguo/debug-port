@@ -91,3 +91,36 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
     )
   })
 })
+
+describe('等宽栈一致性（票 ui-polish/04：探针、xterm 构造、.terminal 三处对齐）', () => {
+  // 等宽栈有两份字面量：TerminalPage 的 FONT_FAMILY（格子探针与 xterm 构造
+  // 用它）与 App.css 的 .terminal font-family（终端区的继承底）。两处差一个
+  // 字，探针量出的格子就不再是 xterm 画出来的格子，行列换算跟着歪。照本文件
+  // 的源文本检查缝钉住：两份栈剥掉引号、逐族一致。观感本身归人工。
+  const families = (stack: string): string[] =>
+    stack
+      .replace(/['"]/g, '')
+      .split(',')
+      .map((family) => family.trim())
+
+  it('TerminalPage 的 FONT_FAMILY 与 App.css 的 .terminal font-family 一字不差', () => {
+    const declared = readSrc('shell/TerminalPage.tsx').match(/^const FONT_FAMILY = '(.+)'$/m)?.[1]
+    expect(declared, 'TerminalPage.tsx 里找不到 FONT_FAMILY 字面量').toBeDefined()
+    const css = ruleBody('App.css', '.terminal').match(/font-family\s*:\s*([^;]+);/)?.[1]
+    expect(css, 'App.css 的 .terminal 里找不到 font-family').toBeDefined()
+    expect(families(css!)).toEqual(families(declared!))
+  })
+
+  it('期望值独立字面量防恒真：栈就是票面那六族（不含旧栈的 Courier New）', () => {
+    const declared = readSrc('shell/TerminalPage.tsx').match(/^const FONT_FAMILY = '(.+)'$/m)?.[1]
+    expect(families(declared!)).toEqual([
+      'ui-monospace',
+      'Cascadia Mono',
+      'JetBrains Mono',
+      'Consolas',
+      'Noto Sans Mono CJK SC',
+      'monospace',
+    ])
+    expect(families(declared!)).not.toContain('Courier New')
+  })
+})
