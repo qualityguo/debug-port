@@ -8,6 +8,7 @@ import { pageKindOf, resolveSelection } from './pageArea'
 function page(id: string, plugin: string): PageInfo {
   return {
     id,
+    key: 1,
     title: '页面',
     plugin,
     connected: false,

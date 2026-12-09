@@ -693,6 +693,8 @@ impl PageSession {
         };
         PageInfo {
             id,
+            // 稳定 key（票 reorder-stable-identity/01）：会话自己的，随页面信息下发。
+            key: self.key.0,
             title: self.title.clone(),
             plugin: plugin.to_owned(),
             connected,

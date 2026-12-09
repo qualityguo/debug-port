@@ -178,6 +178,165 @@ async fn reorder_pages_rejects_a_bad_target_and_a_missing_page() {
     fixture.instance.shutdown().await;
 }
 
+// ---- 页面的稳定 key（票 reorder-stable-identity/01）：创建时分、会话存活期间不变 ----
+
+#[tokio::test]
+async fn reorder_keeps_the_stable_keys_with_their_sessions() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+
+    // 起手两页各有各的稳定 key（从 1 依次分，都是正数）。
+    let before = pages(&client).await;
+    let keys_before = key_of_title(&before);
+    assert_eq!(keys_before.len(), 2);
+    assert!(
+        before.iter().all(|page| page.key > 0),
+        "稳定 key 从 1 起，不该有 0"
+    );
+
+    // 换位：key 跟着会话走，不跟位置走；位置引用照旧按新位置重算（gui:N 不动）。
+    call(
+        &client,
+        "reorder_pages",
+        json!({ "page": "gui:1", "to": 0 }),
+    )
+    .await;
+    let after = pages(&client).await;
+    assert_eq!(
+        key_of_title(&after),
+        keys_before,
+        "换位前后每页的稳定 key 原样（标题↔key 对应不变）"
+    );
+    assert_eq!(after[0].id, "gui:0", "位置引用语义一字不动");
+    assert_eq!(after[0].title, "终端 2", "挪上来的是原来第二条");
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_page_takes_a_key_nobody_has_used() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+
+    // 连开两张：key 只往前分，谁都拿不到已经分出去的号。
+    let before = pages(&client).await;
+    let mut used: Vec<u32> = before.iter().map(|page| page.key).collect();
+    used.sort();
+
+    call(&client, "new_page", json!({ "plugin": "send_receive" })).await;
+    call(&client, "new_page", json!({ "plugin": "terminal" })).await;
+
+    let after = pages(&client).await;
+    let highest = used.last().copied().unwrap();
+    for page in &after[used.len()..] {
+        assert!(
+            !used.contains(&page.key),
+            "新页「{}」的 key {} 没被用过",
+            page.title,
+            page.key
+        );
+        assert!(
+            page.key > highest,
+            "新页的 key 只往前走，不小于 {}",
+            highest
+        );
+    }
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_closed_pages_key_is_not_recycled() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+
+    let before = pages(&client).await;
+    let highest = before.iter().map(|page| page.key).max().unwrap();
+    let closed_key = before[1].key;
+
+    // 关掉第二条（gui:1）：它的 key 跟着会话一起没。
+    call(&client, "close_page", json!({ "page": "gui:1" })).await;
+    let mid = pages(&client).await;
+    assert_eq!(mid.len(), 1);
+    assert!(
+        !mid.iter().any(|page| page.key == closed_key),
+        "关掉的 key {} 不该出现在清单里",
+        closed_key
+    );
+
+    // 再开一张：拿的是没用过的新号，不是刚关掉的那个。
+    call(&client, "new_page", json!({ "plugin": "send_receive" })).await;
+    let after = pages(&client).await;
+    let fresh = after.last().unwrap();
+    assert!(
+        fresh.key > highest,
+        "新页的 key {} 该比关页前最大的 {} 更靠后（不回收）",
+        fresh.key,
+        highest
+    );
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn pages_changed_carries_the_same_keys_as_the_listing() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+    // 事件从另一个不调方法的外壳看（先例：事件走在回答前后都不漏）。
+    let watcher = fixture.client().await;
+
+    // 新建一张：事件带的整表和 pages 清单 key 一一对应。
+    call(&client, "new_page", json!({ "plugin": "send_receive" })).await;
+    let event = match next_event(&watcher).await {
+        CoreEvent::PagesChanged { pages } => pages,
+        other => panic!("等的是 pages_changed，来的是 {other:?}"),
+    };
+    let listed = pages(&client).await;
+    assert_eq!(event.len(), listed.len(), "整表一张不差");
+    for (from_event, from_list) in event.iter().zip(&listed) {
+        assert_eq!(
+            from_event.id, from_list.id,
+            "同一页（{}）",
+            from_event.title
+        );
+        assert_eq!(from_event.key, from_list.key, "事件和清单里的 key 对得上");
+    }
+    let mut keys: Vec<u32> = event.iter().map(|page| page.key).collect();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), event.len(), "key 互不相同，一一对应");
+
+    // 排序之后：事件里的 key 仍跟着各自的标题走。
+    call(
+        &client,
+        "reorder_pages",
+        json!({ "page": "gui:2", "to": 0 }),
+    )
+    .await;
+    let event = match next_event(&watcher).await {
+        CoreEvent::PagesChanged { pages } => pages,
+        other => panic!("等的是 pages_changed，来的是 {other:?}"),
+    };
+    let listed = pages(&client).await;
+    assert_eq!(
+        key_of_title(&event),
+        key_of_title(&listed),
+        "排序事件里 key 跟标题对得上"
+    );
+
+    fixture.instance.shutdown().await;
+}
+
+/// 每页的「标题 → 稳定 key」对子，按标题排：对应关系跟人走，不跟位置走。
+fn key_of_title(list: &[PageInfo]) -> Vec<(String, u32)> {
+    let mut pairs: Vec<(String, u32)> = list
+        .iter()
+        .map(|page| (page.title.clone(), page.key))
+        .collect();
+    pairs.sort();
+    pairs
+}
+
 // ---- 页面清单事件：新建、关闭、排序、连接三态的变化整表推给外壳 ----
 
 /// 等核心推来的下一个事件。
@@ -309,6 +468,55 @@ async fn a_restart_rebuilds_the_pages_from_settings_tabs() {
     // 命名计数接着存下的标题走：再开一条终端页叫终端 2，不是终端。
     let created = call(&client, "new_page", json!({ "plugin": "terminal" })).await;
     assert_eq!(created["title"], "终端 2", "命名接着恢复的页面往下数");
+
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_restart_hands_out_fresh_keys_to_the_rebuilt_pages() {
+    // 重启拿全新 key（票 reorder-stable-identity/01）：身份是会话的，不跨重启。
+    // 安排：上次关掉了第一页，关页前位置 0、1 上的 key 是 2、3；重建出的三张
+    // 页面从 1 重新分，位置 0、1 上的 key 不再是 2、3——不是接着上次的号。
+    let path = write_tabs_settings(json!({
+        "keys": ["send_receive", "terminal", "send_receive"],
+        "titles": ["收发", "终端", "收发 2"],
+        "current": 1,
+    }));
+    let instance = start_with_settings(path.clone()).await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(client.call("ping", json!({})).await.ok);
+
+    // 关掉第一页：剩下的两张在位置 0、1，key 是 2、3。
+    let before = pages(&client).await;
+    assert_eq!(
+        before.iter().map(|page| page.key).collect::<Vec<_>>(),
+        [1, 2, 3],
+        "三张页面从 1 依次分"
+    );
+    call(&client, "close_page", json!({ "page": "gui:0" })).await;
+    let remaining = pages(&client).await;
+    let keys_before_restart: Vec<u32> = remaining.iter().map(|page| page.key).collect();
+    assert_eq!(keys_before_restart, vec![2, 3], "位置 0、1 上的 key");
+
+    instance.shutdown().await;
+
+    // 重启：settings 还是三张，重建出来的会话从 1 重新分 key。
+    let instance = start_with_settings(path).await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(client.call("ping", json!({})).await.ok);
+
+    let rebuilt = pages(&client).await;
+    let keys_after: Vec<u32> = rebuilt.iter().map(|page| page.key).collect();
+    assert_eq!(keys_after, vec![1, 2, 3], "重建的页面重新分配 key");
+    assert_ne!(
+        keys_after[..2],
+        keys_before_restart[..],
+        "重建的 key 不接着重启前的号走：全新分配"
+    );
 
     instance.shutdown().await;
 }
