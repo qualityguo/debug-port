@@ -31,7 +31,7 @@ import {
   STOP_BITS,
 } from './serialOptions'
 import { parseSshPort, unifyNewlines } from './terminalForm'
-import { gridFromViewport, xtermCellHeight } from './termGrid'
+import { gridFromContentBox, xtermCellHeight } from './termGrid'
 import { terminalTheme } from './terminalTheme'
 
 // 和 xterm 实例一致的字体与行高（票 ui-polish/04）：行列换算、格子探针都用它。
@@ -95,17 +95,15 @@ function measureCell(): { width: number; height: number } {
   }
 }
 
-/** 容器内容盒换算行列：衬垫（.terminal 的 10px 呼吸感）不算格子，量不到
- *  内容尺寸时兜底 80×24（隐藏槽位量出来是 0）。 */
+/** 容器内容盒换算行列：衬垫（.terminal 的 10px 呼吸感）不算格子。量不到内容
+ *  尺寸（宽或高 ≤10px：隐藏槽位量出来是 0、窗口拖得太小）返回 null——
+ *  「不可量则不动」，调用方保持当前行列：不 resize、不发 set_term_size
+ *  （评审修复恢复的旧守卫口径，issue term-hidden-resize/01）。 */
 function gridForHost(host: HTMLElement, cell: { width: number; height: number }) {
   const style = getComputedStyle(host)
   const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
   const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
-  const width = host.clientWidth - padX
-  const height = host.clientHeight - padY
-  return width > 10 && height > 10
-    ? gridFromViewport(width, height, cell.width, cell.height)
-    : { cols: 80, rows: 24 }
+  return gridFromContentBox(host.clientWidth, host.clientHeight, padX, padY, cell.width, cell.height)
 }
 
 /** 当前生效主题的 AI 回显色折成 SGR 参数：档配在 App.css 的主题变量块
@@ -286,11 +284,13 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     const connection = new CoreConnection({ host: window.location.host, token })
     connectionRef.current = connection
 
-    // 行列起步就是页面的真实大小（量不到的兜底 80×24），报给核心；
-    // SSH 时核心会把它同步给远端伪终端。行列从内容盒起算（衬垫不算格子，
-    // 黑屏四边留的呼吸感是真的——票 ui-polish/04）。
+    // 行列起步就是页面的真实大小；量不到内容尺寸（≤10px）就「不可量则不动」：
+    // xterm 落在兜底 80×24、核心先不报，等量得到的那一拍（ResizeObserver）再
+    // 报真值。行列从内容盒起算（衬垫不算格子，黑屏四边留的呼吸感是真的——
+    // 票 ui-polish/04）。
     const cell = measureCell()
-    const startGrid = gridForHost(host.current, cell)
+    const measured = gridForHost(host.current, cell)
+    const startGrid = measured ?? { cols: 80, rows: 24 }
     const terminal = new Terminal({
       cols: startGrid.cols,
       rows: startGrid.rows,
@@ -307,7 +307,11 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     })
     terminal.open(host.current)
     terminalRef.current = terminal
-    void connection.call('set_term_size', { page: pageId(), ...startGrid })
+    // 量得到才报起步行列（不可量则不动：≤10px 的 80×24 是 xterm 的显示兜底，
+    // 不是报给核心的行列——评审修复）；SSH 时核心会把它同步给远端伪终端。
+    if (measured !== null) {
+      void connection.call('set_term_size', { page: pageId(), ...startGrid })
+    }
 
     // 中途切主题（系统深浅色翻转、核心的 theme 偏好变了都落在 data-theme 上）
     // 时把 xterm 的主题重灌一遍：色值是构造时现读的，不跟着翻就留在旧档。
@@ -444,7 +448,10 @@ export function TerminalPage({ page, token, active, notify }: Props) {
           return
         }
         const next = gridForHost(host.current, cell)
-        if (next.cols !== terminal.cols || next.rows !== terminal.rows) {
+        // 量不到内容尺寸（≤10px）不动：行列保持切走前的值、不上报——xterm 和
+        // 远端 pty 都不被缩（「不可量则不动」，issue 01 的旧守卫口径）；量得出
+        // 且行列有变才落到新行列。
+        if (next !== null && (next.cols !== terminal.cols || next.rows !== terminal.rows)) {
           terminal.resize(next.cols, next.rows)
           void connection.call('set_term_size', { page: pageId(), ...next })
         }
