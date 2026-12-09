@@ -4,7 +4,8 @@
 //! Origin 的裸 WebSocket 去打（浏览器必带 Origin，`access.rs` 校验过同源）。
 //! 板子那一头是接缝 4 的伪终端对：核心真把字节写出去，事件才算落页。
 
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dbg_app::client::LocalClient;
 use dbg_app::{
@@ -123,6 +124,36 @@ async fn next_ai_input(observer: &LocalClient) -> CoreEvent {
     })
     .await
     .expect("等不到 ai_input 事件")
+}
+
+/// 一条测试自己的临时目录：不碰真实的用户文件，测试之间也不抢路径。
+fn temp_dir(prefix: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "debug-port-aiv06-{prefix}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// 轮询文件内容直到 `predicate` 成立。写盘是实时追加的，条件一直不成立就是行为坏了。
+async fn wait_for_file(path: &Path, what: &str, mut predicate: impl FnMut(&str) -> bool) -> String {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if predicate(&text) {
+            return text;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "文件一直没等到：{what}，现在是 {text:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]
@@ -333,4 +364,150 @@ async fn send_receive_page_send_announces_too() {
     }
 
     instance.shutdown().await;
+}
+
+// ---- 记录文件的 `[AI] ` 前缀段（票 ai-input-visibility/06）----
+
+/// AI 的 send 落页且终端页开着记录：记录文件里 AI 发送的文本以 `[AI] ` 前缀
+/// 单独成段，随后的回显不带前缀——记录里分得清「谁打的」。
+#[tokio::test]
+async fn ai_send_writes_an_ai_prefix_segment_into_the_terminal_record() {
+    let fixture = start().await;
+    let actor = fixture.client().await;
+    let dir = temp_dir("prefix");
+    let path = dir.join("terminal.log");
+
+    call(
+        &actor,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &actor,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "log" }),
+    )
+    .await;
+
+    // AI send 真落到页面（板子收到含补的回车）：同一拍 `[AI] ` 段就该在文件里。
+    call(
+        &actor,
+        "send",
+        json!({ "page": "gui:0", "text": "echo hi", "append_newline": true }),
+    )
+    .await;
+    assert_eq!(fixture.board_received(8).await, b"echo hi\r");
+    let text = wait_for_file(&path, "[AI] 段落盘", |t| t.contains("[AI] echo hi")).await;
+    assert_eq!(
+        text.lines().next(),
+        Some("[AI] echo hi"),
+        "前缀段成段在前：{text:?}"
+    );
+
+    // 板子把命令回显回来（pty 的回显是板子→核心的字节）：落在前缀段后面，
+    // 自己不带前缀。
+    fixture.serial_board.write(b"echo hi\r\n").unwrap();
+    let text = wait_for_file(&path, "回显落盘", |t| t.lines().any(|l| l == "echo hi")).await;
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("[AI] echo hi"), "{text:?}");
+    assert_eq!(lines.next(), Some("echo hi"), "回显不带前缀：{text:?}");
+
+    std::fs::remove_dir_all(&dir).ok();
+    fixture.instance.shutdown().await;
+}
+
+/// 人的键入不带前缀：界面外壳写入帧打出的字，经板子回显落进记录的只有
+/// scrub 后的可读文本，没有 `[AI] ` 段——前缀只认 AI 的 send。
+#[tokio::test]
+async fn human_typing_leaves_no_ai_prefix_in_the_terminal_record() {
+    let fixture = start().await;
+    let actor = fixture.client().await;
+    let mut ui = fixture.ui_client().await;
+    let dir = temp_dir("human");
+    let path = dir.join("terminal.log");
+
+    call(
+        &actor,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &actor,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "log" }),
+    )
+    .await;
+
+    // 人键入「typed」（界面外壳的写入帧），板子把它回显回来：
+    // 可读文本落盘，但没有前缀段。
+    ui.send(WsMessage::binary(
+        Frame::Write {
+            page: PageId(1),
+            data: b"typed".to_vec().into(),
+        }
+        .encode(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(fixture.board_received(5).await, b"typed");
+    fixture.serial_board.write(b"typed\r\n").unwrap();
+    let text = wait_for_file(&path, "人的回显落盘", |t| {
+        t.lines().any(|l| l == "typed")
+    })
+    .await;
+    assert!(!text.contains("[AI]"), "人的键入没有前缀段：{text:?}");
+
+    std::fs::remove_dir_all(&dir).ok();
+    fixture.instance.shutdown().await;
+}
+
+/// 关了记录，AI 的 send 照常落页但什么都不写：文件停在关记录那一刻的样子。
+#[tokio::test]
+async fn sends_after_recording_stops_write_nothing_to_the_file() {
+    let fixture = start().await;
+    let actor = fixture.client().await;
+    let dir = temp_dir("stopped");
+    let path = dir.join("terminal.log");
+
+    call(
+        &actor,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &actor,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "log" }),
+    )
+    .await;
+    call(
+        &actor,
+        "send",
+        json!({ "page": "gui:0", "text": "while on", "append_newline": true }),
+    )
+    .await;
+    assert_eq!(fixture.board_received(9).await, b"while on\r");
+    let before = wait_for_file(&path, "开记录时落盘", |t| t.contains("[AI] while on")).await;
+
+    // 关记录之后 AI 再发：字节照常到板子，文件一个字节都不动。
+    call(&actor, "record", json!({ "page": "gui:0", "on": false })).await;
+    call(
+        &actor,
+        "send",
+        json!({ "page": "gui:0", "text": "after stop", "append_newline": true }),
+    )
+    .await;
+    assert_eq!(fixture.board_received(11).await, b"after stop\r");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        before,
+        "关记录后不再追加"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+    fixture.instance.shutdown().await;
 }
