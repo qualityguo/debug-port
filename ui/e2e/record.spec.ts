@@ -19,7 +19,7 @@ const rowsText = async (shell: Shell): Promise<string> =>
 /** 等页面连接到「已打开」。 */
 async function waitOpen(shell: Shell): Promise<void> {
   await expect(shell.page.locator('.status')).toHaveText('已连接')
-  await expect(shell.page.locator('.term-state')).toHaveText('● 已打开', { timeout: 20_000 })
+  await expect(shell.page.locator('.term-state')).toHaveText('已打开', { timeout: 20_000 })
 }
 
 /** 造一个装测试文件的临时目录，跑完收掉（场景体在里面跑）。 */

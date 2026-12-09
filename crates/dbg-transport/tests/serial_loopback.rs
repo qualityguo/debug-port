@@ -1,5 +1,6 @@
 //! 串口连接的回环（接缝 4）。伪终端对的从端当串口设备，主端当板子那一头。
 
+use dbg_transport::serial::{SerialPortInfo, sort_naturally};
 use dbg_transport::testutil::{PtyPair, WAIT};
 use dbg_transport::{
     ConnectError, DataBits, Event, FlowControl, Parity, SerialSpec, Spec, StopBits, open,
@@ -200,4 +201,99 @@ fn enumerating_ports_gives_usable_names_and_an_empty_list_on_a_portless_machine(
             assert!(!description.is_empty(), "描述要么不给，要么就是非空的");
         }
     }
+}
+
+/// 自然排序（票 02）：设备名按数字/非数字段切开逐段比，数字段按数值——
+/// 字典序会把 S10 排到 S2 前面，自然序不该这样。非数字段（ACM/S/USB）
+/// 按字典序各自成序，名字里的 `/dev/` 前缀先按字典序比掉。
+#[test]
+fn shuffled_port_list_comes_back_in_natural_order() {
+    let mut ports: Vec<_> = [
+        "/dev/ttyS0",
+        "/dev/ttyS1",
+        "/dev/ttyS10",
+        "/dev/ttyS2",
+        "/dev/ttyACM0",
+        "/dev/ttyUSB3",
+    ]
+    .into_iter()
+    .map(|name| SerialPortInfo {
+        port: name.into(),
+        description: None,
+    })
+    .collect();
+    // 确定性地乱一把：既不是字典序也不是自然序，排完都该到各自的位上。
+    ports.reverse();
+
+    sort_naturally(&mut ports);
+
+    let names: Vec<&str> = ports.iter().map(|info| info.port.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "/dev/ttyACM0",
+            "/dev/ttyS0",
+            "/dev/ttyS1",
+            "/dev/ttyS2",
+            "/dev/ttyS10",
+            "/dev/ttyUSB3",
+        ]
+    );
+}
+
+/// 多数字段的名字逐段按数值比：`2.10` 在 `2.5` 后面（字典序正好反过来），
+/// 第二段没比出胜负就继续比前面的段（`10.1` 整个排在 `2.x` 后面）。
+#[test]
+fn number_fields_compare_by_value_across_the_whole_name() {
+    let mut ports: Vec<_> = ["/dev/ttyUSB2.5", "/dev/ttyUSB10.1", "/dev/ttyUSB2.10"]
+        .into_iter()
+        .map(|name| SerialPortInfo {
+            port: name.into(),
+            description: None,
+        })
+        .collect();
+    ports.reverse();
+
+    sort_naturally(&mut ports);
+
+    let names: Vec<&str> = ports.iter().map(|info| info.port.as_str()).collect();
+    assert_eq!(
+        names,
+        ["/dev/ttyUSB2.5", "/dev/ttyUSB2.10", "/dev/ttyUSB10.1"]
+    );
+}
+
+/// 排序键只有设备名：描述换个说法不改变名次；同名两条（枚举不该给出）
+/// 排完保持进来的先后——排序是稳定的，先后不靠描述来分。
+#[test]
+fn sorting_keys_on_the_name_only_and_keeps_same_name_order_stable() {
+    let mut ports = vec![
+        SerialPortInfo {
+            port: "/dev/ttyUSB3".into(),
+            description: Some("zzz".into()),
+        },
+        SerialPortInfo {
+            port: "/dev/ttyUSB3".into(),
+            description: Some("aaa".into()),
+        },
+        SerialPortInfo {
+            port: "/dev/ttyACM0".into(),
+            description: Some("zzz".into()),
+        },
+    ];
+
+    sort_naturally(&mut ports);
+
+    let got: Vec<_> = ports
+        .iter()
+        .map(|info| (info.port.as_str(), info.description.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("/dev/ttyACM0", Some("zzz")),
+            ("/dev/ttyUSB3", Some("zzz")),
+            ("/dev/ttyUSB3", Some("aaa")),
+        ]
+    );
 }

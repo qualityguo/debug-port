@@ -30,7 +30,77 @@ pub fn available_ports() -> Vec<SerialPortInfo> {
             description,
         });
     }
+    sort_naturally(&mut ports);
     ports
+}
+
+/// 把清单按设备名的**自然序**排好（票 02）：字典序会把 `ttyS10` 排到 `ttyS2`
+/// 前面，人眼里该是 S0、S1、S2、…、S10。规则是名字按数字/非数字段切开逐段
+/// 比，数字段按数值、非数字段按字典序、段数不同短者在前；描述字段不进排序
+/// 键，同名（枚举不该给出）时保持原来的相对顺序（稳定排序）。
+pub fn sort_naturally(ports: &mut [SerialPortInfo]) {
+    ports.sort_by(|a, b| natural_cmp(&a.port, &b.port));
+}
+
+/// 设备名的一段：数字段存原文，比较时按数值；非数字段按字典序。
+enum Segment {
+    Number(String),
+    Text(String),
+}
+
+/// 设备名的自然序比较：名字按数字/非数字段切开逐段比——数字段按数值比
+/// （`ttyS2` < `ttyS10`），非数字段按字典序；段数不同短者在前。
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    let (a_segments, b_segments) = (segments(a), segments(b));
+    for (x, y) in a_segments.iter().zip(&b_segments) {
+        let ord = match (x, y) {
+            (Segment::Number(x), Segment::Number(y)) => number_cmp(x, y),
+            (Segment::Text(x), Segment::Text(y)) => x.cmp(y),
+            // 同位置一边是数字一边不是：数字在前（与字典序里数字小于字母一致）。
+            (Segment::Number(_), Segment::Text(_)) => Ordering::Less,
+            (Segment::Text(_), Segment::Number(_)) => Ordering::Greater,
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    // 共同的段都相等：段数少的在前（`ttyS` 在 `ttyS2` 前）。
+    a_segments.len().cmp(&b_segments.len())
+}
+
+/// 数字段的数值比较不经 parse：去掉前导零后先比位数、再比剩下的字典序，
+/// 多长的数字串都不会溢出。
+fn number_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let a = a.trim_start_matches('0');
+    let b = b.trim_start_matches('0');
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// 把名字切成数字/非数字段的序列：相邻同类字符并成一段。
+fn segments(name: &str) -> Vec<Segment> {
+    let mut segments = Vec::new();
+    let mut run = String::new();
+    let mut in_number = false;
+    for ch in name.chars() {
+        if ch.is_ascii_digit() != in_number && !run.is_empty() {
+            let text = std::mem::take(&mut run);
+            segments.push(match in_number {
+                true => Segment::Number(text),
+                false => Segment::Text(text),
+            });
+        }
+        in_number = ch.is_ascii_digit();
+        run.push(ch);
+    }
+    if !run.is_empty() {
+        segments.push(match in_number {
+            true => Segment::Number(run),
+            false => Segment::Text(run),
+        });
+    }
+    segments
 }
 
 pub(crate) async fn open(spec: &SerialSpec) -> Result<Connection, ConnectError> {

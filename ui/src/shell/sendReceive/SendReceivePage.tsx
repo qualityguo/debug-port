@@ -18,6 +18,7 @@ import { CoreConnection } from '../../protocol/connection'
 import { FileDialog } from '../FileDialog'
 import { usePageFollow } from '../usePageFollow'
 import {
+  BAUD_RATES,
   DATA_BITS,
   DEFAULT_BAUD,
   DEFAULT_DATA_BITS,
@@ -35,12 +36,14 @@ import {
   parsePort,
   receiveSendText,
   rememberHistory,
+  serialConnectParams,
   serialScanNotice,
   splitRemote,
   splitterFromSettings,
   splitterToSettings,
   trimDisplay,
   type SendBoxEcho,
+  type SerialConnectForm,
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
 
@@ -100,7 +103,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // ---- 连接区的表单状态 ----
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
   const [device, setDevice] = useState('')
-  const [serialParams, setSerialParams] = useState({
+  const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
     stopBits: DEFAULT_STOP_BITS,
@@ -545,8 +548,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
       return
     }
-    // 打开之前先拦非法输入（「非法端口被拦」，拦下的不发请求）。串口没有端口，
-    // 但波特率得是个正整数（旧版波特率框的等价拦截，核心也校验一遍）。
+    // 打开之前先拦非法输入（「非法端口被拦」，拦下的不发请求）。串口没有端口
+    // 输入；波特率自票 03 起是下拉框（选项表本就全合法），文本校验的拦截路
+    // 随自由文本框一起退场。
     let host = remoteHost
     let portValue = 0
     if (connType === 'udp') {
@@ -564,15 +568,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         return
       }
       portValue = parsed
-    }
-    let baudValue = 115200
-    if (connType === 'serial') {
-      const parsed = parseBaudText(serialParams.baud)
-      if (parsed === null) {
-        notify('波特率非法：必须是正整数')
-        return
-      }
-      baudValue = parsed
     }
     // 记忆写回：主机进历史（≤8 条）、端口记着，下次启动表单还是它们。
     // 端口是 TCP 三种的输入（串口没有端口）；UDP 的端口长在远程主机字段里，
@@ -597,11 +592,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       if (device !== '') {
         params.device = device
       }
-      params.baud = baudValue
-      params.data_bits = Number(serialParams.dataBits)
-      params.stop_bits = Number(serialParams.stopBits)
-      params.parity = serialParams.parity
-      params.flow_control = serialParams.flowControl
+      // 五样参数照表单进 connect（票 25）：数值类的换数在 serialConnectParams。
+      Object.assign(params, serialConnectParams(serialParams))
     } else {
       params.host = connType === 'tcp-server' ? listenAddr : host
       params.port = portValue
@@ -963,17 +955,23 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               </datalist>
             </label>
             {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。
-                默认 115200 8N1 无流控（旧版界面的默认值）。 */}
+                默认 115200 8N1 无流控（旧版界面的默认值）。波特率与终端页
+                同源（BAUD_RATES，票 03）——自由文本的界外值不再支持
+                （spec 决定 3 的有意收窄），选项表本就全合法。 */}
             <span className="conn-serial-params">
               <label>
                 波特率{' '}
-                <input
+                <select
                   className="serial-baud"
                   value={serialParams.baud}
                   onChange={(event) =>
                     setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
                   }
-                />
+                >
+                  {BAUD_RATES.map((rate) => (
+                    <option key={rate}>{rate}</option>
+                  ))}
+                </select>
               </label>
               <label>
                 数据位{' '}
@@ -1456,13 +1454,4 @@ function asConnType(label: string): ConnType {
     return label
   }
   return 'serial'
-}
-
-/** 波特率输入的拦法：正整数才算（0 不是波特率；上限归核心的串口打开管）。 */
-function parseBaudText(text: string): number | null {
-  if (!/^\d+$/.test(text)) {
-    return null
-  }
-  const value = Number(text)
-  return value >= 1 ? value : null
 }
