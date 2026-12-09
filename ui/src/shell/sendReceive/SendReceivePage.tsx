@@ -43,6 +43,7 @@ import {
   splitterToSettings,
   trimDisplay,
   type SendBoxEcho,
+  type SerialConnectForm,
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
 
@@ -102,7 +103,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // ---- 连接区的表单状态 ----
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
   const [device, setDevice] = useState('')
-  const [serialParams, setSerialParams] = useState({
+  const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
     stopBits: DEFAULT_STOP_BITS,

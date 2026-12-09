@@ -116,18 +116,34 @@ export function serialScanNotice(previous: number | null, current: number): stri
 }
 
 /**
- * 串口连接参数的组装（票 03）：表单里存的字符串换核心认的那份。数值类
- * （波特率/数据位/停止位）在此 Number 成数，wire 标签（校验/流控）原样。
- * 波特率自票 03 起是下拉框，取值只在 BAUD_RATES 里（自由文本的界外值路径
- * 退场），文本校验随之不需要——非法值核心的 SerialParams::apply 仍会拒。
+ * 串口连接表单的形状：五个控件各存一个字符串（票 03 起波特率是下拉框，取值
+ * 只在 BAUD_RATES 里）。收发页的 useState 与 serialConnectParams 的形参共用
+ * 这一份声明（评审修复：两处各写一遍的内联形状收拢一处）。
  */
-export function serialConnectParams(form: {
+export interface SerialConnectForm {
   baud: string
   dataBits: string
   stopBits: string
   parity: string
   flowControl: string
-}): { baud: number; data_bits: number; stop_bits: number; parity: string; flow_control: string } {
+}
+
+/** 核心认的串口连接参数：数值类换数，wire 标签原样（connect 的五个可选字段）。 */
+export interface SerialConnectParams {
+  baud: number
+  data_bits: number
+  stop_bits: number
+  parity: string
+  flow_control: string
+}
+
+/**
+ * 串口连接参数的组装（票 03）：表单里存的字符串换核心认的那份。数值类
+ * （波特率/数据位/停止位）在此 Number 成数，wire 标签（校验/流控）原样。
+ * 波特率自票 03 起是下拉框，取值只在 BAUD_RATES 里（自由文本的界外值路径
+ * 退场），文本校验随之不需要——非法值核心的 SerialParams::apply 仍会拒。
+ */
+export function serialConnectParams(form: SerialConnectForm): SerialConnectParams {
   return {
     baud: Number(form.baud),
     data_bits: Number(form.dataBits),
