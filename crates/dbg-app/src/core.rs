@@ -862,9 +862,7 @@ impl Core {
         let Some(page) = frame_page_of(&self.pages, key) else {
             return;
         };
-        let frame = Frame::Clear {
-            page: page.into(),
-        };
+        let frame = Frame::Clear { page: page.into() };
         self.shells
             .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
     }
@@ -1663,7 +1661,6 @@ fn pages_signature(pages: &[PageSession]) -> Vec<PageSignatureItem> {
         })
         .collect()
 }
-
 
 /// 页面种类的 key 建出对应种类的页面：`new_page`、恢复、首次默认共用这一份
 /// 对照。未知 key 给不出页面（调用方各按自己的语义报错或跳过）。
