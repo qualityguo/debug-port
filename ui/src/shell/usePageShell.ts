@@ -12,6 +12,30 @@
 // pages 轮询、串口枚举、记录/File 胶水两页貌合神离（一个轮询自留本地
 // info、一个吃 App 的 props；一个下拉枚举、一个定时扫描带提示），盘点后
 // 留在页面里，不硬塞。
+//
+// 「第三遍抄写」的最小接线示例（票 02 验收，评审补进文档注释）——一个新
+// 页面种类只需挂骨架、给差异回调，其余接线全免：
+//
+// ```tsx
+// function MinimalPage({ page, token }: { page: PageInfo; token: string }) {
+//   const connectionRef = useRef<CoreConnection | null>(null)
+//   const { follow, pageId } = usePageShell({
+//     page,
+//     token,
+//     connectionRef,
+//     onPageEvent: (event) => { /* 只收到本页的 ai_input / page_log 等 */ },
+//     ready: (connection) => { /* 连接建好、watchPage 之前的一次性建立 */ },
+//   })
+//   // 页面体里的调用用 pageId() 现查；清单变化由页面自己喂 follow（或等骨架
+//   // 的 pages_changed 快路）。就这么多。
+//   return <pre>{pageId()}</pre>
+// }
+// ```
+//
+// 已知约束的处置（评审修复）：挂载时 `framePage()` 可能还是 null（清单晚到），
+// 原先骨架就此不建连接且无重试。现在连接挂载 effect 依赖 `usePageFollow`
+// 的 `claimed` 反应式信号——清单到达、认领发生时 effect 自然重跑，连接补建；
+// 换位重指不走这条路（claimed 只跃迁一次，换位仍靠 follow 重指，连接不重建）。
 import { useEffect } from 'react'
 import type { PageInfo } from '../generated/PageInfo'
 import type { CoreEvent } from '../generated/CoreEvent'
@@ -43,7 +67,7 @@ export function usePageShell(options: PageShellOptions): {
   framePage: () => number | null
 } {
   const { page, token, connectionRef, enabled = true } = options
-  const { follow, pageId, framePage } = usePageFollow(
+  const { follow, pageId, framePage, claimed } = usePageFollow(
     page,
     () => connectionRef.current,
     options.refollow,
@@ -55,8 +79,12 @@ export function usePageShell(options: PageShellOptions): {
     follow([page])
   })
 
-  // 连接的生命周期只收一次。依赖里没有 page.id（票 reorder-stable-identity/02）：
-  // 换位不重建——重建就丢每读者的状态（终端画面、日志接续）；换位走 follow 重指。
+  // 连接的生命周期只收一次，外加 `claimed`（评审修复）：位置本体是 ref，
+  // 挂载时清单晚到的话 framePage() 是 null，原先就此不建连接且无重试——
+  // 现在清单到达、首次认领发生时 claimed 跃迁，本 effect 自然重跑，连接补建。
+  // 依赖里没有 page.id（票 reorder-stable-identity/02）：换位不重建——重建就
+  // 丢每读者的状态（终端画面、日志接续）；换位走 follow 重指，claimed 不
+  // 跃迁，不在这条路上。
   useEffect(() => {
     if (!enabled) {
       return
@@ -94,7 +122,7 @@ export function usePageShell(options: PageShellOptions): {
       connection.close()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, token])
+  }, [enabled, token, claimed])
 
   return { follow, pageId, framePage }
 }

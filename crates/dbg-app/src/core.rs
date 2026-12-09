@@ -949,7 +949,7 @@ impl Core {
             other => Response::error(id, format!("未知方法: '{other}'({})", METHODS.join("/"))),
         };
         // 收银台：广播先于回答，从这里出。
-        self.settle_and_reply(&before, Some(answer), Some(reply));
+        self.settle_and_reply(&before, answer, reply);
     }
 
     /// 收银台：「改状态 → 算指纹 → 广播 → 回答」的唯一出口。
@@ -957,19 +957,25 @@ impl Core {
     /// 进门时的清单指纹 `before` 与此刻一比，变了就先广播
     /// [`CoreEvent::PagesChanged`]——外壳两头都认次序，但清单以事件为准，事件
     /// 定要走在引起它的回答前面；顺序在这里定死，调用方不用各自记得。之后才发
-    /// 回答。`answer` 为 `None` 是 connect 的扣回答特例：回答已押进
-    /// `pending_connects` 等连接事件，只广播不发。
+    /// 回答。回答只欠不发的（connect 的扣回答特例）走具名出口
+    /// [`Core::settle_only`]。
     fn settle_and_reply(
         &mut self,
         before: &[PageSignatureItem],
-        answer: Option<Response>,
-        reply: Option<oneshot::Sender<Response>>,
+        answer: Response,
+        reply: oneshot::Sender<Response>,
     ) {
+        self.settle_only(before);
+        let _ = reply.send(answer);
+    }
+
+    /// 收银台的「只广播不发回答」出口（评审修复：原来是
+    /// `settle_and_reply(before, None, None)`，两个 `None` 不自解释）。connect
+    /// 的扣回答特例专用：回答已押进 `pending_connects` 等连接事件，这里只负责
+    /// 清单指纹的广播，回答由 [`Core::settle_connects`] 那头发。
+    fn settle_only(&mut self, before: &[PageSignatureItem]) {
         if pages_signature(&self.pages) != before {
             self.broadcast_pages();
-        }
-        if let (Some(answer), Some(reply)) = (answer, reply) {
-            let _ = reply.send(answer);
         }
     }
 
@@ -1259,7 +1265,7 @@ impl Core {
             Ok(params) => params,
             Err(error) => {
                 let answer = Response::error(id, format!("connect 的参数不对：{error}"));
-                self.settle_and_reply(before, Some(answer), Some(reply));
+                self.settle_and_reply(before, answer, reply);
                 return;
             }
         };
@@ -1267,7 +1273,7 @@ impl Core {
             Ok(index) => index,
             Err(error) => {
                 let answer = Response::error(id, error);
-                self.settle_and_reply(before, Some(answer), Some(reply));
+                self.settle_and_reply(before, answer, reply);
                 return;
             }
         };
@@ -1280,24 +1286,24 @@ impl Core {
         match opened {
             Err(error) => {
                 let answer = Response::error(id, error);
-                self.settle_and_reply(before, Some(answer), Some(reply));
+                self.settle_and_reply(before, answer, reply);
             }
             Ok(false) => {
                 // 马上能答的：开关动作已经翻完（关闭、TCP Client 的打开），拿现状回答。
                 let info = self.pages[index].info(params.page.clone());
                 let answer = Response::ok(id, serde_json::to_value(info).unwrap());
-                self.settle_and_reply(before, Some(answer), Some(reply));
+                self.settle_and_reply(before, answer, reply);
             }
             Ok(true) => {
                 // 扣回答：等连接事件（settle_connects 那头答）。三态变化照常
-                // 先广播（收银台的扣回答特例）。
+                // 先广播（收银台的扣回答特例，走具名出口 settle_only）。
                 self.pending_connects.push(PendingConnect {
                     key,
                     id,
                     page_ref: params.page,
                     reply,
                 });
-                self.settle_and_reply(before, None, None);
+                self.settle_only(before);
             }
         }
     }

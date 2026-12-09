@@ -184,7 +184,8 @@ impl LocalClient {
 }
 
 /// 连接层失败的错误码（[`crate::wire::CODE_CORE_GONE`]）的再出口：客户端比码
-/// 不比文案（票 03）。
+/// 不比文案（票 03）。边界一句话（评审写破）：`code` 是外壳合成回答的判别
+/// 标志，核心的 wire 回答恒不带码——带码的回答必出自壳内伪造（`core_gone`）。
 pub fn is_core_gone(response: &Response) -> bool {
     response.code.as_deref() == Some(dbg_core::wire::CODE_CORE_GONE)
 }

@@ -454,14 +454,7 @@ impl DebugPortMcp {
             || self.rebind(),
             |client| {
                 let params = params.clone();
-                async move {
-                    client.recv(params).await.map_err(|error| match error {
-                        dbg_app::client::RecvError::CoreGone(reason) => {
-                            CallFailure::ConnectionLost(reason)
-                        }
-                        dbg_app::client::RecvError::Reason(reason) => CallFailure::Business(reason),
-                    })
-                }
+                async move { client.recv(params).await.map_err(CallFailure::from) }
             },
         )
         .await

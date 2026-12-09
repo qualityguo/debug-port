@@ -7,7 +7,7 @@
 //
 // 位置只存一份 ref：gui:N 在 pageId 里，流帧页号由它现算（pageNumberOf 的
 // 换算）——页号本就是 gui:N 换出来的，存两份是一对要一起翻新的 Data Clump。
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import type { PageInfo } from '../generated/PageInfo'
 import type { CoreConnection } from '../protocol/connection'
 import { pageNumberOf } from '../protocol/pages'
@@ -20,6 +20,14 @@ export interface PageFollow {
   pageId: () => string
   /** 自己此刻的流帧页号：gui:N 现算，不另存一份。还没认领到就是 null。 */
   framePage: () => number | null
+  /**
+   * 首次认领到位置的反应式信号（评审修复）：位置本体是 ref（页号现算、不存
+   * 两份），ref 变化不触发重渲染——清单晚到时依赖它的 effect 就不会重跑。
+   * 这个 state 只走一次 null→有 的跃迁，换位重指不翻新它（换位不重建连接，
+   * 靠 follow 重指），专门给连接骨架的挂载 effect 当依赖：清单到达后自然
+   * 重跑，连接终于建成。
+   */
+  claimed: boolean
 }
 
 export function usePageFollow(
@@ -29,6 +37,9 @@ export function usePageFollow(
   refollow?: (connection: CoreConnection, mine: PageInfo) => void,
 ): PageFollow {
   const pageIdRef = useRef(page.id)
+  // 首次认领的反应式镜像（见 PageFollow.claimed）：初始值看起步的 page.id——
+  // 清单先到、组件后挂的常态下起步就是 true，连接照旧挂载即建。
+  const [claimed, setClaimed] = useState(() => pageNumberOf(page.id) !== null)
   const follow = (list: PageInfo[]) => {
     const mine = pageOfKey(list, page.key)
     if (mine === null || mine.id === pageIdRef.current) {
@@ -39,6 +50,9 @@ export function usePageFollow(
       return
     }
     pageIdRef.current = mine.id
+    // 只在首次认领时跃迁（setState 同值 React 直接豁免），换位重指不惊动
+    // 依赖它的 effect。
+    setClaimed(true)
     const connection = getConnection()
     if (connection !== null) {
       connection.watchPage(nextNumber, page.key)
@@ -49,5 +63,6 @@ export function usePageFollow(
     follow,
     pageId: () => pageIdRef.current,
     framePage: () => pageNumberOf(pageIdRef.current),
+    claimed,
   }
 }
