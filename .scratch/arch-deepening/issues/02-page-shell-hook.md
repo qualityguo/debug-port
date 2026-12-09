@@ -39,3 +39,8 @@
 **useEchoHighlight**：EchoHighlight 纯逻辑类 + 假时钟/色源注入；「流停 150ms 冲半截回显」已 vitest 化（fake timers），色源注入后组件事件路径无 CSS 变量读取。
 
 **测试数字**：vitest 19 文件 156 用例全绿（基线 152 + 新增 4）；`cargo test --workspace` 44 套件全绿（470 用例）。e2e 留 CI。
+
+（2026-12-10 评审追记，分支 arch-deepening-review-fixes）
+
+- **验收「第三遍抄写」示例**：最小接线示例已入 `usePageShell.ts` 的文档注释（含一张新页面种类的 `MinimalPage` 样例），不再只在票评/报告里。
+- **验收「e2e 复跑数字随票」**：e2e 按维护者口径推迟到会师后的全量检查一并跑并补数字（届时若红属会师冲突对齐问题，非本票回归）。

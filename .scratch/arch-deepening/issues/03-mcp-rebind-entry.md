@@ -28,3 +28,4 @@
 - NO_INSTANCE——`SWITCH_ENV`/`LOG_FILE_NAME` 常量立 autostart，`no_instance_note()` 从那取。
 - 测试数字：`just quick` 全绿（fmt/clippy/ui-typecheck/ui-lint 过），dbg-mcp 69：lib 15 + 集成 54，含 6 条新钉子；vitest 156（19 文件）。Rust workspace 其余目标全绿；cli `mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails` 并发下间歇红一次，单跑绿（同 cli-test-isolation/01 分诊中，未修遵票面）。
 - 偏离——TDD 途中自造死锁一次（MutexGuard 临时值跨 `.await` 自锁，取值先绑局部量修掉，钉子测试随票）。
+- **（2026-12-10 评审追记）帧/信封两层的显式说明**：票 03 给 `Response` 加 `code` 字段与票 01/05「wire 帧格式一字不动」存在跨票张力，追记如下——帧（frame，流字节寻址的格式）与信封（envelope，JSON-RPC 式的回答外壳）是两层；「寻址照旧」约束的是帧层，帧格式未动。信封加 `code` 是 optional + `skip_serializing_if` 的向后兼容扩展：核心从不设它，旧客户端读到的是没有该字段的回答，形状对它们不可见地变了（多一个可有可无的键）。维护者 2026-12-10 评审知悉并保留此扩展。

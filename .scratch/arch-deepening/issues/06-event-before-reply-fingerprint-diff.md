@@ -28,3 +28,4 @@
 - 指纹 diff 测试：逐字段构造两个 PageSession 只差一个必不同字段；突变验证——摘掉 reason 字段进指纹→红，恢复→绿。
 - 测试数字：合并后 `CARGO_INCREMENTAL=0 just quick` 全绿，vitest 152 未误伤（含 M3 接缝回归、发现文件、访问控制、空闲退出）。
 - 偏离：验收原文写 `just check`，实跑 `just quick`（本机最小链），deny/e2e 留 CI。
+- **（2026-12-10 评审追记）**评审确认：顺带修掉旧错误路径「回答先于 pages_changed」的方向正确，属票面外可观察行为变化但为一致性修正——保留并记录在案。
