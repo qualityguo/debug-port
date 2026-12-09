@@ -9,11 +9,13 @@ use dbg_app::{
     Options, serve,
     testutil::{instance_dir, settings_file},
 };
-use dbg_core::wire::{CoreEvent, Frame, PageId, PageInfo, PageState};
+use dbg_core::wire::{CoreEvent, Frame, PageId, PageInfo, PageState, RecvParams};
 use dbg_transport::testutil::PtyPair;
-use dbg_transport::{SerialSpec, Spec};
+use dbg_transport::{NetSpec, SerialSpec, Spec};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -434,6 +436,281 @@ async fn stream_frames_carry_the_stable_key_of_their_session() {
     assert_eq!(key, key_a, "key 跟着会话走，不跟着位置走");
 
     fixture.instance.shutdown().await;
+}
+
+// ---- reorder 后各归各（评审修复：spec Testing Decisions 的核心缺口） ----
+
+/// 轮询 `read_at` 直到页面流里出现 `needle`（read_at 不阻塞，落定靠轮询）。
+async fn wait_for_read_at(client: &LocalClient, page_ref: &str, needle: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let result = call(client, "read_at", json!({ "page": page_ref, "offset": 0 })).await;
+        if result["text"].as_str().unwrap_or("").contains(needle) {
+            return result;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "read_at 一直没等到 {needle:?}（{page_ref}）"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// 换位后读流与 read_at 按会话各归各：gui:N 认的是此刻位置上的会话，读到的
+/// 字节跟着会话走，不跟着槽位走。
+#[tokio::test]
+async fn after_a_reorder_reads_and_read_at_follow_each_sessions_own_stream() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+    // 读的旁观外壳先连上：它的两个读游标从这两页的第一拍字节就在。
+    let reader = fixture.client().await;
+
+    let before = pages(&client).await;
+    let (key_a, key_b) = (before[0].key, before[1].key);
+    assert_ne!(key_a, key_b, "两页的 key 各是各的");
+
+    // 两块板子各吐一段带记号的字节，等它们落进各自会话的流。
+    fixture.boards[0].write(b"alpha-from-A").unwrap();
+    fixture.boards[1].write(b"beta-from-B").unwrap();
+    wait_for_read_at(&client, "gui:0", "alpha-from-A").await;
+    wait_for_read_at(&client, "gui:1", "beta-from-B").await;
+
+    // 换位：gui:1 挪到最前。之后 gui:0 是 B 的会话，gui:1 是 A 的。
+    call(
+        &client,
+        "reorder_pages",
+        json!({ "page": "gui:1", "to": 0 }),
+    )
+    .await;
+
+    // read_at 按位置读：gui:0 读到 B 的字节，gui:1 读到 A 的字节。
+    let at0 = call(&client, "read_at", json!({ "page": "gui:0", "offset": 0 })).await;
+    assert!(
+        at0["text"].as_str().unwrap().contains("beta-from-B"),
+        "gui:0 读到的是挪上来的 B 会话的流：{at0}"
+    );
+    let at1 = call(&client, "read_at", json!({ "page": "gui:1", "offset": 0 })).await;
+    assert!(
+        at1["text"].as_str().unwrap().contains("alpha-from-A"),
+        "gui:1 读到的是挪下去的 A 会话的流：{at1}"
+    );
+
+    // 读流（recv，每个外壳按会话各一份读游标）同样各归各：各读各的那段。
+    for (page_ref, want, key) in [
+        ("gui:0", "beta-from-B", key_b),
+        ("gui:1", "alpha-from-A", key_a),
+    ] {
+        let params = RecvParams {
+            page: page_ref.to_owned(),
+            max_bytes: 4096,
+            timeout: 1.0,
+            peek: false,
+            clean: false,
+        };
+        let deadline = tokio::time::Instant::now() + WAIT;
+        let got = loop {
+            let received = reader.recv(params.clone()).await.expect("recv 该答");
+            if received.text.contains(want) {
+                break received;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "recv 一直没等到 {want:?}（{page_ref}）"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert_eq!(
+            got.conn_id, page_ref,
+            "回答里报的页面对得上（key {key} 的会话）"
+        );
+    }
+
+    fixture.instance.shutdown().await;
+}
+
+/// 换位后带页参数的调用落对会话：清屏、记录、关页认的都是此刻位置上的
+/// 会话——隔壁的会话一根毫毛都不动。
+#[tokio::test]
+async fn after_a_reorder_the_page_addressed_calls_land_on_the_session_at_that_position() {
+    let fixture = start_two_serial().await;
+    let client = fixture.client().await;
+
+    let before = pages(&client).await;
+    let (key_a, key_b) = (before[0].key, before[1].key);
+
+    // 两屏各吐一行内容（清屏的靶子），等落定。
+    fixture.boards[0].write(b"screen-a\r\n").unwrap();
+    fixture.boards[1].write(b"screen-b\r\n").unwrap();
+    wait_for_read_at(&client, "gui:0", "screen-a").await;
+    wait_for_read_at(&client, "gui:1", "screen-b").await;
+
+    // 换位：gui:1（B）挪到最前。之后 gui:0 = B，gui:1 = A。
+    call(
+        &client,
+        "reorder_pages",
+        json!({ "page": "gui:1", "to": 0 }),
+    )
+    .await;
+    let listed = pages(&client).await;
+    assert_eq!(listed[0].key, key_b, "gui:0 现在是 B 的会话");
+    assert_eq!(listed[1].key, key_a, "gui:1 现在是 A 的会话");
+
+    // 清屏落在 gui:0：B 的屏幕清空，A 的屏幕原样。
+    call(&client, "clear_screen", json!({ "page": "gui:0" })).await;
+    let b_screen = call(&client, "screen", json!({ "page": "gui:0" })).await;
+    assert!(
+        !b_screen["text"].as_str().unwrap().contains("screen-b"),
+        "清屏落对会话：gui:0（B）的屏幕清了：{b_screen}"
+    );
+    let a_screen = call(&client, "screen", json!({ "page": "gui:1" })).await;
+    assert!(
+        a_screen["text"].as_str().unwrap().contains("screen-a"),
+        "隔壁会话（A）的屏幕不动：{a_screen}"
+    );
+
+    // 记录落在 gui:0：先给 B 选路径，勾上后只有 B 在记录。
+    let dir = instance_dir("tab-shell").join("reorder-record");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("b.log");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    call(
+        &client,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "log" }),
+    )
+    .await;
+    let listed = pages(&client).await;
+    assert!(listed[0].recording, "gui:0 的会话（B）在记录");
+    assert!(!listed[1].recording, "gui:1 的会话（A）没记录");
+
+    // 关页落在 gui:0：关掉的是 B 的会话，留下的是 A（key 对得上）。
+    call(&client, "close_page", json!({ "page": "gui:0" })).await;
+    let listed = pages(&client).await;
+    assert_eq!(listed.len(), 1, "关掉一个只剩一个");
+    assert_eq!(listed[0].key, key_a, "留下的是 A，关掉的是 B");
+
+    std::fs::remove_dir_all(&dir).ok();
+    fixture.instance.shutdown().await;
+}
+
+/// 起一台本机 TCP 回声服务：收到的字节原样写回，返回端口（计数器靶子的对面）。
+async fn spawn_echo() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 256];
+                loop {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if socket.write_all(&buf[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+/// 换位后 clear_counters 落对会话：两条收发页各连各的回声、计数都亮着，
+/// 换位后 gui:0 的归零落在挪上来的会话头上，隔壁的计数原样。
+#[tokio::test]
+async fn after_a_reorder_clear_counters_lands_on_the_session_at_that_position() {
+    // 两台回声当调试机：两条收发页一开局就连上（连着才有 RX/TX 计数）。
+    let echo_a = spawn_echo().await;
+    let echo_b = spawn_echo().await;
+    let instance = serve(Options {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        instance_dir: Some(instance_dir("tab-shell")),
+        settings_path: Some(settings_file("tab-shell")),
+        theme: dbg_core::wire::Theme::System,
+        ui: Default::default(),
+        pages: vec![
+            Spec::TcpClient(NetSpec {
+                host: "127.0.0.1".to_owned(),
+                port: echo_a,
+            }),
+            Spec::TcpClient(NetSpec {
+                host: "127.0.0.1".to_owned(),
+                port: echo_b,
+            }),
+        ],
+    })
+    .await
+    .unwrap();
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(client.call("ping", json!({})).await.ok);
+
+    // 连接是异步建立的：两条都「已打开」了再动。
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let listed = pages(&client).await;
+        if listed.len() == 2 && listed.iter().all(|page| page.connected) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "页面没连上");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // 各发一条，等两边的 RX 计数都亮（回声原样回来）。
+    call(
+        &client,
+        "send",
+        json!({ "page": "gui:0", "text": "ping-a" }),
+    )
+    .await;
+    call(
+        &client,
+        "send",
+        json!({ "page": "gui:1", "text": "ping-b" }),
+    )
+    .await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let listed = pages(&client).await;
+        if listed.iter().all(|page| page.rx_count > 0) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "计数没亮");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let before = pages(&client).await;
+    let (key_a, key_b) = (before[0].key, before[1].key);
+
+    // 换位：gui:1（B）挪到最前。gui:0 现在是 B。
+    call(
+        &client,
+        "reorder_pages",
+        json!({ "page": "gui:1", "to": 0 }),
+    )
+    .await;
+
+    // 计数器归零落在 gui:0：回答与清单都报 B 的 key、计数归 0；A 的原样。
+    let cleared = call(&client, "clear_counters", json!({ "page": "gui:0" })).await;
+    assert_eq!(
+        cleared["key"],
+        json!(key_b),
+        "归零落在了 B 的会话上：{cleared}"
+    );
+    assert_eq!(cleared["rx_count"], json!(0), "B 的 RX 归零：{cleared}");
+    let listed = pages(&client).await;
+    assert_eq!(listed[1].key, key_a, "A 还在 gui:1");
+    assert!(listed[1].rx_count > 0, "A 的计数原样（归零没有串到隔壁）");
+
+    instance.shutdown().await;
 }
 
 // ---- 页面清单事件：新建、关闭、排序、连接三态的变化整表推给外壳 ----
