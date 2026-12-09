@@ -13,5 +13,23 @@
 
 ## Acceptance
 
-- [ ] 记录文件中 AI 输入段带 `[AI]` 前缀，其余内容不变。
-- [ ] `cargo test -p dbg-app` 全绿，workspace 不回退。
+- [x] 记录文件中 AI 输入段带 `[AI]` 前缀，其余内容不变。
+- [x] `cargo test -p dbg-app` 全绿，workspace 不回退。
+
+## Comments
+
+**分支**：`aiv/06-record-ai-prefix`（worktree `/home/ghq/worktrees/aiv-t06`）。
+**落地**：代码 commit `f25c3ba`（票 06：AI 的 send 落页时往终端页记录写 [AI] 前缀段），随后并入 integration tip `1a2ba5b`（票 03，纯前端，无冲突）。
+
+### 实现口径
+
+- 前缀写在票 02 已识别的落页时刻：`PageSession::send_terminal` 里 `source == WriteSource::Ai && params.text` 那个块（`pending_ai_input` 同一拍），新增 `write_ai_record_segment`——把 `[AI] {text}` 经 `RecordFile::write_line_or_stop` 写一行。**走日志文件的独立写行，不进清洗器的字节输入**，scrub 状态机照常吃回显字节，两边互不干扰（票面要求）。写不进去照旧停记录（与 `note_data` 同一收口）。
+- 作用域天然限定终端页：`terminal_record` 只有终端页有。hex 发送没有原文、收发页的记录在 `SendReceiveState`、人的键入（写入帧）不走 send 路——都不写前缀，与票面口径一致。
+- **口径说明（非偏离）**：前缀行只补行尾 `\n`，不强行另起一行——若之前的 scrub 文本停在行中（比如提示符 `root@board:~$ ` 没带换行），`[AI] ` 段就接在它后面，读起来像逐字誊录（`root@board:~$ [AI] echo hi`），随后的回显自然另起一行。要强制行首对齐需另记「上次写盘是否停在行尾」的状态，票面未要求，先不做。
+
+### 测试证据（全部在 cargo 默认 2 job 上限下跑）
+
+- 新增 `crates/dbg-app/tests/ai_input.rs` 3 条（TDD：先红后绿）：开记录 → MCP send → 文件含 `[AI] echo hi` 段且随后的回显行不带前缀；人的键入（界面写入帧）落盘无前缀段；关记录后 AI send 字节照常到板子但文件一字节不动。该文件共 7 条全绿（含票 02 的 4 条）。
+- `cargo test -p dbg-app` 与全量 `cargo test --workspace`：447 通过 0 失败；fmt / clippy `-D warnings` 干净；前端 typecheck / lint 干净，vitest（并入票 03 后 15 文件 124 用例，`--maxWorkers=2`）全绿。e2e 和 ui-build 交给 CI。
+- ⚠️ 预存问题 1（票 02 Comments 已记）：`debug-port/tests/cli.rs::mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails` 测试隔离竞态——本机全量跑仍会挂，单跑必过；本次全量 447 过、只挂它。
+- ⚠️ 预存问题 2（新观察，建议 integration 层一并立票）：票 02 的 `ui_shell_typing_and_sending_stay_human` 在全量并行负载下两次撞 `board_received` 5 秒超时（伪终端读不满）。**已在基线 `828e6c6` stash 掉本票改动复跑复现同一失败**——纯负载抖动，与本票无关；单跑 6 连全绿。
