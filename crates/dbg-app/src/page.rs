@@ -1018,11 +1018,8 @@ impl PageSession {
             sr.supplement_tx_line(sent as u64);
         }
         // AI 的 send 真发出去才记（`sent == 0` 是没有收件人或写失败，没落页）。
-        if source == WriteSource::Ai
-            && sent > 0
-            && let Some(text) = params.text
-        {
-            self.pending_ai_input = Some(text);
+        if sent > 0 {
+            self.note_ai_input(source, params.text.as_deref());
         }
         Ok(json!(SendResult {
             sent,
@@ -1057,19 +1054,27 @@ impl PageSession {
         writer
             .send(ConnMsg::Data(Bytes::from(data)))
             .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
-        // AI 键入的原文留个标记，核心取走广播 ai_input（票 02）；hex 没有原文不记。
-        // 开着记录时同一拍把 `[AI] ` 前缀段写进记录文件（票 06）：走日志文件的
-        // 独立写行，不进清洗器的字节输入，scrub 状态机照常吃回显，两边互不干扰。
-        if source == WriteSource::Ai
-            && let Some(text) = params.text
-        {
-            self.pending_ai_input = Some(text.clone());
-            self.write_ai_record_segment(&text);
-        }
+        // AI 键入的原文记账（`note_ai_input`，票 02）；hex 没有原文不记。开着记录
+        // 时同一拍把 `[AI] ` 前缀段写进记录文件（票 06）：走日志文件的独立写行，
+        // 不进清洗器的字节输入，scrub 状态机照常吃回显，两边互不干扰。
+        self.note_ai_input(source, params.text.as_deref());
         Ok(json!(SendResult {
             sent,
             note: "字节已按键盘输入写入连接".to_owned(),
         }))
+    }
+
+    /// AI 的 send 真落到页面上才记账（票 ai-input-visibility/02）：攒着原文等核心
+    /// 在回答 send 之前取走广播 `ai_input`。hex 发送没有原文、人的 send 不是 AI——
+    /// 都不记。收发页 `send` 与终端页 `send_terminal` 两处发送路径共用的记账形状
+    /// （评审修复收拢于此）；收发页没有终端记录，前缀段那半边在那里自然空过。
+    fn note_ai_input(&mut self, source: WriteSource, text: Option<&str>) {
+        if source == WriteSource::Ai
+            && let Some(text) = text
+        {
+            self.pending_ai_input = Some(text.to_owned());
+            self.write_ai_record_segment(text);
+        }
     }
 
     /// AI 输入段落记录（票 ai-input-visibility/06）：终端页开着记录时，AI 发送的

@@ -428,25 +428,10 @@
   color: var(--warn);
 }
 
-/* 状态栏的「AI 写」toggle（票 ai-input-visibility/05）：全局开关在外壳层，
-   所有标签共用一份（状态存核心）。屏蔽态用警示色描边加警示字色，一眼可辨。 */
-.ai-toggle {
-  appearance: none;
-  margin-left: auto;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: none;
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  padding: 0.15rem 0.7rem;
-  cursor: pointer;
-}
-
-.ai-toggle-blocked {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
+/* 状态栏按钮的公共底子：「AI 写」toggle（票 ai-input-visibility/05，全局开关在
+   外壳层、所有标签共用一份）与退出入口是同一款小按钮，共有的声明只写一份；
+   toggle 的靠右对齐单独增量，屏蔽态用警示色描边加警示字色再增量，一眼可辨。 */
+.ai-toggle,
 .exit {
   appearance: none;
   border: 1px solid var(--border);
@@ -456,6 +441,15 @@
   font-size: 0.8rem;
   padding: 0.15rem 0.7rem;
   cursor: pointer;
+}
+
+.ai-toggle {
+  margin-left: auto;
+}
+
+.ai-toggle-blocked {
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 /* 收发页（票 20）：连接区、接收区、发送区竖排。 */
