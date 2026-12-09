@@ -6,15 +6,17 @@ import type { PageInfo } from '../generated/PageInfo'
 /**
  * 现在该选中哪个页面：选中的还在就保持，不在了（页面被关、列表还没到）
  * 或从来没选过就落回第一个页面；一个页面都没有就是 null。
+ * 认的是稳定 key（票 reorder-stable-identity/02）：拖拽换位后 gui:N 按新
+ * 位置重编、key 不改号，选中跟着页面走，不跟着槽位走。
  */
 export function resolveSelection(
   pages: ReadonlyArray<PageInfo>,
-  selected: string | null,
-): string | null {
-  if (selected !== null && pages.some((page) => page.id === selected)) {
+  selected: number | null,
+): number | null {
+  if (selected !== null && pages.some((page) => page.key === selected)) {
     return selected
   }
-  return pages[0]?.id ?? null
+  return pages[0]?.key ?? null
 }
 
 /** 页面区按种类挂组件：终端页、收发页各一种，其余种类显示占位说明。

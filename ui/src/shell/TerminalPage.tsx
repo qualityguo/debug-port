@@ -17,6 +17,7 @@ import { CoreConnection } from '../protocol/connection'
 import { pageNumberOf } from '../protocol/pages'
 import { EchoMatcher, sgrFromColor } from './echoMatch'
 import { FileDialog } from './FileDialog'
+import { pageOfKey } from './pagePos'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -114,6 +115,46 @@ export function TerminalPage({ page, token, active, notify }: Props) {
   useEffect(() => {
     activeRef.current = active
   }, [active])
+
+  // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key
+  // 已按 key，换位时这个组件不重挂，key 终生不变；位置引用（gui:N 与流帧
+  // 页号）在这里现查现用，跟着最新清单走，任何地方不存位置号。
+  const pageIdRef = useRef(page.id)
+  const framePageRef = useRef(pageNumberOf(page.id))
+  // 换位重指：按 key 从最新清单认领自己的新位置，同一条连接重指 watchPage
+  // （偏移与解码状态连续，字节不丢），行列按终端当下的值补发。其余带页参数的
+  // 调用（清屏、连接、记录、选路径）都走渲染闭包里的最新 page.id——点用现查，
+  // 不归这条管。
+  const follow = (list: PageInfo[]) => {
+    const mine = pageOfKey(list, page.key)
+    if (mine === null || mine.id === pageIdRef.current) {
+      return
+    }
+    const nextNumber = pageNumberOf(mine.id)
+    if (nextNumber === null) {
+      return
+    }
+    pageIdRef.current = mine.id
+    framePageRef.current = nextNumber
+    const connection = connectionRef.current
+    if (connection !== null) {
+      connection.watchPage(nextNumber)
+      const terminal = terminalRef.current
+      if (terminal !== null) {
+        void connection.call('set_term_size', {
+          page: mine.id,
+          cols: terminal.cols,
+          rows: terminal.rows,
+        })
+      }
+    }
+  }
+  // 重指的两条路，哪条先到都一样（重指幂等）：pages_changed 到达（页面自己的
+  // 连接也收这份广播，见下面的连接效果），和清单变化重渲染——App 的事件与
+  // 500ms 轮询把新位置带进 props，这里跟着认领（没激活过的页面走这条攒着）。
+  useEffect(() => {
+    follow([page])
+  })
 
   // 页面信息自己留一份：connect 的回答、按秒轮询的 pages 都更新它。
   // props.page 只管初值（App 的页面列表还没有事件，见 poll）。
@@ -218,13 +259,15 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     }
   }
 
-  // 终端与连接的建立：只在这页第一次被选中时来一趟（看过闩），之后切标签不动它。
+  // 终端与连接的建立：只在这页第一次被选中时来一趟（看过闩），之后切标签不动
+  // 它。依赖里没有 page.id（票 reorder-stable-identity/02）：换位不重建——
+  // 重建就是 terminal.dispose()，看过的画面全丢；换位走 follow 重指。
   useEffect(() => {
     if (!everActive) {
       return
     }
-    const number = pageNumberOf(page.id)
-    if (number === null || host.current === null) {
+    const initialNumber = framePageRef.current
+    if (initialNumber === null || host.current === null) {
       return
     }
     const connection = new CoreConnection({ host: window.location.host, token })
@@ -246,15 +289,22 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     })
     terminal.open(host.current)
     terminalRef.current = terminal
-    void connection.call('set_term_size', { page: page.id, ...startGrid })
+    void connection.call('set_term_size', { page: pageIdRef.current, ...startGrid })
 
     // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
     // 随后的回显字节里 best-effort 找出来整段染青。一个页面一份（连接本来就
-    // 每页一条），新事件覆盖旧的；别的页的事件不认。事件走在写入的回答之前
-    // （票 02 的广播路），所以待匹配记下之后才轮到回显字节。
+    // 每页一条），新事件覆盖旧的；别的页的事件不认——页号跟着换位重指翻新
+    // （票 reorder-stable-identity/02）。事件走在写入的回答之前（票 02 的广播
+    // 路），所以待匹配记下之后才轮到回显字节。
     const matcher = new EchoMatcher()
     connection.onEvent = (event) => {
-      if (event.event !== 'ai_input' || event.page !== number) {
+      if (event.event === 'pages_changed') {
+        // 换位的快路（票 reorder-stable-identity/02）：页面自己的连接也收
+        // 这份广播，比等轮询快——键入的路由立刻跟上。
+        follow(event.pages)
+        return
+      }
+      if (event.event !== 'ai_input' || event.page !== framePageRef.current) {
         return
       }
       matcher.setPending(event.text, Date.now(), aiEchoSgr())
@@ -313,7 +363,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       }
       return true
     })
-    connection.watchPage(number)
+    connection.watchPage(initialNumber)
 
     // SSH 记忆读回来（主机/端口/用户；密码从不落盘）与本机串口枚举。
     void (async () => {
@@ -331,7 +381,8 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     void refreshPorts()
 
     // 页面状态按秒轮询（还没有事件广播，票 19）：远端断开、串口拔出、
-    // MCP 那头动的连接，都要在界面看到。
+    // MCP 那头动的连接，都要在界面看到。认领按 key（票 reorder-stable-identity/02）
+    // ——换位在这里兜一遍：pages_changed 那条路万一错过，最迟一秒跟上。
     const poll = setInterval(() => {
       void (async () => {
         const answer = await connection.call('pages', {})
@@ -339,10 +390,11 @@ export function TerminalPage({ page, token, active, notify }: Props) {
           return
         }
         const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
-        const mine = list.find((candidate) => candidate.id === page.id)
-        if (mine !== undefined) {
+        const mine = pageOfKey(list, page.key)
+        if (mine !== null) {
           setAndNoteInfo(mine)
         }
+        follow(list)
       })()
     }, POLL_MS)
 
@@ -372,7 +424,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         )
         if (next.cols !== terminal.cols || next.rows !== terminal.rows) {
           terminal.resize(next.cols, next.rows)
-          void connection.call('set_term_size', { page: page.id, ...next })
+          void connection.call('set_term_size', { page: pageIdRef.current, ...next })
         }
       }, RESIZE_DELAY_MS)
     })
@@ -393,7 +445,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       terminal.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [everActive, page.id, token])
+  }, [everActive, token])
 
   // 选中了就抢焦点：键入路径从这里开始。
   useEffect(() => {

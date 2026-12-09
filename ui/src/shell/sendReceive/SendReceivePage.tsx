@@ -17,6 +17,7 @@ import type { Window } from '../../generated/Window'
 import { CoreConnection } from '../../protocol/connection'
 import { pageNumberOf } from '../../protocol/pages'
 import { FileDialog } from '../FileDialog'
+import { pageOfKey } from '../pagePos'
 import {
   DATA_BITS,
   DEFAULT_BAUD,
@@ -42,6 +43,7 @@ import {
   trimDisplay,
   type SendBoxEcho,
 } from './logic'
+import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
 
 /** 连接三态的文案（照核心 PageInfo.state 的三个值）。 */
 const STATE_TEXT: Record<string, string> = {
@@ -166,15 +168,38 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [hostHistory, setHostHistory] = useState<string[]>([])
   const [udpHistory, setUdpHistory] = useState<string[]>([])
 
-  // ---- 显示日志的接续：序号、种子期的缓冲、自己连接的句柄 ----
-  const logRef = useRef({
-    seeded: false,
-    lastSeq: 0,
-    // 攒着的显示日志增量：只有 page_log 一种（清单事件在连接层就分流了）。
-    pending: [] as Extract<CoreEvent, { event: 'page_log' }>[],
-  })
-  const pageNumber = pageNumberOf(page.id)
+  // ---- 显示日志的接续：播种状态（logFeed，纯逻辑在 logFeed.ts）、自己连接的句柄 ----
+  const logRef = useRef(emptyLogFeed())
+  // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key 已按
+  // key，换位时组件不重挂，key 终生不变；位置引用（gui:N 与流帧页号）现查现用，
+  // 跟着最新清单走，任何地方不存位置号。
+  const pageIdRef = useRef(page.id)
+  const framePageRef = useRef(pageNumberOf(page.id))
   const connectionRef = useRef<CoreConnection | null>(null)
+
+  // 换位重指：按 key 从最新清单认领自己的新位置，同一条连接重指 watchPage
+  // （流帧照旧认领下来防堆积，偏移连续）。显示日志不必重播种——换位窗口里被
+  // 页号过滤掉的增量会以 seq 缺口现形，对账路（log 快照重来）自己接上，
+  // logFeed.test.ts 钉住这条。
+  const follow = (list: PageInfo[]) => {
+    const mine = pageOfKey(list, page.key)
+    if (mine === null || mine.id === pageIdRef.current) {
+      return
+    }
+    const nextNumber = pageNumberOf(mine.id)
+    if (nextNumber === null) {
+      return
+    }
+    pageIdRef.current = mine.id
+    framePageRef.current = nextNumber
+    connectionRef.current?.watchPage(nextNumber)
+  }
+  // 重指的两条路，哪条先到都一样（重指幂等）：pages_changed 到达（页面自己的
+  // 连接也收这份广播，见下面的连接效果），和清单变化重渲染——App 的事件与
+  // 500ms 轮询把新位置带进 props，这里跟着认领。
+  useEffect(() => {
+    follow([page])
+  })
 
   const call = useCallback(
     async (method: string, params: unknown): Promise<{ ok: boolean; error: string | null; result: unknown }> => {
@@ -250,23 +275,27 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   }, [page.send_text, setSendBox])
 
   // ---- 页面自己的连接：page_log 事件与这个页面的方法调用都走它 ----
+  // 依赖里没有 page.id（票 reorder-stable-identity/02）：换位不关连接不重建
+  // ——重建就丢显示日志的接续；换位走 follow 重指。
   useEffect(() => {
-    if (pageNumber === null) {
+    const initialNumber = framePageRef.current
+    if (initialNumber === null) {
       return
     }
     const connection = new CoreConnection({ host: window.location.host, token })
     connectionRef.current = connection
     // 二进制流帧不是收发页的显示路（显示日志走 page_log 事件），但得认领下来，
     // 不然连接层把它们当「早到的帧」攒着不放。
-    connection.watchPage(pageNumber)
+    connection.watchPage(initialNumber)
 
     const applyAppend = (text: string) => {
       setReceiveText((prev) => trimDisplay(prev + text, MAX_TEXT_LEN))
     }
 
     const resync = async () => {
-      const answer = await connection.call('log', { page: page.id })
-      const state = logRef.current
+      // 页参数现查现用（票 reorder-stable-identity/02）：换位后 log 认的是
+      // key 此刻的位置引用。
+      const answer = await connection.call('log', { page: pageIdRef.current })
       if (!answer.ok) {
         // 一次性重试：seed 失败多半是连接刚断，轮询那边会如实亮出来。
         return
@@ -274,31 +303,30 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       const result = answer.result as { text?: string } | null
       setReceiveText(trimDisplay(result?.text ?? '', MAX_TEXT_LEN))
       // 种子（log 的快照）盖住它之前的一切增量：快照的回答在核心那一侧排在
-      // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取最大。
-      const maxSeq = state.pending.reduce((max, event) => Math.max(max, event.seq), 0)
-      state.pending = []
-      state.lastSeq = maxSeq
-      state.seeded = true
+      // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取
+      // 最大（规则在 logFeed.ts，测试钉着）。
+      logFeedSeed(logRef.current)
     }
 
     connection.onEvent = (event: CoreEvent) => {
-      if (event.event !== 'page_log' || event.page !== pageNumber) {
+      if (event.event === 'pages_changed') {
+        // 换位的快路（票 reorder-stable-identity/02）：页面自己的连接也收
+        // 这份广播，比等 App 的轮询快。
+        follow(event.pages)
         return
       }
-      const state = logRef.current
-      if (!state.seeded) {
-        state.pending.push(event)
+      if (event.event !== 'page_log' || event.page !== framePageRef.current) {
         return
       }
-      if (event.seq !== state.lastSeq + 1) {
+      const step = logFeedStep(logRef.current, event)
+      if (step.kind === 'append') {
+        applyAppend(step.text)
+        return
+      }
+      if (step.kind === 'resync') {
         // 序号有缺口：对账重来（wire/events.rs 的约定）。
-        state.seeded = false
-        state.pending = [event]
         resync()
-        return
       }
-      state.lastSeq = event.seq
-      applyAppend(event.text)
     }
 
     resync()
@@ -312,7 +340,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page.id, token])
+  }, [token])
 
   // ---- 设置：启动读一次播种表单，改了写回 set_settings（历史类记忆的通路） ----
   useEffect(() => {
@@ -1262,7 +1290,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           <label>
             <input
               type="radio"
-              name={`send-mode-${page.id}`}
+              name={`send-mode-${page.key}`}
               className="opt-send-ascii"
               checked={!sendHex}
               onChange={() => {
@@ -1275,7 +1303,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           <label>
             <input
               type="radio"
-              name={`send-mode-${page.id}`}
+              name={`send-mode-${page.key}`}
               className="opt-send-hex"
               checked={sendHex}
               onChange={() => {

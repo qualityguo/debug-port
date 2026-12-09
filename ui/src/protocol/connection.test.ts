@@ -201,6 +201,58 @@ describe('input from the keyboard', () => {
   })
 })
 
+describe('re-pointing the watched page (票 reorder-stable-identity/02)', () => {
+  /** 流帧：种类 01，页号 u32，偏移 u64（小端），负载。偏移用算术移位拆字节
+   *  （JS 的 >>> 按模 32 移，u64 的高四位会绕回来）。 */
+  function streamFrame(page: number, offset: number, payload: number[]): Uint8Array {
+    const offsetBytes = Array.from({ length: 8 }, (_, i) => Math.floor(offset / 2 ** (8 * i)) % 256)
+    return Uint8Array.of(1, page, 0, 0, 0, ...offsetBytes, ...payload)
+  }
+
+  it('follows the session to its new frame number and drops the old slot without inventing a gap', () => {
+    const { connection, socket, output } = connect()
+    socket.open()
+    connection.watchPage(1)
+    socket.receive(streamFrame(1, 0, [0x68, 0x69]))
+
+    // 换位（票 reorder-stable-identity/02）：同一会话挪位后改用新页号认领，
+    // 同一条连接重指——偏移接着走，不记缺口；旧页号现在属于别的页面，不理。
+    connection.watchPage(2)
+    socket.receive(streamFrame(1, 2, [0x58]))
+    socket.receive(streamFrame(2, 2, [0x79, 0x6f]))
+
+    expect(output).toEqual(['hi', 'yo'])
+    expect(connection.stats.bytes).toBe(4)
+    expect(connection.stats.frames).toBe(2)
+    expect(connection.stats.gaps).toBe(0)
+  })
+
+  it('joins a character split across the re-point: the decoder is not restarted', () => {
+    const { connection, socket, output } = connect()
+    socket.open()
+    connection.watchPage(1)
+    // “中”是 E4 B8 AD：前两个字节随旧页号到，最后一个随新页号来。
+    socket.receive(streamFrame(1, 0, [0xe4, 0xb8]))
+
+    connection.watchPage(2)
+    socket.receive(streamFrame(2, 2, [0xad]))
+
+    expect(output).toEqual(['中'])
+    expect(connection.stats.gaps).toBe(0)
+  })
+
+  it('sends typed bytes to the new frame number after the re-point', () => {
+    const { connection, socket } = connect()
+    socket.open()
+    connection.watchPage(1)
+    connection.watchPage(2)
+
+    connection.send(Uint8Array.of(0x6c, 0x73, 0x0d))
+
+    expect(socket.sentBinary()).toEqual([encodeWrite(2, Uint8Array.of(0x6c, 0x73, 0x0d))])
+  })
+})
+
 describe('method calls', () => {
   it('queues a call made before the handshake completes and sends it once open', async () => {
     const { connection, socket } = connect()
