@@ -35,7 +35,17 @@ pub struct Response {
     pub result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// 机器判别用的错误码（票 03）：连接层失败这类回答带 [`CODE_CORE_GONE`]，
+    /// 客户端比码不比文案；核心正常回答的业务错误不带码，wire 形状不变
+    /// （核心从不设它，只有壳内替核心回答时用）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub code: Option<String>,
 }
+
+/// 连接层失败的错误码：客户端据此结构判别「要不要重绑重试」，
+/// 不再比对中文文案（spec 决定 3，票 03）。
+pub const CODE_CORE_GONE: &str = "core-gone";
 
 impl Response {
     pub fn ok(id: Option<u64>, result: Value) -> Self {
@@ -44,6 +54,7 @@ impl Response {
             ok: true,
             result: Some(result),
             error: None,
+            code: None,
         }
     }
 
@@ -53,6 +64,7 @@ impl Response {
             ok: false,
             result: None,
             error: Some(error.into()),
+            code: None,
         }
     }
 }

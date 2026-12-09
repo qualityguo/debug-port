@@ -29,15 +29,33 @@ pub mod clock;
 pub use clock::{Clock, FakeClock};
 
 /// 实例不在时替它回答的那句，各个工具共用。如实说：自动拉起是「尝试」——
-/// 无显示环境（SSH 远程）会跳过、开关关着也不拉，详情都在 gui-autostart.log
+/// 无显示环境（SSH 远程）会跳过、开关关着也不拉，详情都在自动拉起日志里
 /// （双轴评审第 8 条：原话「已在后台进行」在跳过场景下不真实）。
-const NO_INSTANCE: &str = "调试助手没有在运行：没有找到活着的实例。已尝试后台自动拉起（无显示环境如 SSH 远程、或开关 DBGMCP_AUTOSTART_GUI 关着时会跳过，详情见 gui-autostart.log），稍等重试；或先运行 debug-port 起一个。";
+/// 开关名与日志文件名从 `autostart` 取（票 03：改名只动一处，文案跟着走）。
+fn no_instance_note() -> String {
+    format!(
+        "调试助手没有在运行：没有找到活着的实例。已尝试后台自动拉起（无显示环境如 SSH 远程、\
+         或开关 {} 关着时会跳过，详情见 {}），稍等重试；或先运行 debug-port 起一个。",
+        autostart::SWITCH_ENV,
+        autostart::LOG_FILE_NAME
+    )
+}
+
+/// [`RebindOutcome`] 翻成给 agent 的错误。
+pub(crate) fn rebind_outcome_to_error(outcome: RebindOutcome) -> McpError {
+    match outcome {
+        RebindOutcome::NoInstance => McpError::internal_error(no_instance_note(), None),
+        RebindOutcome::Failed(reason) => McpError::internal_error(reason, None),
+    }
+}
 
 /// pattern 编译 + 失败翻成给 agent 的参数错误（wait_for / send_and_wait 共用，
 /// 评审第 9 条去重；实现与说辞在 `wait` 模块）。
 use wait::{FRAME_ENTRY_PROMISE, compile_pattern};
 
+pub(crate) mod rebind;
 pub mod wait;
+use rebind::{CallFailure, RebindOutcome, call_with_rebind};
 
 /// `gui_restart` 拉起后等实例回到发现文件的上限（旧版 10 秒）与轮询步距。
 const RESTART_READY_TIMEOUT: f64 = 10.0;
@@ -332,45 +350,48 @@ impl DebugPortMcp {
         None
     }
 
-    /// 连接层失败的标志：`LocalClient` 连不上实例、连接断了或等不到回答时替
-    /// 核心回的那句（[`dbg_app::client::core_gone`]）。业务错误（页面不存在、
-    /// 参数错——核心正常返回的 Response）不长这样，不触发重绑。
+    /// 连接层失败的结构判别：比错误码不比文案（票 03）。`LocalClient` 连不上
+    /// 实例、连接断了或等不到回答时替核心回的那句（[`dbg_app::client::core_gone`]）
+    /// 带着码；业务错误（页面不存在、参数错——核心正常返回的 Response）没有码，
+    /// 不触发重绑。
     fn is_connection_lost(response: &dbg_core::wire::Response) -> bool {
-        !response.ok && response.error.as_deref() == dbg_app::client::core_gone().error.as_deref()
+        dbg_app::client::is_core_gone(response)
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, McpError> {
-        // 没连着先试着重扫一次：实例可能是在 MCP 服务起来之后才出现的。
-        let client = match self.current_client().await {
-            Some(client) => client,
-            None => self
-                .rebind()
-                .await
-                .ok_or_else(|| McpError::internal_error(NO_INSTANCE, None))?,
-        };
-        let response = client.call(method, params.clone()).await;
-        if !Self::is_connection_lost(&response) {
-            return Self::into_result(response);
-        }
-        // 连接层失败不急着报错：实例可能换了，重绑一次，用新客户端把本次调用重试一遍。
-        let Some(client) = self.rebind().await else {
-            // 没有实例可换：原样报连接失败。
-            return Self::into_result(response);
-        };
-        Self::into_result(client.call(method, params).await)
+        let method = method.to_owned();
+        call_with_rebind(
+            self.current_client(),
+            || self.rebind(),
+            |client| {
+                let method = method.clone();
+                let params = params.clone();
+                async move {
+                    let response = client.call(&method, params).await;
+                    if DebugPortMcp::is_connection_lost(&response) {
+                        Err(CallFailure::ConnectionLost(
+                            response.error.unwrap_or_else(|| "核心没说原因".to_owned()),
+                        ))
+                    } else {
+                        Self::classify_response(response)
+                    }
+                }
+            },
+        )
+        .await
+        .map_err(rebind_outcome_to_error)
     }
 
-    /// 核心的 Response 翻成给 agent 的结果或错误。
-    fn into_result(response: dbg_core::wire::Response) -> Result<Value, McpError> {
+    /// 核心的 Response 翻成结果或业务失败（连接层失败在上面已按码分走）。
+    fn classify_response(response: dbg_core::wire::Response) -> Result<Value, CallFailure> {
         match response {
             dbg_core::wire::Response {
                 ok: true,
                 result: Some(result),
                 ..
             } => Ok(result),
-            dbg_core::wire::Response { error, .. } => Err(McpError::internal_error(
+            dbg_core::wire::Response { error, .. } => Err(CallFailure::Business(
                 error.unwrap_or_else(|| "核心没说原因".to_owned()),
-                None,
             )),
         }
     }
@@ -419,14 +440,6 @@ impl DebugPortMcp {
     #[tool(description = RECV_DOC)]
     async fn recv(&self, Parameters(args): Parameters<RecvArgs>) -> Result<Json<Value>, McpError> {
         let page = GuiPageId::parse(&args.conn_id)?;
-        // 没连着先试着重扫（实例可能后来才起来），再读。
-        let client = match self.current_client().await {
-            Some(client) => client,
-            None => self
-                .rebind()
-                .await
-                .ok_or_else(|| McpError::internal_error(NO_INSTANCE, None))?,
-        };
         let params = dbg_core::wire::RecvParams {
             page: page.as_str().to_owned(),
             max_bytes: args.max_bytes.unwrap_or(8192),
@@ -434,21 +447,25 @@ impl DebugPortMcp {
             peek: args.peek.unwrap_or(false),
             clean: args.clean.unwrap_or(false),
         };
-        let mut result = match client.recv(params.clone()).await {
-            Ok(result) => result,
-            // 连接层失败：实例可能换了，重绑一次再用新客户端重试本轮读取。
-            Err(reason) if reason == dbg_app::client::core_gone().error.unwrap_or_default() => {
-                let client = self
-                    .rebind()
-                    .await
-                    .ok_or_else(|| McpError::internal_error(reason, None))?;
-                client
-                    .recv(params)
-                    .await
-                    .map_err(|reason| McpError::internal_error(reason, None))?
-            }
-            Err(reason) => return Err(McpError::internal_error(reason, None)),
-        };
+        // 带重绑的调用（票 03）：连接层失败（错误码判别）→ 重绑一次 → 重试；
+        // 类型化返回的分叉由泛型入口的 invoke 闭包容纳。
+        let mut result = call_with_rebind(
+            self.current_client(),
+            || self.rebind(),
+            |client| {
+                let params = params.clone();
+                async move {
+                    client.recv(params).await.map_err(|error| match error {
+                        dbg_app::client::RecvError::CoreGone(reason) => {
+                            CallFailure::ConnectionLost(reason)
+                        }
+                        dbg_app::client::RecvError::Reason(reason) => CallFailure::Business(reason),
+                    })
+                }
+            },
+        )
+        .await
+        .map_err(rebind_outcome_to_error)?;
         result.conn_id = page.into_inner();
         Ok(Json(
             serde_json::to_value(result).expect("结果一定能转成 JSON"),
@@ -675,7 +692,7 @@ impl DebugPortMcp {
         let config = self.restart.clone().unwrap_or_else(|| {
             autostart::production_config(self.instance_dir.clone(), autostart::log_dir_from_env())
         });
-        let log = config.log_dir.join("gui-autostart.log");
+        let log = config.log_dir.join(autostart::LOG_FILE_NAME);
         autostart::maybe_autostart(&config);
         // 等实例回到发现文件（旧版等套接字 10 秒、每 0.5 秒查一次）。
         // 等待形状与 autostart::wait_for_ready 同一个（评审第 9 条：一处轮询骨架）。
@@ -839,6 +856,41 @@ pub async fn run_stdio() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 连接层失败按错误码判别_不看文案() {
+        // 同一句「实例不在」的文案、但没有错误码：这是业务错误，不该触发重绑
+        // （文案哨兵退场的理由：业务错误恰好长一样时会误重绑）。
+        let business = dbg_core::wire::Response::error(
+            None,
+            dbg_app::client::core_gone().error.unwrap_or_default(),
+        );
+        assert!(!DebugPortMcp::is_connection_lost(&business));
+        // 码在，文案随便换成什么都判连接层失败：比的是结构标志不是句子。
+        let mut lost = dbg_core::wire::Response::error(None, "随便什么话");
+        lost.code = Some(dbg_core::wire::CODE_CORE_GONE.to_owned());
+        assert!(DebugPortMcp::is_connection_lost(&lost));
+        // 核心侧 core_gone() 自己带的回答要被判为连接层失败。
+        assert!(DebugPortMcp::is_connection_lost(
+            &dbg_app::client::core_gone()
+        ));
+    }
+
+    #[test]
+    fn no_instance文案的开关名与日志路径来自autostart模块() {
+        let note = no_instance_note();
+        assert!(
+            note.contains(autostart::SWITCH_ENV),
+            "开关名要从 autostart 取：{note}"
+        );
+        assert!(
+            note.contains(autostart::LOG_FILE_NAME),
+            "日志文件名要从 autostart 取：{note}"
+        );
+        // 常量本身钉住真实值：改名只动 autostart 一处，文案跟着走。
+        assert_eq!(autostart::SWITCH_ENV, "DBGMCP_AUTOSTART_GUI");
+        assert_eq!(autostart::LOG_FILE_NAME, "gui-autostart.log");
+    }
 
     /// 临时实例目录，每条测试自己的。
     fn instance_dir() -> PathBuf {
