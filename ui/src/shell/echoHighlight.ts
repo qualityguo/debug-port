@@ -10,7 +10,7 @@
 // - 色源注入：`sgr` 在待匹配记下的那拍取一次 SGR 档（默认读主题的 --ai-echo
 //   变量折成 SGR）。CSS 变量的读取待在 hook 里，组件事件路径里不再碰它；
 //   界面中途切主题，下一拍事件就用上新档（原语义不变）。
-import { useRef } from 'react'
+import { useEffect, useState } from 'react'
 import { EchoMatcher, sgrFromColor } from './echoMatch'
 
 // 回显匹配的空闲冲刷（票 03 评审修复）：输出停了 150 毫秒就把攒着的半截
@@ -100,11 +100,8 @@ function defaultSgr(): string {
 
 /** 终端页挂接点：一份 EchoHighlight 挂一次，卸载时收空闲定时器。 */
 export function useEchoHighlight(options: EchoHighlightOptions): EchoHighlight {
-  const highlightRef = useRef<EchoHighlight | null>(null)
-  if (highlightRef.current === null) {
-    highlightRef.current = new EchoHighlight(options)
-  }
-  const highlight = highlightRef.current
+  // 惰性建在 state 里（一次建好不再动）：编排不是渲染要用的值，只是稳定句柄。
+  const [highlight] = useState(() => new EchoHighlight(options))
   useEffect(() => () => highlight.dispose(), [highlight])
   return highlight
 }
