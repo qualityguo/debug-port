@@ -61,7 +61,7 @@ export class CoreConnection {
   private readonly decoder = new TextDecoder('utf-8')
   /** 这个连接盯着哪个页面的流。定了之前，页面的输出不给终端。 */
   private page: Page | null = null
-  /** 盯着的页面会话的稳定 key（watchPage 交来的）。已知时流帧按 key 认：
+  /** 盯着的页面会话的稳定 key（watchPage 必传）。流帧一律按 key 认：
    *  页号按位置编，换位窗口里旧页号上住的是别的会话，key 不符的帧直接丢。 */
   private expectedKey: number | null = null
   private nextId = 1
@@ -101,13 +101,12 @@ export class CoreConnection {
   }
 
   /** 终端改看这个页面。之前到的这个页面的流帧这时才交给终端。
-   *  会话的稳定 key 一并交来（页面信息里有）：连接层拿它滤掉换位窗口里
-   *  key 不符的帧，也认得出换位前在途、页号还编着旧位置的自己会话的帧。 */
-  watchPage(page: Page, key?: number) {
+   *  会话的稳定 key 必传（页面信息里有）：流帧一律按 key 认——页号按位置
+   *  编，换位窗口里旧页号上住的是别的会话，key 不符的帧直接丢，也认得出
+   *  换位前在途、页号还编着旧位置的自己会话的帧。按页号认的旧语义已退场。 */
+  watchPage(page: Page, key: number) {
     this.page = page
-    if (key !== undefined) {
-      this.expectedKey = key
-    }
+    this.expectedKey = key
     for (const bytes of this.early.splice(0)) {
       this.onStream(bytes)
     }
@@ -182,24 +181,17 @@ export class CoreConnection {
       }
       return
     }
-    if (this.expectedKey !== null) {
-      // 期望 key 已知：流帧按 key 认（评审修复）。key 不符的帧是换位窗口里
-      // 别的会话的（旧页号上新占坑的那位），直接丢——不进终端，也不碰偏移
-      // 记账（stats 不记缺口）；key 相符的照收，哪怕页号还编着旧位置——那是
-      // 换位前在途的自己会话的帧，偏移本来就接着走。
-      if (frame.key !== this.expectedKey) {
-        return
-      }
-    } else {
-      // key 还没交来：按页号认，和从前一样。
-      if (this.page === null) {
-        // 页面还没选定：先攒着，免得把开头一段丢了。
-        this.early.push(bytes)
-        return
-      }
-      if (frame.page !== this.page) {
-        return
-      }
+    if (this.page === null) {
+      // 页面还没选定：先攒着，选定后按 key 过滤再倒给终端。
+      this.early.push(bytes)
+      return
+    }
+    // 流帧一律按 key 认（票 arch-deepening/05）。key 不符的帧是换位窗口里
+    // 别的会话的（旧页号上新占坑的那位），直接丢——不进终端，也不碰偏移
+    // 记账（stats 不记缺口）；key 相符的照收，哪怕页号还编着旧位置——那是
+    // 换位前在途的自己会话的帧，偏移本来就接着走。
+    if (frame.key !== this.expectedKey) {
+      return
     }
     this.stats.feed(frame)
     const text = this.decoder.decode(frame.data, { stream: true })
