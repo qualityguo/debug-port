@@ -1,5 +1,17 @@
+# 本机守卫：全量检查太重（release 构建 + e2e），弱机跑一次十几分钟还会拖死交互，
+# 按 ci-offload spec 的分工只给 CI 跑。CI 环境自带 CI=true 放行；
+# 本机确要跑就 JUST_CHECK_OVERRIDE=1 显式逃逸。约定见 .scratch/ci-offload/spec.md。
+[private]
+check-guard:
+    #!/usr/bin/env bash
+    if [ -z "${CI:-}" ] && [ -z "${JUST_CHECK_OVERRIDE:-}" ]; then
+        echo "本机不跑 just check：全量检查交给 CI（.github/workflows/ci.yml）。日常请用 just quick。"
+        echo "确要本机全量：JUST_CHECK_OVERRIDE=1 just check"
+        exit 1
+    fi
+
 # 一条命令跑完全部检查：CI 上跑（.github/workflows/ci.yml），本机只在提交前做最终确认。
-check: fmt clippy test deny ui-typecheck ui-lint ui-test ui-build e2e
+check: check-guard fmt clippy test deny ui-typecheck ui-lint ui-test ui-build e2e
 
 # 本机日常入口：只跑快检查（Rust 三件套 + 前端三件套），不跑 deny、ui-build、e2e。
 # release 构建、e2e 和依赖审计交给 CI。分工见 .scratch/ci-offload/spec.md。
@@ -58,6 +70,21 @@ build-release:
 
 build-release-fake-board:
     cargo build --release -p dbg-transport --features testutil --example fake_board
+
+# 本机不编 release（弱机跑一次十几分钟）：CI 每次收口已上传二进制 artifact，
+# 从 main 最新成功的 run 下载到 target/artifact，serve / e2e / 试用都从那里取。
+# 需要 gh CLI 已登录。本机确要编：CARGO_BUILD_JOBS=4 just build-release。
+artifact:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    run_id=$(gh run list --workflow=ci --branch=main --status=success --limit 1 --json databaseId --jq '.[0].databaseId')
+    echo "下载 run $run_id 的 debug-port artifact…"
+    rm -rf target/artifact
+    mkdir -p target/artifact
+    gh run download "$run_id" -n debug-port -D target/artifact
+    find target/artifact -type f -exec chmod +x {} \;
+    echo "产物就位："
+    find target/artifact -type f | sed 's/^/  /'
 
 build-fake-board:
     cargo build -p dbg-transport --features testutil --example fake_board

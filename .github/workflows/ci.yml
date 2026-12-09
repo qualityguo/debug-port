@@ -10,6 +10,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      # 仓库 .cargo/config.toml 按维护者弱机压了 jobs=2；runner 4 核内存充裕，这里恢复满并行。
+      CARGO_BUILD_JOBS: 4
     steps:
       - uses: actions/checkout@v4
 

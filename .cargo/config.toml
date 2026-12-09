@@ -1,0 +1,6 @@
+# 本仓库（Cargo workspace）默认构建并行度压到 2：维护者本机 4 核 7G 内存，
+# 满并行编译会打满内存拖死交互（约定 2026-12-09）。每个 clone/worktree 都自带此文件。
+# CI 的 runner 内存充裕，用 CARGO_BUILD_JOBS 环境变量在 ci.yml 里覆盖回满并行
+# （env 优先级高于此文件）；本机临时想跑快也一样：CARGO_BUILD_JOBS=4 cargo build。
+[build]
+jobs = 2
