@@ -15,6 +15,7 @@ import type { Response } from '../generated/Response'
 import type { SerialPortInfo } from '../generated/SerialPortInfo'
 import { CoreConnection } from '../protocol/connection'
 import { pageNumberOf } from '../protocol/pages'
+import { EchoMatcher, sgrFromColor } from './echoMatch'
 import { FileDialog } from './FileDialog'
 import {
   BAUD_RATES,
@@ -75,6 +76,14 @@ function measureCell(): { width: number; height: number } {
   const height = probe.getBoundingClientRect().height / 2
   probe.remove()
   return { width, height }
+}
+
+/** 当前生效主题的 AI 回显色折成 SGR 参数：档配在 App.css 的主题变量块
+ *  （--ai-echo，深浅各一档，themeCss 的检查管覆盖），这里取现值，
+ *  界面中途切主题时下一拍事件就用上新档。 */
+function aiEchoSgr(): string {
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--ai-echo')
+  return sgrFromColor(color)
 }
 
 export function TerminalPage({ page, token, active, notify }: Props) {
@@ -235,14 +244,29 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     terminalRef.current = terminal
     void connection.call('set_term_size', { page: page.id, ...startGrid })
 
-    // 核心来的字符直接交给终端：颜色、光标定位这些控制序列由它解释。
+    // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
+    // 随后的回显字节里 best-effort 找出来整段染青。一个页面一份（连接本来就
+    // 每页一条），新事件覆盖旧的；别的页的事件不认。事件走在写入的回答之前
+    // （票 02 的广播路），所以待匹配记下之后才轮到回显字节。
+    const matcher = new EchoMatcher()
+    connection.onEvent = (event) => {
+      if (event.event !== 'ai_input' || event.page !== number) {
+        return
+      }
+      matcher.setPending(event.text, Date.now(), aiEchoSgr())
+    }
+    // 核心来的字符先过回显匹配（票 03）：命中的整段包好颜色码再交给终端，
+    // 失配静默降级原样，绝不阻断显示。颜色码只进 xterm 显示——统计在这里
+    // 之前（connection.stats 吃的是原始帧）、记录在核心（scrub），都不经过它。
     connection.onOutput = (text) => {
       setEverData(true)
-      terminal.write(text)
+      terminal.write(matcher.feed(text, Date.now()))
     }
     // 清屏帧：核心那半边的屏幕被清了（clear_screen 或换目标重开），
     // 界面这半边跟着清——人和 AI 看到同一份；重连同目标没有清屏帧，画面保留。
+    // 待匹配一并丢掉：屏幕都清了，旧回显不再有着色的意义。
     connection.onClear = () => {
+      matcher.reset()
       terminal.clear()
       setEverData(false)
     }
