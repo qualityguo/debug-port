@@ -384,7 +384,7 @@ async fn send_and_wait_announces_ai_input_like_send() {
     .await
     .unwrap();
     assert_eq!(out["matched"], true, "{out}");
-    // 发送半边真落页：板子收到命令（含补的回车）。
+    // 发送半边真落页：调试机收到命令（含补的回车）。
     assert_eq!(board.received(3).await, b"ls\r");
     // 同一条路、同样广播：观察者收到 ai_input，原文一致（不含补的回车）。
     let event = tokio::time::timeout(std::time::Duration::from_secs(5), async {

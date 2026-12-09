@@ -2,7 +2,7 @@
 // 界面连上查一次初值、之后跟着 ai_write_changed 事件走，按钮在外壳层——多标签/
 // 多外壳看到同一状态。点击乐观翻转；AI 侧的「写」按外壳种类判定（票 02）：
 // 没有 Origin 头的 WebSocket 就是 AI（MCP 服务走的就是这条路数，这里的错误文案
-// 就是 MCP 工具响应里 agent 看到的那句）。板子那一头照旧是假板子。
+// 就是 MCP 工具响应里 agent 看到的那句）。调试机那一头照旧是假调试机。
 
 import { expect, type Page } from '@playwright/test'
 import { test } from './harness'
@@ -36,7 +36,7 @@ function aiCall(
 
 const SEND = { page: 'gui:0', text: 'probe-from-ai', hex: null, append_newline: false }
 
-/** 在另一个标签页开同一个外壳地址（新外壳：初值查询走的这条路）。 */
+/** 在浏览器另一个标签里开同一个外壳地址（新外壳：初值查询走的这条路）。 */
 async function secondShell(page: Page, url: string): Promise<Page> {
   const other = await page.context().newPage()
   await other.goto(url)
@@ -76,7 +76,7 @@ test.describe('状态栏「AI 写」toggle', () => {
     await expect(toggle).not.toHaveClass(/ai-toggle-blocked/)
     await expect(otherToggle).toHaveText('🤖 AI: 允许')
 
-    // 解除后 AI 写恢复（工具响应 ok，send 落到假板子上）。
+    // 解除后 AI 写恢复（工具响应 ok，send 落到假调试机上）。
     await expect
       .poll(() => aiCall(shell.url, 'send', SEND), { timeout: 10_000 })
       .toMatchObject({ ok: true })

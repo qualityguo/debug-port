@@ -29,7 +29,7 @@
 
 ### 测试证据（全部在 cargo 默认 2 job 上限下跑）
 
-- 新增 `crates/dbg-app/tests/ai_input.rs` 3 条（TDD：先红后绿）：开记录 → MCP send → 文件含 `[AI] echo hi` 段且随后的回显行不带前缀；人的键入（界面写入帧）落盘无前缀段；关记录后 AI send 字节照常到板子但文件一字节不动。该文件共 7 条全绿（含票 02 的 4 条）。
+- 新增 `crates/dbg-app/tests/ai_input.rs` 3 条（TDD：先红后绿）：开记录 → MCP send → 文件含 `[AI] echo hi` 段且随后的回显行不带前缀；人的键入（界面写入帧）落盘无前缀段；关记录后 AI send 字节照常到调试机但文件一字节不动。该文件共 7 条全绿（含票 02 的 4 条）。
 - `cargo test -p dbg-app` 与全量 `cargo test --workspace`：447 通过 0 失败；fmt / clippy `-D warnings` 干净；前端 typecheck / lint 干净，vitest（并入票 03 后 15 文件 124 用例，`--maxWorkers=2`）全绿。e2e 和 ui-build 交给 CI。
 - ⚠️ 预存问题 1（票 02 Comments 已记）：`debug-port/tests/cli.rs::mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails` 测试隔离竞态——本机全量跑仍会挂，单跑必过；本次全量 447 过、只挂它。
 - ⚠️ 预存问题 2（新观察，建议 integration 层一并立票）：票 02 的 `ui_shell_typing_and_sending_stay_human` 在全量并行负载下两次撞 `board_received` 5 秒超时（伪终端读不满）。**已在基线 `828e6c6` stash 掉本票改动复跑复现同一失败**——纯负载抖动，与本票无关；单跑 6 连全绿。

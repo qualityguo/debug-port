@@ -32,7 +32,7 @@
 ### 测试证据（cargo 默认 2 job；vitest 带 `--maxWorkers=2`；playwright 照 config 的 workers=1）
 
 - 新增 `ui/src/shell/aiWrite.test.ts` 5 条：初值到手才算知道现状/事件就地更新；乐观翻转（set 在途按钮先变、回答落定）；失败回滚+错误文案带回来；在途事件纠正过的失败回滚到纠正后值；初值没到手不发请求。
-- 新增 `ui/e2e/ai-toggle.spec.ts` 1 条（假板子 + 真 serve）：点击翻转（乐观更新、屏蔽态警示描边）→ AI 侧 send 被拒（文案一字不差）→ 另一外壳初值查到同一状态 → 那边点回允许、这边事件就地回 → 解除后 AI send 恢复 ok。
+- 新增 `ui/e2e/ai-toggle.spec.ts` 1 条（假调试机 + 真 serve）：点击翻转（乐观更新、屏蔽态警示描边）→ AI 侧 send 被拒（文案一字不差）→ 另一外壳初值查到同一状态 → 那边点回允许、这边事件就地回 → 解除后 AI send 恢复 ok。
 - `just quick`：fmt / clippy `-D warnings` 干净；`cargo test --workspace` 454 过 0 挂（首次全量 `debug-port/tests/cli.rs` 挂 1——票 02 Comments 记过的已知预存抖动，单跑两次全绿，与本票无关，本票没碰 Rust）；前端 typecheck + lint 干净、vitest 16 文件 129 用例全绿。
 - `just e2e`：60 passed（59 既有 + 本票 1 条），0 挂。
 

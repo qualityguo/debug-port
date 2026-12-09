@@ -121,7 +121,7 @@ async fn mcp_write_tools_are_rejected_while_blocked_but_reads_are_not() {
     .unwrap_err();
     assert!(error.contains("人已在界面屏蔽 AI 输入"), "{error}");
 
-    // 解除后恢复：send 照常落页（板子是活的 SSH 会话，字节能写出去）。
+    // 解除后恢复：send 照常落页（调试机是活的 SSH 会话，字节能写出去）。
     call_local(&switch, "set_ai_write_allowed", json!({ "allowed": true })).await;
     let sent = call(
         &client,

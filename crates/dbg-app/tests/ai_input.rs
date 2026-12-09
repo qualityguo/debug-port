@@ -2,7 +2,7 @@
 //!
 //! 接缝 1：进程内起一个实例，MCP 外壳用本地接口客户端去打，界面外壳用带
 //! Origin 的裸 WebSocket 去打（浏览器必带 Origin，`access.rs` 校验过同源）。
-//! 板子那一头是接缝 4 的伪终端对：核心真把字节写出去，事件才算落页。
+//! 调试机那一头是接缝 4 的伪终端对：核心真把字节写出去，事件才算落页。
 
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -76,7 +76,7 @@ impl Fixture {
         client
     }
 
-    /// 板子那一头读 `len` 个字节：核心真写出去的凭证。
+    /// 调试机那一头读 `len` 个字节：核心真写出去的凭证。
     async fn board_received(&self, len: usize) -> Vec<u8> {
         self.serial_board.read(len, WAIT).await.unwrap()
     }
@@ -169,7 +169,7 @@ async fn mcp_send_announces_ai_input_with_the_original_text() {
         json!({ "page": "gui:0", "text": "ls", "append_newline": true }),
     )
     .await;
-    // 板子收到了（含补的回车）：send 真落到页面上了。
+    // 调试机收到了（含补的回车）：send 真落到页面上了。
     assert_eq!(fixture.board_received(3).await, b"ls\r");
 
     match next_ai_input(&observer).await {
@@ -225,7 +225,7 @@ async fn ui_response(ui: &mut UiSocket, id: u64) -> Value {
 }
 
 /// 界面外壳的写都是人：send 方法（收发页发送按钮的路）和键入（写入帧）
-/// 都不发 ai_input 事件，字节照常到板子。
+/// 都不发 ai_input 事件，字节照常到调试机。
 #[tokio::test]
 async fn ui_shell_typing_and_sending_stay_human() {
     let fixture = start().await;
@@ -253,7 +253,7 @@ async fn ui_shell_typing_and_sending_stay_human() {
     .await
     .unwrap();
 
-    // 两个写按序都到了板子：链路是通的，事件也早该广播过了（有的话）。
+    // 两个写按序都到了调试机：链路是通的，事件也早该广播过了（有的话）。
     assert_eq!(fixture.board_received(7).await, b"from ui");
     assert_eq!(fixture.board_received(5).await, b"typed");
     assert_no_ai_input(&observer, "界面外壳").await;
@@ -268,7 +268,7 @@ async fn hex_and_failed_sends_stay_quiet() {
     let observer = fixture.client().await;
     let actor = fixture.client().await;
 
-    // hex 发送：板子收到了（真落页），但没有原文可广播。
+    // hex 发送：调试机收到了（真落页），但没有原文可广播。
     call(&actor, "send", json!({ "page": "gui:0", "hex": "03" })).await;
     assert_eq!(fixture.board_received(1).await, b"\x03");
     assert_no_ai_input(&observer, "hex 发送").await;
@@ -285,7 +285,7 @@ async fn hex_and_failed_sends_stay_quiet() {
 /// 收发页的 AI send 落页也广播：事件通道对两种页面统一，消费方自己过滤。
 #[tokio::test]
 async fn send_receive_page_send_announces_too() {
-    // 回环 echo 服务当板子。
+    // 回环 echo 服务当调试机。
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -390,7 +390,7 @@ async fn ai_send_writes_an_ai_prefix_segment_into_the_terminal_record() {
     )
     .await;
 
-    // AI send 真落到页面（板子收到含补的回车）：同一拍 `[AI] ` 段就该在文件里。
+    // AI send 真落到页面（调试机收到含补的回车）：同一拍 `[AI] ` 段就该在文件里。
     call(
         &actor,
         "send",
@@ -405,7 +405,7 @@ async fn ai_send_writes_an_ai_prefix_segment_into_the_terminal_record() {
         "前缀段成段在前：{text:?}"
     );
 
-    // 板子把命令回显回来（pty 的回显是板子→核心的字节）：落在前缀段后面，
+    // 调试机把命令回显回来（pty 的回显是调试机→核心的字节）：落在前缀段后面，
     // 自己不带前缀。
     fixture.serial_board.write(b"echo hi\r\n").unwrap();
     let text = wait_for_file(&path, "回显落盘", |t| t.lines().any(|l| l == "echo hi")).await;
@@ -417,7 +417,7 @@ async fn ai_send_writes_an_ai_prefix_segment_into_the_terminal_record() {
     fixture.instance.shutdown().await;
 }
 
-/// 人的键入不带前缀：界面外壳写入帧打出的字，经板子回显落进记录的只有
+/// 人的键入不带前缀：界面外壳写入帧打出的字，经调试机回显落进记录的只有
 /// scrub 后的可读文本，没有 `[AI] ` 段——前缀只认 AI 的 send。
 #[tokio::test]
 async fn human_typing_leaves_no_ai_prefix_in_the_terminal_record() {
@@ -440,7 +440,7 @@ async fn human_typing_leaves_no_ai_prefix_in_the_terminal_record() {
     )
     .await;
 
-    // 人键入「typed」（界面外壳的写入帧），板子把它回显回来：
+    // 人键入「typed」（界面外壳的写入帧），调试机把它回显回来：
     // 可读文本落盘，但没有前缀段。
     ui.send(WsMessage::binary(
         Frame::Write {
@@ -492,7 +492,7 @@ async fn sends_after_recording_stops_write_nothing_to_the_file() {
     assert_eq!(fixture.board_received(9).await, b"while on\r");
     let before = wait_for_file(&path, "开记录时落盘", |t| t.contains("[AI] while on")).await;
 
-    // 关记录之后 AI 再发：字节照常到板子，文件一个字节都不动。
+    // 关记录之后 AI 再发：字节照常到调试机，文件一个字节都不动。
     call(&actor, "record", json!({ "page": "gui:0", "on": false })).await;
     call(
         &actor,

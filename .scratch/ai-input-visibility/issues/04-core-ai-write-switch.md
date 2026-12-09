@@ -54,12 +54,12 @@
 ### 实现口径
 
 - 开关是 `Core` 的内存布尔 `ai_write_allowed`，初值 true；不进设置模型、不落盘——与 `theme` 同类的进程态，重启复位（测试用两起实例共用**同一份设置文件**证明：若落盘，第二起会带着屏蔽态起来）。
-- 拒绝点照票 02 Comments 留的接缝：`Core::send`（dispatch 按外壳种类定下 `WriteSource` 之后、进页面会话之前）。`source == WriteSource::Ai && !ai_write_allowed` → `Response::error(id, "人已在界面屏蔽 AI 输入")`，板子一个字节都收不到。MCP 的 `send`/`send_and_wait` 都经本地接口 `send` 落页，一个入口全挡住；`send_and_wait` 在等待开始前就快速失败（发送前的 recv_raw 是只读的，照常）。
+- 拒绝点照票 02 Comments 留的接缝：`Core::send`（dispatch 按外壳种类定下 `WriteSource` 之后、进页面会话之前）。`source == WriteSource::Ai && !ai_write_allowed` → `Response::error(id, "人已在界面屏蔽 AI 输入")`，调试机一个字节都收不到。MCP 的 `send`/`send_and_wait` 都经本地接口 `send` 落页，一个入口全挡住；`send_and_wait` 在等待开始前就快速失败（发送前的 recv_raw 是只读的，照常）。
 - 只挡写：`screen`/`recv`/`read_at`/`log` 等只读、`connect`（`transport_open` 的本地路）、页面管理方法都不走 `send`，测试逐项验证不受影响；人的键入（二进制写入帧，无来源标）与界面 send（来源标 Human）照常。
 
 ### 测试证据（本机 cargo 默认 2 job 上限，未用 `-j`；vitest 带 `--maxWorkers=2`）
 
-- 新增 `crates/dbg-app/tests/ai_write_switch.rs` 3 条：初值查询/界面翻转/广播到两个 AI 外壳加界面裸套接字共三路（事件先于回答；重复 set 不广播）；屏蔽态 AI send 被拒（文案一字不差、板子 0 字节）+ screen/recv/connect/人键入/界面 send 照常 + 解除恢复；重启复位。
+- 新增 `crates/dbg-app/tests/ai_write_switch.rs` 3 条：初值查询/界面翻转/广播到两个 AI 外壳加界面裸套接字共三路（事件先于回答；重复 set 不广播）；屏蔽态 AI send 被拒（文案一字不差、调试机 0 字节）+ screen/recv/connect/人键入/界面 send 照常 + 解除恢复；重启复位。
 - 新增 `crates/dbg-mcp/tests/ai_write_switch.rs` 1 条：MCP send 拒（文案原样透传给 agent）、screen 照常、send_and_wait 快速失败、解除后 send 恢复（真 SSH 板）。
 - 全量：`cargo test --workspace` 两次完整运行——第一次 450 过、唯独 `debug-port/tests/cli.rs` 的已知预存抖动挂（票 02 Comments 已记：测试隔离竞态，单跑必过；本机单跑验证通过），第二次全绿 0 挂。fmt / clippy `-D warnings` 干净；前端 typecheck + lint 干净、vitest 全绿（15 文件 124 用例，含票 03 并入的 echoMatch）。e2e 与 ui-build 交给 CI。
 - 既有 `page_session.rs` 对 `CoreEvent` 的穷举 match 补了新变体臂（非日志事件，返回空文本）。

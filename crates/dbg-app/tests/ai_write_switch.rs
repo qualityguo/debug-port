@@ -2,7 +2,7 @@
 //!
 //! 接缝与票 02 的 `ai_input.rs` 同一套：进程内起一个实例，MCP 外壳用本地接口
 //! 客户端去打，界面外壳用带 Origin 的裸 WebSocket 去打（浏览器必带 Origin，
-//! `access.rs` 校验过同源）。板子那一头是接缝 4 的伪终端对：核心真把字节写
+//! `access.rs` 校验过同源）。调试机那一头是接缝 4 的伪终端对：核心真把字节写
 //! 出去，写才算落页。
 
 use std::time::Duration;
@@ -84,7 +84,7 @@ impl Fixture {
         client_of(&self.instance).await
     }
 
-    /// 板子那一头读 `len` 个字节：核心真写出去的凭证。
+    /// 调试机那一头读 `len` 个字节：核心真写出去的凭证。
     async fn board_received(&self, len: usize) -> Vec<u8> {
         self.serial_board.read(len, WAIT).await.unwrap()
     }
@@ -229,7 +229,7 @@ async fn switch_query_flip_and_broadcast_to_every_shell() {
     fixture.instance.shutdown().await;
 }
 
-/// 屏蔽态（票面验收第一条）：AI 的 send 在写入口被拒（文案一字不差，板子一个
+/// 屏蔽态（票面验收第一条）：AI 的 send 在写入口被拒（文案一字不差，调试机一个
 /// 字节都没收到）；screen/recv 只读照常，connect（transport_open 的本地路）照常；
 /// 人的键入（写入帧）与界面 send 照常。解除后 AI 的 send 恢复。
 #[tokio::test]
@@ -242,7 +242,7 @@ async fn blocked_ai_send_is_rejected_but_everything_else_goes_through() {
     // 事件，攒到后面读回答时跳过。
     call(&ai, "set_ai_write_allowed", json!({ "allowed": false })).await;
 
-    // AI 的 send 被拒：文案一字不差，且一个字节都没到板子。
+    // AI 的 send 被拒：文案一字不差，且一个字节都没到调试机。
     let error = call_err(&ai, "send", json!({ "page": "gui:0", "text": "rm -rf /" })).await;
     assert_eq!(error, "人已在界面屏蔽 AI 输入");
 

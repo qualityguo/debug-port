@@ -1028,7 +1028,7 @@ impl Core {
     /// `source` 是这次写的来源标（票 02）：AI 的 send 落页后核心广播 `ai_input`。
     fn send(&mut self, id: Option<u64>, params: Value, source: WriteSource) -> Response {
         // 全局屏蔽 AI 写（票 ai-input-visibility/04）：拒绝点就在写入口（02 打
-        // 来源标的地方），AI 的 send 还没进页面会话就拒掉，板子一个字节都收不到。
+        // 来源标的地方），AI 的 send 还没进页面会话就拒掉，调试机一个字节都收不到。
         // 人（界面外壳）的 send 与键入来源标是人，不经过这条；screen/recv 等只读
         // 方法和 connect 这类连接管理根本不走 send，照常。
         if source == WriteSource::Ai && !self.ai_write_allowed {

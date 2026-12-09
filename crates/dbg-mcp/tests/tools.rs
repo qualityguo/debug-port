@@ -173,14 +173,14 @@ async fn the_client_can_list_send_and_recv() {
 }
 
 /// 票 01 拆分软约束的行为半边：终端页发含 &&/; 的文本，返回值附非致命 hint
-/// （不拒绝、内容原样到板子）。
+/// （不拒绝、内容原样到调试机）。
 #[tokio::test]
 async fn send_hints_to_split_compound_commands_on_terminal_pages() {
     let dir = instance_dir();
     let (instance, board) = start_an_instance_in(&dir).await;
     let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
 
-    // 含 &&：带 hint；字节原样到板子——软约束不动内容也不拦。
+    // 含 &&：带 hint；字节原样到调试机——软约束不动内容也不拦。
     let sent = call(
         &client,
         "send",
@@ -220,7 +220,7 @@ async fn send_hints_to_split_compound_commands_on_terminal_pages() {
 /// （收发页不是 shell，`&&`/`;` 是普通数据；hex 是字节不是命令行）。
 #[tokio::test]
 async fn send_only_hints_terminal_pages_and_text_sends() {
-    // gui:0 终端页（SSH 假板子）+ gui:1 收发页（TCP client 对着本地监听，
+    // gui:0 终端页（SSH 假调试机）+ gui:1 收发页（TCP client 对着本地监听，
     // 握手由内核 backlog 兜着，不用 accept）。
     let board_side = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = board_side.local_addr().unwrap();
