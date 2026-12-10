@@ -191,6 +191,35 @@
   color: var(--ok);
 }
 
+/* 审批框（票 ai-operation-modes/01）：原文照抄的原文块、黑名单红警示行、
+   三选按钮的次序是「放行 / 免问 / 拒绝」，危险的那颗靠红字自辨。 */
+.approval-text {
+  background: var(--bg-panel);
+  border-radius: 4px;
+  font-size: 0.85rem;
+  margin: 0 0 0.8rem;
+  max-height: 10rem;
+  overflow: auto;
+  padding: 0.5rem 0.7rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.approval-danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.approval-hint {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.confirm-actions .approval-deny {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .tab-add {
   appearance: none;
   border: none;

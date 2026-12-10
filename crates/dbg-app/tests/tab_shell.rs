@@ -67,6 +67,9 @@ fn serial_spec(board: &PtyPair) -> Spec {
 impl Fixture {
     /// 照 MCP 服务的方式连上去。回来时核心已经知道这个外壳连上了。
     async fn client(&self) -> LocalClient {
+        // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具
+        // 不测审批，挂一个自动批准人替界面点框。
+        dbg_app::testutil::auto_approve(&self.instance).await;
         let client = LocalClient::connect(self.instance.addr(), self.instance.token())
             .await
             .unwrap();
@@ -652,6 +655,9 @@ async fn after_a_reorder_clear_counters_lands_on_the_session_at_that_position() 
         .await
         .unwrap();
     assert!(client.call("ping", json!({})).await.ok);
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这条不测审批，
+    // 挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
 
     // 连接是异步建立的：两条都「已打开」了再动。
     let deadline = tokio::time::Instant::now() + WAIT;

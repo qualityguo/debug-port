@@ -57,4 +57,33 @@ pub enum CoreEvent {
         /// 现在还允不允许 AI 写。
         allowed: bool,
     },
+    /// AI 的写被审批门挂起（票 ai-operation-modes/01）：`text` 是写的原文
+    /// （hex 发送是 HEX 展示），`class` 是同类豁免的归类标签（命令首词或帧
+    /// 特征），`danger` 是黑名单警示——命中才有，只警示不拦截。批准前不落板。
+    /// 所有外壳都收到，界面拿它弹审批框。
+    ApprovalPending {
+        /// 审批单号：`resolve_approval`、`approval_resolved` 都拿它对账。
+        #[ts(type = "number")]
+        request: u64,
+        /// 页号，和字节流二进制帧同一套（页号 = 位置 + 1）。
+        page: PageId,
+        /// 写的原文（文本原样；hex 是带空格的 HEX 展示）。
+        text: String,
+        /// 这次写是不是 hex 发送（框上标注「HEX」）。
+        hex: bool,
+        /// 同类豁免的归类标签：选「本会话此类免问」时豁免的就是它。
+        class: String,
+        /// 黑名单警示行（命中才有）。只帮人集中注意力，不是拦截的理由。
+        danger: Option<String>,
+    },
+    /// 一张审批单有了结果（票 01）：人批了、拒了、超时视同拒绝、总闸压过
+    /// 待批，都从这条广播。界面拿它收起对应的审批框；MCP 那头的结果走它
+    /// 自己 `send` 调用的回答（错误文案里带原因）。
+    ApprovalResolved {
+        /// 对应 `approval_pending` 的单号。
+        #[ts(type = "number")]
+        request: u64,
+        /// 批准（真落板了）还是没批（拒/超时/总闸）。
+        approved: bool,
+    },
 }

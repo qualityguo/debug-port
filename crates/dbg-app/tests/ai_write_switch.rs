@@ -80,7 +80,10 @@ async fn start() -> Fixture {
 
 impl Fixture {
     /// 照 MCP 服务的方式连上去。回来时核心已经知道这个外壳连上了。
+    /// 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具不测
+    /// 审批（它只测总闸），挂一个自动批准人替界面点框。
     async fn client(&self) -> LocalClient {
+        dbg_app::testutil::auto_approve(&self.instance).await;
         client_of(&self.instance).await
     }
 
@@ -333,6 +336,9 @@ async fn restart_resets_the_switch_to_allowed() {
     .unwrap();
     serial_board.wait_until_raw(WAIT).await.unwrap();
     let ai = client_of(&instance).await;
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这条测的是开关
+    // 不落盘，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
     let state = call(&ai, "get_ai_write_allowed", json!({})).await;
     assert_eq!(state["allowed"], json!(true));
     call(&ai, "send", json!({ "page": "gui:0", "text": "ls" })).await;

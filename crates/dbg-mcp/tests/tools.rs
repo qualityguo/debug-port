@@ -39,6 +39,9 @@ async fn start_an_instance_in(dir: &std::path::Path) -> (dbg_app::Instance, SshT
     .await
     .unwrap();
     board.wait_for_shell().await;
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这些夹具不测
+    // 审批，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
     (instance, board)
 }
 
@@ -246,6 +249,9 @@ async fn send_only_hints_terminal_pages_and_text_sends() {
     .await
     .unwrap();
     board.wait_for_shell().await;
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这条测的是拆分
+    // hint 的面，不测审批，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
     let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
 
     // 等收发页握手完成：连上才有得发。

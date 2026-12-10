@@ -14,6 +14,7 @@ import type { ThemeResult } from './generated/ThemeResult'
 import type { AiWriteAllowedResult } from './generated/AiWriteAllowedResult'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
 import { AiWriteToggle } from './shell/aiWrite'
+import { ApprovalGate, type ApprovalChoice, type PendingApproval } from './shell/approval'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { pageOfKey } from './shell/pagePos'
@@ -72,6 +73,15 @@ export default function App() {
     toggle.onChange = setAiAllowed
     return toggle
   }, [])
+  // 审批框（票 ai-operation-modes/01）：单据存核心，外壳这份只画——初值连上
+  // 查一次，之后跟着 approval_pending / approval_resolved 事件走（机制在
+  // shell/approval）。实例在外壳层起一份，所有标签共用一个框。
+  const [approvals, setApprovals] = useState<PendingApproval[]>([])
+  const approvalGate = useMemo(() => {
+    const gate = new ApprovalGate()
+    gate.onChange = setApprovals
+    return gate
+  }, [])
   const connectionRef = useRef<CoreConnection | null>(null)
 
   // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：随事件自己收起。
@@ -105,6 +115,14 @@ export default function App() {
       if (event.event === 'ai_write_changed') {
         aiWrite.follow(event.allowed)
       }
+      // 审批框跟着核心走（票 ai-operation-modes/01）：待批的单据入队，有了
+      // 结果的收起。别的壳点的框，这边照样跟着。
+      if (event.event === 'approval_pending') {
+        approvalGate.followPending(event)
+      }
+      if (event.event === 'approval_resolved') {
+        approvalGate.followResolved(event.request)
+      }
     }
     const start = async () => {
       const answer: Response = await connection.call('pages', {})
@@ -128,6 +146,13 @@ export default function App() {
         if (result !== null) {
           aiWrite.init(result.allowed)
         }
+      }
+      // 挂着的审批单（票 ai-operation-modes/01）：连上补查一次，之后只听事件。
+      // 失败的回答不拦页面——框不画，等哪条事件把它带起来。
+      const pendingAnswer: Response = await connection.call('list_pending_approvals', {})
+      if (pendingAnswer.ok) {
+        const result = pendingAnswer.result as { requests?: PendingApproval[] } | null
+        approvalGate.init(result?.requests ?? [])
       }
       const list = pagesOf(answer.result)
       // 重启后的初始选中：存下的 tabs.current 落回现在的清单（页面归核心重建，
@@ -166,7 +191,7 @@ export default function App() {
       connectionRef.current = null
       connection.close()
     }
-  }, [token, notices, aiWrite])
+  }, [token, notices, aiWrite, approvalGate])
 
   // 菜单开着时点别处收起：菜单不是常驻控件，失焦就算放弃。
   useEffect(() => {
@@ -272,6 +297,28 @@ export default function App() {
       })
   }
 
+  // 审批框三选（票 ai-operation-modes/01）：把选择发给核心，单据由
+  // approval_resolved 事件收起；失败送状态栏提示。
+  const resolveApproval = (request: number, choice: ApprovalChoice) => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    approvalGate
+      .resolve(async (id, pick) => {
+        const answer: Response = await connection.call('resolve_approval', {
+          request: id,
+          choice: pick,
+        })
+        if (!answer.ok) {
+          throw new Error(answer.error ?? '没说原因')
+        }
+      }, request, choice)
+      .catch((error: unknown) =>
+        notices.show(`审批没送出去：${error instanceof Error ? error.message : String(error)}`),
+      )
+  }
+
   // 页面命令的通用收发（评审 D）：回答不 ok 提示核心原话，连接断了也提示一声；
   // 成功的后续（选中新页等）归 onOk。reorder 与设置写回的形状不同，不硬套。
   const callNotifying = (
@@ -367,6 +414,7 @@ export default function App() {
     }
   }
 
+  const approval = approvals[0]
   return (
     <main className="shell">
       <header className="tabbar">
@@ -476,6 +524,41 @@ export default function App() {
               </button>
               <button className="confirm-no" onClick={() => setConfirmClose(null)}>
                 取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* 审批框（票 ai-operation-modes/01）：AI 的写默认必问。挂着单据就画框，
+          一屏一张、批完下一张。原文照抄（hex 标注 HEX），黑名单命中加红警示行。 */}
+      {approval !== undefined && (
+        <div className="confirm-backdrop">
+          <div className="confirm" role="dialog" aria-modal="true" aria-label="AI 写待审批">
+            <p>
+              AI 想往「{approval.hex ? 'HEX' : '文本'}」写入第 {approval.page} 页：
+            </p>
+            <pre className="approval-text">{approval.text}</pre>
+            {approval.danger !== null && <p className="approval-danger">{approval.danger}</p>}
+            <p className="approval-hint">还有 {approvals.length - 1} 条待批</p>
+            <div className="confirm-actions">
+              <button
+                className="approval-allow-once"
+                onClick={() => resolveApproval(approval.request, 'allow-once')}
+              >
+                放行一次
+              </button>
+              <button
+                className="approval-allow-class"
+                onClick={() => resolveApproval(approval.request, 'allow-class')}
+                title={`本会话内「${approval.class}」这类都免问（重启清空）`}
+              >
+                本会话此类免问
+              </button>
+              <button
+                className="approval-deny"
+                onClick={() => resolveApproval(approval.request, 'deny')}
+              >
+                拒绝
               </button>
             </div>
           </div>

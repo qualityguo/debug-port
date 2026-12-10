@@ -399,6 +399,85 @@ pub struct AiWriteAllowedResult {
     pub allowed: bool,
 }
 
+/// 一张挂着的审批单（票 ai-operation-modes/01）：`approval_pending` 事件与
+/// `list_pending_approvals` 回答共用的形状。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PendingApprovalInfo {
+    /// 审批单号。
+    #[ts(type = "number")]
+    pub request: u64,
+    /// 页号（= 位置 + 1）。
+    pub page: super::frame::PageId,
+    /// 写的原文（文本原样；hex 是带空格的 HEX 展示）。
+    pub text: String,
+    /// 这次写是不是 hex 发送。
+    pub hex: bool,
+    /// 同类豁免的归类标签。
+    pub class: String,
+    /// 黑名单警示行（命中才有）。只警示不拦截。
+    pub danger: Option<String>,
+}
+
+/// `list_pending_approvals` 的回答：现在还挂着的审批单。外壳连上（或刷新）时
+/// 补查一次，之后靠 `approval_pending`/`approval_resolved` 事件跟着走。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PendingApprovalsResult {
+    pub requests: Vec<PendingApprovalInfo>,
+}
+
+/// 审批框上的三选（票 01）：`放行一次` 只放当前这条；`本会话此类免问` 把
+/// 归类标签记进会话白名单（内存态，重启清空）再放行；`拒绝` 落拒并给 AI
+/// 指路文案。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "kebab-case")]
+pub enum ApprovalChoice {
+    AllowOnce,
+    AllowClass,
+    Deny,
+}
+
+/// `resolve_approval` 的参数：单号加三选。授权面只在界面外壳——MCP 工具面
+/// 不给（AI 不可自升）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ResolveApprovalParams {
+    #[ts(type = "number")]
+    pub request: u64,
+    pub choice: ApprovalChoice,
+}
+
+/// `resolve_approval` 的回答：这张单最后批了没有。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ResolveApprovalResult {
+    pub approved: bool,
+}
+
+/// `list_exemptions` 的回答：本会话免问白名单里的归类标签（内存态，重启清空）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExemptionsResult {
+    pub classes: Vec<String>,
+}
+
+/// `clear_exemptions` 的参数：`class` 给了只清那一条，没给全清。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearExemptionsParams {
+    #[ts(optional)]
+    pub class: Option<String>,
+}
+
+/// `clear_exemptions` 的回答：清掉了几条。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ClearExemptionsResult {
+    pub cleared: usize,
+}
+
 /// `screen` 的参数：读一个页面当下的画面。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]

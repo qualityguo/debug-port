@@ -41,6 +41,9 @@ async fn start_an_instance_in(dir: &std::path::Path) -> (dbg_app::Instance, SshT
     .await
     .unwrap();
     board.wait_for_shell().await;
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这些夹具不测
+    // 审批，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
     (instance, board)
 }
 

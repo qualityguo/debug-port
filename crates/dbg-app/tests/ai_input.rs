@@ -74,6 +74,9 @@ async fn start() -> Fixture {
 impl Fixture {
     /// 照 MCP 服务的方式连上去。回来时核心已经知道这个外壳连上了。
     async fn client(&self) -> LocalClient {
+        // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具
+        // 不测审批，挂一个自动批准人替界面点框。
+        dbg_app::testutil::auto_approve(&self.instance).await;
         let client = LocalClient::connect(self.instance.addr(), self.instance.token())
             .await
             .unwrap();
@@ -348,6 +351,9 @@ async fn send_receive_page_send_announces_too() {
         .await
         .unwrap();
     assert!(actor.call("ping", json!({})).await.ok);
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份测试不测审批，
+    // 挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
 
     call(&actor, "send", json!({ "page": "gui:0", "text": "hello" })).await;
     // 落页凭证：echo 原样回来了。广播走在回答前面，此刻事件已在路上。

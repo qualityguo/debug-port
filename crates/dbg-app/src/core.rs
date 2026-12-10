@@ -20,12 +20,14 @@ use dbg_core::hex::to_hex_display;
 use dbg_core::scrub::LogScrubber;
 use dbg_core::tap::ByteTap;
 use dbg_core::wire::{
-    AddressesResult, AiWriteAllowedResult, ClearCountersParams, ClearScreenParams, ClosePageParams,
+    AddressesResult, AiWriteAllowedResult, ApprovalChoice, ClearCountersParams,
+    ClearExemptionsParams, ClearExemptionsResult, ClearScreenParams, ClosePageParams,
     ClosePageResult, ConnectParams, CoreEvent, DirEntry, DisconnectClientParams,
-    DisconnectClientResult, Frame, ListDirParams, ListDirResult, LogParams, NewPageParams,
-    NewPageResult, PageId, PageState, PagesResult, ReadAtParams, ReadAtResult, RecordParams,
-    RecvParams, RecvResult, ReorderPagesParams, ReorderPagesResult, Request, Response,
-    ScreenParams, SelectPathParams, SendParams, SerialPortInfo, SerialPortsResult,
+    DisconnectClientResult, ExemptionsResult, Frame, ListDirParams, ListDirResult, LogParams,
+    NewPageParams, NewPageResult, PageId, PageState, PagesResult, PendingApprovalInfo,
+    PendingApprovalsResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult,
+    ReorderPagesParams, ReorderPagesResult, Request, ResolveApprovalParams, ResolveApprovalResult,
+    Response, ScreenParams, SelectPathParams, SendParams, SerialPortInfo, SerialPortsResult,
     SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams, SettingsResult, Theme,
     ThemeResult, UpdateOptionsParams,
 };
@@ -38,6 +40,21 @@ use crate::page::{
     ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode, WriteSource,
 };
 use crate::page_ref::{FramePage, frame_page_of};
+
+/// AI 写的审批超时（票 ai-operation-modes/01）：命中审批的写扣这么久没人批就
+/// 视同拒绝落拒。测试用环境变量改短，真实进程默认两分钟。
+const DEFAULT_APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn approval_timeout_from_env() -> Duration {
+    match std::env::var("DEBUG_PORT_APPROVAL_TIMEOUT_SECS") {
+        Ok(raw) => raw
+            .trim()
+            .parse::<u64>()
+            .map(Duration::from_secs)
+            .unwrap_or(DEFAULT_APPROVAL_TIMEOUT),
+        Err(_) => DEFAULT_APPROVAL_TIMEOUT,
+    }
+}
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
 const TO_CORE_CAPACITY: usize = 256;
@@ -317,9 +334,47 @@ struct Core {
     /// `send` 在写入口就被拒。初值允许；存核心、不落盘、不进设置，重启复位
     /// （跟 `theme` 一样是进程态，不同的是它随开关翻动并广播 `ai_write_changed`）。
     ai_write_allowed: bool,
+    /// 审批门（票 ai-operation-modes/01）：AI 的写没批的都扣在这里，等界面
+    /// 点框（resolve_approval）、超时（fire_due）或总闸拨挡（压过待批）落定。
+    pending_approvals: Vec<PendingApproval>,
+    /// 本会话免问白名单（票 01 的归类标签）：allow-class 登记进来，命中的
+    /// 静默放行。内存态，重启清空（spec 的白名单口径）。
+    exemptions: Vec<String>,
+    /// 下一个审批单号。
+    next_approval: u64,
+    /// 审批超时：扣满没人批视同拒绝。
+    approval_timeout: Duration,
     /// 自己的把手，`connect` 要用它开连接。
     handle: CoreHandle,
 }
+
+/// 扣着没答的 AI send：写被审批门挂起了，人点框（或超时/总闸）才答。
+struct PendingApproval {
+    /// 审批单号。
+    request: u64,
+    /// 写落在哪个页面（按会话的稳定键记账）。
+    key: PageKey,
+    /// 扣条时解析好的页面写法，回答与落板都用它。
+    page_ref: String,
+    /// 广播给外壳的单据内容（`list_pending_approvals` 也用它回话）。
+    info: PendingApprovalInfo,
+    /// 原始的 send 参数：批准后原样落板。
+    params: SendParams,
+    /// 调用的 `id`，落拒/落板都原样带回。
+    id: Option<u64>,
+    reply: oneshot::Sender<Response>,
+    deadline: tokio::time::Instant,
+}
+
+/// 拒绝（人点的或超时视同的）给 AI 的指路文案（票 01）：不拒之门外，指条路。
+const DENY_GUIDANCE: &str =
+    "人拒绝了这次写：不要原样重发。先向人说明这条操作的用意与后果，人同意后再试。";
+/// 审批超时（没人批）视同拒绝的文案：同一句指路，前面交代原因。
+const TIMEOUT_GUIDANCE: &str =
+    "审批超时没人批，视同拒绝。不要原样重发。先向人说明这条操作的用意与后果，人同意后再试。";
+/// 总闸拨挡压过在途待批的落拒文案。
+const SWITCHED_OFF_GUIDANCE: &str =
+    "人拨下了总闸，AI 写全部暂停，这条待批的写作废。等总闸放开、人同意后再试。";
 
 /// 本地接口的方法名总表。`dispatch` 的 match 臂与它一一对应（见那边的注释），
 /// 未知方法的报错文案由它生成——名单是唯一的一份，别在文案里再抄一遍。
@@ -346,6 +401,10 @@ const METHODS: &[&str] = &[
     "set_settings",
     "get_ai_write_allowed",
     "set_ai_write_allowed",
+    "list_pending_approvals",
+    "resolve_approval",
+    "list_exemptions",
+    "clear_exemptions",
     "theme",
     "list_serial_ports",
     "list_addresses",
@@ -437,6 +496,10 @@ impl Core {
             theme,
             // 开张即允许 AI 写（票 ai-input-visibility/04）：屏蔽是运行态，不落盘。
             ai_write_allowed: true,
+            pending_approvals: Vec::new(),
+            exemptions: Vec::new(),
+            next_approval: 0,
+            approval_timeout: approval_timeout_from_env(),
             handle,
         }
     }
@@ -596,6 +659,13 @@ impl Core {
                 None => parked.deadline,
             });
         }
+        // 扣着的审批也有到点时刻（票 ai-operation-modes/01）：超时视同拒绝。
+        for pending in &self.pending_approvals {
+            deadline = Some(match deadline {
+                Some(current) => current.min(pending.deadline),
+                None => pending.deadline,
+            });
+        }
         if let Some(idle) = self.idle_deadline {
             deadline = Some(match deadline {
                 Some(current) => current.min(idle),
@@ -619,6 +689,15 @@ impl Core {
                 Err(error) => Response::error(parked.id, error),
             };
             let _ = parked.reply.send(response);
+        }
+        // 扣着的审批到点没人批：视同拒绝落拒（票 ai-operation-modes/01）。
+        for pending in drain_where(&mut self.pending_approvals, |pending| {
+            pending.deadline <= now
+        }) {
+            self.broadcast_approval_resolved(pending.request, false);
+            let _ = pending
+                .reply
+                .send(Response::error(pending.id, TIMEOUT_GUIDANCE.to_owned()));
         }
         self.flush_appends();
     }
@@ -888,8 +967,12 @@ impl Core {
             "pages" => self.list_pages(id),
             "send" => {
                 // 来源标（票 02）：这次写算 AI 的还是人的，按请求的外壳定。
+                // 审批门（票 ai-operation-modes/01）：AI 的写命中审批时回答
+                // 扣在核心等人的点框——同步路当场答，异步路那里答，都归
+                // `send` 自己的具名出口。
                 let source = self.shell_source(shell);
-                self.send(id, params, source)
+                self.send(id, params, source, &before, reply);
+                return;
             }
             "recv" => {
                 // 手头没数据时扣着不答，新数据或超时到了再答。
@@ -930,6 +1013,29 @@ impl Core {
                 },
             ),
             "set_ai_write_allowed" => self.set_ai_write_allowed(id, params),
+            "list_pending_approvals" => to_response(
+                id,
+                PendingApprovalsResult {
+                    requests: self
+                        .pending_approvals
+                        .iter()
+                        .map(|pending| pending.info.clone())
+                        .collect(),
+                },
+            ),
+            "resolve_approval" => {
+                // 授权面在界面外壳：人点框才答。批了的写当场落板、回答押着
+                // 的原路带回去——同 connect 的扣回答特例，具名出口。
+                self.resolve_approval(id, params, &before, reply);
+                return;
+            }
+            "list_exemptions" => to_response(
+                id,
+                ExemptionsResult {
+                    classes: self.exemptions.clone(),
+                },
+            ),
+            "clear_exemptions" => self.clear_exemptions(id, params),
             "theme" => {
                 // 主题偏好（票 23）：核心启动时从进程环境定下的那一份，原样给
                 // 外壳。system 时外壳自己跟系统深浅色，light/dark 是进程强制。
@@ -1061,21 +1167,216 @@ impl Core {
     }
 
     /// `send`：类型化命令，按页面种类分发（终端页是键入；收发页给错就报错）。
-    /// `source` 是这次写的来源标（票 02）：AI 的 send 落页后核心广播 `ai_input`。
-    fn send(&mut self, id: Option<u64>, params: Value, source: WriteSource) -> Response {
-        // 全局屏蔽 AI 写（票 ai-input-visibility/04）：拒绝点就在写入口（02 打
-        // 来源标的地方），AI 的 send 还没进页面会话就拒掉，调试机一个字节都收不到。
-        // 人（界面外壳）的 send 与键入来源标是人，不经过这条；screen/recv 等只读
-        // 方法和 connect 这类连接管理根本不走 send，照常。
+    /// `source` 是这次写的来源标（票 02）。AI 的写在总闸之后过审批门
+    /// （票 ai-operation-modes/01）：
+    ///
+    /// ```text
+    /// ① 总闸挡了？→ 拒
+    /// ② 免问白名单命中？→ 静默放行
+    /// ③ 黑名单命中？→ 审批 + 红警示
+    /// ④ 其余 → 审批，人点一下 → 放行
+    /// ```
+    ///
+    /// 人的写（界面外壳）不经审批门。命中审批的回答扣在
+    /// [`Core::pending_approvals`]，由 `resolve_approval`/超时/总闸那头答。
+    fn send(
+        &mut self,
+        id: Option<u64>,
+        params: Value,
+        source: WriteSource,
+        before: &[PageSignatureItem],
+        reply: oneshot::Sender<Response>,
+    ) {
+        // ① 全局屏蔽 AI 写（票 ai-input-visibility/04）：拒绝点就在写入口，
+        // AI 的 send 还没进页面会话就拒掉，调试机一个字节都收不到。总闸优先
+        // 级最高：白名单与在途待批都压不过它（拨挡见 `set_ai_write_allowed`）。
         if source == WriteSource::Ai && !self.ai_write_allowed {
-            return Response::error(id, "人已在界面屏蔽 AI 输入");
+            let _ = reply.send(Response::error(id, "人已在界面屏蔽 AI 输入"));
+            return;
         }
+        // 人（界面外壳）的写与界面 send：不过审批门，直接落页。
+        if source != WriteSource::Ai {
+            let answer = self.perform_send(id, params, source);
+            self.settle_and_reply(before, answer, reply);
+            return;
+        }
+        // AI 的写：解析、归类，过免问白名单；没命中的进审批。
+        let params: SendParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                let _ = reply.send(Response::error(id, format!("send 的参数不对：{error}")));
+                return;
+            }
+        };
+        let index = match self.find_page(&params.page) {
+            Ok(index) => index,
+            Err(error) => {
+                let _ = reply.send(Response::error(id, error));
+                return;
+            }
+        };
+        let class = crate::approval::write_class(&params, self.pages[index].is_terminal());
+        // ② 免问白名单命中：静默放行，不广播待批。
+        if self.exemptions.contains(&class) {
+            let params = serde_json::to_value(params).expect("SendParams 一定能转回 JSON");
+            let answer = self.perform_send(id, params, WriteSource::Ai);
+            self.settle_and_reply(before, answer, reply);
+            return;
+        }
+        // ③④ 进审批：黑名单命中只是把警示行带上框，拦不拦都是这一道。
+        let (text, hex) = crate::approval::write_display(&params);
+        let danger = params
+            .text
+            .as_deref()
+            .and_then(crate::approval::danger_reason);
+        self.next_approval += 1;
+        let request = self.next_approval;
+        let page = frame_page_of(&self.pages, self.pages[index].key())
+            .map(FramePage::into)
+            .expect("刚按位置找到的页面，一定换算得出页号");
+        let info = PendingApprovalInfo {
+            request,
+            page,
+            text,
+            hex,
+            class: class.clone(),
+            danger: danger.map(str::to_owned),
+        };
+        let pending = PendingApproval {
+            request,
+            key: self.pages[index].key(),
+            page_ref: params.page.clone(),
+            info,
+            params,
+            id,
+            reply,
+            deadline: tokio::time::Instant::now() + self.approval_timeout,
+        };
+        let event = CoreEvent::ApprovalPending {
+            request: pending.info.request,
+            page: pending.info.page,
+            text: pending.info.text.clone(),
+            hex: pending.info.hex,
+            class: pending.info.class.clone(),
+            danger: pending.info.danger.clone(),
+        };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+        self.pending_approvals.push(pending);
+        self.settle_only(before);
+    }
+
+    /// `send` 的落板半截（总闸/白名单/审批放行之后的同一条路）：参数已到手，
+    /// 交给页面会话办，照旧在回答前广播页面事件（清屏、`ai_input`）。
+    /// 来源标跟着走：人的写照打人的标（`ai_input` 不广播，票 02 的口径）。
+    fn perform_send(&mut self, id: Option<u64>, params: Value, source: WriteSource) -> Response {
         self.page_request(
             id,
             "send",
             params,
             |session, params: SendParams, page_ref| {
                 session.command(PageCommand::Send { params, source }, page_ref)
+            },
+        )
+    }
+
+    /// `resolve_approval`（票 01）：界面点框的三选。放行一次只放当前条；
+    /// 本会话此类免问把归类标签记进白名单（内存态）再放行；拒绝落拒并给 AI
+    /// 指路文案。结果广播 `approval_resolved`（先于回答，收银台的次序）。
+    fn resolve_approval(
+        &mut self,
+        id: Option<u64>,
+        params: Value,
+        before: &[PageSignatureItem],
+        reply: oneshot::Sender<Response>,
+    ) {
+        let params: ResolveApprovalParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                let _ = reply.send(Response::error(
+                    id,
+                    format!("resolve_approval 的参数不对：{error}"),
+                ));
+                return;
+            }
+        };
+        let at = match self
+            .pending_approvals
+            .iter()
+            .position(|pending| pending.request == params.request)
+        {
+            Some(at) => at,
+            None => {
+                let _ = reply.send(Response::error(
+                    id,
+                    format!("审批单不存在或已处理: {}", params.request),
+                ));
+                return;
+            }
+        };
+        let pending = self.pending_approvals.remove(at);
+        match params.choice {
+            ApprovalChoice::Deny => {
+                // 先广播结果再答两头的回答（收银台的次序）。
+                self.broadcast_approval_resolved(pending.request, false);
+                let _ = pending
+                    .reply
+                    .send(Response::error(pending.id, DENY_GUIDANCE.to_owned()));
+                let _ = reply.send(Response::ok(
+                    id,
+                    serde_json::to_value(ResolveApprovalResult { approved: false })
+                        .expect("结果一定能转成 JSON"),
+                ));
+            }
+            ApprovalChoice::AllowOnce | ApprovalChoice::AllowClass => {
+                if params.choice == ApprovalChoice::AllowClass
+                    && !self.exemptions.contains(&pending.info.class)
+                {
+                    self.exemptions.push(pending.info.class.clone());
+                }
+                self.broadcast_approval_resolved(pending.request, true);
+                let params =
+                    serde_json::to_value(pending.params).expect("SendParams 一定能转回 JSON");
+                let answer = self.perform_send(pending.id, params, WriteSource::Ai);
+                // 两头的回答各走各的：落板的回答带给押着 send 的外壳，审批人
+                // 自己的 resolve_approval 也得有答（批了的单子回话不欠）。
+                self.settle_and_reply(before, answer, pending.reply);
+                let _ = reply.send(Response::ok(
+                    id,
+                    serde_json::to_value(ResolveApprovalResult { approved: true })
+                        .expect("结果一定能转成 JSON"),
+                ));
+                return;
+            }
+        }
+        self.settle_only(before);
+    }
+
+    /// 广播一张审批单的结果（票 01）：界面拿它收起框。
+    fn broadcast_approval_resolved(&mut self, request: u64, approved: bool) {
+        let event = CoreEvent::ApprovalResolved { request, approved };
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+    }
+
+    /// `clear_exemptions`（票 01）：会话内清除豁免条目。`class` 给了只清那
+    /// 一条，没给全清。白名单是人的授权面，MCP 工具面不给。
+    fn clear_exemptions(&mut self, id: Option<u64>, params: Value) -> Response {
+        let params: ClearExemptionsParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => {
+                return Response::error(id, format!("clear_exemptions 的参数不对：{error}"));
+            }
+        };
+        let before_len = self.exemptions.len();
+        match params.class {
+            Some(class) => self.exemptions.retain(|known| *known != class),
+            None => self.exemptions.clear(),
+        }
+        to_response(
+            id,
+            ClearExemptionsResult {
+                cleared: before_len - self.exemptions.len(),
             },
         )
     }
@@ -1386,6 +1687,20 @@ impl Core {
         let session = self.pages.remove(index);
         self.settle_connects(key);
         self.settle_parked_recvs_as_gone(key);
+        // 页面没了，扣在它上面的审批单也到头了：作废落拒，别让 AI 白等
+        // （票 ai-operation-modes/01）。
+        let gone = drain_where(&mut self.pending_approvals, |pending| pending.key == key);
+        for pending in gone {
+            self.broadcast_approval_resolved(pending.request, false);
+            let _ = pending.reply.send(Response::error(
+                pending.id,
+                format!(
+                    "页面不存在: {}(共 {} 个页面)",
+                    pending.page_ref,
+                    self.pages.len()
+                ),
+            ));
+        }
         let result = ClosePageResult {
             closed: params.page,
             title: session.title().to_owned(),
@@ -1582,6 +1897,15 @@ impl Core {
         };
         if self.ai_write_allowed != params.allowed {
             self.ai_write_allowed = params.allowed;
+            // 总闸压过在途待批（票 ai-operation-modes/01）：拨挡即全停，
+            // 扣着的审批单全部作废、AI 那头按落拒回答。
+            for pending in std::mem::take(&mut self.pending_approvals) {
+                self.broadcast_approval_resolved(pending.request, false);
+                let _ = pending.reply.send(Response::error(
+                    pending.id,
+                    SWITCHED_OFF_GUIDANCE.to_owned(),
+                ));
+            }
             self.broadcast_ai_write_changed();
         }
         to_response(

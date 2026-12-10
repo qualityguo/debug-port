@@ -63,7 +63,7 @@ async fn start() -> Fixture {
 
 /// 起一个页面配置自给的实例。
 async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
-    serve(Options {
+    let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
         settings_path: Some(settings_file("page-session")),
@@ -72,12 +72,19 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
         pages,
     })
     .await
-    .unwrap()
+    .unwrap();
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具不测
+    // 审批，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
+    instance
 }
 
 impl Fixture {
     /// 照 MCP 服务的方式连上去。回来时核心已经知道这个外壳连上了。
     async fn client(&self) -> LocalClient {
+        // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具
+        // 不测审批，挂一个自动批准人替界面点框。
+        dbg_app::testutil::auto_approve(&self.instance).await;
         let client = LocalClient::connect(self.instance.addr(), self.instance.token())
             .await
             .unwrap();
@@ -1480,6 +1487,8 @@ fn event_text(event: CoreEvent) -> String {
         CoreEvent::AiInput { .. } => String::new(),
         // 「AI 写」开关事件（票 ai-input-visibility/04）也不是日志。
         CoreEvent::AiWriteChanged { .. } => String::new(),
+        // 审批门（票 ai-operation-modes/01）的事件不进日志：跳过。
+        CoreEvent::ApprovalPending { .. } | CoreEvent::ApprovalResolved { .. } => String::new(),
     }
 }
 
