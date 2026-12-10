@@ -32,10 +32,26 @@ const page: PageInfo = {
   send_file: false,
 }
 
-function renderPage(): string {
+function renderPage(overrides?: Partial<PageInfo>): string {
   return renderToString(
-    createElement(SendReceivePage, { page, token: 't', active: true, notify: () => {} }),
+    createElement(SendReceivePage, {
+      page: { ...page, ...overrides },
+      token: 't',
+      active: true,
+      notify: () => {},
+    }),
   )
+}
+
+/** 从渲染输出里抠出 class 对应控件的开始标签（找不到返回空串）。 */
+function controlTag(html: string, className: string): string {
+  const start = html.indexOf(`class="${className}"`)
+  if (start < 0) {
+    return ''
+  }
+  const tagStart = html.lastIndexOf('<', start)
+  const tagEnd = html.indexOf('>', start)
+  return html.slice(tagStart, tagEnd < 0 ? html.length : tagEnd + 1)
 }
 
 /** 从渲染输出里抠出 serial-baud 那个控件的整段标记。 */
@@ -48,6 +64,49 @@ function baudControl(html: string): string {
   const end = html.indexOf('</select>', start)
   return html.slice(tagStart, end < 0 ? html.length : end)
 }
+
+/** 可用性接线（票 ui-availability/02）：置灰消费 usabilityOf 的判定——
+ *  断开/连接中操作区真 disabled（发送框、记录、循环发送、清零），连接参数区
+ *  保持可编辑；已连接反过来（参数区置灰、操作区亮）。在这里只看首帧渲染的
+ *  disabled 属性（判定本身的矩阵归 usability.test.ts），交互归 e2e sr.spec。 */
+describe('收发页可用性接线（票 ui-availability/02）', () => {
+  it('closed：操作区（发送框/记录/循环发送/清零/发送按钮）disabled，连接参数区（类型选择/波特率）可编辑', () => {
+    const html = renderPage()
+    for (const cls of [
+      'send-text',
+      'opt-record',
+      'opt-autosend',
+      'opt-send-file',
+      'clear-counters',
+      'send-button',
+    ]) {
+      expect(controlTag(html, cls), cls).toMatch(/\sdisabled[=\s/>]/)
+    }
+    for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
+      expect(controlTag(html, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
+    }
+  })
+
+  it('open：连接参数区 disabled，操作区可编辑；connecting 同 closed', () => {
+    const open = renderPage({ state: 'open' })
+    for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
+      expect(controlTag(open, cls), cls).toMatch(/\sdisabled[=\s/>]/)
+    }
+    for (const cls of [
+      'send-text',
+      'opt-record',
+      'opt-autosend',
+      'opt-send-file',
+      'clear-counters',
+      'send-button',
+    ]) {
+      expect(controlTag(open, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
+    }
+    const connecting = renderPage({ state: 'connecting' })
+    expect(controlTag(connecting, 'send-text')).toMatch(/\sdisabled[=\s/>]/)
+    expect(controlTag(connecting, 'serial-baud')).not.toMatch(/\sdisabled[=\s/>]/)
+  })
+})
 
 describe('收发页波特率下拉框（票 03：与终端页同源同构，不再收自由文本）', () => {
   it('serial-baud 是 select 不是文本框；选项数值升序，默认选中 115200', () => {
