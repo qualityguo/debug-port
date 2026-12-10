@@ -397,3 +397,46 @@ test.describe('终端页：滚动', () => {
     await expect.poll(lastNonEmpty, { timeout: 5_000 }).toContain('root@board:~#')
   })
 })
+
+test.describe('可用性置灰（票 ui-availability/03）', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('记录开关与连接表单两态：连接后表单真 disabled、记录可用；断开恢复表单可编辑、记录真 disabled（遮罩药丸照旧）', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await waitOpen(shell)
+    const host = page.locator('label.term-row', { hasText: '主机' }).locator('input')
+    const serialBaud = page.locator('label.term-row', { hasText: '波特率' }).locator('select')
+
+    // 已连接：串口/SSH 表单真 disabled——连接中途改参数不会再造成「改了没生效」
+    // 的困惑；「记录」开关可用。
+    await expect(page.locator('.term-mode')).toBeDisabled()
+    await expect(host).toBeDisabled()
+    await expect(page.locator('.term-record-toggle')).toBeEnabled()
+
+    // 断开：表单恢复可编辑（配置连接的路不挡），「记录」开关真 disabled——
+    // 不会误开一个不存在的记录文件；断开遮罩与「未连接」药丸照旧在。
+    await page.locator('.term-open').click()
+    await expect(page.locator('.term-state')).toHaveText('已关闭', { timeout: 10_000 })
+    await expect(page.locator('.terminal-offline-pill')).toBeVisible()
+    await expect(page.locator('.term-mode')).toBeEnabled()
+    await expect(host).toBeEnabled()
+    await expect(page.locator('.term-record-toggle')).toBeDisabled()
+    // 真不可点：点了记录开关，记录状态不变（状态栏不弹提示、勾不上去）。
+    await page.locator('.term-record-toggle').click({ force: true })
+    await expect(page.locator('.notice')).toHaveCount(0)
+    // 断开时切到串口模式：串口参数一样可编辑（配置连接的路不挡）。
+    await page.locator('.term-mode').selectOption('serial')
+    await expect(serialBaud).toBeEnabled()
+
+    // 切回 SSH 同目标重开：表单又灰、记录又亮，遮罩退场。
+    await page.locator('.term-mode').selectOption('ssh')
+    await page.locator('.term-open').click()
+    await expect(page.locator('.term-state')).toHaveText('已打开', { timeout: 10_000 })
+    await expect(page.locator('.terminal-offline')).toHaveCount(0)
+    await expect(page.locator('.term-mode')).toBeDisabled()
+    await expect(host).toBeDisabled()
+    await expect(page.locator('.term-record-toggle')).toBeEnabled()
+  })
+})

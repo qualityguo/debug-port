@@ -31,6 +31,7 @@ import {
   STOP_BITS,
 } from './serialOptions'
 import { parseSshPort, unifyNewlines } from './terminalForm'
+import { usabilityOf } from './usability'
 import { gridFromContentBox, xtermCellHeight } from './termGrid'
 import { terminalTheme } from './terminalTheme'
 
@@ -378,6 +379,13 @@ export function TerminalPage({ page, token, active, notify }: Props) {
 
   const closed = info.state === 'closed'
 
+  // 可用性（票 ui-availability/03）：判定收口在 usabilityOf（票 01 的纯函数模块），
+  // 页面只消费判定结果挂 disabled——不在组件里手写条件。记录开关只在已连接可用
+  // （actions）；串口/SSH 表单只在断开/连接中可编辑（params：配置连接的路不挡，
+  // connecting 不是半可用态）。断开遮罩、未连接药丸、右键交互全禁（票
+  // ui-polish/04 的成果）照旧，走的还是上面的 closed。
+  const usability = usabilityOf(info.state, mode)
+
   /** 本机串口枚举（旧版 refresh_ports）：页面挂上时来一遍，点开下拉框再来一遍。 */
   const refreshPorts = async () => {
     const connection = connectionRef.current
@@ -599,7 +607,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
             <select
               className="term-mode"
               value={mode}
-              disabled={!closed}
+              disabled={!usability.params}
               onChange={(event) => setMode(event.target.value as 'serial' | 'ssh')}
             >
               <option value="serial">串口</option>
@@ -613,7 +621,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <select
                   className="term-port"
                   value={device}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onFocus={() => void refreshPorts()}
                   onChange={(event) => setDevice(event.target.value)}
                 >
@@ -629,7 +637,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
               </label>
               <label className="term-row">
                 <span>波特率</span>
-                <select value={baud} disabled={!closed} onChange={(event) => setBaud(event.target.value)}>
+                <select value={baud} disabled={!usability.params} onChange={(event) => setBaud(event.target.value)}>
                   {BAUD_RATES.map((rate) => (
                     <option key={rate}>{rate}</option>
                   ))}
@@ -639,7 +647,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>数据位</span>
                 <select
                   value={dataBits}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setDataBits(event.target.value)}
                 >
                   {DATA_BITS.map((bits) => (
@@ -651,7 +659,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>停止位</span>
                 <select
                   value={stopBits}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setStopBits(event.target.value)}
                 >
                   {STOP_BITS.map((bits) => (
@@ -663,7 +671,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>校验位</span>
                 <select
                   value={parity}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setParity(event.target.value)}
                 >
                   {PARITY.map((choice) => (
@@ -677,7 +685,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>流控</span>
                 <select
                   value={flow}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setFlow(event.target.value)}
                 >
                   {FLOW_CONTROL.map((choice) => (
@@ -694,7 +702,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>主机</span>
                 <input
                   value={sshHost}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setSshHost(event.target.value)}
                 />
               </label>
@@ -702,7 +710,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>端口</span>
                 <input
                   value={sshPort}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setSshPort(event.target.value)}
                 />
               </label>
@@ -710,7 +718,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>用户</span>
                 <input
                   value={sshUser}
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setSshUser(event.target.value)}
                 />
               </label>
@@ -720,7 +728,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                   type="password"
                   value={sshPassword}
                   placeholder="密码"
-                  disabled={!closed}
+                  disabled={!usability.params}
                   onChange={(event) => setSshPassword(event.target.value)}
                 />
               </label>
@@ -740,7 +748,9 @@ export function TerminalPage({ page, token, active, notify }: Props) {
           <label className="term-record" title="把终端收到的输出整理成可读文本保存到文件（自动去除 ANSI 颜色/控制序列）">
             <input
               type="checkbox"
+              className="term-record-toggle"
               checked={recording}
+              disabled={!usability.actions}
               onChange={(event) => toggleRecord(event.target.checked)}
             />
             记录
