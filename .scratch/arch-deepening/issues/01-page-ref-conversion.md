@@ -1,6 +1,6 @@
 # 1: 页引用换算收进核心一个模块（C1）
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-09，分支 arch-deepening-core-01-06，commit 53e34ef）
 
 **Spec:** `.scratch/arch-deepening/spec.md`（决定 1）
 
@@ -14,7 +14,16 @@
 
 ## Acceptance
 
-- [ ] 换算模块单测：覆盖正常、页在尾部、key 不存在、换位窗口中现查（参考 pagePos 六口径测试的风格）。
-- [ ] 核心现有测试原样全绿（reorder 各归各钉子、读流 recv 等），`cargo test -p dbg-app` 不红。
-- [ ] core.rs 四处调用点 grep 不到裸的 `position(...)+1` 换算残留。
-- [ ] `CARGO_INCREMENTAL=0 just quick`（或按 CI 分工口径的本机最小链）全绿。
+- [x] 换算模块单测：覆盖正常、页在尾部、key 不存在、换位窗口中现查（参考 pagePos 六口径测试的风格）。
+- [x] 核心现有测试原样全绿（reorder 各归各钉子、读流 recv 等），`cargo test -p dbg-app` 不红。
+- [x] core.rs 四处调用点 grep 不到裸的 `position(...)+1` 换算残留。
+- [x] `CARGO_INCREMENTAL=0 just quick`（或按 CI 分工口径的本机最小链）全绿。
+
+## Comments
+
+- 分支 `arch-deepening-core-01-06`，commit 53e34ef；与票 06 同分支（两票都动 core.rs 热路径）。
+- `page_ref.rs` 形状：`frame_page_of` 现查（不缓存位置）+ newtype `FramePage` 承载「位置+1」偏移不变式 + `From<FramePage> for PageId`；全工程 `+1` 偏移只剩模块内一处实现，壳侧 `pageNumberOf` 未动。
+- 四处调用点各收成一行：`flush_appends`、`broadcast_ai_input`、`on_board_data`、`broadcast_screen_clear`。
+- grep 复核：core.rs 内无裸 `position(...)+1` 换算残留；三处偏移注释收敛为模块内一处。
+- 测试数字：dbg-app lib 24 条全绿，其中 page_ref 新测 5 条（正常/尾部/key 不存在/换位窗口现查等口径）；合并后 `CARGO_INCREMENTAL=0 just quick` 全绿，vitest 152 未误伤。
+- 偏离：`PageKind::send_receive` 从私有放宽为 `pub(crate)`，供单测构造变体。

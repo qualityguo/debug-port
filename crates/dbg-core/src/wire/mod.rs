@@ -12,7 +12,7 @@ mod events;
 mod frame;
 mod methods;
 
-pub use envelope::{Request, Response};
+pub use envelope::{CODE_CORE_GONE, Request, Response};
 pub use events::CoreEvent;
 pub use frame::{Frame, FrameError, PageId};
 pub use methods::{

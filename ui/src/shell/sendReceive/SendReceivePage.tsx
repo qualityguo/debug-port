@@ -8,15 +8,14 @@
 // send_text，票 25）：AI 经接口写的原文经轮询读回，界面不再靠 TX 行反推。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PageInfo } from '../../generated/PageInfo'
-import type { CoreEvent } from '../../generated/CoreEvent'
 import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
 import type { SendChecksum } from '../../generated/SendChecksum'
 import type { Settings } from '../../generated/Settings'
 import type { Window } from '../../generated/Window'
-import { CoreConnection } from '../../protocol/connection'
+import type { CoreConnection } from '../../protocol/connection'
 import { FileDialog } from '../FileDialog'
-import { usePageFollow } from '../usePageFollow'
+import { usePageShell } from '../usePageShell'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -174,17 +173,65 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const logRef = useRef(emptyLogFeed())
   // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key 已按
   // key，换位时组件不重挂，key 终生不变；位置引用（gui:N 与流帧页号）现查现用，
-  // 跟着最新清单走，任何地方不存位置号。换位重指的公共部分收拢在 usePageFollow
-  // （评审修复）：按 key 认领、同一条连接重指 watchPage（流帧照旧认领下来防堆积，
-  // 偏移连续）。显示日志不必重播种——换位窗口里被页号过滤掉的增量会以 seq 缺口
-  // 现形，对账路（log 快照重来）自己接上，logFeed.test.ts 钉住这条。
+  // 跟着最新清单走，任何地方不存位置号。接线骨架（连接生命周期、watchPage、
+  // pages_changed→follow、page_log 认领）收拢在 usePageShell（票 arch-deepening/02），
+  // 换位重指的公共部分收拢在 usePageFollow（评审修复）：按 key 认领、同一条连接
+  // 重指 watchPage（流帧照旧认领下来防堆积，偏移连续）。显示日志不必重播种——
+  // 换位窗口里被页号过滤掉的增量会以 seq 缺口现形，对账路（log 快照重来）自己
+  // 接上，logFeed.test.ts 钉住这条。
   const connectionRef = useRef<CoreConnection | null>(null)
-  const { follow, pageId, framePage } = usePageFollow(page, () => connectionRef.current)
-  // 重指的两条路，哪条先到都一样（重指幂等）：pages_changed 到达（页面自己的
-  // 连接也收这份广播，见下面的连接效果），和清单变化重渲染——App 的事件与
-  // 500ms 轮询把新位置带进 props，这里跟着认领。
-  useEffect(() => {
-    follow([page])
+  const applyAppend = (text: string) => {
+    setReceiveText((prev) => trimDisplay(prev + text, MAX_TEXT_LEN))
+  }
+  /** 对账重来（wire/events.rs 的约定）：log 快照盖住它之前的一切增量。 */
+  const resync = async () => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    // 页参数现查现用（票 reorder-stable-identity/02）：换位后 log 认的是
+    // key 此刻的位置引用。
+    const answer = await connection.call('log', { page: pageId() })
+    if (!answer.ok) {
+      // 一次性重试：seed 失败多半是连接刚断，轮询那边会如实亮出来。
+      return
+    }
+    const result = answer.result as { text?: string } | null
+    setReceiveText(trimDisplay(result?.text ?? '', MAX_TEXT_LEN))
+    // 种子（log 的快照）盖住它之前的一切增量：快照的回答在核心那一侧排在
+    // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取
+    // 最大（规则在 logFeed.ts，测试钉着）。
+    logFeedSeed(logRef.current)
+  }
+  const { pageId } = usePageShell({
+    page,
+    token,
+    connectionRef,
+    // page_log 事件已由骨架按帧页号认领（别的页的不认，页号跟着换位重指翻新）；
+    // 序号有缺口就对账重来。
+    onPageEvent: (event) => {
+      if (event.event !== 'page_log') {
+        return
+      }
+      const step = logFeedStep(logRef.current, event)
+      if (step.kind === 'append') {
+        applyAppend(step.text)
+        return
+      }
+      if (step.kind === 'resync') {
+        void resync()
+      }
+    },
+    ready: () => {
+      void resync()
+      // 节流器里攒着的发送框同步别再往已关的连接上打。
+      return () => {
+        if (sendSyncTimer.current !== null) {
+          clearTimeout(sendSyncTimer.current)
+          sendSyncTimer.current = null
+        }
+      }
+    },
   })
 
   const call = useCallback(
@@ -259,75 +306,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       setSendBox(next.box)
     }
   }, [page.send_text, setSendBox])
-
-  // ---- 页面自己的连接：page_log 事件与这个页面的方法调用都走它 ----
-  // 依赖里没有 page.id（票 reorder-stable-identity/02）：换位不关连接不重建
-  // ——重建就丢显示日志的接续；换位走 follow 重指。
-  useEffect(() => {
-    const initialNumber = framePage()
-    if (initialNumber === null) {
-      return
-    }
-    const connection = new CoreConnection({ host: window.location.host, token })
-    connectionRef.current = connection
-    // 二进制流帧不是收发页的显示路（显示日志走 page_log 事件），但得认领下来，
-    // 不然连接层把它们当「早到的帧」攒着不放。会话的稳定 key 一并交给连接层
-    // （评审修复）：换位窗口里 key 不符的流帧由连接层滤掉。
-    connection.watchPage(initialNumber, page.key)
-
-    const applyAppend = (text: string) => {
-      setReceiveText((prev) => trimDisplay(prev + text, MAX_TEXT_LEN))
-    }
-
-    const resync = async () => {
-      // 页参数现查现用（票 reorder-stable-identity/02）：换位后 log 认的是
-      // key 此刻的位置引用。
-      const answer = await connection.call('log', { page: pageId() })
-      if (!answer.ok) {
-        // 一次性重试：seed 失败多半是连接刚断，轮询那边会如实亮出来。
-        return
-      }
-      const result = answer.result as { text?: string } | null
-      setReceiveText(trimDisplay(result?.text ?? '', MAX_TEXT_LEN))
-      // 种子（log 的快照）盖住它之前的一切增量：快照的回答在核心那一侧排在
-      // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取
-      // 最大（规则在 logFeed.ts，测试钉着）。
-      logFeedSeed(logRef.current)
-    }
-
-    connection.onEvent = (event: CoreEvent) => {
-      if (event.event === 'pages_changed') {
-        // 换位的快路（票 reorder-stable-identity/02）：页面自己的连接也收
-        // 这份广播，比等 App 的轮询快。
-        follow(event.pages)
-        return
-      }
-      if (event.event !== 'page_log' || event.page !== framePage()) {
-        return
-      }
-      const step = logFeedStep(logRef.current, event)
-      if (step.kind === 'append') {
-        applyAppend(step.text)
-        return
-      }
-      if (step.kind === 'resync') {
-        // 序号有缺口：对账重来（wire/events.rs 的约定）。
-        resync()
-      }
-    }
-
-    resync()
-    return () => {
-      connectionRef.current = null
-      connection.close()
-      // 节流器里攒着的发送框同步别再往已关的连接上打。
-      if (sendSyncTimer.current !== null) {
-        clearTimeout(sendSyncTimer.current)
-        sendSyncTimer.current = null
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token])
 
   // ---- 设置：启动读一次播种表单，改了写回 set_settings（历史类记忆的通路） ----
   useEffect(() => {

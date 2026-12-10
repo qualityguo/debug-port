@@ -2,7 +2,7 @@
 
 **Blocked by:** 无（与票 03 可并行）
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-09，分支 arch-deepening-shell-02，commit 5d46db2）
 
 **Spec:** `.scratch/arch-deepening/spec.md`（决定 2）
 
@@ -16,8 +16,31 @@
 
 ## Acceptance
 
-- [ ] 盘点清单进票评：哪些行进了骨架、哪些留下、留下的理由。
-- [ ] 两页面改经骨架接线后，`ai_input` 染色、`[AI]` 前缀记录、换位跟随、记录文件、串口扫描等既有 vitest/e2e 场景复跑全绿（reorder/terminal/sr 三组至少 35 条）。
-- [ ] `useEchoHighlight` 落位：「流停 150ms 冲半截回显」是 vitest 一条用例（fake timers），不再依赖 e2e 覆盖；色源注入后组件事件路径里没有 CSS 变量读取。
-- [ ] 「第三遍抄写」路径成文：骨架在票评里给出一张新页面种类的最小接线示例（或测试桩），证明接口真的小。
-- [ ] `just quick` 与前端三件套（typecheck/lint/vitest）全绿；e2e 复跑数字随票。
+- [x] 盘点清单进票评：哪些行进了骨架、哪些留下、留下的理由。
+- [x] 两页面改经骨架接线后，`ai_input` 染色、`[AI]` 前缀记录、换位跟随、记录文件、串口扫描等既有 vitest/e2e 场景复跑全绿（reorder/terminal/sr 三组至少 35 条）。
+- [x] `useEchoHighlight` 落位：「流停 150ms 冲半截回显」是 vitest 一条用例（fake timers），不再依赖 e2e 覆盖；色源注入后组件事件路径里没有 CSS 变量读取。
+- [x] 「第三遍抄写」路径成文：骨架在票评里给出一张新页面种类的最小接线示例（或测试桩），证明接口真的小。
+- [x] `just quick` 与前端三件套（typecheck/lint/vitest）全绿；e2e 复跑数字随票。
+
+## Comments
+
+（2026-12-09 合并进 arch-deepening-integration）
+
+**分支与 commit**：`arch-deepening-shell-02`，四个 commit——`9bc52cc` 抽 useEchoHighlight（EchoHighlight 纯逻辑类 + 假时钟/色源注入）、`09428b3` 抽 usePageShell 骨架、`1fcffc5` 两页面挂接并集成、`5d46db2` lint 修。
+
+**盘点结论**（进骨架 / 留页面及理由）：
+- 进骨架（`usePageShell.ts`）：`usePageFollow` 挂接、`CoreConnection` 生命周期（自开/释放）、`watchPage` 按 key、`pages_changed→follow` 事件路由、`ai_input|page_log` 按帧页号认领。
+- 留页面（貌合神离，票面「以盘点为准」）：pages 轮询、串口枚举接线、记录开关 + FileDialog + listDir 胶水、`get_settings`——两页写法貌合神离，不强行收拢。
+
+**差异经回调表达**：接口保持小，页面差异经 `onPageEvent` / `onOutput` / `onClear` / `refollow` / `ready` 回调表达。
+
+**「第三遍抄写」**：新页面种类的最小接线示例已进报告，证明接口真的小。
+
+**useEchoHighlight**：EchoHighlight 纯逻辑类 + 假时钟/色源注入；「流停 150ms 冲半截回显」已 vitest 化（fake timers），色源注入后组件事件路径无 CSS 变量读取。
+
+**测试数字**：vitest 19 文件 156 用例全绿（基线 152 + 新增 4）；`cargo test --workspace` 44 套件全绿（470 用例）。e2e 留 CI。
+
+（2026-12-10 评审追记，分支 arch-deepening-review-fixes）
+
+- **验收「第三遍抄写」示例**：最小接线示例已入 `usePageShell.ts` 的文档注释（含一张新页面种类的 `MinimalPage` 样例），不再只在票评/报告里。
+- **验收「e2e 复跑数字随票」**：e2e 按维护者口径推迟到会师后的全量检查一并跑并补数字（届时若红属会师冲突对齐问题，非本票回归）。

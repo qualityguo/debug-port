@@ -83,9 +83,10 @@ describe('handshake', () => {
 })
 
 describe('output from the board', () => {
-  /** 流帧：种类 01，页号 u32，偏移 u64，稳定 key u32（小端），负载。key 0 表示
-   *  「没报会话身份」的旧写法——连接层只认页号。偏移用算术移位拆字节。 */
-  function streamFrame(page: number, offset: number, payload: number[], key = 0): Uint8Array {
+  /** 流帧：种类 01，页号 u32，偏移 u64，稳定 key u32（小端），负载。连接层
+   *  一律按 key 认帧（票 arch-deepening/05），测试里的 key 显式写明。偏移用
+   *  算术移位拆字节。 */
+  function streamFrame(page: number, offset: number, payload: number[], key = 7): Uint8Array {
     const offsetBytes = Array.from({ length: 8 }, (_, i) => Math.floor(offset / 2 ** (8 * i)) % 256)
     const keyBytes = Array.from({ length: 4 }, (_, i) => Math.floor(key / 2 ** (8 * i)) % 256)
     return Uint8Array.of(1, page, 0, 0, 0, ...offsetBytes, ...keyBytes, ...payload)
@@ -96,19 +97,34 @@ describe('output from the board', () => {
     socket.open()
 
     // 板子的横幅比 pages 的回答先到，是正常的。
-    socket.receive(streamFrame(1, 0, [0x68, 0x69]))
+    socket.receive(streamFrame(1, 0, [0x68, 0x69], 7))
     expect(output).toEqual([])
 
-    connection.watchPage(1)
+    connection.watchPage(1, 7)
     expect(output).toEqual(['hi'])
+  })
+
+  it('drops buffered frames of another session at replay time, without touching the stats', () => {
+    // 钉子（票 arch-deepening/05）：key 必传后，攒下的帧也按 key 过滤——
+    // 别的会话（key 8）的帧在重放时直接丢，不进终端，偏移记账一动不动。
+    const { connection, socket, output } = connect()
+    socket.open()
+
+    socket.receive(streamFrame(1, 0, [0x78], 8))
+    connection.watchPage(1, 7)
+
+    expect(output).toEqual([])
+    expect(connection.stats.bytes).toBe(0)
+    expect(connection.stats.frames).toBe(0)
+    expect(connection.stats.gaps).toBe(0)
   })
 
   it('drops frames for other pages that arrived before a page was chosen', () => {
     const { connection, socket, output } = connect()
     socket.open()
 
-    socket.receive(streamFrame(2, 0, [0x78]))
-    connection.watchPage(1)
+    socket.receive(streamFrame(2, 0, [0x78], 8))
+    connection.watchPage(1, 7)
 
     expect(output).toEqual([])
   })
@@ -116,7 +132,7 @@ describe('output from the board', () => {
   it('writes stream frame payloads as text, in order', () => {
     const { connection, socket, output } = connect()
     socket.open()
-    connection.watchPage(1)
+    connection.watchPage(1, 7)
 
     socket.receive(streamFrame(1, 0, [0x68, 0x69]))
     socket.receive(streamFrame(1, 2, [0x21]))
@@ -127,7 +143,7 @@ describe('output from the board', () => {
   it('joins a character split across two frames', () => {
     const { connection, socket, output } = connect()
     socket.open()
-    connection.watchPage(1)
+    connection.watchPage(1, 7)
 
     // “中”是 E4 B8 AD，前两个字节在一帧里，最后一个在下一帧。
     socket.receive(streamFrame(1, 0, [0xe4, 0xb8]))
@@ -158,7 +174,7 @@ describe('output from the board', () => {
   it('announces a clear frame for the watched page only, without touching the byte counters', () => {
     const { connection, socket } = connect()
     socket.open()
-    connection.watchPage(1)
+    connection.watchPage(1, 7)
     const cleared: number[] = []
     connection.onClear = (page) => cleared.push(page)
 
@@ -177,7 +193,7 @@ describe('input from the keyboard', () => {
   it('sends typed bytes to the page as a write frame', () => {
     const { connection, socket } = connect()
     socket.open()
-    connection.watchPage(1)
+    connection.watchPage(1, 7)
 
     connection.send(Uint8Array.of(0x6c, 0x73, 0x0d))
 
@@ -203,7 +219,7 @@ describe('input from the keyboard', () => {
     expect(output).toEqual([])
     expect(socket.sent).toEqual([])
 
-    connection.watchPage(1)
+    connection.watchPage(1, 7)
     connection.send(Uint8Array.of(0x61))
     expect(socket.sentBinary()).toEqual([encodeWrite(1, Uint8Array.of(0x61))])
   })

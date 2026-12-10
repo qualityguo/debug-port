@@ -13,11 +13,11 @@ import type { PageInfo } from '../generated/PageInfo'
 import type { ListDirResult } from '../generated/ListDirResult'
 import type { Response } from '../generated/Response'
 import type { SerialPortInfo } from '../generated/SerialPortInfo'
-import { CoreConnection } from '../protocol/connection'
-import { EchoMatcher, sgrFromColor } from './echoMatch'
+import type { CoreConnection } from '../protocol/connection'
 import { FileDialog } from './FileDialog'
 import { pageOfKey } from './pagePos'
-import { usePageFollow } from './usePageFollow'
+import { useEchoHighlight } from './echoHighlight'
+import { usePageShell } from './usePageShell'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -42,10 +42,6 @@ const FONT_SIZE = 14
 const LINE_HEIGHT = 1.3
 // 拖动窗口停下 150 毫秒后才重算行列（旧版 RESIZE_DELAY_MS）。
 const RESIZE_DELAY_MS = 150
-// 回显匹配的空闲冲刷（票 03 评审修复）：输出停了 150 毫秒就把攒着的半截
-// 原样上屏——量级取与合并窗口同档的短空闲，比人眼的等待感短，比拆拍间隙
-// （同拍连发的两 chunk 间隔）宽。
-const ECHO_IDLE_MS = 150
 // 页面状态还没有事件广播（票 19）：已打开的页面按秒轮询 pages，
 // 远端断开、串口拔出这些「核心自己知道」的变化才能到界面上。
 const POLL_MS = 1000
@@ -106,17 +102,10 @@ function gridForHost(host: HTMLElement, cell: { width: number; height: number })
   return gridFromContentBox(host.clientWidth, host.clientHeight, padX, padY, cell.width, cell.height)
 }
 
-/** 当前生效主题的 AI 回显色折成 SGR 参数：档配在 App.css 的主题变量块
- *  （--ai-echo，深浅各一档，themeCss 的检查管覆盖），这里取现值，
- *  界面中途切主题时下一拍事件就用上新档。 */
-function aiEchoSgr(): string {
-  const color = getComputedStyle(document.documentElement).getPropertyValue('--ai-echo')
-  return sgrFromColor(color)
-}
-
 export function TerminalPage({ page, token, active, notify }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
+  // 连接句柄：骨架（usePageShell）与页面共用一份，页体里的调用都读它。
   const connectionRef = useRef<CoreConnection | null>(null)
   const encoderRef = useRef(new TextEncoder())
   // 通知的入口跟着最新的 props 走（效果里只抓 ref，不重挂连接）。
@@ -141,15 +130,50 @@ export function TerminalPage({ page, token, active, notify }: Props) {
 
   // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key
   // 已按 key，换位时这个组件不重挂，key 终生不变；位置引用（gui:N 与流帧
-  // 页号）在这里现查现用，跟着最新清单走，任何地方不存位置号。换位重指的
-  // 公共部分收拢在 usePageFollow（评审修复）：按 key 认领、同一条连接重指
-  // watchPage；终端页自己的补发是按终端当下的行列再喊一次 set_term_size。
-  // 其余带页参数的调用（清屏、连接、记录、选路径）都走渲染闭包里的最新
-  // page.id——点用现查，不归这条管。
-  const { follow, pageId, framePage } = usePageFollow(
+  // 页号）在这里现查现用，跟着最新清单走，任何地方不存位置号。接线骨架
+  // （连接生命周期、watchPage、pages_changed→follow、ai_input 认领）收拢在
+  // usePageShell（票 arch-deepening/02），换位重指的公共部分收拢在
+  // usePageFollow（评审修复）：按 key 认领、同一条连接重指 watchPage；
+  // 终端页自己的补发是按终端当下的行列再喊一次 set_term_size。其余带页
+  // 参数的调用（清屏、连接、记录、选路径）都走渲染闭包里的最新 page.id
+  // ——点用现查，不归这条管。
+  // AI 回显高亮（票 03 的空闲编排，票 arch-deepening/02 抽 hook）：输出先过
+  // 匹配，命中的整段包色再交给终端；流停 150ms 由 hook 的空闲定时器冲半截。
+  const echo = useEchoHighlight({ onFlush: (text) => terminalRef.current?.write(text) })
+  const { follow, pageId } = usePageShell({
     page,
-    () => connectionRef.current,
-    (connection, mine) => {
+    token,
+    connectionRef,
+    enabled: everActive,
+    // 核心来的字符先过回显匹配（票 03）：命中的整段包好颜色码再交给终端，
+    // 失配静默降级原样，绝不阻断显示。颜色码只进 xterm 显示——统计在这里
+    // 之前（connection.stats 吃的是原始帧）、记录在核心（scrub），都不经过它。
+    onOutput: (text) => {
+      setEverData(true)
+      const terminal = terminalRef.current
+      if (terminal !== null) {
+        terminal.write(echo.feed(text))
+      }
+    },
+    // 清屏帧：核心那半边的屏幕被清了（clear_screen 或换目标重开），界面这
+    // 半边跟着清——人和 AI 看到同一份；重连同目标没有清屏帧，画面保留。
+    // 待匹配一并丢掉：屏幕都清了，旧回显不再有着色的意义。
+    onClear: () => {
+      echo.reset()
+      terminalRef.current?.clear()
+      setEverData(false)
+    },
+    // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
+    // 随后的回显字节里 best-effort 找出来整段染青。事件已由骨架按帧页号认领
+    // （别的页的不认，页号跟着换位重指翻新）；事件走在写入的回答之前（票 02
+    // 的广播路），所以待匹配记下之后才轮到回显字节。
+    onPageEvent: (event) => {
+      if (event.event !== 'ai_input') {
+        return
+      }
+      echo.setPending(event.text)
+    },
+    refollow: (connection, mine) => {
       const terminal = terminalRef.current
       if (terminal !== null) {
         void connection.call('set_term_size', {
@@ -159,12 +183,147 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         })
       }
     },
-  )
-  // 重指的两条路，哪条先到都一样（重指幂等）：pages_changed 到达（页面自己的
-  // 连接也收这份广播，见下面的连接效果），和清单变化重渲染——App 的事件与
-  // 500ms 轮询把新位置带进 props，这里跟着认领（没激活过的页面走这条攒着）。
-  useEffect(() => {
-    follow([page])
+    ready: (connection) => {
+      // 行列起步就是页面的真实大小（量不到的兜底 80×24），报给核心；
+      // SSH 时核心会把它同步给远端伪终端。
+      // 行列起步就是页面的真实大小；量不到内容尺寸（≤10px）就「不可量则不动」：
+      // xterm 落在兜底 80×24、核心先不报，等量得到的那一拍（ResizeObserver）再
+      // 报真值。行列从内容盒起算（衬垫不算格子，黑屏四边留的呼吸感是真的——
+      // 票 ui-polish/04）。
+      const cell = measureCell()
+      const measured = host.current !== null ? gridForHost(host.current, cell) : null
+      const startGrid = measured ?? { cols: 80, rows: 24 }
+      const terminal = new Terminal({
+        cols: startGrid.cols,
+        rows: startGrid.rows,
+        fontFamily: FONT_FAMILY,
+        fontSize: FONT_SIZE,
+        // 行高与探针（xtermCellHeight）走同一条 xterm 6 取整链，行列换算才和它
+        // 画的屏幕一致；光标闪烁（票面的「轮廓或闪烁」取闪烁）；主题色从变量
+        // 现折（terminalTheme）；滚动条细一档（10px，粗细挂在 overviewRuler
+        // .width 上——xterm 6 的自绘滚动条从它取粗细）。（票 ui-polish/04）
+        lineHeight: LINE_HEIGHT,
+        cursorBlink: true,
+        theme: terminalTheme(),
+        overviewRuler: { width: 10 },
+        scrollback: 5000,
+      })
+      if (host.current === null) {
+        return
+      }
+      terminal.open(host.current)
+      terminalRef.current = terminal
+      // 量得到才报起步行列（不可量则不动：≤10px 的 80×24 是 xterm 的显示兜底，
+      // 不是报给核心的行列——评审修复）；SSH 时核心会把它同步给远端伪终端。
+      if (measured !== null) {
+        void connection.call('set_term_size', { page: pageId(), ...startGrid })
+      }
+
+      // 中途切主题（系统深浅色翻转、核心的 theme 偏好变了都落在 data-theme 上）
+      // 时把 xterm 的主题重灌一遍：色值是构造时现读的，不跟着翻就留在旧档。
+      const themeWatcher = new MutationObserver(() => {
+        terminal.options.theme = terminalTheme()
+      })
+      themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+
+      // 键入的字符编成 UTF-8 发给页面，等同敲在调试机的键盘上（M0 的路径，
+      // 一字未改）。每键即发：xterm 对每个按键当场给 onData（Tab、方向键、
+      // F1–F4、Ctrl 加字母的对应字节也是它编的），这里只管发出去。
+      terminal.onData((data) => connection.send(encoderRef.current.encode(data)))
+      // 快捷键里属于剪贴板的两条拦在 xterm 之前：Ctrl+Shift+C 复制选中内容
+      // （Ctrl+C 仍是中断信号 \x03）、Ctrl+V 粘贴且换行统一转回车。
+      terminal.attachCustomKeyEventHandler((event) => {
+        if (event.type !== 'keydown') {
+          return true
+        }
+        const key = event.key.toLowerCase()
+        if (event.ctrlKey && event.shiftKey && key === 'c') {
+          event.preventDefault()
+          copySelection()
+          return false
+        }
+        if (event.ctrlKey && key === 'v') {
+          event.preventDefault()
+          void pasteFromClipboard()
+          return false
+        }
+        return true
+      })
+
+      // SSH 记忆读回来（主机/端口/用户；密码从不落盘）与本机串口枚举。
+      void (async () => {
+        const answer = await connection.call('get_settings', {})
+        if (answer.ok) {
+          const settings = (answer.result as { settings?: { terminal?: { ssh_host?: string; ssh_port?: number; ssh_user?: string } } })
+            ?.settings
+          if (settings?.terminal !== undefined) {
+            setSshHost(settings.terminal.ssh_host ?? '127.0.0.1')
+            setSshPort(String(settings.terminal.ssh_port ?? 22))
+            setSshUser(settings.terminal.ssh_user ?? 'root')
+          }
+        }
+      })()
+      void refreshPorts()
+
+      // 页面状态按秒轮询（还没有事件广播，票 19）：远端断开、串口拔出、
+      // MCP 那头动的连接，都要在界面看到。认领按 key（票 reorder-stable-identity/02）
+      // ——换位在这里兜一遍：pages_changed 那条路万一错过，最迟一秒跟上。
+      const poll = setInterval(() => {
+        void (async () => {
+          const answer = await connection.call('pages', {})
+          if (!answer.ok) {
+            return
+          }
+          const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
+          const mine = pageOfKey(list, page.key)
+          if (mine !== null) {
+            setAndNoteInfo(mine)
+          }
+          follow(list)
+        })()
+      }, POLL_MS)
+
+      // 窗口大小变化：停下 150 毫秒重算行列，xterm 和核心各一份（SSH 时核心
+      // 再同步远端 pty）。行列没变就不动。
+      let resizeTimer: ReturnType<typeof setTimeout> | null = null
+      const observer = new ResizeObserver(() => {
+        if (resizeTimer !== null) {
+          clearTimeout(resizeTimer)
+        }
+        resizeTimer = setTimeout(() => {
+          resizeTimer = null
+          if (host.current === null) {
+            return
+          }
+          // 切走的页面（hidden 槽位量出来是 0 尺寸）不重算行列：xterm 和核心
+          // 的行列保持切走前的值，远端 pty 不会被缩成 4 列把输出折成碎条；
+          // 切回来时槽位恢复尺寸，这里的守卫放行，照常落到新行列（issue 01）。
+          if (!activeRef.current || host.current.clientWidth <= 10 || host.current.clientHeight <= 10) {
+            return
+          }
+          const next = gridForHost(host.current, cell)
+          // 量不到内容尺寸（≤10px）不动：行列保持切走前的值、不上报——xterm 和
+          // 远端 pty 都不被缩（「不可量则不动」，issue 01 的旧守卫口径）；量得出
+          // 且行列有变才落到新行列。
+          if (next !== null && (next.cols !== terminal.cols || next.rows !== terminal.rows)) {
+            terminal.resize(next.cols, next.rows)
+            void connection.call('set_term_size', { page: pageId(), ...next })
+          }
+        }, RESIZE_DELAY_MS)
+      })
+      observer.observe(host.current)
+
+      return () => {
+        if (resizeTimer !== null) {
+          clearTimeout(resizeTimer)
+        }
+        themeWatcher.disconnect()
+        observer.disconnect()
+        clearInterval(poll)
+        terminalRef.current = null
+        terminal.dispose()
+      }
+    },
   })
 
   // 页面信息自己留一份：connect 的回答、按秒轮询的 pages 都更新它。
@@ -269,213 +428,6 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       connectionRef.current?.send(encoderRef.current.encode(data))
     }
   }
-
-  // 终端与连接的建立：只在这页第一次被选中时来一趟（看过闩），之后切标签不动
-  // 它。依赖里没有 page.id（票 reorder-stable-identity/02）：换位不重建——
-  // 重建就是 terminal.dispose()，看过的画面全丢；换位走 follow 重指。
-  useEffect(() => {
-    if (!everActive) {
-      return
-    }
-    const initialNumber = framePage()
-    if (initialNumber === null || host.current === null) {
-      return
-    }
-    const connection = new CoreConnection({ host: window.location.host, token })
-    connectionRef.current = connection
-
-    // 行列起步就是页面的真实大小；量不到内容尺寸（≤10px）就「不可量则不动」：
-    // xterm 落在兜底 80×24、核心先不报，等量得到的那一拍（ResizeObserver）再
-    // 报真值。行列从内容盒起算（衬垫不算格子，黑屏四边留的呼吸感是真的——
-    // 票 ui-polish/04）。
-    const cell = measureCell()
-    const measured = gridForHost(host.current, cell)
-    const startGrid = measured ?? { cols: 80, rows: 24 }
-    const terminal = new Terminal({
-      cols: startGrid.cols,
-      rows: startGrid.rows,
-      fontFamily: FONT_FAMILY,
-      fontSize: FONT_SIZE,
-      lineHeight: LINE_HEIGHT,
-      scrollback: 5000,
-      // 光标闪烁（票面的「轮廓或闪烁」取闪烁；失焦的轮廓是 xterm 的默认态），
-      // 主题色从变量现折（terminalTheme）；滚动条细一档（10px，粗细的选项
-      // 挂在 overviewRuler.width 上——xterm 6 的自绘滚动条从它取粗细）。
-      cursorBlink: true,
-      theme: terminalTheme(),
-      overviewRuler: { width: 10 },
-    })
-    terminal.open(host.current)
-    terminalRef.current = terminal
-    // 量得到才报起步行列（不可量则不动：≤10px 的 80×24 是 xterm 的显示兜底，
-    // 不是报给核心的行列——评审修复）；SSH 时核心会把它同步给远端伪终端。
-    if (measured !== null) {
-      void connection.call('set_term_size', { page: pageId(), ...startGrid })
-    }
-
-    // 中途切主题（系统深浅色翻转、核心的 theme 偏好变了都落在 data-theme 上）
-    // 时把 xterm 的主题重灌一遍：色值是构造时现读的，不跟着翻就留在旧档。
-    const themeWatcher = new MutationObserver(() => {
-      terminal.options.theme = terminalTheme()
-    })
-    themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-
-    // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
-    // 随后的回显字节里 best-effort 找出来整段染青。一个页面一份（连接本来就
-    // 每页一条），新事件覆盖旧的；别的页的事件不认——页号跟着换位重指翻新
-    // （票 reorder-stable-identity/02）。事件走在写入的回答之前（票 02 的广播
-    // 路），所以待匹配记下之后才轮到回显字节。
-    const matcher = new EchoMatcher()
-    connection.onEvent = (event) => {
-      if (event.event === 'pages_changed') {
-        // 换位的快路（票 reorder-stable-identity/02）：页面自己的连接也收
-        // 这份广播，比等轮询快——键入的路由立刻跟上。
-        follow(event.pages)
-        return
-      }
-      if (event.event !== 'ai_input' || event.page !== framePage()) {
-        return
-      }
-      matcher.setPending(event.text, Date.now(), aiEchoSgr())
-    }
-    // 核心来的字符先过回显匹配（票 03）：命中的整段包好颜色码再交给终端，
-    // 失配静默降级原样，绝不阻断显示。颜色码只进 xterm 显示——统计在这里
-    // 之前（connection.stats 吃的是原始帧）、记录在核心（scrub），都不经过它。
-    // 每次 feed 后重摆空闲定时器：流停 150ms 就把攒着的半截原样上屏（评审
-    // 修复——超窗只在下一拍判定，流停了攒着的半截会一直押着不显示）。
-    let echoIdle: ReturnType<typeof setTimeout> | null = null
-    const armEchoIdle = () => {
-      if (echoIdle !== null) {
-        clearTimeout(echoIdle)
-      }
-      echoIdle = setTimeout(() => {
-        echoIdle = null
-        const rest = matcher.flushIdle()
-        if (rest !== '') {
-          terminal.write(rest)
-        }
-      }, ECHO_IDLE_MS)
-    }
-    connection.onOutput = (text) => {
-      setEverData(true)
-      terminal.write(matcher.feed(text, Date.now()))
-      armEchoIdle()
-    }
-    // 清屏帧：核心那半边的屏幕被清了（clear_screen 或换目标重开），
-    // 界面这半边跟着清——人和 AI 看到同一份；重连同目标没有清屏帧，画面保留。
-    // 待匹配一并丢掉：屏幕都清了，旧回显不再有着色的意义。
-    connection.onClear = () => {
-      matcher.reset()
-      terminal.clear()
-      setEverData(false)
-    }
-    // 键入的字符编成 UTF-8 发给页面，等同敲在板子的键盘上（M0 的路径，一字未改）。
-    // 每键即发：xterm 对每个按键当场给 onData（Tab、方向键、F1–F4、Ctrl 加字母
-    // 的对应字节也是它编的），这里只管发出去。
-    terminal.onData((data) => connection.send(encoderRef.current.encode(data)))
-    // 快捷键里属于剪贴板的两条拦在 xterm 之前：Ctrl+Shift+C 复制选中内容
-    // （Ctrl+C 仍是中断信号 \x03）、Ctrl+V 粘贴且换行统一转回车。
-    terminal.attachCustomKeyEventHandler((event) => {
-      if (event.type !== 'keydown') {
-        return true
-      }
-      const key = event.key.toLowerCase()
-      if (event.ctrlKey && event.shiftKey && key === 'c') {
-        event.preventDefault()
-        copySelection()
-        return false
-      }
-      if (event.ctrlKey && key === 'v') {
-        event.preventDefault()
-        void pasteFromClipboard()
-        return false
-      }
-      return true
-    })
-    // 会话的稳定 key 一并交给连接层（评审修复）：换位窗口里 key 不符的
-    // 流帧（旧页号上新占坑会话的）由连接层滤掉。
-    connection.watchPage(initialNumber, page.key)
-
-    // SSH 记忆读回来（主机/端口/用户；密码从不落盘）与本机串口枚举。
-    void (async () => {
-      const answer = await connection.call('get_settings', {})
-      if (answer.ok) {
-        const settings = (answer.result as { settings?: { terminal?: { ssh_host?: string; ssh_port?: number; ssh_user?: string } } })
-          ?.settings
-        if (settings?.terminal !== undefined) {
-          setSshHost(settings.terminal.ssh_host ?? '127.0.0.1')
-          setSshPort(String(settings.terminal.ssh_port ?? 22))
-          setSshUser(settings.terminal.ssh_user ?? 'root')
-        }
-      }
-    })()
-    void refreshPorts()
-
-    // 页面状态按秒轮询（还没有事件广播，票 19）：远端断开、串口拔出、
-    // MCP 那头动的连接，都要在界面看到。认领按 key（票 reorder-stable-identity/02）
-    // ——换位在这里兜一遍：pages_changed 那条路万一错过，最迟一秒跟上。
-    const poll = setInterval(() => {
-      void (async () => {
-        const answer = await connection.call('pages', {})
-        if (!answer.ok) {
-          return
-        }
-        const list = ((answer.result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
-        const mine = pageOfKey(list, page.key)
-        if (mine !== null) {
-          setAndNoteInfo(mine)
-        }
-        follow(list)
-      })()
-    }, POLL_MS)
-
-    // 窗口大小变化：停下 150 毫秒重算行列，xterm 和核心各一份（SSH 时核心
-    // 再同步远端 pty）。行列没变就不动。
-    let resizeTimer: ReturnType<typeof setTimeout> | null = null
-    const observer = new ResizeObserver(() => {
-      if (resizeTimer !== null) {
-        clearTimeout(resizeTimer)
-      }
-      resizeTimer = setTimeout(() => {
-        resizeTimer = null
-        if (host.current === null) {
-          return
-        }
-        // 切走的页面（hidden 槽位量出来是 0 尺寸）不重算行列：xterm 和核心
-        // 的行列保持切走前的值，远端 pty 不会被缩成 4 列把输出折成碎条；
-        // 切回来时槽位恢复尺寸，这里的守卫放行，照常落到新行列（issue 01）。
-        if (!activeRef.current) {
-          return
-        }
-        const next = gridForHost(host.current, cell)
-        // 量不到内容尺寸（≤10px）不动：行列保持切走前的值、不上报——xterm 和
-        // 远端 pty 都不被缩（「不可量则不动」，issue 01 的旧守卫口径）；量得出
-        // 且行列有变才落到新行列。
-        if (next !== null && (next.cols !== terminal.cols || next.rows !== terminal.rows)) {
-          terminal.resize(next.cols, next.rows)
-          void connection.call('set_term_size', { page: pageId(), ...next })
-        }
-      }, RESIZE_DELAY_MS)
-    })
-    observer.observe(host.current)
-
-    return () => {
-      if (resizeTimer !== null) {
-        clearTimeout(resizeTimer)
-      }
-      if (echoIdle !== null) {
-        clearTimeout(echoIdle)
-      }
-      themeWatcher.disconnect()
-      observer.disconnect()
-      clearInterval(poll)
-      terminalRef.current = null
-      connectionRef.current = null
-      connection.close()
-      terminal.dispose()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [everActive, token])
 
   // 选中了就抢焦点：键入路径从这里开始。
   useEffect(() => {
