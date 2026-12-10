@@ -29,7 +29,13 @@ page: PageId,
 /**
  * AI 发送的原文。
  */
-text: string, } | { "event": "ai_write_changed", 
+text: string, 
+/**
+ * AI 申报的意图（票 ai-operation-modes/02）：send 的 `intent` 原样透传，
+ * 自由文本。缺省不带这个字段（`skip_serializing_if`）——无意图的事件
+ * 与旧形状一模一样。
+ */
+intent?: string, } | { "event": "ai_write_changed", 
 /**
  * 现在还允不允许 AI 写。
  */

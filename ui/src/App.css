@@ -442,6 +442,57 @@
   flex-direction: column;
 }
 
+/* 意图状态行（票 ai-operation-modes/02）：终端页顶部一行「🤖 正在做：<意图>」，
+   下一条意图来了替换，无意图时整个不渲染（不留空行）。点开往下展开近期带
+   意图标记的命令历史。色用 AI 回显的同一档（--ai-echo）：同是「AI 的动作」。 */
+.ai-intent {
+  flex: none;
+}
+
+.ai-intent-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: none;
+  padding: 0.2rem 0.2rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--ai-echo);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ai-intent-history {
+  margin: 0.1rem 0 0.3rem;
+  padding: 0.3rem 0.8rem;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  font-size: 0.8rem;
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.ai-intent-history li {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.15rem 0;
+  align-items: baseline;
+}
+
+.ai-intent-history .ai-intent-what {
+  color: var(--ai-echo);
+  flex: none;
+}
+
+.ai-intent-history code {
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 /* 「记录」挂点在终端区右上（旧版 bar.addStretch + 记录）；工具栏与终端区
    之间一条细分割线（票 ui-polish/04）。 */
 .term-bar {

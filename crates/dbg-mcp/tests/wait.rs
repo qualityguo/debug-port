@@ -360,7 +360,7 @@ async fn send_and_wait_sends_then_settles_on_the_frame_boundary() {
 }
 
 /// send_and_wait 的发送半边走 send 的路（票 ai-input-visibility/02）：
-/// ai_input 事件一样广播，原文一致。
+/// ai_input 事件一样广播，原文一致；intent（票 ai-operation-modes/02）同样透传。
 #[tokio::test]
 async fn send_and_wait_announces_ai_input_like_send() {
     let (dir, instance, board, mut client, clock) = env().await;
@@ -379,14 +379,15 @@ async fn send_and_wait_announces_ai_input_like_send() {
     let out = call(
         &client,
         "send_and_wait",
-        json!({ "conn_id": "gui:0", "text": "ls" }),
+        json!({ "conn_id": "gui:0", "text": "ls", "intent": "查看目录内容" }),
     )
     .await
     .unwrap();
     assert_eq!(out["matched"], true, "{out}");
     // 发送半边真落页：调试机收到命令（含补的回车）。
     assert_eq!(board.received(3).await, b"ls\r");
-    // 同一条路、同样广播：观察者收到 ai_input，原文一致（不含补的回车）。
+    // 同一条路、同样广播：观察者收到 ai_input，原文一致（不含补的回车），
+    // 意图原样透传。
     let event = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             match observer.next_event().await.unwrap() {
@@ -398,9 +399,10 @@ async fn send_and_wait_announces_ai_input_like_send() {
     .await
     .expect("等不到 ai_input 事件");
     match event {
-        dbg_core::wire::CoreEvent::AiInput { page, text } => {
+        dbg_core::wire::CoreEvent::AiInput { page, text, intent } => {
             assert_eq!(page, dbg_core::wire::PageId(1));
             assert_eq!(text, "ls");
+            assert_eq!(intent.as_deref(), Some("查看目录内容"));
         }
         other => panic!("该是 ai_input 事件，来的是 {other:?}"),
     }

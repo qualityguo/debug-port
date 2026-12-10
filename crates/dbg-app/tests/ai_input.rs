@@ -179,7 +179,7 @@ async fn mcp_send_announces_ai_input_with_the_original_text() {
     assert_eq!(fixture.board_received(3).await, b"ls\r");
 
     match next_ai_input(&observer).await {
-        CoreEvent::AiInput { page, text } => {
+        CoreEvent::AiInput { page, text, .. } => {
             assert_eq!(page, PageId(1));
             // 事件带的是发送的原文；补的回车不在里面。
             assert_eq!(text, "ls");
@@ -362,7 +362,7 @@ async fn send_receive_page_send_announces_too() {
     assert_eq!(received.text, "hello");
 
     match next_ai_input(&observer).await {
-        CoreEvent::AiInput { page, text } => {
+        CoreEvent::AiInput { page, text, .. } => {
             assert_eq!(page, PageId(1));
             assert_eq!(text, "hello");
         }
