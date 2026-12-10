@@ -226,3 +226,74 @@ export function receiveSendText(echo: SendBoxEcho, incoming: string): SendBoxEch
   }
   return { box: incoming, known: incoming, pending: null }
 }
+
+// ---- 票 1（sr-recall e2e 抖动）的根因修复：设置读改写收口 ----
+
+/** 设置存取器的形状：只收发页用得到的键，window.splitter 可缺（读回宽容）。 */
+export interface SettingsSlice {
+  net: { udp_remotes: string[] }
+  input: { wrap_interval: string }
+}
+
+/**
+ * 设置读改写的串行存取器（票 1 回归钉所在）。
+ *
+ * 旧实现的三条丢更新路，全部收口在这里：
+ * 1. save 是 fire-and-forget 的并发读改写——UDP 远程历史的写回被紧随其后的
+ *    间隔落盘写（拿着不含该历史的旧快照）整份顶掉，刷新后历史回不来。
+ *    → 所有 save 排成一条队，后一笔的 mutate 看到前一笔落盘后的全量。
+ * 2. 快照还没播种回来时第一笔写直接跳过（「下次改动带上」不成立：历史归并
+ *    只发生在当次的 mutate 里）→ 快照缺席就现读现写，绝不空手返回。
+ * 3. 迟到的播种（get_settings 是写入前发出去的）把已落盘的快照回退 →
+ *    adopt 只在快照还空着时采纳。
+ * 分隔条那条要现读（别的壳随时写过全量，陈旧快照会把别的键顶回去）→
+ * saveFresh 总是现读。
+ */
+export interface SettingsSaver<S extends SettingsSlice> {
+  /** 当前快照（落盘回答是权威全量）；还没读到过是 null。 */
+  snapshot(): S | null
+  /** 播种：只在快照还空着时采纳，避免陈旧读覆盖新写。 */
+  adopt(value: S): void
+  /** 读改写：拿当前快照（缺席则现读），串行排队落盘。 */
+  save(mutate: (draft: S) => void): Promise<void>
+  /** 读改写：无论快照在不在都现读一份最新全量，串行排队落盘。 */
+  saveFresh(mutate: (draft: S) => void): Promise<void>
+}
+
+export function createSettingsSaver<S extends SettingsSlice>(
+  read: () => Promise<S>,
+  write: (draft: S) => Promise<S>,
+): SettingsSaver<S> {
+  let current: S | null = null
+  let tail: Promise<unknown> = Promise.resolve()
+
+  const queued = (task: () => Promise<void>): Promise<void> => {
+    const next = tail.then(task, task)
+    tail = next.catch(() => {})
+    return next
+  }
+
+  const saveWith = (mutate: (draft: S) => void, fresh: boolean): Promise<void> =>
+    queued(async () => {
+      if (current === null || fresh) {
+        const value = await read()
+        if (current === null || fresh) {
+          current = value
+        }
+      }
+      const draft = structuredClone(current)
+      mutate(draft)
+      current = await write(draft)
+    })
+
+  return {
+    snapshot: () => current,
+    adopt: (value) => {
+      if (current === null) {
+        current = value
+      }
+    },
+    save: (mutate) => saveWith(mutate, false),
+    saveFresh: (mutate) => saveWith(mutate, true),
+  }
+}
