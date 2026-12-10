@@ -47,3 +47,11 @@
 - `cargo test --workspace --no-fail-fast` 连跑 2 次，0 FAILED。期间一次运行踩到 `ai_input::ui_shell_typing_and_sending_stay_human` 与 `dbg-core` 的 display_log 压测超时，单跑即过、复跑 workspace 全绿——当时 load average 8.4（4 核，多个兄弟 worktree 在并行构建），判定为负载敏感的预存抖动，与本票改动（只动 `tests/cli.rs`）无关。
 - `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings` 干净。
 - 修前遗留孤儿已手工清掉，修后多轮全量运行无新增孤儿进程。
+
+### 2026-12-10（评审修复）：授权口径说明——用 `DBGMCP_AUTOSTART_GUI=0` 直接禁用 autostart
+
+票面分诊原写「测试收尾收掉自己 autostart 的实例（收尾治理）」，实现改为直接禁用 autostart，理由：
+
+- 它同时消掉两个问题：竞速源本身（子进程不再拉起 serve，id=2 的时序窗口不复存在）和 setsid 脱离的孤儿 serve（没有拉起就没有孤儿）——收尾治理只能兜孤儿这一个症状。
+- 自动拉起的逻辑本身已有覆盖：`dbg-mcp` 的 autostart 测试用假拉起钉住了行为，cli 测试不需要再走一遍真子进程路径。
+- 此口径是评审确认过的。

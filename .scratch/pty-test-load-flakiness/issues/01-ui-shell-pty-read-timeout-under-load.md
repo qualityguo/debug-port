@@ -52,3 +52,4 @@
 - `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings` 干净。
 - `cargo test --workspace`：exit 0，40 个测试目标全绿、0 失败（含单跑必过的 cli.rs 那条已知隔离竞态，本轮全量也过了）。
 - 产品代码零改动（诊断期在 core.rs / page.rs 加的临时跟踪已全部撤净，最终 diff 只含 testutil 夹具、夹具测试、ai_input.rs 测试侧窗口单列）。
+- 评审修复（2026-12-10）：`BOARD_WAIT` 从 120s 收回 30s。根因（读环就绪丢失）已在夹具层修掉，30s 窗口经验证充足——满载压测（12 忙循环 / 4 核）下 `cargo test -p dbg-app --test ai_input` 全绿、亚秒级，见上文「验证结果」；120s 只是修复前为绕过 bug 的临时放宽，与票面「不靠调大窗口」的精神一致地撤掉。
