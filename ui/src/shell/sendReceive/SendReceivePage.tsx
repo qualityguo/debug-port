@@ -41,8 +41,10 @@ import {
   splitterFromSettings,
   splitterToSettings,
   trimDisplay,
+  createSettingsSaver,
   type SendBoxEcho,
   type SerialConnectForm,
+  type SettingsSaver,
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
 
@@ -164,8 +166,33 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     setRecvHeight(height)
   }
 
-  // ---- 设置快照（get_settings 的回答；写回用全量，写回的回答再当新快照） ----
-  const settings = useRef<SettingsShape | null>(null)
+  // ---- 设置快照（get_settings 的回答；写回用全量，写回的回答再当新快照）。
+  // 读改写收口到 saver（票 1）：并发写串行排队、快照缺席现读、陈旧播种不采纳。
+  const saverRef = useRef<SettingsSaver<SettingsShape> | null>(null)
+  if (saverRef.current === null) {
+    saverRef.current = createSettingsSaver<SettingsShape>(
+      async () => {
+        const answer = await call('get_settings', {})
+        if (!answer.ok) {
+          throw new Error('get_settings 失败')
+        }
+        const value = (answer.result as { settings?: SettingsShape } | null)?.settings
+        if (value === undefined) {
+          throw new Error('get_settings 没带全量')
+        }
+        return value
+      },
+      async (draft) => {
+        const answer = await call('set_settings', { settings: draft })
+        if (!answer.ok) {
+          throw new Error('set_settings 失败')
+        }
+        const result = (answer.result as { settings?: SettingsShape } | null)?.settings
+        return result ?? draft
+      },
+    )
+  }
+  const settings = saverRef.current
   const [hostHistory, setHostHistory] = useState<string[]>([])
   const [udpHistory, setUdpHistory] = useState<string[]>([])
 
@@ -320,7 +347,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       if (value === undefined) {
         return
       }
-      settings.current = value
+      settings.adopt(value)
       setHostHistory(value.net.remote_hosts ?? [])
       setUdpHistory(value.net.udp_remotes ?? [])
       if (value.net.port !== '') {
@@ -345,22 +372,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   }, [call])
 
   const saveSettings = useCallback(
-    async (mutate: (value: SettingsShape) => void) => {
-      const current = settings.current
-      if (current === null) {
-        return // 设置还没读到：这次改动没有全量可写，跳过（下次改动带上）
-      }
-      const draft = structuredClone(current)
-      mutate(draft)
-      const answer = await call('set_settings', { settings: draft })
-      if (answer.ok) {
-        const result = answer.result as { settings?: SettingsShape } | null
-        if (result?.settings !== undefined) {
-          settings.current = result.settings // 回答是落盘后的全量，当新快照
-        }
-      }
-    },
-    [call],
+    (mutate: (value: SettingsShape) => void) =>
+      // 票 1：读改写收口到 saver——并发写串行排队，快照缺席现读现写（不再跳过）。
+      // 失败静默吞掉与旧实现一致（save 不弹错，历史下次改动再带上）。
+      settings.save(mutate).catch(() => {}),
+    [],
   )
 
   // ---- 分隔条（票 23）：拖动与记忆 ----
@@ -373,25 +389,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     if (recv === null || sendRect === undefined) {
       return
     }
-    const answer = await call('get_settings', {})
-    if (!answer.ok) {
-      return
-    }
-    const value = (answer.result as { settings?: SettingsShape } | null)?.settings
-    if (value === undefined) {
-      return
-    }
-    settings.current = value
-    const draft = structuredClone(value)
-    draft.window = { ...draft.window, splitter: splitterToSettings(recv, sendRect.height) }
-    const saved = await call('set_settings', { settings: draft })
-    if (saved.ok) {
-      const result = saved.result as { settings?: SettingsShape } | null
-      if (result?.settings !== undefined) {
-        settings.current = result.settings
-      }
-    }
-  }, [call])
+    // 现读现写（saveFresh，票 23 起的语义；票 1 起与别的写回串行排队）。
+    await settings
+      .saveFresh((draft) => {
+        draft.window = { ...draft.window, splitter: splitterToSettings(recv, sendRect.height) }
+      })
+      .catch(() => {})
+  }, [settings])
 
   const onSplitterDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const area = receiveAreaRef.current
@@ -447,7 +451,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       if (value === undefined) {
         return
       }
-      settings.current = value
+      // 只播种不回退（票 1）：此刻的读可能比刚落盘的写旧，别拿它盖快照。
+      settings.adopt(value)
       const stored = splitterFromSettings(value.window?.splitter)
       if (stored !== null && recvHeightRef.current !== stored.recv) {
         applyRecvHeight(stored.recv)

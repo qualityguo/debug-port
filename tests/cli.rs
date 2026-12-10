@@ -43,8 +43,18 @@ fn split_url(url: &str) -> (String, String) {
 struct Serve(Child);
 
 impl Serve {
-    fn start() -> Self {
-        Self::start_with(&["serve", "--listen", "127.0.0.1:0"], &[])
+    /// 起一个 serve：实例发现文件写进测试专用目录（[`temp_dir`]），不碰默认
+    /// 发现目录——别的测试（尤其 MCP 子进程的实例扫描）不该看见它。
+    fn start_isolated(tag: &str) -> (Self, std::path::PathBuf) {
+        let dir = temp_dir(tag);
+        let serve = Self::start_with(
+            &["serve", "--listen", "127.0.0.1:0"],
+            &[(
+                "DEBUG_PORT_INSTANCE_DIR",
+                dir.to_string_lossy().into_owned(),
+            )],
+        );
+        (serve, dir)
     }
 
     /// 带上参数和环境变量起 `debug-port`。
@@ -110,7 +120,7 @@ fn ping_request(id: u64) -> WsMessage {
 
 #[test]
 fn serve_prints_an_address_a_shell_can_connect_to_and_exits_on_ctrl_c() {
-    let mut serve = Serve::start();
+    let (mut serve, dir) = Serve::start_isolated("serve-ctrl-c");
 
     let url = first_url(serve.0.stdout.take().unwrap());
     let (addr, token) = split_url(&url);
@@ -146,11 +156,12 @@ fn serve_prints_an_address_a_shell_can_connect_to_and_exits_on_ctrl_c() {
     press_ctrl_c(&serve);
     let status = serve.finish();
     assert!(status.success(), "退出状态是 {status}");
+    sweep_instances(&dir);
 }
 
 #[test]
 fn serve_exits_on_ctrl_c_while_a_shell_is_still_connected() {
-    let mut serve = Serve::start();
+    let (mut serve, dir) = Serve::start_isolated("serve-shell");
 
     let url = first_url(serve.0.stdout.take().unwrap());
     let (addr, token) = split_url(&url);
@@ -189,6 +200,17 @@ fn serve_exits_on_ctrl_c_while_a_shell_is_still_connected() {
         matches!(closed, None | Some(Err(_)) | Some(Ok(WsMessage::Close(_)))),
         "{closed:?}"
     );
+    sweep_instances(&dir);
+}
+
+/// 把 `dir` 里还活着的实例收掉（SIGKILL）：测试中途失败或被自动拉起捞起来的
+/// 实例都不该漏成孤儿进程（正常退出的实例自己会删发现文件，这里兜底）。
+fn sweep_instances(dir: &std::path::Path) {
+    for instance in dbg_app::discovery::find_alive(dir) {
+        let _ = Command::new("kill")
+            .args(["-KILL", &instance.pid.to_string()])
+            .status();
+    }
 }
 
 /// 每条测试自己的临时目录。
@@ -256,6 +278,7 @@ fn running_debug_port_without_arguments_hands_the_address_to_the_browser() {
     press_ctrl_c(&serve);
     let status = serve.finish();
     assert!(status.success(), "退出状态是 {status}");
+    sweep_instances(&dir);
 }
 
 #[test]
@@ -263,7 +286,16 @@ fn mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails() {
     let dir = temp_dir("mcp");
     let child = Command::new(env!("CARGO_BIN_EXE_debug-port"))
         .args(["mcp"])
+        // 实例发现目录隔离：只扫测试自己的目录，别的测试（serve 类）的真实例
+        // 不该被当成这里的结果。
         .env("DEBUG_PORT_INSTANCE_DIR", &dir)
+        // 这个用例只验「列工具 + 调用失败的文案」，不验自动拉起（那在 dbg-mcp
+        // 的 autostart 测试里用假拉起覆盖）。开关不关的话，MCP 子进程会在后台
+        // 真拉起一个 serve：它和 id=2 的回答竞速（实例就绪时重绑逮住，回答变
+        // 「终端页未连接」），且 MCP 进程退出后留一个收不掉的孤儿 serve。
+        .env("DBGMCP_AUTOSTART_GUI", "0")
+        // 自动拉起日志也落进自己的目录，不跟别的运行混写。
+        .env("DBGMCP_LOG_DIR", &dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -329,4 +361,6 @@ fn mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails() {
         .find(|line| line.contains(r#""id":2"#))
         .expect("有 tools/call 的回答");
     assert!(called.contains("没有在运行"), "{called}");
+    // 收尾兜底：这个目录里不该再有活着的实例。
+    sweep_instances(&dir);
 }

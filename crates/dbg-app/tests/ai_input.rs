@@ -30,6 +30,12 @@ type UiSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// 另一头动作最多等这么久。
 const WAIT: Duration = Duration::from_secs(5);
 
+/// 调试机那一头读字节的窗口。等的是确定性事件（send 回答/写入帧确认过了，
+/// 核心必然把字节写到 pty）——全量 workspace 负载下调度抖动可能吃掉 5 秒
+/// （票 `.scratch/pty-test-load-flakiness/issues/01`），所以只对这条读单独放宽，
+/// 不是调大全局超时；读不到仍是行为坏了。
+const BOARD_WAIT: Duration = Duration::from_secs(30);
+
 struct Fixture {
     instance: dbg_app::Instance,
     serial_board: PtyPair,
@@ -78,7 +84,7 @@ impl Fixture {
 
     /// 调试机那一头读 `len` 个字节：核心真写出去的凭证。
     async fn board_received(&self, len: usize) -> Vec<u8> {
-        self.serial_board.read(len, WAIT).await.unwrap()
+        self.serial_board.read(len, BOARD_WAIT).await.unwrap()
     }
 
     /// 照浏览器的方式连上去：带 Origin 头（界面外壳的记号，票 02）。

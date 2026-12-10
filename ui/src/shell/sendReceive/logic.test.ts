@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   clampSplitter,
+  createSettingsSaver,
   escapeForCore,
   intervalOr,
   parsePort,
@@ -245,3 +246,109 @@ describe('splitterHeights（设置里的 window/splitter：读、写各半边）
 
 // txBodyOf 已随票 25 退役：发送框改绑页面状态的 send_text 读回（receiveSendText），
 // TX 行反推的近似整段换掉了。
+
+// ---- 票 1（sr-recall e2e 抖动）的回归钉：设置读改写 ----
+// 现象：UDP 远程历史的写回（fire-and-forget）被紧随其后的间隔落盘写整份顶掉
+// （后者拿着不含该历史的旧快照做读改写），刷新后 datalist 空了，重试也不回来。
+// 钉在这里是因为 saver 是纯逻辑：串行排队、快照缺席就现读（绝不跳过）、
+// 陈旧播种不回退已写快照。期望值全是手写的独立字面量。
+
+/** 手搓的延迟闭包：测试自己控制 read/write 何时落定，把竞态摆到台面上。 */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+interface Shape {
+  net: { udp_remotes: string[] }
+  input: { wrap_interval: string }
+}
+
+function shape(udp: string[], wrap: string): Shape {
+  return { net: { udp_remotes: udp }, input: { wrap_interval: wrap } }
+}
+
+describe('createSettingsSaver（票 1：并发读改写丢更新的回归钉）', () => {
+  it('并发的 save 串行排队：后一笔的 mutate 看到前一笔落盘后的全量', async () => {
+    let stored = shape([], '1000')
+    const saver = createSettingsSaver<Shape>(
+      async () => stored,
+      async (draft) => {
+        stored = draft
+        return draft
+      },
+    )
+    const first = saver.save((draft) => {
+      draft.net.udp_remotes = ['192.0.2.10:6100']
+    })
+    const second = saver.save((draft) => {
+      draft.input.wrap_interval = '500'
+    })
+    await Promise.all([first, second])
+    // 两笔改动都在：历史没被间隔写顶掉。
+    expect(stored.net.udp_remotes).toEqual(['192.0.2.10:6100'])
+    expect(stored.input.wrap_interval).toBe('500')
+  })
+
+  it('快照缺席时 save 现读现写，不跳过（旧实现直接 return，第一笔历史永久丢）', async () => {
+    let stored = shape([], '1000')
+    let reads = 0
+    const saver = createSettingsSaver<Shape>(
+      async () => {
+        reads += 1
+        return stored
+      },
+      async (draft) => {
+        stored = draft
+        return draft
+      },
+    )
+    await saver.save((draft) => {
+      draft.net.udp_remotes = ['192.0.2.10:6100']
+    })
+    expect(reads).toBe(1)
+    expect(stored.net.udp_remotes).toEqual(['192.0.2.10:6100'])
+  })
+
+  it('迟到（陈旧）的播种不回退已落盘的快照', async () => {
+    let stored = shape([], '1000')
+    const gate = deferred<Shape>()
+    const saver = createSettingsSaver<Shape>(
+      async () => stored,
+      async (draft) => {
+        stored = draft
+        return draft
+      },
+    )
+    saver.adopt(shape(['10.0.0.1:1'], '1000')) // 播种：读到的是写入前的旧全量
+    const writing = saver.save((draft) => {
+      draft.net.udp_remotes = ['192.0.2.10:6100']
+    })
+    gate.resolve(shape(['10.0.0.1:1'], '1000')) // 另一处播种此刻才回来（还是旧全量）
+    saver.adopt(await gate.promise)
+    await writing
+    expect(saver.snapshot()?.net.udp_remotes).toEqual(['192.0.2.10:6100'])
+  })
+
+  it('saveFresh 总是现读：播种过的快照也不拿来写（陈旧快照会把别的键顶回去）', async () => {
+    let stored = shape(['10.0.0.1:1'], '1000')
+    const written: { value: Shape | null } = { value: null }
+    const saver = createSettingsSaver<Shape>(
+      async () => stored,
+      async (draft) => {
+        stored = draft
+        written.value = draft
+        return draft
+      },
+    )
+    saver.adopt(shape([], '1000')) // 本页快照是旧的，别的壳刚写过 net
+    await saver.saveFresh((draft) => {
+      draft.input.wrap_interval = '500'
+    })
+    expect(written.value?.net.udp_remotes).toEqual(['10.0.0.1:1'])
+    expect(written.value?.input.wrap_interval).toBe('500')
+  })
+})
