@@ -2,7 +2,7 @@
 
 **Status:** resolved
 
-**Type:** task（测试稳定性，无功能变化）
+**Type:** task（测试稳定性；诊断发现真产品 bug，已按 bug 修复 + 补回归钉）
 
 ## 问题
 
@@ -46,3 +46,7 @@
 - `just e2e`：**67 passed（4.0m）**，含此前必挂的 `sr.spec.ts:633 各项记忆`（3.1s 过）。
 - Rust：`just test` 全绿（本次改动仅 UI 层，无核心变更）。期间 `page_session::the_display_log_pushes_two_million…` 一度超时挂过两轮：已验证与本次改动无关（stash 掉全部改动后同样挂，Rust 侧代码零差异），且属环境抖动——本机同时跑着别的 worktree 的多个 `serve` 进程；清点后单包重跑 `cargo test -p dbg-app --test page_session` 63/63 全绿，全 workspace 其余 62 条首轮即绿。
 - 未改任何超时、未跳过任何用例；e2e 断言原样保留（自动重试即可，写回路径已确定性）。
+
+### 2026-12-10（评审修复）：定性变更说明
+
+票面 `Type:` 原为「task（测试稳定性，无功能变化）」，现改为「task（测试稳定性；诊断发现真产品 bug，已按 bug 修复 + 补回归钉）」：只读诊断的结论推翻了票面「测试侧等待时序」的嫌疑，实为收发页设置写回的丢更新竞态（见上条 Comments），修复涉及产品代码 `SendReceivePage.tsx` / `logic.ts`，故如实改定性。

@@ -172,16 +172,16 @@ async fn loopback(dup: OwnedFd) -> io::Result<()> {
     }
 }
 
-/// 向从端写满一段字节（非阻塞 fd，写不动就等可写）。
-async fn write_slave(reader: &AsyncFd<std::fs::File>, data: &[u8]) -> io::Result<()> {
+/// 向从端写满一段字节（同一 fd 读端也在用，非阻塞，写不动就等可写）。
+async fn write_slave(fd: &AsyncFd<std::fs::File>, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
 
     let mut done = 0;
     while done < data.len() {
-        match reader.get_ref().write(&data[done..]) {
+        match fd.get_ref().write(&data[done..]) {
             Ok(n) => done += n,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                reader.ready(Interest::WRITABLE).await?.clear_ready();
+                fd.ready(Interest::WRITABLE).await?.clear_ready();
             }
             Err(e) => return Err(e),
         }

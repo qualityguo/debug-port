@@ -34,7 +34,7 @@ const WAIT: Duration = Duration::from_secs(5);
 /// 核心必然把字节写到 pty）——全量 workspace 负载下调度抖动可能吃掉 5 秒
 /// （票 `.scratch/pty-test-load-flakiness/issues/01`），所以只对这条读单独放宽，
 /// 不是调大全局超时；读不到仍是行为坏了。
-const BOARD_WAIT: Duration = Duration::from_secs(120);
+const BOARD_WAIT: Duration = Duration::from_secs(30);
 
 struct Fixture {
     instance: dbg_app::Instance,
