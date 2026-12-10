@@ -1,6 +1,6 @@
 # 迁移：调试助手搬到 Rust 核心 + 浏览器界面
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-10 收口：M0–M6 全部实现并验收，33 张票 resolved）
 
 本文是整件**迁移**（M0–M6）的 spec，只写结论。步骤清单、对齐清单、测试盘点和行为常量在 `docs/迁移方案.md`；决策的来龙去脉在 `docs/adr/`；用语以 `GLOSSARY.md` 为准。
 

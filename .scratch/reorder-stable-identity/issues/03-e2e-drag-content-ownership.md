@@ -1,6 +1,6 @@
 # 3: e2e：拖拽换位后内容归属
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-10 维护者验收：直接同意）
 
 **Spec:** `.scratch/reorder-stable-identity/spec.md`（Testing Decisions）
 
@@ -57,3 +57,7 @@
 
 - 分支 `reorder-stable-identity-integration`；评审修复 commits：8a96f57（流帧带稳定 key、外壳按 key 滤帧）/ 4bae767（核心路由钉子）/ d8deea0（e2e 补选中态与确认框两条）/ e60e13d + e19b840（避用词与 rpc 收拢）/ 33b80f7（follow 共享 hook）——逐项记录见上文 Comments
 - 修复后全量证据：cargo test --workspace 464 passed、vitest 18 文件 151 用例、e2e 67 passed、fmt / clippy -D warnings / typecheck / eslint 干净
+
+## Comments
+
+- 2026-12-10 维护者验收：直接同意（reorder-stable-identity 三票同批，已并入 main，评审修复与测试证据随票）。

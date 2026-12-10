@@ -2,7 +2,7 @@
 
 **Reporter:** 用户报告 + 截图（2026-12-08）：开两个终端页，在 A 页 `clear` 后切到 B 页再切回，画面残留被按约 4 列宽度换行的提示符碎片（`in@l`/`ocal`/`host`/`704`/`wor`/`kspa`/`ce]$`），上方另有一行完好的提示符。
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-08 清账：修复已落地，commit 6185423）
 
 ## 现象
 

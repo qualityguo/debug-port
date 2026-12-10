@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-human（本地工作已完成；剩最后一项 CI 实跑验证需要推分支开 PR）
+**Status:** resolved（2026-12-08 清账：PR #1 已合，CI 已实跑并通过，后续 3fbc25f 还迭代修复了 e2e 偶发挂）
 
 **Spec:** `.scratch/ci-offload/spec.md`
 
@@ -12,7 +12,7 @@
 - [x] 工具链版本来自 `rust-toolchain.toml`（1.100.1）和 `.nvmrc`（26.14.0），用对应 setup action 读取，不硬编码两遍。（Rust 侧靠 runner 的 rustup 自动读 rust-toolchain.toml，`rustup show active-toolchain` 验证；Node 用 setup-node 的 `node-version-file: .nvmrc`）
 - [x] 装 `just` 和 `cargo-deny`。（taiki-e/install-action，预编译二进制）
 - [x] e2e 能跑：安装 Microsoft Edge（Playwright 用它当系统浏览器）。（`npx playwright install msedge`；playwright.config.ts 确认 channel 是 msedge）
-- [ ] `just check` 全链在 CI 上通过。（待推分支开 PR 验证）
+- [x] `just check` 全链在 CI 上通过。（PR #1 实跑通过；3fbc25f 收尾 e2e 重试）
 - [x] `cargo build --release` 的 `debug-port` 二进制上传为 artifact。（连同 release 版 fake_board）
 - [x] 缓存：cargo（registry + target，按 Cargo.lock）、npm（按 package-lock.json）。（Swatinem/rust-cache + setup-node 的 npm cache）
 

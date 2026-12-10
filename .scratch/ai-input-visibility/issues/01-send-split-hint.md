@@ -1,6 +1,6 @@
 # 1: MCP 源头拆分软约束：工具说明立规矩 + send 返回拆分 hint
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-10 维护者验收：直接同意）
 
 **Spec:** `.scratch/ai-input-visibility/spec.md`（决定 2）
 
@@ -34,3 +34,7 @@ AI 发长命令（多管道、`&&` 链）时回显难读。约束放在输入源
 
 - 分支 `ai-input-visibility-integration`；评审修复 commits：136a597（避用词）/ 54b4d21（EchoMatcher 空闲即冲）/ b01079b（[AI] 段独立清洗）/ 63a3dbf（CSS 与守卫去重）/ f0d7b6a（票面追记）——逐项记录见上文 Comments
 - 修复后全量证据：cargo test --workspace 全绿（ai_input 8 条）、vitest 16 文件 132 用例、e2e 60 passed、fmt / clippy -D warnings / typecheck / eslint 干净
+
+## Comments
+
+- 2026-12-10 维护者验收：直接同意（ai-input-visibility 六票同批，实现/双轴评审/评审修复此前已随票落齐并并入 main）。

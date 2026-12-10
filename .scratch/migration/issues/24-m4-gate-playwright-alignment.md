@@ -4,7 +4,7 @@
 
 **Blocked by:** 23, 25.
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 清账：随 M6 验收批次一并收口，实现早已落地，仅补记状态）
 
 **Spec:** `.scratch/migration/spec.md` Testing Decisions「界面测试的下限」；方案第 5 节 M4 的关卡原文、第 6 节对齐清单。对照先例：票 17 的 50 条映射总表与关卡证据格式。
 

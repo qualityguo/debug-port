@@ -4,7 +4,7 @@
 
 **Blocked by:** 12 (终端页会话), 13 (收发页会话：接收路径与 recv 语义).
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 清账：随 M6 验收批次一并收口，实现早已落地，仅补记状态）
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M3 一节；ADR 0005。测试走接缝 1，一律用临时目录。
 

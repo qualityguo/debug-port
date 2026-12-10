@@ -4,7 +4,7 @@
 
 **Blocked by:** 20 (收发页界面).
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 清账：随 M6 验收批次一并收口，实现早已落地，仅补记状态）
 
 **Spec:** `.scratch/migration/spec.md` User Stories 13–20、81。对应方案第 6 节对齐清单「收发页」段连接区条目、票 17 映射表第 6 条。测试走接缝 1（接口）+ 接缝 3（场景，板子那头接缝 4 充当）。
 

@@ -1,6 +1,6 @@
 # CI 分工：耗时检查上云，本机只留最小构建
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-10 收口：CI 分工已落地实跑，票 01 已清账）
 
 本 spec 只写结论。
 

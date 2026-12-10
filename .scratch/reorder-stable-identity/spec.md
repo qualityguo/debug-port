@@ -2,7 +2,7 @@
 
 日期：2026-12-09。维护者报的 bug，代码级定位后与维护者确认方案 A 与三层测试缝，拆票另立。
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-10 收口：三票已并入 main 并经维护者验收）
 
 ## Problem Statement
 

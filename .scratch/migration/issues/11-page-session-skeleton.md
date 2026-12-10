@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 清账：随 M6 验收批次一并收口，实现早已落地，仅补记状态）
 
 **Spec:** `.scratch/migration/spec.md`（迁移）。对应方案第 5 节 M3 一节；测试走接缝 1（板子那头用接缝 4 充当：伪终端对、本机回环、进程内 SSH 测试服务器）。
 

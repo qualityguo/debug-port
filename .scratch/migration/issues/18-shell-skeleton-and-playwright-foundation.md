@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 清账：随 M6 验收批次一并收口，实现早已落地，仅补记状态）
 
 **Spec:** `.scratch/migration/spec.md`（迁移）User Stories 11、12（提示与收尾）、Implementation Decisions「工程与外壳」「实例的生命周期」。对应方案第 5 节 M4 一节、第 6 节对齐清单。测试走接缝 3（Playwright 对 `serve` 模式，板子那头接缝 4 充当）；`exit` 方法走接缝 1。
 

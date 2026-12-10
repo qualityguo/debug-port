@@ -4,7 +4,7 @@
 
 **Blocked by:** 20, 21.
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 清账：随 M6 验收批次一并收口，实现早已落地，仅补记状态）
 
 **Spec:** `.scratch/migration/spec.md` User Stories 30–33、44–45、56–57、71。对应方案第 5 节 M4、第 6 节对齐清单「收发页」「终端页」段的记录条目；ADR 0005。测试走接缝 3；落盘内容的断言读临时目录文件。
 

@@ -4,7 +4,7 @@
 
 **Blocked by:** 18.
 
-**Status:** ready-for-human
+**Status:** resolved（2026-12-08 清账：随 M6 验收批次一并收口，实现早已落地，仅补记状态）
 
 **Spec:** `.scratch/migration/spec.md` User Stories 13–57。对应方案第 5 节 M4、第 6 节对齐清单「收发页」段。测试走接缝 3（板子那头接缝 4 充当：假板子、本机回环）；界面逻辑可 vitest 的不进 Playwright。
 
