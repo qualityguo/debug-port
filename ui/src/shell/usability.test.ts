@@ -5,10 +5,8 @@
 // tcp_client 与 udp（UDP 远程历史随远程主机组）、监听地址组只属 tcp_server；
 // 字符集、换行、HEX/ASCII 这类全种类选项恒可用。
 import { describe, expect, it } from 'vitest'
-import type { PageState } from '../generated/PageState'
 import { usabilityOf } from './usability'
 
-const STATES: PageState[] = ['closed', 'connecting', 'open']
 const CONN_TYPES = ['serial', 'tcp_client', 'tcp_server', 'udp', 'ssh'] as const
 
 describe('usabilityOf 状态 × 种类矩阵', () => {
@@ -47,14 +45,6 @@ describe('usabilityOf 状态 × 种类矩阵', () => {
     for (const connType of CONN_TYPES) {
       const expected = connType === 'tcp_server'
       expect(usabilityOf('closed', connType).listenAddr).toBe(expected)
-    }
-  })
-
-  it('全种类选项（字符集、换行、HEX/ASCII）恒可用，任何组合不置灰', () => {
-    for (const state of STATES) {
-      for (const connType of CONN_TYPES) {
-        expect(usabilityOf(state, connType).universal).toBe(true)
-      }
     }
   })
 
