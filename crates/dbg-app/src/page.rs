@@ -593,6 +593,12 @@ impl PageSession {
         self.key
     }
 
+    /// 这是不是终端页（审批门的归类口径）：终端页的文本按命令归（首词），
+    /// 其余按帧整段归。
+    pub fn is_terminal(&self) -> bool {
+        !matches!(&self.kind, PageKind::SendReceive { .. })
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }
