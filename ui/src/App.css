@@ -41,6 +41,9 @@
   /* AI 输入回显的整段前景色（票 03）：青色，深浅两套各一档。浅色这档深一点，
      黑底终端上仍分得清层次。 */
   --ai-echo: #0891b2;
+  /* 置灰控件的色（票 ui-availability/01）：浅深两套各一档，比 muted 再暗/再淡
+     一档，配原生 disabled 语义——真不可点，不是看着灰。 */
+  --disabled: #b0b6bf;
   --overlay: rgba(0, 0, 0, 0.35);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
@@ -76,6 +79,7 @@
   --warn: #dcdcaa;
   --info: #9cdcfe;
   --ai-echo: #22d3ee;
+  --disabled: #565b64;
   --overlay: rgba(0, 0, 0, 0.45);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
@@ -744,7 +748,15 @@
 }
 
 .send-button:disabled {
-  color: var(--text-faint);
+  color: var(--disabled);
+  cursor: not-allowed;
+}
+
+/* 置灰观感底子（票 ui-availability/01）：全工程统一的 disabled 观感——原生
+   :disabled 语义罩住按钮与输入类控件，色走主题变量 --disabled，不写死色值。
+   置灰 = 真不可点，各分区接线时用 disabled 属性消费 usability 判定。 */
+:is(button, input, select, textarea):disabled {
+  color: var(--disabled);
   cursor: not-allowed;
 }
 
@@ -893,8 +905,8 @@
 }
 
 .file-dialog-row button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  color: var(--disabled);
+  cursor: not-allowed;
 }
 
 .file-dialog-row button:hover:not(:disabled) {

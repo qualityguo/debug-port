@@ -92,6 +92,25 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
   })
 })
 
+describe('置灰观感底子（票 ui-availability/01）', () => {
+  // 置灰观感全工程统一的机器缝，同一条先例：观感深浅归人工，这里钉不变量——
+  // 置灰的色走主题变量 --disabled（浅深两套各一档，覆盖完整性由上面的通用
+  // 检查兜住），统一的 disabled 观感底子用原生 :disabled 语义把按钮与输入
+  // 一并罩住；既有的局部 disabled 规则不再各写各的色。
+  it('统一 disabled 底子罩住按钮与输入类控件，色走主题变量', () => {
+    const body = ruleBody('App.css', ':is(button, input, select, textarea):disabled')
+    expect(body).toContain('color: var(--disabled)')
+    expect(body).toMatch(/cursor\s*:\s*not-allowed/)
+  })
+
+  it('既有局部 disabled 规则不再各写各的色（统一走 --disabled）', () => {
+    expect(ruleBody('App.css', '.send-button:disabled')).toContain('color: var(--disabled)')
+    expect(ruleBody('App.css', '.file-dialog-row button:disabled')).toContain(
+      'color: var(--disabled)',
+    )
+  })
+})
+
 describe('等宽栈一致性（票 ui-polish/04：探针、xterm 构造、.terminal 三处对齐）', () => {
   // 等宽栈有两份字面量：TerminalPage 的 FONT_FAMILY（格子探针与 xterm 构造
   // 用它）与 App.css 的 .terminal font-family（终端区的继承底）。两处差一个
