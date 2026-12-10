@@ -21,9 +21,10 @@ export interface Usability {
   readonly remoteHost: boolean
   /** 监听地址组（本机监听地址+端口）：只属 tcp_server。 */
   readonly listenAddr: boolean
-  /** 全种类选项：字符集、自动换行、HEX/ASCII 等，恒可用。 */
-  readonly universal: boolean
 }
+
+// 不变量：全种类选项（字符集、自动换行、HEX/ASCII 等）恒可用，不随连接状态
+// 与种类变化——矩阵里没有它们的行，组件也不为它们挂 disabled。
 
 /** 连接状态 × 连接种类 → 各控件组可用性。connecting 等同断开态（过渡态不半可用）。 */
 export function usabilityOf(state: PageState, connType: ConnType): Usability {
@@ -35,6 +36,5 @@ export function usabilityOf(state: PageState, connType: ConnType): Usability {
     serialParams: params && connType === 'serial',
     remoteHost: params && (connType === 'tcp_client' || connType === 'udp'),
     listenAddr: params && connType === 'tcp_server',
-    universal: true,
   }
 }

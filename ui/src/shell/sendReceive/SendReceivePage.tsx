@@ -102,9 +102,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // ---- 页面信息（核心所有，随 App 的轮询进来） ----
   const connected = page.state === 'open'
 
-  // ---- 可用性（票 ui-availability/02）：判定收口在 usabilityOf（票 01 的纯函数
-  //  模块），页面只消费判定结果挂 disabled——不在组件里手写条件。 ----
-
   // ---- 连接区的表单状态 ----
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
   // 可用性（票 ui-availability/02）：判定收口在 usabilityOf（票 01 的纯函数模块），

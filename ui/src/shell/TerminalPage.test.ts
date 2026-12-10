@@ -8,6 +8,7 @@ import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { PageInfo } from '../generated/PageInfo'
 import { TerminalPage } from './TerminalPage'
+import { controlTag } from './testHelpers'
 
 /** 首帧渲染要用的最小页面信息：串口表单的默认态（closed、未连任何东西）。 */
 const page: PageInfo = {
@@ -40,17 +41,6 @@ function renderPage(overrides?: Partial<PageInfo>): string {
       notify: () => {},
     }),
   )
-}
-
-/** 从渲染输出里抠出 class 对应控件的开始标签（找不到返回空串）。 */
-function controlTag(html: string, className: string): string {
-  const start = html.indexOf(`class="${className}"`)
-  if (start < 0) {
-    return ''
-  }
-  const tagStart = html.lastIndexOf('<', start)
-  const tagEnd = html.indexOf('>', start)
-  return html.slice(tagStart, tagEnd < 0 ? html.length : tagEnd + 1)
 }
 
 /** 从渲染输出里抠出带指定文字的 label 里那个控件的开始标签。 */
