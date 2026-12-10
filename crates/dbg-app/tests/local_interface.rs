@@ -532,6 +532,9 @@ use dbg_core::wire::{PageInfo, RecvParams, SendParams};
 impl Fixture {
     /// 照 MCP 服务的方式连上去：带令牌，不带来源。
     async fn client(&self) -> LocalClient {
+        // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具
+        // 不测审批，挂一个自动批准人替界面点框。
+        dbg_app::testutil::auto_approve(&self.instance).await;
         let client = LocalClient::connect(self.instance.addr(), self.instance.token())
             .await
             .unwrap();

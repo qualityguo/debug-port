@@ -30,8 +30,9 @@ async fn start_instance_in(
     dir: &std::path::Path,
     pages: Vec<dbg_transport::Spec>,
 ) -> dbg_app::Instance {
-    std::fs::write(dir.join("settings.json"), r#"{ "idle_exit_seconds": 0 }"#).unwrap();
-    dbg_app::serve(dbg_app::Options {
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这些夹具不测
+    // 审批，挂一个自动批准人替界面点框。
+    let instance = dbg_app::serve(dbg_app::Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(dir.to_path_buf()),
         settings_path: Some(dir.join("settings.json")),
@@ -40,7 +41,9 @@ async fn start_instance_in(
         pages,
     })
     .await
-    .unwrap()
+    .unwrap();
+    dbg_app::testutil::auto_approve(&instance).await;
+    instance
 }
 
 /// 内存里把 MCP 客户端和服务接起来，初始化完。

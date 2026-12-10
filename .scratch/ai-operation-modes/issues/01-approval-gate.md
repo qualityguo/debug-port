@@ -1,6 +1,6 @@
 # 1: 审批门——AI 写默认必问 + 免问白名单 + 黑名单红警示
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Spec:** `.scratch/ai-operation-modes/spec.md`
 
@@ -29,3 +29,21 @@ AI 的写目前直达板子（总闸全放时）。在核心 AI 写入口（总�
 - [ ] 黑名单命中走审批且红警示，不单独拦截；人写与界面 send 不受审批约束。
 - [ ] hex/二进制帧同样过审批门（框上 HEX 原文可读）。
 - [ ] `cargo test --workspace` 全绿。
+
+## Comments
+
+实现（分支 `aiom/01-approval-gate`，基线 c8751b7）：
+
+- **判定链在核心 `Core::send`**（总闸拒绝点同一缝，`WriteSource::Ai` 的入口）：①总闸 → ②免问白名单（`exemptions`，会话内存态）→ ③④进审批（黑名单命中只多带警示行，不拦截）。归类与黑名单荧光笔是纯函数，在 `crates/dbg-app/src/approval.rs`（含单元测试）：终端页文本按首词归，文本帧/hex 帧按整段原文归（保守不放）。
+- **挂起语义**：命中审批的 send 扣在核心 `pending_approvals`（`parked_recv` 同一模式：回答押着、deadline 纳入核心定时器）。`resolve_approval`（allow-once / allow-class / deny）、超时（默认 120 秒，测试用 `DEBUG_PORT_APPROVAL_TIMEOUT_SECS` 缩短）、总闸拨挡、页面关闭，四条落定路都答原调用方并广播 `approval_resolved`（先于回答，收银台次序）。落拒文案指路（拒绝/超时/总闸三句），不拒之门外。
+- **wire 全增量**：`CoreEvent` 加 `approval_pending`/`approval_resolved`；方法加 `list_pending_approvals`/`resolve_approval`/`list_exemptions`/`clear_exemptions`；`just gen-types` 已重生成 TS 生成物（u64 单号标 `ts(type = "number")`）。
+- **MCP**：`send` 工具说明立审批规矩；send 阻塞至批准、拒绝收指路文案（`crates/dbg-mcp/tests/approval.rs`）。授权面（resolve/白名单增删）不在 MCP 工具清单里。
+- **外壳**：`ui/src/shell/approval.ts`（单据状态机：连上查 `list_pending_approvals`，之后事件跟随；vitest 3 条）+ `App.tsx` 审批框（原文/HEX 标注、黑名单红警示行、三选按钮，一屏一张）。
+- **既有测试**：AI send 默认必问后原先直达的测试会挂，统一给不测审批的夹具挂 `dbg_app::testutil::auto_approve`（后台替界面点放行）。
+- **边界兑现**：人写与界面 send（带 Origin 的界面外壳）不过门；总闸拨挡压过白名单与在途待批（有测试）。
+
+验证：
+
+- `cargo test --workspace` 全绿（approval_gate 7 条 + dbg-app approval 单元 6 条 + dbg-mcp approval 2 条 + 既有全量）。
+- ui：`npm run typecheck`/`vitest`（187 条）绿；`npm run lint` 仅剩基线既有的两处 error（SendReceivePage，stash 后在基线上同样存在）。
+- e2e 未跑：票据验收口径只要求 `cargo test --workspace`；外壳侧审批框的 e2e 归实机联调（票 02 的意图字段是框的输入，联调时一并验）。

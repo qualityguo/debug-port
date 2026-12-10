@@ -29,3 +29,32 @@ pub fn settings_file(prefix: &str) -> PathBuf {
     std::fs::write(&path, r#"{ "idle_exit_seconds": 0 }"#).unwrap();
     path
 }
+
+/// 给测试用的自动批准人（票 ai-operation-modes/01 之后 AI 的写默认必问）：
+/// 起一个后台任务，把实例上挂着的审批单逐条「放行一次」。与审批门无关的
+/// 既有测试用这半句就能照旧跑；审批门自己的行为归 `tests/approval_gate.rs`。
+/// 实例关掉后连接断开，任务自然收摊。
+pub async fn auto_approve(instance: &crate::local_interface::Instance) {
+    let client = crate::client::LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let pending = client
+                .call("list_pending_approvals", serde_json::json!({}))
+                .await;
+            let Some(result) = pending.result else { return };
+            let requests = result["requests"].as_array().cloned().unwrap_or_default();
+            for request in requests {
+                let id = request["request"].clone();
+                let _ = client
+                    .call(
+                        "resolve_approval",
+                        serde_json::json!({ "request": id, "choice": "allow-once" }),
+                    )
+                    .await;
+            }
+        }
+    });
+}

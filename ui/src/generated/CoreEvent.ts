@@ -33,4 +33,36 @@ text: string, } | { "event": "ai_write_changed",
 /**
  * 现在还允不允许 AI 写。
  */
-allowed: boolean, };
+allowed: boolean, } | { "event": "approval_pending", 
+/**
+ * 审批单号：`resolve_approval`、`approval_resolved` 都拿它对账。
+ */
+request: number, 
+/**
+ * 页号，和字节流二进制帧同一套（页号 = 位置 + 1）。
+ */
+page: PageId, 
+/**
+ * 写的原文（文本原样；hex 是带空格的 HEX 展示）。
+ */
+text: string, 
+/**
+ * 这次写是不是 hex 发送（框上标注「HEX」）。
+ */
+hex: boolean, 
+/**
+ * 同类豁免的归类标签：选「本会话此类免问」时豁免的就是它。
+ */
+class: string, 
+/**
+ * 黑名单警示行（命中才有）。只帮人集中注意力，不是拦截的理由。
+ */
+danger: string | null, } | { "event": "approval_resolved", 
+/**
+ * 对应 `approval_pending` 的单号。
+ */
+request: number, 
+/**
+ * 批准（真落板了）还是没批（拒/超时/总闸）。
+ */
+approved: boolean, };

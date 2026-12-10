@@ -45,6 +45,9 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
 }
 
 async fn client(instance: &dbg_app::Instance) -> LocalClient {
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具不测审批，
+    // 挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(instance).await;
     let client = LocalClient::connect(instance.addr(), instance.token())
         .await
         .unwrap();
