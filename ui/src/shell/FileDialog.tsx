@@ -64,6 +64,21 @@ export function FileDialog({ title, initialName = '', listDir, onPick, onCancel 
     }
   }, [])
 
+  // Esc 取消（ui-polish2/02）：模态框 Esc 返回是桌面软件的肌肉记忆。
+  const cancelRef = useRef(onCancel)
+  useEffect(() => {
+    cancelRef.current = onCancel
+  })
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        cancelRef.current()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   const ok = () => {
     if (dir === null) {
       return

@@ -12,6 +12,26 @@ import type { ITheme } from '@xterm/xterm'
 /** 变量名 → 色值 的读法；纯函数不碰 DOM，读法由调用方给。 */
 export type ThemeVarReader = (name: string) => string
 
+/** ANSI 16 色：xterm 字段名与主题变量的接缝名单（ui-polish2/05）。 */
+const ANSI_FIELDS: Array<[field: string, variable: string]> = [
+  ['black', '--terminal-ansi-black'],
+  ['red', '--terminal-ansi-red'],
+  ['green', '--terminal-ansi-green'],
+  ['yellow', '--terminal-ansi-yellow'],
+  ['blue', '--terminal-ansi-blue'],
+  ['magenta', '--terminal-ansi-magenta'],
+  ['cyan', '--terminal-ansi-cyan'],
+  ['white', '--terminal-ansi-white'],
+  ['brightBlack', '--terminal-ansi-bright-black'],
+  ['brightRed', '--terminal-ansi-bright-red'],
+  ['brightGreen', '--terminal-ansi-bright-green'],
+  ['brightYellow', '--terminal-ansi-bright-yellow'],
+  ['brightBlue', '--terminal-ansi-bright-blue'],
+  ['brightMagenta', '--terminal-ansi-bright-magenta'],
+  ['brightCyan', '--terminal-ansi-bright-cyan'],
+  ['brightWhite', '--terminal-ansi-bright-white'],
+]
+
 /** 把读到的变量值折成 Terminal 的 theme：缺的变量不给字段，落回 xterm 默认。 */
 export function xtermTheme(read: ThemeVarReader): ITheme {
   const theme: ITheme = {}
@@ -37,6 +57,11 @@ export function xtermTheme(read: ThemeVarReader): ITheme {
   // 边框，默认取前景色——没用装饰器时它就是滚动条旁一条多余的亮线；
   // 接轨道色让它隐进滚动条区。
   put('overviewRulerBorder', '--terminal-scroll-track')
+  // ANSI 16 色（ui-polish2/05）：终端彩色输出（16 色 SGR 与 256 色表的前 16 项）
+  // 走主题，不再落 xterm 默认调色板。
+  for (const [field, variable] of ANSI_FIELDS) {
+    put(field, variable)
+  }
   return theme
 }
 

@@ -13,6 +13,7 @@ import type { Settings } from './generated/Settings'
 import type { ThemeResult } from './generated/ThemeResult'
 import type { AiWriteAllowedResult } from './generated/AiWriteAllowedResult'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
+import type { NoticeTone } from './shell/notice'
 import { AiWriteToggle } from './shell/aiWrite'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
@@ -27,6 +28,14 @@ const STATUS_TEXT: Record<Status, string> = {
   connecting: '正在连接核心…',
   connected: '已连接',
   disconnected: '和核心的连接断了。重新启动 debug-port，再刷新这一页。',
+}
+/** 断连态在文案旁给一枚可点的「刷新」（ui-polish2/04：指引变成一步动作）。 */
+
+/** 状态栏三态折算成圆点药丸的三态（ui-polish2/02：连接状态全界面一种表达）。 */
+const STATUS_PILL: Record<Status, 'open' | 'connecting' | 'closed'> = {
+  connecting: 'connecting',
+  connected: 'open',
+  disconnected: 'closed',
 }
 
 /** pages 回答里的页面清单；字段缺了就空（评审 D：同一形状此前抄了两处）。 */
@@ -43,10 +52,16 @@ export default function App() {
   // 新位置重编、key 不改号，选中跟着页面走，不跟着槽位走。
   const [selected, setSelected] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ text: string; tone: NoticeTone } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
   const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
+  /** 「退出」是杀核心的全局操作（所有页、所有连接、记录文件），弹一次确认
+      （ui-polish2/02：危险操作的防呆对称——关页都确认，退出更该确认）。 */
+  const [confirmExit, setConfirmExit] = useState(false)
+  /** 拖拽排序的视觉反馈（ui-polish2/03）：拖动中的标签置灰，落点标签出插入线。 */
+  const [dragKey, setDragKey] = useState<number | null>(null)
+  const [dropKey, setDropKey] = useState<number | null>(null)
   /** 第一份页面清单到手了：在这之前不写回设置，别把存着的 tabs 清成空。 */
   const [ready, setReady] = useState(false)
   // 主题（票 23）：进程偏好（theme 方法的回答）加系统深浅色，折算出生效主题。
@@ -58,11 +73,15 @@ export default function App() {
 
   const notices = useMemo(() => {
     const slot = new NoticeSlot()
-    slot.onChange = setNotice
+    slot.onChange = (text, tone) => setNotice(text === null ? null : { text, tone })
     return slot
   }, [])
   // 页面（收发页、终端页）往状态栏送的临时提示都走这一个槽：新提示顶掉旧的。
-  const notify = useCallback((text: string) => notices.show(text), [notices])
+  const notify = useCallback(
+    (text: string, durationMs?: number, tone?: NoticeTone) =>
+      notices.show(text, durationMs, tone),
+    [notices],
+  )
   // 「AI 写」开关（票 ai-input-visibility/05）：状态存核心，外壳这份只画——
   // 初值连上查一次，之后跟着 ai_write_changed 事件走；点击乐观翻转（机制在
   // shell/aiWrite）。实例在外壳层起一份，不在任何页面里，所有标签共用。
@@ -109,7 +128,7 @@ export default function App() {
     const start = async () => {
       const answer: Response = await connection.call('pages', {})
       if (!answer.ok) {
-        setProblem(`核心没有给出页面列表：${answer.error ?? '没说原因'}`)
+        setProblem(`核心没有给出页面列表：${answer.error ?? '核心没有说明原因'}`)
         return
       }
       // 主题偏好（票 23）：进程定下的那份。失败的回答不拦页面——按 system 走。
@@ -183,6 +202,21 @@ export default function App() {
     return () => document.removeEventListener('pointerdown', close)
   }, [menuOpen])
 
+  // 确认框开着时 Esc 收起（ui-polish2/02）：模态框 Esc 取消是桌面软件的肌肉记忆。
+  useEffect(() => {
+    if (!confirmClose && !confirmExit) {
+      return
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setConfirmClose(null)
+        setConfirmExit(false)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [confirmClose, confirmExit])
+
   // 系统深浅色实时跟随（票 23）：matchMedia 的 change 事件，不刷新就切。
   // 进程强制（light/dark）时这段状态照样更新，折算那边不看它。
   useEffect(() => {
@@ -197,11 +231,60 @@ export default function App() {
     applyTheme(resolveTheme(themePreference, systemDark))
   }, [themePreference, systemDark])
 
+  // 模态框的 Tab 焦点圈禁（ui-polish2/04）：圈在对话框里，不漏到背后的元素。
+  const trapFocus = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Tab') {
+      return
+    }
+    const container = event.currentTarget as HTMLElement
+    const focusables = container.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea',
+    )
+    if (focusables.length === 0) {
+      return
+    }
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    if (first === undefined || last === undefined) {
+      return
+    }
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
+
   // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
   // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
   const current = resolveSelection(pages, selected)
   const selectedIndex = pages.findIndex((page) => page.key === current)
+
+  // 标签栏的方向键切换（ui-polish2/04）：双手不离键盘能换页，循环走。
+  const moveSelection = (delta: number) => {
+    if (current === null || pages.length === 0) {
+      return
+    }
+    const index = pages.findIndex((page) => page.key === current)
+    const next = pages[(index + delta + pages.length) % pages.length]
+    if (next !== undefined) {
+      setSelected(next.key)
+    }
+  }
+
+  // 浏览器标签的标题跟当前页与核心连接状态走（ui-polish2/03）：多窗口切换
+  // 不靠猜，断连在后台标签上一眼可见。
+  useEffect(() => {
+    const stateMark = status === 'connected' ? '' : status === 'connecting' ? '… ' : '⚠ '
+    const pageTitle = pages.find((page) => page.key === current)?.title
+    document.title =
+      (stateMark !== '' ? `${stateMark}` : '') +
+      (pageTitle !== undefined ? `${pageTitle} — ` : '') +
+      'debug-port'
+  }, [status, pages, current])
 
   // 设置写回（票 19）：新建、关闭、排序、选中变化都把 tabs 折算好写回
   // `set_settings`——先读全量再改 tabs，别动别的键。写回时机：清单或选中
@@ -235,6 +318,7 @@ export default function App() {
   }
 
   const exit = () => {
+    setConfirmExit(false)
     // 「退出」只有一条行为：调 exit，核心收尾退出（连接断开、记录文件写完整）。
     // 回答到手（或者连接先断）就把自己的套接字关掉——核心收尾不替外壳关连接，
     // 外壳如实落到已断开态靠的是这条。挂着的提示已经没有意义，顺手清掉。
@@ -267,13 +351,14 @@ export default function App() {
       })
       .then((reason) => {
         if (reason !== null) {
-          notices.show(`AI 开关没翻过去：${reason}`)
+          notices.show(`AI 开关没翻过去：${reason}`, undefined, 'danger')
         }
       })
   }
 
   // 页面命令的通用收发（评审 D）：回答不 ok 提示核心原话，连接断了也提示一声；
   // 成功的后续（选中新页等）归 onOk。reorder 与设置写回的形状不同，不硬套。
+  // 失败走 danger 档（ui-polish2/02：错误红、成功绿、提示黄）。
   const callNotifying = (
     method: 'new_page' | 'close_page',
     params: JsonValue,
@@ -288,12 +373,12 @@ export default function App() {
       .call(method, params)
       .then((answer: Response) => {
         if (!answer.ok) {
-          notices.show(`${label}：${answer.error ?? '没说原因'}`)
+          notices.show(`${label}：${answer.error ?? '核心没有说明原因'}`, undefined, 'danger')
           return
         }
         onOk?.(answer)
       })
-      .catch(() => notices.show(`${label}：和核心的连接断了`))
+      .catch(() => notices.show(`${label}：和核心的连接断了`, undefined, 'danger'))
   }
 
   // 加号新建：点选种类就 new_page，标签出现（pages_changed 事件带着来），
@@ -306,7 +391,7 @@ export default function App() {
         setSelected(created.key)
       }
       if (created?.title !== undefined) {
-        notices.show(`已新建「${created.title}」`)
+        notices.show(`已新建「${created.title}」`, undefined, 'ok')
       }
     })
   }
@@ -318,7 +403,7 @@ export default function App() {
     setConfirmClose(null)
     const live = pageOfKey(pages, page.key) ?? page
     callNotifying('close_page', { page: live.id }, '关闭失败', () => {
-      notices.show(`已关闭「${page.title}」`)
+      notices.show(`已关闭「${page.title}」`, undefined, 'ok')
     })
   }
 
@@ -345,7 +430,7 @@ export default function App() {
       return
     }
     connection.call('reorder_pages', { page: page.id, to }).catch(() => {
-      notices.show('排序没成：和核心的连接断了')
+      notices.show('排序没成：和核心的连接断了', undefined, 'danger')
     })
   }
 
@@ -357,7 +442,7 @@ export default function App() {
             page={page}
             token={token}
             active={active}
-            notify={(text, durationMs) => notices.show(text, durationMs)}
+            notify={(text, durationMs, tone) => notices.show(text, durationMs, tone)}
           />
         )
       case 'send_receive':
@@ -369,29 +454,51 @@ export default function App() {
 
   return (
     <main className="shell">
-      <header className="tabbar">
+      <header
+        className="tabbar"
+        role="tablist"
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault()
+            moveSelection(-1)
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault()
+            moveSelection(1)
+          }
+        }}
+      >
         {pages.map((page, index) => (
           // 标签是个容器（旧版 setTabsClosable + setMovable 的实物）：点它选页，
           // 点 × 关页——两件事别叠在一起，× 自己停住冒泡；拖动排序也在这块上。
           <div
             key={page.key}
-            className={`tab${page.key === current ? ' tab-current' : ''}`}
+            className={`tab${page.key === current ? ' tab-current' : ''}${page.key === dragKey ? ' tab-drag-source' : ''}${page.key === dropKey && page.key !== dragKey ? ' tab-drop-target' : ''}`}
+            role="tab"
+            aria-selected={page.key === current}
             onClick={() => setSelected(page.key)}
             draggable
             onDragStart={(event) => {
               event.dataTransfer.setData('text/plain', String(index))
               event.dataTransfer.effectAllowed = 'move'
+              setDragKey(page.key)
             }}
             onDragOver={(event) => event.preventDefault()}
+            onDragEnter={() => setDropKey(page.key)}
+            onDragEnd={() => {
+              setDragKey(null)
+              setDropKey(null)
+            }}
             onDrop={(event) => {
               event.preventDefault()
+              setDragKey(null)
+              setDropKey(null)
               const from = Number(event.dataTransfer.getData('text/plain'))
               if (Number.isInteger(from)) {
                 reorderPages(from, index)
               }
             }}
           >
-            <span className="tab-title">{page.title}</span>
+            <span className="tab-title" title={page.title}>{page.title}</span>
             <button
               className="tab-close"
               aria-label={`关闭 ${page.title}`}
@@ -415,7 +522,28 @@ export default function App() {
             +
           </button>
           {menuOpen && (
-            <div className="tab-menu" role="menu">
+            <div
+              className="tab-menu"
+              role="menu"
+              onKeyDown={(event) => {
+                // Esc 收起、方向键在两项之间移动（ui-polish2/04）：挂了 menu
+                // 角色就要给键盘行为。
+                if (event.key === 'Escape') {
+                  setMenuOpen(false)
+                } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  const items = event.currentTarget.querySelectorAll<HTMLElement>('button')
+                  if (items.length === 0) {
+                    return
+                  }
+                  const activeIndex = Array.prototype.indexOf.call(items, document.activeElement)
+                  const delta = event.key === 'ArrowDown' ? 1 : -1
+                  const nextItem =
+                    items[(activeIndex + delta + items.length) % items.length]
+                  nextItem?.focus()
+                }
+              }}
+            >
               <button role="menuitem" onClick={() => addPage('send_receive')}>
                 收发页
               </button>
@@ -448,33 +576,60 @@ export default function App() {
         )}
       </section>
       <footer className="statusbar">
-        <span className={`status status-${status}`}>{STATUS_TEXT[status]}</span>
-        {notice !== null && <span className="notice">{notice}</span>}
+        <span className={`status state-pill state-pill-${STATUS_PILL[status]}`}>
+          {STATUS_TEXT[status]}
+        </span>
+        {status === 'disconnected' && (
+          <button className="btn-ghost" onClick={() => window.location.reload()}>
+            刷新
+          </button>
+        )}
+        {notice !== null && <span className={`notice notice-${notice.tone}`}>{notice.text}</span>}
         {/* 「AI 写」toggle（票 ai-input-visibility/05）：初值到手才画；屏蔽态
-            有警示色描边，一眼可辨（aria-pressed 表达按下=屏蔽）。 */}
+            有警示色描边，一眼可辨（aria-pressed 表达按下=屏蔽）。图标不用 emoji：
+            跨平台渲染不一且与全 UI 气质不搭（ui-polish2/01）。 */}
         {aiAllowed !== null && (
           <button
-            className={`ai-toggle${aiAllowed ? '' : ' ai-toggle-blocked'}`}
+            className={`ai-toggle btn-ghost${aiAllowed ? '' : ' ai-toggle-blocked'}`}
             onClick={toggleAiWrite}
             aria-pressed={!aiAllowed}
             title="全局屏蔽 AI 对调试机的写操作（send 类工具）；只挡 AI，人的操作不受影响"
           >
-            {aiAllowed ? '🤖 AI: 允许' : '🤖 AI: 已屏蔽'}
+            {aiAllowed ? 'AI 写：允许' : 'AI 写：已屏蔽'}
           </button>
         )}
-        <button className="exit" onClick={exit}>
+        <button
+          className="exit btn-ghost"
+          onClick={() => setConfirmExit(true)}
+          title="退出 debug-port（会关闭所有页面和连接）"
+        >
           退出
         </button>
       </footer>
       {confirmClose !== null && (
         <div className="confirm-backdrop">
-          <div className="confirm" role="dialog" aria-modal="true">
+          <div className="confirm" role="dialog" aria-modal="true" onKeyDown={trapFocus}>
             <p>该标签的连接尚未断开，确认关闭？</p>
             <div className="confirm-actions">
               <button className="confirm-yes" onClick={() => closePage(confirmClose)}>
                 确认
               </button>
               <button className="confirm-no" onClick={() => setConfirmClose(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmExit && (
+        <div className="confirm-backdrop">
+          <div className="confirm" role="dialog" aria-modal="true" onKeyDown={trapFocus}>
+            <p>退出会关闭所有页面和连接，确认退出？</p>
+            <div className="confirm-actions">
+              <button className="confirm-yes confirm-danger" onClick={exit}>
+                退出
+              </button>
+              <button className="confirm-no" onClick={() => setConfirmExit(false)}>
                 取消
               </button>
             </div>

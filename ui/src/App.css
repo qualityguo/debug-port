@@ -5,13 +5,26 @@
    var()——漏一个角落就有一处不换肤。好不好看由维护者人工验
    （docs/人工核对清单.md 的票 23 段）。 */
 
+/* 主题变量块里的时长与动效（ui-polish2/04）：只给三处「响应动作」的微过渡
+   ——新建菜单弹出、确认框/对话框进场、按钮 hover。系统减弱动效时全部归零
+   （见文件尾的 prefers-reduced-motion）。等宽栈单一来源见 --font-mono 注。 */
 :root {
+  --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas,
+    'Noto Sans Mono CJK SC', monospace;
+  --transition-fast: 50ms ease;
+  --transition-ui: 100ms ease;
+  /* 字号三档（ui-polish2/02）：正文不动（0.85rem），次要信息收一档，
+     极少数分组标题升一档配加重字重。深浅两块同值（覆盖检查要求名单一致）。 */
+  --font-size-body: 0.85rem;
+  --font-size-secondary: 0.75rem;
+  --font-size-group: 0.95rem;
   --bg: #f6f7f8;
   --bg-panel: #ffffff;
   --bg-menu: #ffffff;
   --bg-input: #ffffff;
   --bg-code: #ffffff;
-  /* 终端面板的底色：浅色主题里终端恒黑（票 23 的 Tabby 观感），前景配浅灰。 */
+  /* 终端面板的底色：浅色主题里终端恒黑（票 23 的 Tabby 观感），前景配浅灰。
+     恒黑是产品决定（黑屏=终端的行业心智、ANSI 转义色按黑底调），勿随主题化。 */
   --terminal-bg: #000000;
   /* xterm 的配色走变量（票 ui-polish/04）：构造 Terminal 时现读现折
      （shell/terminalTheme.ts），深浅两套各一档；选区、滚动条、断开遮罩
@@ -24,6 +37,25 @@
   --terminal-scroll-thumb: rgba(255, 255, 255, 0.22);
   --terminal-scroll-thumb-hover: rgba(255, 255, 255, 0.4);
   --terminal-offline: rgba(255, 255, 255, 0.35);
+  /* ANSI 16 色（ui-polish2/05，VS Code Dark Modern 系——深色主题的语义色本就
+     出自它）：16 色 SGR 与 256 色表的前 16 项走主题。黑色用终端底色（黑上加黑，
+     黑底黑块的程序输出才不出怪色）；亮档只有亮黑/亮白与基本档不同。 */
+  --terminal-ansi-black: #000000;
+  --terminal-ansi-red: #f14c4c;
+  --terminal-ansi-green: #23d18b;
+  --terminal-ansi-yellow: #f5f543;
+  --terminal-ansi-blue: #3b8eea;
+  --terminal-ansi-magenta: #d670d6;
+  --terminal-ansi-cyan: #29b8db;
+  --terminal-ansi-white: #e5e5e5;
+  --terminal-ansi-bright-black: #767676;
+  --terminal-ansi-bright-red: #f14c4c;
+  --terminal-ansi-bright-green: #23d18b;
+  --terminal-ansi-bright-yellow: #f5f543;
+  --terminal-ansi-bright-blue: #3b8eea;
+  --terminal-ansi-bright-magenta: #d670d6;
+  --terminal-ansi-bright-cyan: #29b8db;
+  --terminal-ansi-bright-white: #ffffff;
   --text: #24292f;
   --text-muted: #6e7781;
   --text-faint: #afb3bb;
@@ -46,6 +78,13 @@
 }
 
 [data-theme='dark'] {
+  --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas,
+    'Noto Sans Mono CJK SC', monospace;
+  --transition-fast: 50ms ease;
+  --transition-ui: 100ms ease;
+  --font-size-body: 0.85rem;
+  --font-size-secondary: 0.75rem;
+  --font-size-group: 0.95rem;
   --bg: #1e1e1e;
   --bg-panel: #252526;
   --bg-menu: #2d2d2d;
@@ -61,6 +100,23 @@
   --terminal-scroll-thumb: rgba(255, 255, 255, 0.2);
   --terminal-scroll-thumb-hover: rgba(255, 255, 255, 0.38);
   --terminal-offline: rgba(255, 255, 255, 0.3);
+  /* ANSI 16 色（ui-polish2/05）：与浅色块同表，仅黑色落本块的终端底色。 */
+  --terminal-ansi-black: #141414;
+  --terminal-ansi-red: #f14c4c;
+  --terminal-ansi-green: #23d18b;
+  --terminal-ansi-yellow: #f5f543;
+  --terminal-ansi-blue: #3b8eea;
+  --terminal-ansi-magenta: #d670d6;
+  --terminal-ansi-cyan: #29b8db;
+  --terminal-ansi-white: #e5e5e5;
+  --terminal-ansi-bright-black: #767676;
+  --terminal-ansi-bright-red: #f14c4c;
+  --terminal-ansi-bright-green: #23d18b;
+  --terminal-ansi-bright-yellow: #f5f543;
+  --terminal-ansi-bright-blue: #3b8eea;
+  --terminal-ansi-bright-magenta: #d670d6;
+  --terminal-ansi-bright-cyan: #29b8db;
+  --terminal-ansi-bright-white: #ffffff;
   --text: #d4d4d4;
   --text-muted: #9e9e9e;
   --text-faint: #555555;
@@ -126,9 +182,35 @@
   font-weight: 600;
 }
 
-/* 标签本体：标题加 ×（旧版 setTabsClosable 的实物；拖动排序的把手也在这）。 */
+/* 拖拽排序的视觉反馈（ui-polish2/03）：拖动中的标签置灰，落点左缘出插入线
+   ——松手前就知道会插到哪。 */
+.tab-drag-source {
+  opacity: 0.4;
+}
+
+.tab-drop-target {
+  position: relative;
+}
+
+.tab-drop-target::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: -2px;
+  width: 2px;
+  background: var(--accent);
+}
+
+/* 标签本体：标题加 ×（旧版 setTabsClosable 的实物；拖动排序的把手也在这）。
+   标题限宽截断（ui-polish2/01）：长 SSH 域名不撑坏标签栏，全文悬停可见
+   （App.tsx 挂 title）。 */
 .tab-title {
   padding-left: 0.2rem;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tab-close {
@@ -155,6 +237,17 @@
   align-items: center;
   justify-content: center;
   z-index: 20;
+  /* 进场微过渡（ui-polish2/04）：100ms 淡入，回应「弹出来确认」。 */
+  animation: fade-in var(--transition-ui);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .confirm {
@@ -191,6 +284,12 @@
   color: var(--ok);
 }
 
+/* 危险的确认（退出杀核心）：确认键走警示色，别跟「确认关闭」的绿混。 */
+.confirm-actions .confirm-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .tab-add {
   appearance: none;
   border: none;
@@ -224,6 +323,20 @@
   border-radius: 6px;
   box-shadow: var(--shadow);
   z-index: 10;
+  /* 弹出的微过渡（ui-polish2/04）：100ms 淡入加轻微下落，响应「展开了」。
+     播放与初始态分开写——挂动画类即可，卸载是硬切（可接受，动画不加拖泥）。 */
+  animation: menu-in var(--transition-ui);
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .tab-menu button {
@@ -271,8 +384,7 @@
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas,
-    'Noto Sans Mono CJK SC', monospace;
+  font-family: var(--font-mono);
 }
 
 /* xterm 自带的黑底与 IME 组合窗（写死 #000/#FFF）盖成主题的终端底色：
@@ -320,6 +432,7 @@
 .term-group-title {
   font-weight: 600;
   color: var(--text-muted);
+  font-size: var(--font-size-group);
 }
 
 .term-row {
@@ -339,6 +452,22 @@
   flex: 1;
   min-width: 0;
   box-sizing: border-box;
+}
+
+/* 连接打开后的左栏摘要（ui-polish2/03）：配置态与连接态两种明确状态——
+   打开时表单折叠成一行摘要（目标 + 状态 + 修改），灰色墓碑不再占着 230px。 */
+.term-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+
+.term-summary-target {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .term-page select,
@@ -369,16 +498,16 @@
   appearance: none;
 }
 
-/* 连接三态的药丸（票 ui-polish/04）：圆点加文字，点的颜色走主题变量
-   ——未连灰、连接中黄、已连绿，一眼可读；文字跟着点同一个色。 */
-.term-state {
-  margin-top: 4px;
+/* 连接三态的圆点药丸（ui-polish2/02）：全界面唯一的状态表达——终端页、
+   收发页、外壳状态栏三处共用（旧的 .term-state / .conn-state-* / .status-*
+   三套语言收掉）。圆点与文字同色：已打开绿、连接中黄、已关闭灰。 */
+.state-pill {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.term-state::before {
+.state-pill::before {
   content: '';
   flex: none;
   width: 8px;
@@ -386,27 +515,27 @@
   border-radius: 50%;
 }
 
-.term-state-open {
+.state-pill-open {
   color: var(--ok);
 }
 
-.term-state-open::before {
+.state-pill-open::before {
   background: var(--ok);
 }
 
-.term-state-connecting {
+.state-pill-connecting {
   color: var(--warn);
 }
 
-.term-state-connecting::before {
+.state-pill-connecting::before {
   background: var(--warn);
 }
 
-.term-state-closed {
+.state-pill-closed {
   color: var(--text-muted);
 }
 
-.term-state-closed::before {
+.state-pill-closed::before {
   background: var(--text-faint);
 }
 
@@ -416,23 +545,9 @@
   overflow-wrap: anywhere;
 }
 
-.term-open {
-  appearance: none;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: 0.85rem;
-  padding: 0.3rem 0;
-  cursor: pointer;
-}
-
-.term-open:hover {
-  background: var(--accent-hover);
-}
-
-.term-open:active {
-  background: var(--accent-active);
+/* 左栏里药丸与上方表单留一点空（ui-polish2/02 收编三套语言后保留的间距）。 */
+.term-state {
+  margin-top: 4px;
 }
 
 .term-main {
@@ -465,7 +580,8 @@
   flex: 1;
   min-height: 0;
   background: var(--terminal-bg);
-  border: 1px solid var(--border);
+  /* 无边框（ui-polish2/03）：黑屏直接沉进页面，视觉重心落在屏幕上，
+     四周的控件退后。圆角与衬垫保留。 */
   border-radius: 6px;
   overflow: hidden;
 }
@@ -555,42 +671,111 @@
   color: var(--accent-text);
 }
 
-/* 状态栏：三态连接文案、临时提示、退出入口。 */
+/* 状态栏：三态连接文案、临时提示、退出入口。字号落次要档（ui-polish2/02）。 */
 .statusbar {
   display: flex;
   align-items: center;
   gap: 1rem;
   padding: 0.35rem 0.8rem;
-  font-size: 0.85rem;
+  font-size: var(--font-size-secondary);
   border-top: 1px solid var(--border);
 }
 
-.status-connected {
+/* 临时提示：看得出来，不挡视线（新提示顶掉旧的，到时自动消失）。
+   限宽省略（ui-polish2/01）：核心的错误原话可能很长，不能把「AI 写」「退出」
+   挤出窗口——出错时恰恰最需要它们。语义档（ui-polish2/02）：成功的绿、
+   提示的黄、失败的红。 */
+.notice {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-ok {
   color: var(--ok);
 }
 
-.status-disconnected {
-  color: var(--danger);
-}
-
-/* 临时提示：看得出来，不挡视线（新提示顶掉旧的，几秒自动消失）。 */
-.notice {
+.notice-warn {
   color: var(--warn);
 }
 
-/* 状态栏按钮的公共底子：「AI 写」toggle（票 ai-input-visibility/05，全局开关在
-   外壳层、所有标签共用一份）与退出入口是同一款小按钮，共有的声明只写一份；
-   toggle 的靠右对齐单独增量，屏蔽态用警示色描边加警示字色再增量，一眼可辨。 */
-.ai-toggle,
-.exit {
+.notice-danger {
+  color: var(--danger);
+}
+
+/* 按钮三款公共类（ui-polish2/01）：主（accent 底，页面主操作）、次（描边，
+   常规操作）、弱（纯文字，辅助操作）。此前裸奔的「打开连接」「清零」「断开
+   客户端」与自绘的 term-open/send-button/ai-toggle/exit 全部归队——一个界面
+   只许有这三种按钮形态。观感归人工核对清单。 */
+.btn-primary,
+.btn-secondary,
+.btn-ghost {
   appearance: none;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.btn-primary {
   border: 1px solid var(--border);
   border-radius: 4px;
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 0.3rem 1rem;
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+}
+
+.btn-primary:active {
+  background: var(--accent-active);
+}
+
+.btn-secondary {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  color: var(--text);
+  padding: 0.25rem 1rem;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.btn-secondary:disabled,
+.btn-primary:disabled {
+  background: var(--bg-panel);
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+
+.btn-ghost {
+  border: none;
   background: none;
   color: var(--text-muted);
-  font-size: 0.8rem;
+  padding: 0.1rem 0.4rem;
+}
+
+.btn-ghost:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 「AI 写」toggle（票 ai-input-visibility/05，全局开关在外壳层）与退出入口：
+   弱按钮款（.btn-ghost），toggle 的靠右对齐单独增量，屏蔽态用警示色描边加
+   警示字色再增量，一眼可辨。 */
+.ai-toggle,
+.exit {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: var(--font-size-secondary);
   padding: 0.15rem 0.7rem;
-  cursor: pointer;
 }
 
 .ai-toggle {
@@ -613,11 +798,10 @@
   font-size: 0.85rem;
 }
 
-/* 连接区：类型、三态、开关一行，下面是所选类型的表单行。 */
+/* 连接区：类型、三态、开关一行，下面是所选类型的表单行。配角退后
+   （ui-polish2/03）：去边框去底色，收成紧凑行，把空间留给收发数据。 */
 .conn-area {
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0.3rem 0.5rem;
+  padding: 0.2rem 0.2rem 0.3rem;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -628,18 +812,6 @@
   align-items: center;
   gap: 0.8rem;
   flex-wrap: wrap;
-}
-
-.conn-state-open {
-  color: var(--ok);
-}
-
-.conn-state-connecting {
-  color: var(--warn);
-}
-
-.conn-state-closed {
-  color: var(--text-muted);
 }
 
 .conn-reason {
@@ -695,6 +867,27 @@
   flex-wrap: wrap;
 }
 
+/* 发送区的从属分组（ui-polish2/03）：强相关控件缩间距成组（组内 0.35），
+   组间拉开——换行后「周期」仍看得出属于「循环发送」。 */
+.opt-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-right: 0.7rem;
+}
+
+.send-area .options-row {
+  gap: 0.7rem;
+}
+
+.opt-autosend-interval {
+  width: 5rem;
+}
+
+.opt-wrap-interval {
+  width: 5rem;
+}
+
 .receive-text {
   flex: 1;
   min-height: 6rem;
@@ -702,7 +895,7 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-family: var(--font-mono);
   white-space: pre;
   resize: none;
 }
@@ -710,6 +903,7 @@
 .counters {
   margin-left: auto;
   color: var(--text-muted);
+  font-size: var(--font-size-secondary);
 }
 
 /* 发送区：设置一行 + 输入域。 */
@@ -728,25 +922,12 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-family: var(--font-mono);
   white-space: pre;
   resize: none;
 }
 
-.send-button {
-  appearance: none;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-panel);
-  color: var(--text);
-  padding: 0.15rem 1.2rem;
-  cursor: pointer;
-}
-
-.send-button:disabled {
-  color: var(--text-faint);
-  cursor: not-allowed;
-}
+/* 发送按钮归队 .btn-secondary（ui-polish2/01），这里不再有私有样式。 */
 
 /* 右键菜单（接收区/发送区共用：清空、全选、切换字符集）。 */
 .context-menu {
@@ -825,12 +1006,12 @@
 }
 
 .file-dialog-title {
-  font-size: 0.9rem;
+  font-size: var(--font-size-group);
   color: var(--text);
 }
 
 .file-dialog-path {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   color: var(--info);
   word-break: break-all;
@@ -860,8 +1041,10 @@
   background: var(--hover);
 }
 
+/* 目录条目是分类信息不是警示（ui-polish2/01）：改走 info 档，警示黄留给
+   真正的 warn 语义。 */
 .file-entry-dir {
-  color: var(--warn);
+  color: var(--info);
 }
 
 .file-dialog-error {
@@ -935,4 +1118,14 @@
 .problem {
   margin: 2rem;
   line-height: 1.6;
+}
+
+/* 系统要求减弱动效时，动画与过渡全部压到不可感（ui-polish2/04）。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
