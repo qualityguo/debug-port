@@ -1,6 +1,6 @@
 # 1: cli 测试整二进制跑会被 serve 测试的真实实例目录绊倒
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Type:** task（测试基建修复，无功能变化）
 
@@ -30,3 +30,20 @@
 - **副作用**：每踩中一次竞态，泄漏一个无人收的孤儿 `debug-port serve` 进程（2026-12-09 曾一次性手工清掉 37 个按 worktree 路径识别的孤儿）。
 - **证据补充**：2026-12-09 全天十余次整二进制运行，该用例至少挂 4 次（aiv 票 02/04/06、reorder 票 01、评审修复首轮各一次），全部单跑即过；评审修复末段连续两次全量绿。
 - **修复口径确认（原方向不变，加两条约束）**：按测试进程隔离实例发现目录（serve 测试与 cli 测试各用各的）；「重绑」语义不动；测试收尾收掉自己 autostart 的实例（孤儿是症状不是根因，但一并治理）。
+
+## Comments
+
+### 修复（2026-12-10，分支 `stability/cli-test-isolation`）
+
+只动 `tests/cli.rs`（测试基建，零功能变化）：
+
+- **serve 类测试与 cli 测试各用各的实例目录**：新增 `Serve::start_isolated(tag)`，两条 serve 测试和假浏览器测试都把 `DEBUG_PORT_INSTANCE_DIR` 指到各自的 `temp_dir`，不再写默认发现目录；MCP 用例原本已隔离，保持不变。
+- **MCP 用例关掉真自动拉起（`DBGMCP_AUTOSTART_GUI=0`）**：复跑确认了票面诊断的机制——隔离目录为空 + 有 DISPLAY 时，MCP 子进程的 autostart 会真拉起一个 serve 写进自己的目录，和 id=2 的回答竞速（就绪后被重绑逮住时回「终端页未连接」），且 MCP 进程退出后留一个 setsid 脱离的孤儿 serve（本机现场抓到 `wt-cli/target/debug/debug-port serve` 孤儿 + 默认运行时目录里一具活着的 instance.json）。自动拉起本身在 `dbg-mcp` 的 autostart 测试里有假拉起覆盖，这里不需要真子进程。`DBGMCP_LOG_DIR` 一并落进测试目录。
+- **收尾兜底 `sweep_instances(dir)`**：每条测试结尾把目录里还活着的实例 SIGKILL（正常退出会自己删发现文件，这里兜失败与竞态的底）。「重绑」语义未动。
+
+### 验证
+
+- 整二进制 `cargo test -p debug-port` 连跑 4 次全绿（修前冷机单次过、热机整二进制挂为票面既有证据）。
+- `cargo test --workspace --no-fail-fast` 连跑 2 次，0 FAILED。期间一次运行踩到 `ai_input::ui_shell_typing_and_sending_stay_human` 与 `dbg-core` 的 display_log 压测超时，单跑即过、复跑 workspace 全绿——当时 load average 8.4（4 核，多个兄弟 worktree 在并行构建），判定为负载敏感的预存抖动，与本票改动（只动 `tests/cli.rs`）无关。
+- `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings` 干净。
+- 修前遗留孤儿已手工清掉，修后多轮全量运行无新增孤儿进程。
