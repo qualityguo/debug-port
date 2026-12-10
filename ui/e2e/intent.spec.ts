@@ -21,7 +21,10 @@ function aiCall(
     const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
     ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
     ws.onmessage = (event) => {
-      const message = JSON.parse(String(event.data)) as {
+      // 假板子的报时会推二进制流帧（Frame::Stream 广播到每个外壳）：AI 外壳
+      // 也收得到，不是 JSON，跳过——只认文本帧里的回答。
+      if (typeof event.data !== 'string') return
+      const message = JSON.parse(event.data) as {
         id?: number
         ok?: boolean
         error?: string | null
@@ -44,6 +47,36 @@ const send = (url: string, intent?: string) =>
     ...(intent === undefined ? {} : { intent }),
   })
 
+/** 票 01 的审批门已并（AI 写默认必问）：本票场景里没有人在框上点放行，照
+ * Rust 侧 `testutil::auto_approve` 的路数开一条后台 ws，轮询待批单逐条
+ * 「放行一次」，send 才能落板。实例关掉后连接断开，轮询自然收摊。 */
+function autoApprove(url: string) {
+  const host = new URL(url).host
+  const token = url.split('#')[1] ?? ''
+  const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
+  let nextId = 1
+  const call = (method: string, params: Record<string, unknown>) =>
+    ws.send(JSON.stringify({ id: nextId++, method, params }))
+  ws.onopen = () => {
+    const timer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        clearInterval(timer)
+        return
+      }
+      call('list_pending_approvals', {})
+    }, 100)
+  }
+  ws.onmessage = (event) => {
+    if (typeof event.data !== 'string') return
+    const message = JSON.parse(event.data) as {
+      result?: { requests?: Array<{ request: number }> }
+    }
+    for (const each of message.result?.requests ?? []) {
+      call('resolve_approval', { request: each.request, choice: 'allow-once' })
+    }
+  }
+}
+
 /** 全量 e2e 负载下实例的广播到界面有延迟：状态行的断言窗口放宽到导航同级。 */
 const LINE_TIMEOUT = 15_000
 
@@ -59,6 +92,7 @@ test.describe('终端页的意图状态行', () => {
   }) => {
     const { page, url } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
+    autoApprove(url)
 
     // 终端页自己的连接跟上（terminal.spec 的 waitLive 同款）：假板子每两秒
     // 报一次时，xterm 看到「报时」才算页面级的字节流和事件都通了——不然

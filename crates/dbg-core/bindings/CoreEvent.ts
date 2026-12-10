@@ -63,7 +63,12 @@ class: string,
 /**
  * 黑名单警示行（命中才有）。只帮人集中注意力，不是拦截的理由。
  */
-danger: string | null, } | { "event": "approval_resolved", 
+danger: string | null, 
+/**
+ * AI 申报的意图（票 ai-operation-modes/02）：send 的 `intent` 原样
+ * 透传，框上让人知道「我在批准什么」；缺省缺席。
+ */
+intent: string | null, } | { "event": "approval_resolved", 
 /**
  * 对应 `approval_pending` 的单号。
  */

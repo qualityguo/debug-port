@@ -100,6 +100,7 @@ mod tests {
             text: Some(text.to_owned()),
             hex: None,
             append_newline: false,
+            intent: None,
         }
     }
 
@@ -122,6 +123,7 @@ mod tests {
             text: None,
             hex: Some("01 0300".to_owned()),
             append_newline: false,
+            intent: None,
         };
         assert_eq!(write_display(&params), ("01 03 00".to_owned(), true));
         assert_eq!(write_class(&params, false), "01 03 00");

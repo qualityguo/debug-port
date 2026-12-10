@@ -52,6 +52,9 @@ async fn start() -> Fixture {
     // 连接是异步打开的。通了夹具才算就绪。
     serial_board.wait_until_raw(WAIT).await.unwrap();
 
+    // 本票不测审批门（票 01）：后台替界面点放行，send 照常落页。
+    dbg_app::testutil::auto_approve(&instance).await;
+
     Fixture {
         instance,
         serial_board,

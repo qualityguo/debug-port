@@ -417,6 +417,9 @@ pub struct PendingApprovalInfo {
     pub class: String,
     /// 黑名单警示行（命中才有）。只警示不拦截。
     pub danger: Option<String>,
+    /// AI 申报的意图（票 ai-operation-modes/02）：send 的 `intent` 原样透传，
+    /// 框上让「盲批」变「知情批」；缺省缺席。
+    pub intent: Option<String>,
 }
 
 /// `list_pending_approvals` 的回答：现在还挂着的审批单。外壳连上（或刷新）时

@@ -779,8 +779,7 @@ impl DebugPortMcp {
 }
 
 const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入（收发页填进发送框再点发送，输入框与 TX 日志都可见）。\n\n开始新动作前用 intent 申报一句话意图（人在界面上能看到「AI 正在做什么」）；缺省只收非致命提示，发送照常。\n\n写默认经人审批：send 会阻塞到人批准才执行（超时无人批视同拒绝）；被拒或超时返回错误文案，别原样重发，先向人说明用意。危险命令（rm -rf、reboot、整盘 dd 等）会带红警示等人点框，一样的流程。\n\n优先拆成多条命令分条发送（每条回显好读、好定位）；仅在必须保留管道 | 或短路 && 语义时才连写。终端页发含 &&/; 的文本时，返回值会带非致命 hint 提醒拆分，发送照常执行。\n\nhex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个 \\r，等同按一次 Enter（pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。";
-=======
-const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入（收发页填进发送框再点发送，输入框与 TX 日志都可见）。\n\n优先拆成多条命令分条发送（每条回显好读、好定位）；仅在必须保留管道 | 或短路 && 语义时才连写。终端页发含 &&/; 的文本时，返回值会带非致命 hint 提醒拆分，发送照常执行。\n\n写默认经人审批：send 会阻塞到人批准才执行（超时无人批视同拒绝）；被拒或超时返回错误文案，别原样重发，先向人说明用意。危险命令（rm -rf、reboot、整盘 dd 等）会带红警示等人点框，一样的流程。\n\nhex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个 \\r，等同按一次 Enter（pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。";
+
 const RECV_DOC: &str = "读取页面新到的数据（游标语义：只返回上次没读过的，不重复；与用户看到的界面同源）。\n\ntimeout>0 时最多等这么久；peek=true 只看不动游标。clean=true 时把 ANSI/OSC 控制序列洗成可读文本（状态跨调用连续，请始终用同模式读取同一页面；peek+clean 为逐次近似）。hex 字段始终是原始字节。文本按页面字符集增量解码，跨片的半个多字节字符会拼起来。";
 const TRANSPORT_LIST_DOC: &str = "枚举调试助手界面页面（gui: 前缀 id）、可用串口设备和 board_info.json 里的板子。\n\n所有操作都以界面页面为单位：对 gui: 页面用 send/recv/screen 即可像人一样操作界面，人和 AI 共享同一份屏幕。串口/板子列表用于选择页面里要打开的设备。\n\ngui_url 是这个实例给人打开的网页地址（令牌在 # 片段里）：用户想围观界面时把这个地址给他，或提一句用 debug-open（读发现文件开浏览器）。";
 const TRANSPORT_OPEN_DOC: &str = "选中并打开界面页面的连接（等同人按\"打开连接\"按钮），返回页面信息。\n\n- kind: 仅支持 'gui'——纯 GUI 模式，不存在无头连接\n- page: 'gui:0' 这类页面 id（transport_list 里查）\n- device: 可选，把该页切到指定串口设备（如 /dev/ttyUSB0）。已连接且设备不同时先断旧再换新\n- conn_type: 可选，终端页切换连接模式 'serial'/'ssh'\n- host/port/user/password: conn_type='ssh' 时填入界面 SSH 栏；host/user 省略时用界面记住的上次值，密码密文显示、不落盘\n之后 send/recv/screen/log_export 都用这个 gui: id，AI 输入在界面上可见。";

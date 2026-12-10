@@ -2154,11 +2154,18 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
     assert_eq!(page.rx_count, bytes.len() as u64);
 
     // 收事件直到安静下来：这期间日志一路裁剪，推送不许重复、不许跳字。
+    // 安静窗只对「已收满预期量」有效：2.5MB 合并成一条巨型事件时，串行写
+    // 各外壳加单线程 runtime 上的交付可能超过 1.5 秒，提前关窗会把在途的
+    // 推送误判成「没人推」。
     let mut concat = String::new();
     let mut seqs = Vec::new();
     loop {
-        let Some(CoreEvent::PageLog { seq, text, .. }) =
-            event_within(&mut ui, Duration::from_millis(1500)).await
+        let quiet = if concat.len() >= expected.len() {
+            Duration::from_millis(1500)
+        } else {
+            WAIT
+        };
+        let Some(CoreEvent::PageLog { seq, text, .. }) = event_within(&mut ui, quiet).await
         else {
             break;
         };

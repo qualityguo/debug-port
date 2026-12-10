@@ -75,6 +75,9 @@ pub enum CoreEvent {
         class: String,
         /// 黑名单警示行（命中才有）。只帮人集中注意力，不是拦截的理由。
         danger: Option<String>,
+        /// AI 申报的意图（票 ai-operation-modes/02）：send 的 `intent` 原样
+        /// 透传，框上让人知道「我在批准什么」；缺省缺席。
+        intent: Option<String>,
     },
     /// 一张审批单有了结果（票 01）：人批了、拒了、超时视同拒绝、总闸压过
     /// 待批，都从这条广播。界面拿它收起对应的审批框；MCP 那头的结果走它

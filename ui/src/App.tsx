@@ -538,6 +538,8 @@ export default function App() {
               AI 想往「{approval.hex ? 'HEX' : '文本'}」写入第 {approval.page} 页：
             </p>
             <pre className="approval-text">{approval.text}</pre>
+            {/* AI 申报的意图（票 ai-operation-modes/02）：有就显示，把盲批变知情批。 */}
+            {approval.intent && <p className="approval-intent">🤖 意图：{approval.intent}</p>}
             {approval.danger !== null && <p className="approval-danger">{approval.danger}</p>}
             <p className="approval-hint">还有 {approvals.length - 1} 条待批</p>
             <div className="confirm-actions">

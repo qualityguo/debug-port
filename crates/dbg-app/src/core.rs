@@ -1241,6 +1241,7 @@ impl Core {
             hex,
             class: class.clone(),
             danger: danger.map(str::to_owned),
+            intent: params.intent.clone(),
         };
         let pending = PendingApproval {
             request,
@@ -1259,6 +1260,7 @@ impl Core {
             hex: pending.info.hex,
             class: pending.info.class.clone(),
             danger: pending.info.danger.clone(),
+            intent: pending.info.intent.clone(),
         };
         self.shells
             .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());

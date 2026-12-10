@@ -205,6 +205,14 @@
   word-break: break-all;
 }
 
+.approval-intent {
+  /* AI 申报的意图（票 ai-operation-modes/02）：色用 AI 回显同一档（--ai-echo），
+     同是「AI 的动作」。 */
+  color: var(--ai-echo);
+  font-size: 0.85rem;
+  margin: 0 0 0.8rem;
+}
+
 .approval-danger {
   color: var(--danger);
   font-weight: 600;

@@ -15,6 +15,8 @@ export interface PendingApproval {
   class: string
   /** 黑名单警示行（命中才有）。 */
   danger: string | null
+  /** AI 申报的意图（票 ai-operation-modes/02）：send 的 intent 原样透传，缺省缺席。 */
+  intent?: string | null
 }
 
 /** 审批框三选（票 01）。 */
