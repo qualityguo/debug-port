@@ -42,18 +42,18 @@ use crate::page::{
 use crate::page_ref::{FramePage, frame_page_of};
 
 /// AI 写的审批超时（票 ai-operation-modes/01）：命中审批的写扣这么久没人批就
-/// 视同拒绝落拒。测试用环境变量改短，真实进程默认两分钟。
+/// 视同拒绝落拒。真实进程固定两分钟；测试的改短开关在 `testutil.rs`
+/// （testutil 特性下 [`Core::approval_timeout`] 才读环境变量，生产路径不碰环境）。
 const DEFAULT_APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
 
-fn approval_timeout_from_env() -> Duration {
-    match std::env::var("DEBUG_PORT_APPROVAL_TIMEOUT_SECS") {
-        Ok(raw) => raw
-            .trim()
-            .parse::<u64>()
-            .map(Duration::from_secs)
-            .unwrap_or(DEFAULT_APPROVAL_TIMEOUT),
-        Err(_) => DEFAULT_APPROVAL_TIMEOUT,
+/// 生效的审批超时：生产构建就是 [`DEFAULT_APPROVAL_TIMEOUT`]；testutil 特性
+/// （只有测试开）下先问 `testutil::approval_timeout_from_env` 的测试开关。
+fn approval_timeout() -> Duration {
+    #[cfg(feature = "testutil")]
+    if let Some(shorter) = crate::testutil::approval_timeout_from_env() {
+        return shorter;
     }
+    DEFAULT_APPROVAL_TIMEOUT
 }
 
 /// 核心收消息的队列有多长。满了的发送方等着，外壳和连接那边自然慢下来。
@@ -375,6 +375,9 @@ const TIMEOUT_GUIDANCE: &str =
 /// 总闸拨挡压过在途待批的落拒文案。
 const SWITCHED_OFF_GUIDANCE: &str =
     "人拨下了总闸，AI 写全部暂停，这条待批的写作废。等总闸放开、人同意后再试。";
+/// 页面被关掉压过在途待批的落拒文案：与另外三路同一指路口径（评审裁决）。
+const PAGE_CLOSED_GUIDANCE: &str =
+    "这个页面已经关了，这条待批的写作废。先向人说明这条操作的用意与后果，人同意后再对还开着的页面试。";
 
 /// 本地接口的方法名总表。`dispatch` 的 match 臂与它一一对应（见那边的注释），
 /// 未知方法的报错文案由它生成——名单是唯一的一份，别在文案里再抄一遍。
@@ -499,7 +502,7 @@ impl Core {
             pending_approvals: Vec::new(),
             exemptions: Vec::new(),
             next_approval: 0,
-            approval_timeout: approval_timeout_from_env(),
+            approval_timeout: approval_timeout(),
             handle,
         }
     }
@@ -702,6 +705,18 @@ impl Core {
         self.flush_appends();
     }
 
+    /// 广播一条事件给所有外壳，断掉的外壳顺手清掉。各处广播同形，收在这里。
+    fn broadcast_event(&mut self, event: CoreEvent) {
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+    }
+
+    /// 广播一帧给所有外壳（同 [`Core::broadcast_event`]，帧版）。
+    fn broadcast_frame(&mut self, frame: Frame) {
+        self.shells
+            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
+    }
+
     /// 把各页面攒下的日志增量推给订阅的外壳。
     fn flush_appends(&mut self) {
         // 先攒后推：推送要借 `self.shells`，清单的借用得先放开。
@@ -722,8 +737,7 @@ impl Core {
                     text: append.text,
                 };
                 // 断掉的外壳顺手清掉。
-                self.shells
-                    .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+                self.broadcast_event(event);
             }
         }
     }
@@ -832,8 +846,7 @@ impl Core {
             .map(|(index, session)| session.info(page_ref(index)))
             .collect();
         let event = CoreEvent::PagesChanged { pages };
-        self.shells
-            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+        self.broadcast_event(event);
     }
 
     /// 广播 AI 输入事件（票 02）：AI 的 send 落页后叫一声，各外壳都收到
@@ -848,8 +861,7 @@ impl Core {
             text,
             intent,
         };
-        self.shells
-            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+        self.broadcast_event(event);
     }
 
     /// 广播「AI 写」开关的变化（票 ai-input-visibility/04）：所有外壳一起翻状态，
@@ -858,8 +870,7 @@ impl Core {
         let event = CoreEvent::AiWriteChanged {
             allowed: self.ai_write_allowed,
         };
-        self.shells
-            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+        self.broadcast_event(event);
     }
 
     fn session_mut(&mut self, key: PageKey) -> Option<&mut PageSession> {
@@ -904,8 +915,7 @@ impl Core {
             data,
         };
 
-        self.shells
-            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
+        self.broadcast_frame(frame);
 
         // 有新数据：欠在这个页面上的 recv 全部醒来（旧版 30 毫秒轮询改成了这一下）。
         self.settle_parked_recvs(key);
@@ -944,8 +954,7 @@ impl Core {
             return;
         };
         let frame = Frame::Clear { page: page.into() };
-        self.shells
-            .retain(|shell| shell.out.send(ToShell::Frame(frame.clone())).is_ok());
+        self.broadcast_frame(frame);
     }
 
     /// 外壳调用的方法。名字和语义沿用旧版 `ipc.py`。
@@ -1254,16 +1263,9 @@ impl Core {
             deadline: tokio::time::Instant::now() + self.approval_timeout,
         };
         let event = CoreEvent::ApprovalPending {
-            request: pending.info.request,
-            page: pending.info.page,
-            text: pending.info.text.clone(),
-            hex: pending.info.hex,
-            class: pending.info.class.clone(),
-            danger: pending.info.danger.clone(),
-            intent: pending.info.intent.clone(),
+            info: pending.info.clone(),
         };
-        self.shells
-            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+        self.broadcast_event(event);
         self.pending_approvals.push(pending);
         self.settle_only(before);
     }
@@ -1356,9 +1358,7 @@ impl Core {
 
     /// 广播一张审批单的结果（票 01）：界面拿它收起框。
     fn broadcast_approval_resolved(&mut self, request: u64, approved: bool) {
-        let event = CoreEvent::ApprovalResolved { request, approved };
-        self.shells
-            .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
+        self.broadcast_event(CoreEvent::ApprovalResolved { request, approved });
     }
 
     /// `clear_exemptions`（票 01）：会话内清除豁免条目。`class` 给了只清那
@@ -1694,14 +1694,10 @@ impl Core {
         let gone = drain_where(&mut self.pending_approvals, |pending| pending.key == key);
         for pending in gone {
             self.broadcast_approval_resolved(pending.request, false);
-            let _ = pending.reply.send(Response::error(
-                pending.id,
-                format!(
-                    "页面不存在: {}(共 {} 个页面)",
-                    pending.page_ref,
-                    self.pages.len()
-                ),
-            ));
+            // 指路口径与拒绝/超时/总闸三路一致：交代原因，指条路（评审裁决）。
+            let _ = pending
+                .reply
+                .send(Response::error(pending.id, PAGE_CLOSED_GUIDANCE.to_owned()));
         }
         let result = ClosePageResult {
             closed: params.page,

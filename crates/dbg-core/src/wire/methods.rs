@@ -411,8 +411,8 @@ pub struct PendingApprovalInfo {
     pub page: super::frame::PageId,
     /// 写的原文（文本原样；hex 是带空格的 HEX 展示）。
     pub text: String,
-    /// 这次写是不是 hex 发送。
-    pub hex: bool,
+    /// 这次写是不是 hex 发送（框上标注「HEX」）。
+    pub is_hex: bool,
     /// 同类豁免的归类标签。
     pub class: String,
     /// 黑名单警示行（命中才有）。只警示不拦截。

@@ -13,7 +13,7 @@ use std::time::Duration;
 use dbg_app::client::LocalClient;
 use dbg_app::{
     Options, serve,
-    testutil::{instance_dir, settings_file},
+    testutil::{arm_short_timeout, instance_dir, settings_file},
 };
 use dbg_core::wire::{CoreEvent, PendingApprovalInfo, Response};
 use dbg_transport::testutil::PtyPair;
@@ -30,12 +30,6 @@ type UiSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// 另一头动作最多等这么久。
 const WAIT: Duration = Duration::from_secs(5);
-
-/// 审批超时的测试值：环境变量在核心起之前设。真实进程不设，默认 120 秒。
-fn arm_short_timeout() {
-    // 同进程的测试串行跑这条才安全；核心起的时候读一次环境就定。
-    unsafe { std::env::set_var("DEBUG_PORT_APPROVAL_TIMEOUT_SECS", "1") };
-}
 
 struct Fixture {
     instance: dbg_app::Instance,
@@ -227,11 +221,9 @@ async fn pending_approval_carries_declared_intent() {
     )
     .await;
     match next_approval_event(&ui).await {
-        CoreEvent::ApprovalPending {
-            intent, danger, ..
-        } => {
-            assert_eq!(intent.as_deref(), Some("确认内核版本"));
-            assert_eq!(danger, None);
+        CoreEvent::ApprovalPending { info } => {
+            assert_eq!(info.intent.as_deref(), Some("确认内核版本"));
+            assert_eq!(info.danger, None);
         }
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     }
@@ -250,8 +242,8 @@ async fn pending_approval_carries_declared_intent() {
     let ai_call = ai_send(&fixture, json!({ "page": "gui:0", "text": "whoami" })).await;
     let intent = tokio::time::timeout(WAIT, async {
         loop {
-            if let CoreEvent::ApprovalPending { intent, .. } = next_approval_event(&ui).await {
-                return intent;
+            if let CoreEvent::ApprovalPending { info } = next_approval_event(&ui).await {
+                return info.intent;
             }
         }
     })
@@ -290,21 +282,13 @@ async fn ai_send_pends_until_approved_and_human_writes_pass() {
 
     // 待批事件广播到了另一个外壳，单据信息齐全（原文、归类、没警示）。
     let request = match next_approval_event(&ui).await {
-        CoreEvent::ApprovalPending {
-            request,
-            page,
-            text,
-            hex,
-            class,
-            danger,
-            ..
-        } => {
-            assert_eq!(page, dbg_core::wire::PageId(1));
-            assert_eq!(text, "uname -a");
-            assert!(!hex);
-            assert_eq!(class, "uname");
-            assert_eq!(danger, None);
-            request
+        CoreEvent::ApprovalPending { info } => {
+            assert_eq!(info.page, dbg_core::wire::PageId(1));
+            assert_eq!(info.text, "uname -a");
+            assert!(!info.is_hex);
+            assert_eq!(info.class, "uname");
+            assert_eq!(info.danger, None);
+            info.request
         }
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     };
@@ -378,7 +362,7 @@ async fn deny_gives_guidance_and_allow_once_does_not_exempt_the_class() {
     let ai_call = ai_send(&fixture, json!({ "page": "gui:0", "text": "ls -la" })).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let request = match next_approval_event(&ui).await {
-        CoreEvent::ApprovalPending { request, .. } => request,
+        CoreEvent::ApprovalPending { info } => info.request,
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     };
     let resolved = call(

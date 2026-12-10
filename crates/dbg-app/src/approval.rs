@@ -7,27 +7,10 @@
 use dbg_core::hex::{parse_hex_text, to_hex_display};
 use dbg_core::wire::SendParams;
 
-/// 写的归类标签：同类豁免（「本会话此类免问」）按它记账。终端页的文本命令按
-/// 首词归（`ls -la` 和 `ls /` 是一类）；其余（文本帧、hex 帧）按整段原文归——
-/// 帧是字节不是 shell 语法，整段相同才算同类，保守不放。
-pub fn write_class(params: &SendParams, is_terminal: bool) -> String {
-    match (params.text.as_deref(), params.hex.as_deref()) {
-        (Some(text), _) if is_terminal => text
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-        (Some(text), _) => text.trim().to_owned(),
-        (_, Some(hex)) => match parse_hex_text(hex) {
-            Ok(bytes) => to_hex_display(&bytes),
-            Err(_) => hex.trim().to_owned(),
-        },
-        (None, None) => String::new(),
-    }
-}
-
-/// 框上显示的原文：文本原样；hex 是带空格的 HEX 展示（解析失败退回原串）。
-pub fn write_display(params: &SendParams) -> (String, bool) {
+/// 解析归类原语：把 send 参数解析成「框上展示的原文 + 是不是 hex」。文本
+/// 原样；hex 是带空格的 HEX 展示（解析失败退回原串）。归类（[`write_class`]）
+/// 与展示（[`write_display`]）都从它起，别处不再各自 match 一遍。
+fn classify(params: &SendParams) -> (String, bool) {
     match (params.text.as_deref(), params.hex.as_deref()) {
         (Some(text), _) => (text.to_owned(), false),
         (_, Some(hex)) => match parse_hex_text(hex) {
@@ -36,6 +19,30 @@ pub fn write_display(params: &SendParams) -> (String, bool) {
         },
         (None, None) => (String::new(), false),
     }
+}
+
+/// 写的归类标签：同类豁免（「本会话此类免问」）按它记账。终端页的文本命令按
+/// 首词归（`ls -la` 和 `ls /` 是一类）；其余（文本帧、hex 帧）按整段原文归——
+/// 帧是字节不是 shell 语法，整段相同才算同类，保守不放。
+pub fn write_class(params: &SendParams, is_terminal: bool) -> String {
+    let (display, is_hex) = classify(params);
+    if is_hex {
+        return display;
+    }
+    if is_terminal {
+        display
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        display.trim().to_owned()
+    }
+}
+
+/// 框上显示的原文：文本原样；hex 是带空格的 HEX 展示（解析失败退回原串）。
+pub fn write_display(params: &SendParams) -> (String, bool) {
+    classify(params)
 }
 
 /// 黑名单荧光笔：命中的给一句警示文案，没命中给 None。只认文本命令——帧是
@@ -77,13 +84,13 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
     if matches!(first, "insmod" | "rmmod" | "modprobe") {
         return Some("危险：装卸内核驱动影响整机设备");
     }
-    // 写 /sys /proc：重定向或 tee 进去都算。
+    // 写 /sys /proc：重定向或 tee 进去都算（每路各自括起来，别靠运算符优先级）。
     if (lowered.contains(">/sys/")
         || lowered.contains("> /sys/")
-        || lowered.contains("/sys/") && lowered.contains("tee"))
+        || (lowered.contains("/sys/") && lowered.contains("tee")))
         || (lowered.contains(">/proc/")
             || lowered.contains("> /proc/")
-            || lowered.contains("/proc/") && lowered.contains("tee"))
+            || (lowered.contains("/proc/") && lowered.contains("tee")))
     {
         return Some("危险：写内核参数，影响整机行为");
     }
