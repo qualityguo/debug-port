@@ -622,6 +622,7 @@ async fn send_writes_text_to_the_ssh_board_and_reports_how_many_bytes() {
         text: Some("ls -l".into()),
         hex: None,
         append_newline: false,
+        intent: None,
     };
 
     let result = call(&client, "send", serde_json::to_value(&params).unwrap()).await;

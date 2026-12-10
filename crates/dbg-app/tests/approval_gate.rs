@@ -211,6 +211,67 @@ async fn ui_answer_ok(ui: &mut UiSocket) {
     }
 }
 
+/// 意图申报喂审批框（票 ai-operation-modes/02）：AI 的 send 带 `intent` 时，
+/// `approval_pending` 事件与 `list_pending_approvals` 的单据都带着同一句意图，
+/// 人在框上知道「我在批准什么」；缺 `intent` 时字段缺席，框上不显示。
+#[tokio::test]
+async fn pending_approval_carries_declared_intent() {
+    let fixture = start().await;
+    let ui = fixture.client().await;
+    let human = fixture.client().await;
+
+    // 带 intent：事件与单据都带上。
+    let ai_call = ai_send(
+        &fixture,
+        json!({ "page": "gui:0", "text": "uname -a", "intent": "确认内核版本" }),
+    )
+    .await;
+    match next_approval_event(&ui).await {
+        CoreEvent::ApprovalPending {
+            intent, danger, ..
+        } => {
+            assert_eq!(intent.as_deref(), Some("确认内核版本"));
+            assert_eq!(danger, None);
+        }
+        other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
+    }
+    let listed = call(&human, "list_pending_approvals", json!({})).await;
+    assert_eq!(listed["requests"][0]["intent"], json!("确认内核版本"), "{listed}");
+    let request = listed["requests"][0]["request"].as_u64().unwrap();
+    call(
+        &human,
+        "resolve_approval",
+        json!({ "request": request, "choice": "allow-once" }),
+    )
+    .await;
+    assert!(ai_call.await.unwrap().ok);
+
+    // 缺 intent：字段缺席，照旧走审批。（前一张单的 resolved 事件先到，跳过。）
+    let ai_call = ai_send(&fixture, json!({ "page": "gui:0", "text": "whoami" })).await;
+    let intent = tokio::time::timeout(WAIT, async {
+        loop {
+            if let CoreEvent::ApprovalPending { intent, .. } = next_approval_event(&ui).await {
+                return intent;
+            }
+        }
+    })
+    .await
+    .expect("等不到第二条 approval_pending");
+    assert_eq!(intent, None);
+    let listed = call(&human, "list_pending_approvals", json!({})).await;
+    assert_eq!(listed["requests"][0].get("intent"), Some(&Value::Null), "{listed}");
+    let request = listed["requests"][0]["request"].as_u64().unwrap();
+    call(
+        &human,
+        "resolve_approval",
+        json!({ "request": request, "choice": "deny" }),
+    )
+    .await;
+    assert!(!ai_call.await.unwrap().ok);
+
+    fixture.instance.shutdown().await;
+}
+
 /// 验收第 1 条（默认必问）与第 4 条的前半：AI 的 send 默认挂起——不批准不
 /// 落板、`approval_pending` 广播到所有外壳、`list_pending_approvals` 查得到；
 /// 界面点「放行一次」才落板，回答与 `approval_resolved` 跟着来。人自己的写
@@ -236,6 +297,7 @@ async fn ai_send_pends_until_approved_and_human_writes_pass() {
             hex,
             class,
             danger,
+            ..
         } => {
             assert_eq!(page, dbg_core::wire::PageId(1));
             assert_eq!(text, "uname -a");

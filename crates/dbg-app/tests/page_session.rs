@@ -435,6 +435,7 @@ async fn connect_switches_devices_disconnecting_the_old_connection_first() {
         text: Some("to new board".into()),
         hex: None,
         append_newline: false,
+        intent: None,
     };
     call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
     assert_eq!(second.read(12, WAIT).await.unwrap(), b"to new board");
@@ -475,6 +476,7 @@ async fn connect_switches_a_terminal_page_between_serial_and_ssh_with_credential
         text: Some("ls".into()),
         hex: None,
         append_newline: false,
+        intent: None,
     };
     call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
     assert_eq!(fixture.ssh_board.received(2).await, b"ls");
@@ -2152,11 +2154,18 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
     assert_eq!(page.rx_count, bytes.len() as u64);
 
     // 收事件直到安静下来：这期间日志一路裁剪，推送不许重复、不许跳字。
+    // 安静窗只对「已收满预期量」有效：2.5MB 合并成一条巨型事件时，串行写
+    // 各外壳加单线程 runtime 上的交付可能超过 1.5 秒，提前关窗会把在途的
+    // 推送误判成「没人推」。
     let mut concat = String::new();
     let mut seqs = Vec::new();
     loop {
-        let Some(CoreEvent::PageLog { seq, text, .. }) =
-            event_within(&mut ui, Duration::from_millis(1500)).await
+        let quiet = if concat.len() >= expected.len() {
+            Duration::from_millis(1500)
+        } else {
+            WAIT
+        };
+        let Some(CoreEvent::PageLog { seq, text, .. }) = event_within(&mut ui, quiet).await
         else {
             break;
         };

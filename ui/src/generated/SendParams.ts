@@ -7,4 +7,9 @@ export type SendParams = { page: string, text: string | null, hex: string | null
 /**
  * 末尾补一个回车：等同按一次 Enter，只发 `\r`。
  */
-append_newline: boolean, };
+append_newline: boolean, 
+/**
+ * AI 申报的意图（票 ai-operation-modes/02）：自由文本，核心只透传不解析，
+ * 随 `ai_input` 事件下发。缺省合法——提示归 MCP 层管。
+ */
+intent?: string, };

@@ -17,6 +17,7 @@ import type { CoreConnection } from '../protocol/connection'
 import { FileDialog } from './FileDialog'
 import { pageOfKey } from './pagePos'
 import { useEchoHighlight } from './echoHighlight'
+import { IntentStatus, type IntentEntry } from './intentStatus'
 import { usePageShell } from './usePageShell'
 import {
   BAUD_RATES,
@@ -140,6 +141,14 @@ export function TerminalPage({ page, token, active, notify }: Props) {
   // AI 回显高亮（票 03 的空闲编排，票 arch-deepening/02 抽 hook）：输出先过
   // 匹配，命中的整段包色再交给终端；流停 150ms 由 hook 的空闲定时器冲半截。
   const echo = useEchoHighlight({ onFlush: (text) => terminalRef.current?.write(text) })
+  // 意图状态行（票 ai-operation-modes/02）：ai_input 带意图才动，聚合逻辑在
+  // IntentStatus（纯逻辑可 vitest）；这里存快照供渲染，点开看近期带意图的命令。
+  const intent = useRef(new IntentStatus())
+  const [intentView, setIntentView] = useState<{
+    active: string | null
+    entries: readonly IntentEntry[]
+  }>({ active: null, entries: [] })
+  const [intentOpen, setIntentOpen] = useState(false)
   const { follow, pageId } = usePageShell({
     page,
     token,
@@ -172,6 +181,10 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         return
       }
       echo.setPending(event.text)
+      // 意图跟着同一拍走（票 ai-operation-modes/02）：带意图才动状态行，
+      // 缺的保持上一条；回显着色与意图互不干扰，事件只消费一次。
+      intent.current.follow(event)
+      setIntentView({ active: intent.current.active, entries: intent.current.entries })
     },
     refollow: (connection, mine) => {
       const terminal = terminalRef.current
@@ -736,6 +749,29 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         </section>
       </aside>
       <div className="term-main">
+        {/* 意图状态行（票 ai-operation-modes/02）：AI 申报了意图才显示，无意图
+            不渲染不留空行；下一条意图来了替换。点开展开近期带意图标记的命令。 */}
+        {intentView.active !== null && (
+          <div className="ai-intent">
+            <button
+              className="ai-intent-line"
+              title="AI 申报的当前意图，点开看近期带意图的命令"
+              onClick={() => setIntentOpen((open) => !open)}
+            >
+              🤖 正在做：{intentView.active}
+            </button>
+            {intentOpen && intentView.entries.length > 0 && (
+              <ul className="ai-intent-history" role="list">
+                {intentView.entries.map((entry, index) => (
+                  <li key={index}>
+                    <span className="ai-intent-what">{entry.intent}</span>
+                    <code>{entry.text}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="term-bar">
           <label className="term-record" title="把终端收到的输出整理成可读文本保存到文件（自动去除 ANSI 颜色/控制序列）">
             <input

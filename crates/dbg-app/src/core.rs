@@ -838,13 +838,15 @@ impl Core {
 
     /// 广播 AI 输入事件（票 02）：AI 的 send 落页后叫一声，各外壳都收到
     /// （界面拿它给回显着色，票 03）。只是通知：不进字节流，不影响 `recv`。
-    fn broadcast_ai_input(&mut self, key: PageKey, text: String) {
+    /// 意图（票 ai-operation-modes/02）原样透传；缺省的事件不带该字段。
+    fn broadcast_ai_input(&mut self, key: PageKey, text: String, intent: Option<String>) {
         let Some(page) = frame_page_of(&self.pages, key) else {
             return;
         };
         let event = CoreEvent::AiInput {
             page: page.into(),
             text,
+            intent,
         };
         self.shells
             .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());
@@ -1148,9 +1150,9 @@ impl Core {
             let key = self.pages[index].key();
             self.broadcast_screen_clear(key);
         }
-        if let Some(text) = self.pages[index].take_ai_input() {
+        if let Some(pending) = self.pages[index].take_ai_input() {
             let key = self.pages[index].key();
-            self.broadcast_ai_input(key, text);
+            self.broadcast_ai_input(key, pending.text, pending.intent);
         }
     }
 
@@ -1239,6 +1241,7 @@ impl Core {
             hex,
             class: class.clone(),
             danger: danger.map(str::to_owned),
+            intent: params.intent.clone(),
         };
         let pending = PendingApproval {
             request,
@@ -1257,6 +1260,7 @@ impl Core {
             hex: pending.info.hex,
             class: pending.info.class.clone(),
             danger: pending.info.danger.clone(),
+            intent: pending.info.intent.clone(),
         };
         self.shells
             .retain(|shell| shell.out.send(ToShell::Event(event.clone())).is_ok());

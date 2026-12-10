@@ -37,6 +37,13 @@ describe('ApprovalGate', () => {
     expect(seen).toEqual([1, 2, 1])
   })
 
+  it('带意图的单据原样带着，缺意图的缺席（票 ai-operation-modes/02）', () => {
+    const gate = new ApprovalGate()
+    gate.followPending({ ...item, request: 9, intent: '确认内核版本' })
+    gate.followPending({ ...item, request: 10 })
+    expect(gate.pending.map((each) => each.intent)).toEqual(['确认内核版本', undefined])
+  })
+
   it('重复的 pending 不重复入队（事件与 list 对账重叠时）', () => {
     const gate = new ApprovalGate()
     gate.init([item])

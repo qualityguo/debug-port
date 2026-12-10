@@ -98,6 +98,11 @@ pub struct SendParams {
     /// 末尾补一个回车：等同按一次 Enter，只发 `\r`。
     #[serde(default)]
     pub append_newline: bool,
+    /// AI 申报的意图（票 ai-operation-modes/02）：自由文本，核心只透传不解析，
+    /// 随 `ai_input` 事件下发。缺省合法——提示归 MCP 层管。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub intent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -412,6 +417,9 @@ pub struct PendingApprovalInfo {
     pub class: String,
     /// 黑名单警示行（命中才有）。只警示不拦截。
     pub danger: Option<String>,
+    /// AI 申报的意图（票 ai-operation-modes/02）：send 的 `intent` 原样透传，
+    /// 框上让「盲批」变「知情批」；缺省缺席。
+    pub intent: Option<String>,
 }
 
 /// `list_pending_approvals` 的回答：现在还挂着的审批单。外壳连上（或刷新）时
