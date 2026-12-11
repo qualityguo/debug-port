@@ -857,9 +857,9 @@ export default function App() {
             <p className="approval-hint">
               还有 {approvals.length - 1} 条待批（Enter 批准，Esc 拒绝）
             </p>
-            {/* 「本次不再询问」（ui-polish3 人工核对定稿）：勾上后允许按钮升级成
-                「之后都允许」，把现行的 allow-class 折算进允许一颗里。class 亮在
-                勾选文案上，不再靠按钮猜；新单据来到时回默认不勾。 */}
+            {/* 「本次不再询问」（ui-polish3）：勾上后点允许即折算成 allow-class，
+                但按钮文字保持「允许」不变（人工反馈：避免误读为全局永久放行）。
+                class 亮在勾选文案上；新单据来到时回默认不勾。 */}
             <label className="approval-again">
               <input
                 type="checkbox"
@@ -877,7 +877,7 @@ export default function App() {
                   resolveApproval(approval.request, approvalAgain ? 'allow-class' : 'allow-once')
                 }
               >
-                {approvalAgain ? '之后都允许' : '允许'}
+                允许
               </button>
               <button
                 className="approval-deny"

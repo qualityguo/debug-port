@@ -331,7 +331,7 @@
 }
 
 /* 审批框的主行动（ui-polish3 人工核对定稿）：允许升 accent 底，勾了
-   「本次不再询问」后文字变「之后都允许」。主次靠颜色区分。
+   「本次不再询问」后文字保持「允许」不变。主次靠颜色区分。
    approval-dialog-polish：三颗铺满最后一行（等宽 flex:1），不再缩在右边。 */
 .confirm-actions .approval-allow-once {
   background: var(--accent);
@@ -403,8 +403,8 @@
 }
 
 /* 「本次不再询问」勾选行（ui-polish3 人工核对定稿）：跟提示行同档——次要
-   字号加 muted 字色，不与正文抢；class 亮在文案里。勾上后允许钮变
-   「之后都允许」（行为折算在 App.tsx）。 */
+   字号加 muted 字色，不与正文抢；class 亮在文案里。勾上后点允许仍显
+   「允许」，行为折算在 App.tsx。 */
 .approval-again {
   align-items: center;
   color: var(--text-muted);
