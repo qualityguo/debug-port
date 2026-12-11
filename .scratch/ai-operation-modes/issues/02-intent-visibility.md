@@ -48,3 +48,7 @@
 - `cargo test -p dbg-mcp`：全绿。
 - `npx tsc -b` 通过；`npx vitest run` 24 文件 193 条全绿。
 - e2e 冒烟 `npx playwright test -g "意图状态行"`：1 条通过（需先 `just ui-build` + `just build`，产物嵌在可执行文件里）。
+
+### 2026-12-11 评审修复轮 Comment（send_and_wait 的口径裁决）：
+
+评审确认：`send_and_wait` 不重复意图提示，维持票面字面。意图状态行/历史只吃 `send` 的 `intent`（`ai_input` 事件原样透传那一条路）；`send_and_wait` 作为 send 的等待变体，不再额外发一次意图提示——同一次写不能在界面上顶掉/重复前一条意图。

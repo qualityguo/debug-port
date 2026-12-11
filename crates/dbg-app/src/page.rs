@@ -988,6 +988,7 @@ impl PageSession {
     pub fn take_ai_input(&mut self) -> Option<PendingAiInput> {
         self.pending_ai_input.take()
     }
+
     /// `send` 的两半（旧版 ipc.py `_send`）：
     ///
     /// - 终端页是键入（旧版 send_bytes，M0 原样迁入）：未连接报错、`append_newline`

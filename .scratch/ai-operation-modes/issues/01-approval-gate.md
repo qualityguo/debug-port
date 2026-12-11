@@ -47,3 +47,7 @@ AI 的写目前直达板子（总闸全放时）。在核心 AI 写入口（总�
 - `cargo test --workspace` 全绿（approval_gate 7 条 + dbg-app approval 单元 6 条 + dbg-mcp approval 2 条 + 既有全量）。
 - ui：`npm run typecheck`/`vitest`（187 条）绿；`npm run lint` 仅剩基线既有的两处 error（SendReceivePage，stash 后在基线上同样存在）。
 - e2e 未跑：票据验收口径只要求 `cargo test --workspace`；外壳侧审批框的 e2e 归实机联调（票 02 的意图字段是框的输入，联调时一并验）。
+
+### 2026-12-11 评审修复轮 Comment（hex 帧的口径裁决）：
+
+评审确认：hex 帧不解读、不进黑名单层。帧是字节不是 shell 语法，黑名单荧光笔（`danger_reason`）只认文本命令；hex 帧统一走审批门默认层（照常挂单等人批），框上以带空格的 HEX 原文展示（解析失败退回原串）。免问归类（`write_class`）对 hex 帧按整段原文归——保守不放，不因"看起来像某命令"而放宽。

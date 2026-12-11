@@ -228,6 +228,76 @@
   color: var(--danger);
 }
 
+/* 豁免白名单面板（票 01 评审）：跟着审批框的样式走——面板是框里的一格，
+   条目清单复用原文块的底色，清除钮跟三选同款描边钮。 */
+.approval-exemptions {
+  margin: 0.4rem 0 0.8rem;
+}
+
+.approval-exemptions-toggle {
+  appearance: none;
+  background: none;
+  border: 1px solid var(--border, currentColor);
+  border-radius: 4px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 0.15rem 0.5rem;
+}
+
+.approval-exemptions-empty {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  margin: 0.4rem 0 0;
+}
+
+.approval-exemptions-list {
+  background: var(--bg-panel);
+  border-radius: 4px;
+  font-size: 0.85rem;
+  list-style: none;
+  margin: 0.4rem 0 0;
+  max-height: 8rem;
+  overflow: auto;
+  padding: 0.3rem 0.5rem;
+}
+
+.approval-exemptions-list li {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+  padding: 0.15rem 0;
+}
+
+.approval-exemption-clear,
+.approval-exemptions-clear-all {
+  appearance: none;
+  background: none;
+  border: 1px solid var(--border, currentColor);
+  border-radius: 4px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.75rem;
+  padding: 0.05rem 0.4rem;
+}
+
+/* 一键化（票 01 评审）：框的收起钮（不表态，只藏框）与状态栏的待批提示
+   （点击唤回框）。 */
+.confirm-actions .approval-collapse {
+  color: var(--text-muted);
+}
+
+.approval-summon {
+  appearance: none;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 0.25rem 0.6rem;
+}
+
 .tab-add {
   appearance: none;
   border: none;
