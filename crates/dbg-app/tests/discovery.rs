@@ -195,10 +195,12 @@ async fn simultaneous_claims_of_the_same_name_allow_exactly_one_winner() {
     };
 
     // 同一个名字四个申请同时起：最多一个占住文件（create_new 保证互斥）。
+    // 竞争者的实例名都自称「same」（与目标文件同名），id/token 才是各自的。
     let mut handles = Vec::new();
     for index in 1..=4 {
         let dir = dir.clone();
-        let info = make_info(&format!("same-{index}"));
+        let mut info = make_info(&format!("same-{index}"));
+        info.name = Some("same".to_owned());
         handles.push(std::thread::spawn(move || {
             discovery::claim(&dir, Some("same"), &info)
         }));

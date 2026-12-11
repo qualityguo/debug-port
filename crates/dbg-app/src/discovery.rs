@@ -132,6 +132,18 @@ fn read_slot(path: &Path) -> Option<InstanceInfo> {
 /// 文件）就由本实例接管。返回文件路径，实例退出时删掉它。
 pub fn claim(dir: &Path, name: Option<&str>, info: &InstanceInfo) -> std::io::Result<PathBuf> {
     prepare_dir(dir)?;
+    // 双份事实对齐（评审）：路径名里的名字与文件内容里的 `info.name` 必须是
+    // 同一个，否则会出现「文件叫 instance-lab.json、内容无名」的错位。
+    debug_assert_eq!(
+        name.is_none(),
+        info.name.is_none(),
+        "claim 的名字参数与 info.name 不一致"
+    );
+    debug_assert_eq!(
+        name.map(str::to_owned),
+        info.name.clone(),
+        "claim 的名字参数与 info.name 不一致"
+    );
     let path = instance_path(dir, name);
     match read_slot(&path) {
         // 活着的实例占着这个目标文件：申请失败，如实在报错里说清是谁占的。

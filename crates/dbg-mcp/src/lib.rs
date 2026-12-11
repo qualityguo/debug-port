@@ -906,15 +906,22 @@ impl ServerHandler for DebugPortMcp {
     }
 }
 
+/// 绑定的实例名字（票 single-instance）：环境变量 `DEBUG_PORT_INSTANCE` 给了
+/// 非空值就指名连 `instance-<名字>.json`，没给（或空串）就连默认实例。
+fn instance_name_from_env() -> Option<String> {
+    parse_instance_name(std::env::var("DEBUG_PORT_INSTANCE").ok())
+}
+
+/// 指名解析的纯函数半截（测试缝）：非空值才指名。
+fn parse_instance_name(raw: Option<String>) -> Option<String> {
+    raw.filter(|name| !name.is_empty())
+}
+
 /// 起服务，经 stdio 和 MCP 客户端说话，直到对方断开。
 pub async fn run_stdio() -> Result<()> {
     let dir = dbg_app::discovery::default_dir()?;
-    // 绑定的实例名字（票 single-instance）：环境变量 DEBUG_PORT_INSTANCE 给了
-    // 就指名连 `instance-<名字>.json`，没给就连默认实例。绑定目标启动时定死，
-    // 之后连不上只报错，绝不换实例。
-    let instance_name = std::env::var("DEBUG_PORT_INSTANCE")
-        .ok()
-        .filter(|name| !name.is_empty());
+    // 绑定目标启动时定死，之后连不上只报错，绝不换实例。
+    let instance_name = instance_name_from_env();
     // 自动拉起照旧版走后台线程：先起服务应答，核心在旁边慢慢起来。
     // 守卫顺序、锁和等就绪都在里面；任何失败只记 gui-autostart.log。
     // 拉起的子进程交给看门狗的回收器，掉线重拉前好收尸。
@@ -951,6 +958,18 @@ pub async fn run_stdio() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 实例名环境变量给了非空值才指名_空串算默认() {
+        // 评审补的钉子：指名入口的语义就一条——非空值才指名，空串/缺席归默认。
+        // 解析折成纯函数，不碰进程级 env（并行测试下动 env 既脏又不安全）。
+        assert_eq!(
+            parse_instance_name(Some("lab".to_owned())).as_deref(),
+            Some("lab")
+        );
+        assert_eq!(parse_instance_name(Some(String::new())), None);
+        assert_eq!(parse_instance_name(None), None);
+    }
 
     #[test]
     fn 连接层失败按错误码判别_不看文案() {
