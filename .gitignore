@@ -1,4 +1,6 @@
 /target/
+# 本地构建产物（可执行文件与示例，`just build` 一类的落点）：不入库。
+/bin/
 node_modules/
 # Playwright 的现场痕迹（error context、报告）：机器产物，不入库。
 ui/test-results/
