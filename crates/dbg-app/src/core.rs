@@ -27,9 +27,9 @@ use dbg_core::wire::{
     NewPageParams, NewPageResult, PageId, PageState, PagesResult, PendingApprovalInfo,
     PendingApprovalsResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams, RecvResult,
     ReorderPagesParams, ReorderPagesResult, Request, ResolveApprovalParams, ResolveApprovalResult,
-    Response, ScreenParams, SelectPathParams, SendParams, SerialPortInfo, SerialPortsResult,
-    SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams, SettingsResult, Theme,
-    ThemeResult, UpdateOptionsParams,
+    Response, ScreenParams, SelectPathParams, SendParams, SendResult, SerialPortInfo,
+    SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams,
+    SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -358,10 +358,21 @@ struct PendingApproval {
     info: PendingApprovalInfo,
     /// 原始的 send 参数：批准后原样落板。
     params: SendParams,
-    /// 调用的 `id`，落拒/落板都原样带回。
+    /// 扣着的窗口问（票 ai-write-waiting）：首问加历次续问，每问各一份回答。
+    /// 客户端一次只问一条，正常至多一条在扣；裁决时答最后一问，其余按「还在
+    /// 等」作废（票面口径：续问不重复弹框，同一张单）。
+    asks: Vec<Ask>,
+    /// 裁决时刻：审批超时的到点（视同拒绝）。
+    deadline: tokio::time::Instant,
+}
+
+/// 一条扣着的窗口问：send 参数里的 `timeout` 到点先答「还在等审批」。
+struct Ask {
+    /// 这问的调用 `id`，回答原样带回。
     id: Option<u64>,
     reply: oneshot::Sender<Response>,
-    deadline: tokio::time::Instant,
+    /// 窗口到点时刻；`None` 是不带窗口的问，一直等到裁决。
+    deadline: Option<tokio::time::Instant>,
 }
 
 /// 拒绝（人点的或超时视同的）给 AI 的指路文案（票 01）：不拒之门外，指条路。
@@ -375,6 +386,9 @@ const SWITCHED_OFF_GUIDANCE: &str =
     "人拨下了总闸，AI 写全部暂停，这条待批的写作废。等总闸放开、人同意后再试。";
 /// 页面被关掉压过在途待批的落拒文案：与另外三路同一指路口径（评审裁决）。
 const PAGE_CLOSED_GUIDANCE: &str = "这个页面已经关了，这条待批的写作废。先向人说明这条操作的用意与后果，人同意后再对还开着的页面试。";
+/// 窗口问到点人还没批的「还在等」备注（票 ai-write-waiting）：不是错误，回答
+/// 仍是成功形状，`pending` 才是判别标志，文案只给人看。
+const PENDING_NOTE: &str = "还在等审批：窗口到点了人还没批，拿单号续问接着等。";
 
 /// 本地接口的方法名总表。`dispatch` 的 match 臂与它一一对应（见那边的注释），
 /// 未知方法的报错文案由它生成——名单是唯一的一份，别在文案里再抄一遍。
@@ -660,11 +674,20 @@ impl Core {
             });
         }
         // 扣着的审批也有到点时刻（票 ai-operation-modes/01）：超时视同拒绝。
+        // 窗口问的到点也算（票 ai-write-waiting）：到点先答「还在等」。
         for pending in &self.pending_approvals {
             deadline = Some(match deadline {
                 Some(current) => current.min(pending.deadline),
                 None => pending.deadline,
             });
+            for ask in &pending.asks {
+                if let Some(ask_deadline) = ask.deadline {
+                    deadline = Some(match deadline {
+                        Some(current) => current.min(ask_deadline),
+                        None => ask_deadline,
+                    });
+                }
+            }
         }
         if let Some(idle) = self.idle_deadline {
             deadline = Some(match deadline {
@@ -691,13 +714,21 @@ impl Core {
             let _ = parked.reply.send(response);
         }
         // 扣着的审批到点没人批：视同拒绝落拒（票 ai-operation-modes/01）。
+        // 最后一问拿裁决文案，先前扣着的问按「还在等」作废（票 ai-write-waiting）。
         for pending in drain_where(&mut self.pending_approvals, |pending| {
             pending.deadline <= now
         }) {
             self.broadcast_approval_resolved(pending.request, false);
-            let _ = pending
-                .reply
-                .send(Response::error(pending.id, TIMEOUT_GUIDANCE.to_owned()));
+            settle_verdict(pending.request, pending.asks, TIMEOUT_GUIDANCE.to_owned());
+        }
+        // 幸存单据的窗口问到点：先答一句「还在等」，裁决另算（票 ai-write-waiting）。
+        for pending in &mut self.pending_approvals {
+            let due = drain_where(&mut pending.asks, |ask| {
+                ask.deadline.is_some_and(|deadline| deadline <= now)
+            });
+            for ask in due {
+                let _ = ask.reply.send(pending_answer(ask.id, pending.request));
+            }
         }
         self.flush_appends();
     }
@@ -1214,6 +1245,39 @@ impl Core {
                 return;
             }
         };
+        // 续问（票 ai-write-waiting）：带单号的 send 不重新过审批门，挂到那张
+        // 单上继续等；先前还扣着的问按「还在等」答掉（客户端一次一问）。
+        if let Some(resume) = params.resume {
+            let ask_deadline = params.timeout.map(|window| {
+                tokio::time::Instant::now() + Duration::from_secs_f64(window.max(0.0))
+            });
+            match self
+                .pending_approvals
+                .iter_mut()
+                .find(|p| p.request == resume)
+            {
+                Some(pending) => {
+                    // 先前还扣着的问按「还在等」答掉（客户端一次一问）。
+                    for old in std::mem::take(&mut pending.asks) {
+                        let _ = old.reply.send(pending_answer(old.id, pending.request));
+                    }
+                    pending.asks.push(Ask {
+                        id,
+                        reply,
+                        deadline: ask_deadline,
+                    });
+                    self.settle_only(before);
+                }
+                None => {
+                    let _ = reply.send(Response::error(
+                        id,
+                        format!("审批单不存在或已处理: {resume}"),
+                    ));
+                    self.settle_only(before);
+                }
+            }
+            return;
+        }
         let index = match self.find_page(&params.page) {
             Ok(index) => index,
             Err(error) => {
@@ -1249,13 +1313,19 @@ impl Core {
             danger: danger.map(str::to_owned),
             intent: params.intent.clone(),
         };
+        let ask_deadline = params
+            .timeout
+            .map(|window| tokio::time::Instant::now() + Duration::from_secs_f64(window.max(0.0)));
         let pending = PendingApproval {
             request,
             key: self.pages[index].key(),
             info,
             params,
-            id,
-            reply,
+            asks: vec![Ask {
+                id,
+                reply,
+                deadline: ask_deadline,
+            }],
             deadline: tokio::time::Instant::now() + self.approval_timeout,
         };
         let event = CoreEvent::ApprovalPending {
@@ -1314,14 +1384,12 @@ impl Core {
                 return;
             }
         };
-        let pending = self.pending_approvals.remove(at);
+        let mut pending = self.pending_approvals.remove(at);
         match params.choice {
             ApprovalChoice::Deny => {
                 // 先广播结果再答两头的回答（收银台的次序）。
                 self.broadcast_approval_resolved(pending.request, false);
-                let _ = pending
-                    .reply
-                    .send(Response::error(pending.id, DENY_GUIDANCE.to_owned()));
+                settle_verdict(pending.request, pending.asks, DENY_GUIDANCE.to_owned());
                 let _ = reply.send(Response::ok(
                     id,
                     serde_json::to_value(ResolveApprovalResult { approved: false })
@@ -1335,12 +1403,21 @@ impl Core {
                     self.exemptions.push(pending.info.class.clone());
                 }
                 self.broadcast_approval_resolved(pending.request, true);
+                let mut asks = std::mem::take(&mut pending.asks);
+                let last = asks.pop();
+                let ask_id = last.as_ref().and_then(|ask| ask.id);
                 let params =
                     serde_json::to_value(pending.params).expect("SendParams 一定能转回 JSON");
-                let answer = self.perform_send(pending.id, params, WriteSource::Ai);
-                // 两头的回答各走各的：落板的回答带给押着 send 的外壳，审批人
-                // 自己的 resolve_approval 也得有答（批了的单子回话不欠）。
-                self.settle_and_reply(before, answer, pending.reply);
+                let answer = self.perform_send(ask_id, params, WriteSource::Ai);
+                // 两头的回答各走各的：落板的回答带给押着 send 的最后一问，审批人
+                // 自己的 resolve_approval 也得有答（批了的单子回话不欠）。先前还
+                // 扣着的问按「还在等」作废（票 ai-write-waiting）。
+                if let Some(ask) = last {
+                    self.settle_and_reply(before, answer, ask.reply);
+                }
+                for ask in asks {
+                    let _ = ask.reply.send(pending_answer(ask.id, pending.request));
+                }
                 let _ = reply.send(Response::ok(
                     id,
                     serde_json::to_value(ResolveApprovalResult { approved: true })
@@ -1691,9 +1768,11 @@ impl Core {
         for pending in gone {
             self.broadcast_approval_resolved(pending.request, false);
             // 指路口径与拒绝/超时/总闸三路一致：交代原因，指条路（评审裁决）。
-            let _ = pending
-                .reply
-                .send(Response::error(pending.id, PAGE_CLOSED_GUIDANCE.to_owned()));
+            settle_verdict(
+                pending.request,
+                pending.asks,
+                PAGE_CLOSED_GUIDANCE.to_owned(),
+            );
         }
         let result = ClosePageResult {
             closed: params.page,
@@ -1895,10 +1974,11 @@ impl Core {
             // 扣着的审批单全部作废、AI 那头按落拒回答。
             for pending in std::mem::take(&mut self.pending_approvals) {
                 self.broadcast_approval_resolved(pending.request, false);
-                let _ = pending.reply.send(Response::error(
-                    pending.id,
+                settle_verdict(
+                    pending.request,
+                    pending.asks,
                     SWITCHED_OFF_GUIDANCE.to_owned(),
-                ));
+                );
             }
             self.broadcast_ai_write_changed();
         }
@@ -1961,6 +2041,33 @@ fn drain_where<T>(queue: &mut Vec<T>, mut wanted: impl FnMut(&T) -> bool) -> Vec
         }
     }
     taken
+}
+
+/// 窗口问到点人还没批的「还在等」回答（票 ai-write-waiting）：成功形状、
+/// `pending` 是判别标志、单号供续问。
+fn pending_answer(id: Option<u64>, request: u64) -> Response {
+    Response::ok(
+        id,
+        serde_json::to_value(SendResult {
+            sent: 0,
+            note: PENDING_NOTE.to_owned(),
+            pending: true,
+            request: Some(request),
+        })
+        .expect("结果一定能转成 JSON"),
+    )
+}
+
+/// 裁决（拒/审批超时/页面关/总闸）落答（票 ai-write-waiting）：最后一问拿裁决
+/// 的回答（id 带回那一问的调用 id，客户端按号认答），其余还扣着的问按「还在
+/// 等」作废——客户端一次只问一条，正常只有最后一问在扣。
+fn settle_verdict(request: u64, mut asks: Vec<Ask>, guidance: String) {
+    if let Some(ask) = asks.pop() {
+        let _ = ask.reply.send(Response::error(ask.id, guidance));
+    }
+    for ask in asks {
+        let _ = ask.reply.send(pending_answer(ask.id, request));
+    }
 }
 
 /// 第 `index` 个页面在方法参数里的写法。

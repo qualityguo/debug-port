@@ -388,6 +388,25 @@ impl DebugPortMcp {
         .map_err(rebind_outcome_to_error)
     }
 
+    /// 类型化的发送（票 ai-write-waiting）：走客户端的窗口分批问，写命中审批
+    /// 门时一直等到裁决才回来，不再被单次调用超时误诊成实例退出。连接层失败
+    /// 照码触发重绑重试（票 03），业务失败原样回来。
+    async fn typed_send(
+        &self,
+        params: dbg_core::wire::SendParams,
+    ) -> Result<dbg_core::wire::SendResult, McpError> {
+        call_with_rebind(
+            self.current_client(),
+            || self.rebind(),
+            |client| {
+                let params = params.clone();
+                async move { client.send(params).await.map_err(CallFailure::from) }
+            },
+        )
+        .await
+        .map_err(rebind_outcome_to_error)
+    }
+
     /// 核心的 Response 翻成结果或业务失败（连接层失败在上面已按码分走）。
     fn classify_response(response: dbg_core::wire::Response) -> Result<Value, CallFailure> {
         match response {
@@ -423,18 +442,18 @@ impl DebugPortMcp {
     #[tool(description = SEND_DOC)]
     async fn send(&self, Parameters(args): Parameters<SendArgs>) -> Result<Json<Value>, McpError> {
         let page = GuiPageId::parse(&args.conn_id)?;
-        let mut result = self
-            .call(
-                "send",
-                serde_json::json!({
-                    "page": page.as_str(),
-                    "text": args.text,
-                    "hex": args.hex,
-                    "append_newline": args.append_newline.unwrap_or(false),
-                    "intent": args.intent,
-                }),
-            )
+        let sent = self
+            .typed_send(dbg_core::wire::SendParams {
+                page: page.as_str().to_owned(),
+                text: args.text.clone(),
+                hex: args.hex.clone(),
+                append_newline: args.append_newline.unwrap_or(false),
+                intent: args.intent.clone(),
+                timeout: None,
+                resume: None,
+            })
             .await?;
+        let mut result = serde_json::to_value(sent).expect("SendResult 一定能转成 JSON");
         // 非致命 hint 都走返回值里的 `hint`（不拒绝、不改动内容）：拆分软约束
         // （票 01/spec 决定 2）与意图申报（票 ai-operation-modes/02）同一模式。
         // 拆分检测放在本层：核心只管把字节发出去，不该懂 shell 语法；hex 是
@@ -752,17 +771,17 @@ impl DebugPortMcp {
             let memory = frames.get_mut(&id).expect(FRAME_ENTRY_PROMISE);
             memory.memorize_in_text(&leftover);
         }
-        // 发送半边复用票 27 的 send 路径（人看得见输入），不另写发送逻辑。
-        self.call(
-            "send",
-            json!({
-                "page": page.as_str(),
-                "text": args.text,
-                "hex": args.hex,
-                "append_newline": args.append_newline.unwrap_or(true),
-                "intent": args.intent,
-            }),
-        )
+        // 发送半边复用票 27 的 send 路径（人看得见输入），不另写发送逻辑；
+        // 类型化发送等在审批裁决上（票 ai-write-waiting）。
+        self.typed_send(dbg_core::wire::SendParams {
+            page: page.as_str().to_owned(),
+            text: args.text,
+            hex: args.hex,
+            append_newline: args.append_newline.unwrap_or(true),
+            intent: args.intent,
+            timeout: None,
+            resume: None,
+        })
         .await?;
         let now = self.clock.now();
         let machine = match &args.pattern {

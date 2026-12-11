@@ -436,6 +436,8 @@ async fn connect_switches_devices_disconnecting_the_old_connection_first() {
         hex: None,
         append_newline: false,
         intent: None,
+        timeout: None,
+        resume: None,
     };
     call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
     assert_eq!(second.read(12, WAIT).await.unwrap(), b"to new board");
@@ -477,6 +479,8 @@ async fn connect_switches_a_terminal_page_between_serial_and_ssh_with_credential
         hex: None,
         append_newline: false,
         intent: None,
+        timeout: None,
+        resume: None,
     };
     call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
     assert_eq!(fixture.ssh_board.received(2).await, b"ls");

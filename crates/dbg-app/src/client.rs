@@ -7,7 +7,9 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use dbg_core::wire::{CoreEvent, Frame, RecvParams, RecvResult, Request, Response};
+use dbg_core::wire::{
+    CoreEvent, Frame, RecvParams, RecvResult, Request, Response, SendParams, SendResult,
+};
 use futures_util::lock::Mutex;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -138,6 +140,37 @@ impl LocalClient {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// 发送（票 ai-write-waiting）。命中审批门时等在核心那边：按窗口分批问
+    /// （`recv` 同一套形状，每问都给调用超时留出余地），窗口到点核心答「还在
+    /// 等审批」，拿单号续问接着等，直到裁决（批/拒/审批超时/总闸）才回来。
+    /// 连接层失败与业务失败的出路同 [`Self::recv`]。
+    pub async fn send(&self, mut params: SendParams) -> Result<SendResult, RecvError> {
+        let mut resume = None;
+        loop {
+            params.timeout = Some(ASK_WINDOW.as_secs_f64());
+            params.resume = resume;
+            let value = serde_json::to_value(&params).expect("参数一定能转成 JSON");
+            let response = self.call("send", value).await;
+            if is_core_gone(&response) {
+                return Err(RecvError::CoreGone(
+                    response.error.unwrap_or_else(|| "核心没说原因".to_owned()),
+                ));
+            }
+            if !response.ok {
+                return Err(RecvError::Reason(
+                    response.error.unwrap_or_else(|| "核心没说原因".to_owned()),
+                ));
+            }
+            let result = response.result.expect("成功的回答带着结果");
+            let result: SendResult = serde_json::from_value(result)
+                .map_err(|error| RecvError::Reason(format!("核心的 send 回答看不懂：{error}")))?;
+            if !result.pending {
+                return Ok(result);
+            }
+            resume = result.request;
         }
     }
 

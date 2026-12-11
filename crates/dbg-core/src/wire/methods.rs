@@ -103,6 +103,17 @@ pub struct SendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub intent: Option<String>,
+    /// 单窗窗口秒数（票 ai-write-waiting）：写命中审批门扣着时，窗口到点人还没
+    /// 批先回一句「还在等审批」（`SendResult::pending`），调用方拿单号续问接着
+    /// 等。缺省一直等到裁决（人的界面写、旧调用方都是这条）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub timeout: Option<f64>,
+    /// 续问的审批单号：带号续问不重新过审批门，挂到那张单上继续等，也不广播
+    /// 新的待批事件。缺省（无号）按新写走完整判定链。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resume: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -110,6 +121,13 @@ pub struct SendParams {
 pub struct SendResult {
     pub sent: usize,
     pub note: String,
+    /// 还在等审批：窗口到点了人还没批（票 ai-write-waiting）。此时 `sent` 恒 0，
+    /// `request` 带审批单号供续问。缺省 false——落板的回答不带号。
+    #[serde(default)]
+    pub pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request: Option<u64>,
 }
 
 /// 发送的校验方式（旧版发送设置里的自动校验下拉框）。

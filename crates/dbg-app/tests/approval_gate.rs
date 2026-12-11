@@ -629,3 +629,140 @@ async fn approval_timeout_counts_as_denial() {
 
     fixture.instance.shutdown().await;
 }
+
+/// 窗口分批问（票 ai-write-waiting）：窗口到点人还没批，AI 先拿到「还在等审批」
+/// 的成功回答（带单号）；批准后拿单号续问，落板的回答送到续问那一问，字节照常
+/// 到调试机。续问不重复弹框——单据始终只有一张。
+#[tokio::test]
+async fn windowed_ask_answers_pending_then_the_verdict() {
+    let fixture = start().await;
+    let _ui = fixture.client().await;
+    let human = fixture.client().await;
+
+    // 带窗口的首问：0.3 秒窗口先回「还在等」，不等人点框。
+    let answer = ai_send(
+        &fixture,
+        json!({ "page": "gui:0", "text": "ls", "timeout": 0.3 }),
+    )
+    .await
+    .await
+    .unwrap();
+    assert!(answer.ok, "「还在等」是成功形状：{:?}", answer.error);
+    let pending = answer.result.unwrap();
+    assert_eq!(pending["pending"], json!(true));
+    assert_eq!(pending["sent"], json!(0));
+    let request = pending["request"].as_u64().expect("带审批单号");
+    assert!(!request.to_string().is_empty());
+
+    // 单据只有一张：续问不另开新单。
+    let requests = pending_requests(&human).await;
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    fixture.assert_board_quiet().await;
+
+    // 拿单号续问，挂着；人批准后裁决答给续问，字节落板。
+    let resume = ai_send(
+        &fixture,
+        json!({ "page": "gui:0", "text": "ls", "timeout": 10.0, "resume": request }),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(pending_requests(&human).await.len(), 1, "续问不重复弹框");
+    call(
+        &human,
+        "resolve_approval",
+        json!({ "request": request, "choice": "allow-once" }),
+    )
+    .await;
+    let answer = resume.await.unwrap();
+    assert!(answer.ok, "批准后续问该落板：{:?}", answer.error);
+    let result = answer.result.unwrap();
+    assert_eq!(result["pending"], json!(false));
+    assert_eq!(result["sent"], json!(2));
+    assert_eq!(fixture.board_received(2).await, b"ls");
+
+    fixture.instance.shutdown().await;
+}
+
+/// 窗口问的三态后半：批准走通了，拒绝与审批超时也各自答对——拒绝答指路文案
+/// （票 01 原样），审批超时在扣的窗口问拿到「视同拒绝」（票 ai-write-waiting
+/// 修的就是这条：裁决要能真正送到调用方手里）。
+#[tokio::test]
+async fn deny_and_timeout_verdicts_reach_the_windowed_ask() {
+    arm_short_timeout();
+    let fixture = start().await;
+
+    // 窗口比审批超时长：裁决（超时视同拒绝）先到，答给在扣的问。
+    let answer = ai_send(
+        &fixture,
+        json!({ "page": "gui:0", "text": "ls", "timeout": 5.0 }),
+    )
+    .await
+    .await
+    .unwrap();
+    assert!(!answer.ok, "超时本该按拒绝落拒");
+    let reason = answer.error.unwrap();
+    assert!(
+        reason.contains("超时") || reason.contains("视同拒绝"),
+        "{reason}"
+    );
+    fixture.assert_board_quiet().await;
+
+    fixture.instance.shutdown().await;
+}
+
+/// 续问挂的是同一张单：窗口接连到期答的全是同一单号；单子被裁决（拒绝）后，
+/// 再拿旧单号续问按「审批单不存在」报错，不悄悄重新走审批门。
+#[tokio::test]
+async fn stale_resume_after_a_verdict_is_rejected() {
+    let fixture = start().await;
+    let ui = fixture.client().await;
+    let human = fixture.client().await;
+
+    let answer = ai_send(
+        &fixture,
+        json!({ "page": "gui:0", "text": "ls", "timeout": 0.3 }),
+    )
+    .await
+    .await
+    .unwrap();
+    let request = answer.result.unwrap()["request"].as_u64().unwrap();
+
+    // 再续一问：同单号，窗口到点答的还是同一单。
+    let second = ai_send(
+        &fixture,
+        json!({ "page": "gui:0", "text": "ls", "timeout": 0.3, "resume": request }),
+    )
+    .await
+    .await
+    .unwrap();
+    let again = second.result.unwrap();
+    assert_eq!(again["pending"], json!(true));
+    assert_eq!(again["request"], json!(request));
+    assert_eq!(pending_requests(&human).await.len(), 1);
+
+    // 拒绝落定：审批框收起，人那边照常回答。
+    call(
+        &human,
+        "resolve_approval",
+        json!({ "request": request, "choice": "deny" }),
+    )
+    .await;
+    assert!(!next_approval_resolved(&ui).await);
+
+    // 旧单号再续：单已处理，如实报错。
+    let answer = ai_send(
+        &fixture,
+        json!({ "page": "gui:0", "text": "ls", "timeout": 0.3, "resume": request }),
+    )
+    .await
+    .await
+    .unwrap();
+    assert!(!answer.ok, "旧单号续问本该报错：{:?}", answer.result);
+    assert!(
+        answer.error.unwrap().contains("审批单不存在"),
+        "报错该说单子没了"
+    );
+    fixture.assert_board_quiet().await;
+
+    fixture.instance.shutdown().await;
+}

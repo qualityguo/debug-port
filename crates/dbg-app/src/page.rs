@@ -1041,6 +1041,8 @@ impl PageSession {
         Ok(json!(SendResult {
             sent,
             note: "内容已填入发送框并按界面当前设置发送".to_owned(),
+            pending: false,
+            request: None,
         }))
     }
 
@@ -1078,6 +1080,8 @@ impl PageSession {
         Ok(json!(SendResult {
             sent,
             note: "字节已按键盘输入写入连接".to_owned(),
+            pending: false,
+            request: None,
         }))
     }
 

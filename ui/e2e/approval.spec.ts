@@ -128,3 +128,41 @@ test.describe('审批框（票 ai-operation-modes/01）', () => {
     await expect(approvalBox(page)).toHaveCount(0)
   })
 })
+
+test.describe('豁免白名单的独立入口（票 ai-write-waiting）', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('没有待批时也能从状态栏查看与清理白名单', async ({ shell }) => {
+    const { page, url } = shell
+    await waitLive(page)
+
+    // 先登记一条豁免（框上勾「本次不再询问」再点允许）。
+    const first = send(url, 'df -h')
+    await expect(approvalBox(page).locator('.approval-text')).toHaveText('df -h', {
+      timeout: WAIT,
+    })
+    await approvalBox(page).locator('.approval-again input').check()
+    await approvalBox(page).locator('.approval-allow-once').click()
+    await expect.poll(() => first).toMatchObject({ ok: true })
+    await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
+
+    // 现在没有任何待批、框也不在：状态栏入口照样能打开面板、看到条目。
+    await page.locator('.exemptions-standalone .approval-exemptions-toggle').click()
+    const popover = page.locator('.exemptions-popover')
+    await expect(popover.locator('.approval-exemption-class')).toHaveText('df', {
+      timeout: WAIT,
+    })
+
+    // 单条清除：清完面板如实显示「暂无豁免条目」，核心那边也查不到了。
+    await popover.locator('.approval-exemption-clear').click()
+    await expect(popover.locator('.approval-exemptions-empty')).toHaveText('暂无豁免条目', {
+      timeout: WAIT,
+    })
+    await expect
+      .poll(async () => {
+        const answer = await callMethod<{ classes?: string[] }>(page, 'list_exemptions', {})
+        return answer.result?.classes
+      }, { timeout: WAIT })
+      .toEqual([])
+  })
+})

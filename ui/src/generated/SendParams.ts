@@ -12,4 +12,15 @@ append_newline: boolean,
  * AI 申报的意图（票 ai-operation-modes/02）：自由文本，核心只透传不解析，
  * 随 `ai_input` 事件下发。缺省合法——提示归 MCP 层管。
  */
-intent?: string, };
+intent?: string, 
+/**
+ * 单窗窗口秒数（票 ai-write-waiting）：写命中审批门扣着时，窗口到点人还没
+ * 批先回一句「还在等审批」（`SendResult::pending`），调用方拿单号续问接着
+ * 等。缺省一直等到裁决（人的界面写、旧调用方都是这条）。
+ */
+timeout?: number, 
+/**
+ * 续问的审批单号：带号续问不重新过审批门，挂到那张单上继续等，也不广播
+ * 新的待批事件。缺省（无号）按新写走完整判定链。
+ */
+resume?: bigint, };

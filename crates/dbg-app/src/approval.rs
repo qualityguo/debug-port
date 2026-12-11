@@ -108,6 +108,8 @@ mod tests {
             hex: None,
             append_newline: false,
             intent: None,
+            timeout: None,
+            resume: None,
         }
     }
 
@@ -131,6 +133,8 @@ mod tests {
             hex: Some("01 0300".to_owned()),
             append_newline: false,
             intent: None,
+            timeout: None,
+            resume: None,
         };
         assert_eq!(write_display(&params), ("01 03 00".to_owned(), true));
         assert_eq!(write_class(&params, false), "01 03 00");
