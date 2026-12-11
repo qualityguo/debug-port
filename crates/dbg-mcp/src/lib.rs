@@ -115,7 +115,7 @@ pub struct SendArgs {
     pub text: Option<String>,
     /// 要发送的十六进制，如 "0x1B 5B" 或 "AA BB"。
     pub hex: Option<String>,
-    /// 末尾补一个回车，等同按一次 Enter。
+    /// 末尾补一个回车，等同按一次 Enter；text 末尾已带回车时不补。
     pub append_newline: Option<bool>,
     /// 本次动作的意图（票 ai-operation-modes/02）：自由文本，外壳显示给人和
     /// 审批框。开始新动作前申报；缺省只收非致命提示，发送照常。
@@ -232,7 +232,7 @@ pub struct SendAndWaitArgs {
     pub text: Option<String>,
     /// 要发送的十六进制，如 "0x1B 5B" 或 "AA BB"。
     pub hex: Option<String>,
-    /// 末尾补一个回车，不给按 true（等同按一次 Enter）。
+    /// 末尾补一个回车，不给按 true（等同按一次 Enter）；text 末尾已带回车时不补。
     pub append_newline: Option<bool>,
     /// 最多等这么久（秒），不给按 30。
     pub timeout: Option<f64>,
@@ -487,17 +487,17 @@ impl DebugPortMcp {
     #[tool(description = SEND_DOC)]
     async fn send(&self, Parameters(args): Parameters<SendArgs>) -> Result<Json<Value>, McpError> {
         let page = GuiPageId::parse(&args.conn_id)?;
-        let sent = self
-            .typed_send(dbg_core::wire::SendParams {
-                page: page.as_str().to_owned(),
-                text: args.text.clone(),
-                hex: args.hex.clone(),
-                append_newline: args.append_newline.unwrap_or(false),
-                intent: args.intent.clone(),
-                timeout: None,
-                resume: None,
-            })
-            .await?;
+        let mut params = dbg_core::wire::SendParams {
+            page: page.as_str().to_owned(),
+            text: args.text.clone(),
+            hex: args.hex.clone(),
+            append_newline: args.append_newline.unwrap_or(false),
+            intent: args.intent.clone(),
+            timeout: None,
+            resume: None,
+        };
+        let newline_normalized = normalize_trailing_newline(&mut params);
+        let sent = self.typed_send(params).await?;
         let mut result = serde_json::to_value(sent).expect("SendResult 一定能转成 JSON");
         // 非致命 hint 都走返回值里的 `hint`（不拒绝、不改动内容）：拆分软约束
         // （票 01/spec 决定 2）与意图申报（票 ai-operation-modes/02）同一模式。
@@ -510,6 +510,9 @@ impl DebugPortMcp {
         }
         if args.intent.is_none() {
             hints.push(SEND_INTENT_HINT);
+        }
+        if newline_normalized {
+            hints.push(SEND_NEWLINE_HINT);
         }
         if !hints.is_empty() {
             result["hint"] = json!(hints.join("；"));
@@ -824,8 +827,10 @@ impl DebugPortMcp {
             memory.memorize_in_text(&leftover);
         }
         // 发送半边复用票 27 的 send 路径（人看得见输入），不另写发送逻辑；
-        // 类型化发送等在审批裁决上（票 ai-write-waiting）。
-        self.typed_send(dbg_core::wire::SendParams {
+        // 类型化发送等在审批裁决上（票 ai-write-waiting）。末尾回车归一化：
+        // text 自带回车就不再补（send_and_wait 的补发是默认开的，叠加会变
+        // 两次 Enter）。
+        let mut send_params = dbg_core::wire::SendParams {
             page: page.as_str().to_owned(),
             text: args.text,
             hex: args.hex,
@@ -833,8 +838,9 @@ impl DebugPortMcp {
             intent: args.intent,
             timeout: None,
             resume: None,
-        })
-        .await?;
+        };
+        normalize_trailing_newline(&mut send_params);
+        self.typed_send(send_params).await?;
         let now = self.clock.now();
         let machine = match &args.pattern {
             Some(pattern) => {
@@ -849,7 +855,7 @@ impl DebugPortMcp {
     }
 }
 
-const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入（收发页填进发送框再点发送，输入框与 TX 日志都可见）。\n\n开始新动作前用 intent 申报一句话意图（人在界面上能看到「AI 正在做什么」）；缺省只收非致命提示，发送照常。\n\n写默认经人审批：send 会阻塞到人批准才执行（超时无人批视同拒绝）；被拒或超时返回错误文案，别原样重发，先向人说明用意。危险命令（rm -rf、reboot、整盘 dd 等）会带红警示等人点框，一样的流程。\n\n优先拆成多条命令分条发送（每条回显好读、好定位）；仅在必须保留管道 | 或短路 && 语义时才连写。终端页发含 &&/; 的文本时，返回值会带非致命 hint 提醒拆分，发送照常执行。\n\nhex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个 \\r，等同按一次 Enter（pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。";
+const SEND_DOC: &str = "发送数据，内容会反映到界面：终端页等同键盘逐字输入（收发页填进发送框再点发送，输入框与 TX 日志都可见）。\n\n开始新动作前用 intent 申报一句话意图（人在界面上能看到「AI 正在做什么」）；缺省只收非致命提示，发送照常。\n\n写默认经人审批：send 会阻塞到人批准才执行（超时无人批视同拒绝）；被拒或超时返回错误文案，别原样重发，先向人说明用意。危险命令（rm -rf、reboot、整盘 dd 等）会带红警示等人点框，一样的流程。\n\n优先拆成多条命令分条发送（每条回显好读、好定位）；仅在必须保留管道 | 或短路 && 语义时才连写。终端页发含 &&/; 的文本时，返回值会带非致命 hint 提醒拆分，发送照常执行。\n\nhex 接受 'AA BB'/'0xAA' 格式，发送控制字符（如 Ctrl+C）用 hex='03'。append_newline=true 时末尾补一个 \\r，等同按一次 Enter（pty 行 discipline 转成单个换行；不会产生多余空行，交互式密码/read 提示场景安全）。text 末尾已带回车时不再补发（避免叠加成两次 Enter，返回值带 hint 说明）；确要多次回车，显式传 append_newline=false 并把回车写进 text。";
 
 const RECV_DOC: &str = "读取页面新到的数据（游标语义：只返回上次没读过的，不重复；与用户看到的界面同源）。\n\ntimeout>0 时最多等这么久；peek=true 只看不动游标。clean=true 时把 ANSI/OSC 控制序列洗成可读文本（状态跨调用连续，请始终用同模式读取同一页面；peek+clean 为逐次近似）。hex 字段始终是原始字节。文本按页面字符集增量解码，跨片的半个多字节字符会拼起来。";
 const TRANSPORT_LIST_DOC: &str = "枚举调试助手界面页面（gui: 前缀 id）、可用串口设备和 board_info.json 里的板子。\n\n所有操作都以界面页面为单位：对 gui: 页面用 send/recv/screen 即可像人一样操作界面，人和 AI 共享同一份屏幕。串口/板子列表用于选择页面里要打开的设备。\n\ngui_url 是这个实例给人打开的网页地址（令牌在 # 片段里）：用户想围观界面时把这个地址给他，或提一句用 debug-open（读发现文件开浏览器）。";
@@ -863,7 +869,7 @@ const GUI_NEW_PAGE_DOC: &str = "在调试助手界面新建一个页面（界面
 const GUI_CLOSE_PAGE_DOC: &str = "删除调试助手界面的一个页面（等同人点该页标签上的 ×），页面连同其连接一并销毁。\n\n- page: 'gui:0' 这类页面 id（transport_list 里查）；连接未断开时自动先断开，不弹确认\n- 与 transport_close（只断开连接、保留页面）不同，本工具直接删掉页面；关闭后其余页面的 gui: 序号会前移，请重新 transport_list 刷新映射";
 const GUI_RESTART_DOC: &str = "重启调试助手 GUI（GUI 掉线、自动重拉已放弃时的手动手段）。\n\n- 先把当前实例收尾再重新拉起：收尾与退出同一条路（连接断开、记录文件写完整、发现文件删掉）；拉起走自动拉起路径——serve 模式的核心，不开浏览器\n- 手动介入会复位看门狗的放弃标志，恢复自动自愈\n- 拉起过程细节见返回的 log 路径（gui-autostart.log）；10 秒内实例没回到发现文件就如实报 gui=false";
 const WAIT_FOR_DOC: &str = "等界面页面的输出里出现 pattern（只在游标之后的新数据里找，历史绝不重复匹配），命中后消费全部新数据并返回。\n\n- pattern 默认按正则（多行模式 re.M 语义）编译；is_regex=false 当字面量子串。常用 pattern: shell 提示符 r'[$#] $'、登录 r'login:'、关键词 'READY'\n- 有 OSC 3008 shell 集成的设备：命令帧边界是权威结束——帧结束立即返回（matched 随 pattern 是否出现在帧输出，带 exit 退出码），不再傻等超时；帧未结束时 pattern 命中提前返回并带提示（输出可能不完整）\n- 无集成（串口连接的调试机等）自动回退老路径：pattern 匹配或超时\n- matched=false 时带 recent_tail（末尾 1500 字符）便于判断调试机状态";
-const SEND_AND_WAIT_DOC: &str = "在界面页面上发一条命令并等它执行完（最常用）：发送走界面（人看得见），再等命令结束。\n\n- 开始新动作前用 intent 申报一句话意图（人在界面上能看到「AI 正在做什么」）；缺省照常执行\n- 优先拆成多条命令分条发送（每条一问一答，输出好读、结束判据各自独立）；仅在必须保留管道 | 或短路 && 语义时才连写\n- 有 OSC 3008 shell 集成：以命令帧边界为权威结束，返回 exit 退出码与去噪后的完整输出（frame=true），pattern 可省略，天然免疫回显/残留误匹配\n- 无集成（串口连接的调试机等）自动回退：pattern 匹配，或 idle 输出停稳判据（pattern 省略时输出停稳 idle 秒即认为结束，适合输出长度未知的命令）\n- pattern 缺省时 idle 也可省略（按 2s）；pattern 与 idle 都不给则报错\n- 命令本身要发 \\n 时，传 append_newline=False 并把 \\n 写进 text\n- append_newline=true（默认）在末尾补一个回车：终端页发 \\r 等同按一次 Enter（不会像 \\r\\n 那样经 pty icrnl 变成两个换行），收发页补 \\r\\n\n- matched=false 时带 recent_tail（末尾 1500 字符）便于判断调试机状态";
+const SEND_AND_WAIT_DOC: &str = "在界面页面上发一条命令并等它执行完（最常用）：发送走界面（人看得见），再等命令结束。\n\n- 开始新动作前用 intent 申报一句话意图（人在界面上能看到「AI 正在做什么」）；缺省照常执行\n- 优先拆成多条命令分条发送（每条一问一答，输出好读、结束判据各自独立）；仅在必须保留管道 | 或短路 && 语义时才连写\n- 有 OSC 3008 shell 集成：以命令帧边界为权威结束，返回 exit 退出码与去噪后的完整输出（frame=true），pattern 可省略，天然免疫回显/残留误匹配\n- 无集成（串口连接的调试机等）自动回退：pattern 匹配，或 idle 输出停稳判据（pattern 省略时输出停稳 idle 秒即认为结束，适合输出长度未知的命令）\n- pattern 缺省时 idle 也可省略（按 2s）；pattern 与 idle 都不给则报错\n- 命令本身要发 \\n 时，传 append_newline=False 并把 \\n 写进 text\n- append_newline=true（默认）在末尾补一个回车：终端页发 \\r 等同按一次 Enter（不会像 \\r\\n 那样经 pty icrnl 变成两个换行），收发页补 \\r\\n；text 末尾已带回车时不再补发（避免叠加成两次 Enter），要多次回车就传 append_newline=False\n- matched=false 时带 recent_tail（末尾 1500 字符）便于判断调试机状态";
 
 /// `send` 返回值里的拆分提示（票 01/spec 决定 2 的软约束行为半边）：非致命，
 /// 不拒绝、不改动内容；只对终端页的文本发送（收发页不是 shell，hex 是字节）。
@@ -873,6 +879,29 @@ const SEND_SPLIT_HINT: &str = "命令含 &&/;，若语义允许建议拆成多�
 /// 非致命提示，发送照常——软规矩立在工具说明里，这里只是忘了时提一句。
 const SEND_INTENT_HINT: &str =
     "未申报 intent（意图）：开始新动作前建议在 intent 里用一句话说明本次在干什么";
+
+/// `send` 返回值里的回车归一化提示：text 末尾已带回车时不补 append_newline，
+/// 行为变了就告诉调用方（发送照常，只是没补）。
+const SEND_NEWLINE_HINT: &str = "text 末尾已带回车，append_newline 未再补发（避免两次 Enter）；确要多次回车请传 append_newline=false 并把回车写进 text";
+
+/// text 是不是已以回车/换行收尾。
+fn ends_with_newline(text: Option<&str>) -> bool {
+    text.is_some_and(|text| text.ends_with('\r') || text.ends_with('\n'))
+}
+
+/// 末尾回车归一化（评审定稿）：`append_newline` 与 text 自带的尾部回车叠加
+/// 会变成两次 Enter——调用方的意图是「这条写以一个回车结束」，不是「按两次
+/// 回车」；多余的 Enter 落到设备上是真实按键（密码提示、串口菜单会被再戳
+/// 一下），归核心层管不住（它只管把字节发出去），归在这层归一。命中返回
+/// true，调用方据此附 hint。真要多次回车：显式传 `append_newline=false`，
+/// 回车原样写进 text。
+fn normalize_trailing_newline(params: &mut dbg_core::wire::SendParams) -> bool {
+    if params.append_newline && ends_with_newline(params.text.as_deref()) {
+        params.append_newline = false;
+        return true;
+    }
+    false
+}
 
 /// `send` 要不要给拆分 hint：文本发送且含 `&&` 或 `;`。hex 发送不提示。
 fn wants_split_hint(text: Option<&str>) -> bool {

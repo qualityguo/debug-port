@@ -172,6 +172,36 @@ async fn the_client_can_list_send_and_recv() {
     // `received` 给的是板子到这一刻收到的头几个字节，所以这里连上前面的一起对。
     assert_eq!(board.received(4).await, b"ls\r\x03");
 
+    // 末尾回车归一化（评审定稿）：text 已带 \r 时 append_newline 不再补发，
+    // 板子只见到一次 Enter，返回值带 hint 说明；显式关掉补发则原样照发。
+    let sent: Value = call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:0", "text": "df -h\r", "append_newline": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sent["sent"],
+        json!(6),
+        "补发被归一化：只发 text 自带的 6 字节"
+    );
+    // `received` 是从头累计的字节：前 4 个是先前的 ls\r\x03，这一条接在其后。
+    assert_eq!(&board.received(10).await[4..], b"df -h\r");
+    assert!(
+        sent["hint"].as_str().unwrap().contains("未再补发"),
+        "{sent}"
+    );
+    call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:0", "text": "\r\r", "append_newline": false }),
+    )
+    .await
+    .unwrap();
+    // 显式关补发原样照发：两个 \r 都落板（累计到第 12 个字节，取尾部两个）。
+    assert_eq!(&board.received(12).await[10..], b"\r\r");
+
     client.close().await.unwrap();
     instance.shutdown().await;
 }
