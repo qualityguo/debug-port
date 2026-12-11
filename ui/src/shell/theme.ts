@@ -24,7 +24,17 @@ export function resolveTheme(
   return systemPrefersDark ? 'dark' : 'light'
 }
 
-/** 把生效主题落到根元素的 data-theme 属性上。 */
+/** 把生效主题落到根元素的 data-theme 属性上；顺手把浏览器壳的着色
+    （meta theme-color）换成当前底色——色值现读主题块的 --bg，字面量的
+    单一来源仍是 App.css 的两个变量块（浅色那档由 index.html 兜底）。 */
 export function applyTheme(theme: EffectiveTheme, root: HTMLElement = document.documentElement): void {
   root.dataset.theme = theme
+  // 测试环境可能没有 document（纯 node 跑），守一道。
+  if (typeof document === 'undefined') {
+    return
+  }
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (meta !== null) {
+    meta.content = getComputedStyle(root).getPropertyValue('--bg').trim()
+  }
 }

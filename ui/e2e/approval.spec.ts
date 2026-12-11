@@ -100,16 +100,17 @@ test.describe('审批框（票 ai-operation-modes/01）', () => {
     await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
   })
 
-  test('本会话此类免问登记后，同类命令不再弹框', async ({ shell }) => {
+  test('勾选「本次不再询问」登记后，同类命令不再弹框', async ({ shell }) => {
     const { page, url } = shell
     await waitLive(page)
 
-    // 第一条 df：框上点「本会话此类免问」，登记归类标签 df 再放行。
+    // 第一条 df：框上勾「本次不再询问」再点允许，登记归类标签 df 后放行。
     const first = send(url, 'df -h')
     await expect(approvalBox(page).locator('.approval-text')).toHaveText('df -h', {
       timeout: WAIT,
     })
-    await approvalBox(page).locator('.approval-allow-class').click()
+    await approvalBox(page).locator('.approval-again input').check()
+    await approvalBox(page).locator('.approval-allow-once').click()
     await expect.poll(() => first).toMatchObject({ ok: true })
     await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
 

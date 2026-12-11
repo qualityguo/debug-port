@@ -1,8 +1,8 @@
 // 审批框的外壳侧状态（票 ai-operation-modes/01）。单据存核心：外壳连上时查
 // 一次现状（`list_pending_approvals`），之后只听 `approval_pending` /
-// `approval_resolved` 事件跟着走——多标签/多外壳天然一致。框上的三选
-// （放行一次 / 本会话此类免问 / 拒绝）都只把 `resolve_approval` 发给核心，
-// 单据以核心的结果事件收起，外壳不自己猜。
+// `approval_resolved` 事件跟着走——多标签/多外壳天然一致。框上的决定
+// （允许 / 拒绝，允许可勾「本次不再询问」折算成 allow-class）都只把
+// `resolve_approval` 发给核心，单据以核心的结果事件收起，外壳不自己猜。
 
 /** 挂着的审批单（`PendingApprovalInfo` 生成物的子集形状，票 01）。 */
 export interface PendingApproval {
@@ -22,13 +22,14 @@ export interface PendingApproval {
 /** 审批框三选（票 01）。 */
 export type ApprovalChoice = 'allow-once' | 'allow-class' | 'deny'
 
-/** 一键化（票 01 评审）：框开着时的键盘批准——y/Enter 批准，Esc/n 拒绝，
- *  别的键不认。认不出的键给 null，界面就不动作。 */
+/** 一键化（票 01 评审；ui-polish3 收敛）：框开着时的键盘批准——Enter 批准，
+ *  Esc 拒绝，别的键不认（y/n 收掉：双键同义是记忆负担）。认不出的键给 null，
+ *  界面就不动作。 */
 export const keyToChoice = (key: string): ApprovalChoice | null => {
-  if (key === 'Enter' || key.toLowerCase() === 'y') {
+  if (key === 'Enter') {
     return 'allow-once'
   }
-  if (key === 'Escape' || key.toLowerCase() === 'n') {
+  if (key === 'Escape') {
     return 'deny'
   }
   return null

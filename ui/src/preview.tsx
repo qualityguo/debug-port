@@ -1,0 +1,261 @@
+/* dev-only 的布局预览页（vite dev 开 /preview.html），不进构建产物。
+   全部组件留在单文件且不导出，fast refresh 不适用——关掉那条规则。 */
+/* eslint-disable react-refresh/only-export-components */
+// 布局预览入口（dev-only，`npx vite` 后开 /preview.html）：不连核心，用假
+// 数据照搬外壳与两个页面的类名结构，纯看布局与观感。不进 vite build 的
+// 产物（rollup 输入只有 index.html），嵌进可执行文件的界面不受影响。
+// 主题切换直接落根元素的 data-theme，与 shell/theme.ts 的落法一致。
+import { StrictMode, useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import './index.css'
+import './App.css'
+
+type PageKind = 'terminal' | 'send_receive'
+
+const Tabbar = ({
+  pages,
+  current,
+  onSelect,
+}: {
+  pages: { key: number; title: string; kind: PageKind }[]
+  current: number
+  onSelect: (key: number) => void
+}) => (
+  <header className="tabbar" role="tablist">
+    {pages.map((page) => (
+      <div
+        key={page.key}
+        className={`tab${page.key === current ? ' tab-current' : ''}`}
+        role="tab"
+        aria-selected={page.key === current}
+        onClick={() => onSelect(page.key)}
+      >
+        <span className="tab-title" title={page.title}>{page.title}</span>
+        <button className="tab-close" aria-label={`关闭 ${page.title}`}>×</button>
+      </div>
+    ))}
+    <div className="tab-add-wrap">
+      <button className="tab-add" title="新建页面" aria-label="新建页面">+</button>
+      <div className="tab-menu" role="menu" style={{ position: 'static' }}>
+        <button role="menuitem">收发页</button>
+        <button role="menuitem">终端页</button>
+      </div>
+    </div>
+    <button className="exit btn-ghost" title="退出 debug-port（会关闭所有页面和连接）">
+      退出
+    </button>
+  </header>
+)
+
+const TerminalPage = () => (
+  <div className="term-page">
+    <aside className="term-side">
+      <section className="term-conn">
+        <div className="term-group-title">连接</div>
+        <label className="term-row">
+          <span>方式</span>
+          <select className="term-mode" defaultValue="serial">
+            <option value="serial">串口</option>
+            <option value="ssh">SSH</option>
+          </select>
+        </label>
+        <label className="term-row">
+          <span>串口</span>
+          <select className="term-port">
+            <option>/dev/ttyUSB0</option>
+            <option>/dev/ttyACM0</option>
+          </select>
+        </label>
+        <label className="term-row">
+          <span>波特率</span>
+          <select defaultValue="115200">
+            <option>9600</option>
+            <option>115200</option>
+          </select>
+        </label>
+        <div className="term-state state-pill state-pill-open">已打开</div>
+        <button className="term-open btn-secondary">断开</button>
+      </section>
+    </aside>
+    <div className="term-main">
+      <div className="ai-intent">
+        <button className="ai-intent-line">🤖 正在做：查看内核日志尾部</button>
+      </div>
+      <div className="term-bar">
+        <div className="term-record">
+          <button className="btn-ghost">记录</button>
+        </div>
+      </div>
+      <div className="terminal-wrap">
+        <div className="terminal" />
+        <div className="terminal-empty">
+          {'连上后这里就是调试机的屏幕。\n键盘直接敲，右键有复制粘贴。'}
+        </div>
+      </div>
+    </div>
+  </div>
+)
+
+const SendReceivePage = () => (
+  <div className="send-receive">
+    <section className="conn-area" aria-label="连接区">
+      <div className="conn-row">
+        <label>
+          类型{' '}
+          <select className="conn-type" defaultValue="serial">
+            <option value="serial">串口</option>
+            <option value="tcp-client">TCP 客户端</option>
+          </select>
+        </label>
+        <span className="conn-state state-pill state-pill-connecting">连接中</span>
+        <button className="conn-toggle btn-primary">断开</button>
+      </div>
+      <div className="conn-row">
+        <label>
+          设备 <input className="conn-device" defaultValue="/dev/ttyUSB0" />
+        </label>
+        <span className="conn-serial-params">
+          <label>
+            波特率{' '}
+            <select className="serial-baud" defaultValue="115200">
+              <option>9600</option>
+              <option>115200</option>
+            </select>
+          </label>
+          <label>
+            数据位{' '}
+            <select className="serial-data-bits" defaultValue="8">
+              <option>8</option>
+            </select>
+          </label>
+          <label>
+            校验{' '}
+            <select className="serial-parity" defaultValue="none">
+              <option value="none">无</option>
+            </select>
+          </label>
+        </span>
+      </div>
+    </section>
+    <section className="receive-area" aria-label="接收区">
+      <div className="options-row">
+        <label className="opt-group">
+          <input type="checkbox" defaultChecked /> HEX 显示
+        </label>
+        <label className="opt-group">
+          <input type="checkbox" /> 时间戳
+        </label>
+        <span className="counters">收 12 340 字节</span>
+      </div>
+      <textarea className="receive-text" readOnly defaultValue={'54 65 73 74 0d 0a…'} />
+    </section>
+    <div className="splitter" />
+    <section className="send-area" aria-label="发送区">
+      <div className="options-row">
+        <label className="opt-group">
+          <input type="checkbox" /> HEX 发送
+        </label>
+        <label className="opt-group">
+          <input type="checkbox" /> 循环发送
+        </label>
+        <label className="opt-group">
+          周期(ms) <input className="opt-autosend-interval" defaultValue="1000" />
+        </label>
+      </div>
+      <textarea className="send-text" defaultValue="ATZ\r\n" />
+      <div className="options-row">
+        <button className="btn-secondary">发送</button>
+        <button className="btn-secondary">清零</button>
+        <span className="counters">发 6 字节</span>
+      </div>
+    </section>
+  </div>
+)
+
+const Dialogs = () => (
+  <>
+    <div className="confirm-backdrop">
+      <div className="confirm" role="dialog" aria-modal="true" aria-label="审批框样例">
+        <p>AI 想往「HEX」写入第 1 页：</p>
+        <pre className="approval-text">AT+CWJAP="ssid","password"\r\n</pre>
+        <p className="approval-intent">🤖 意图：配置模组连上测试热点</p>
+        <p className="approval-hint">还有 0 条待批（Enter 批准，Esc 拒绝）</p>
+        <label className="approval-again">
+          <input type="checkbox" /> 本次不再询问（「AT+CWJAP」类）
+        </label>
+        <div className="confirm-actions">
+          <button className="approval-allow-once btn-primary">允许</button>
+          <button className="approval-deny">拒绝</button>
+          <button className="approval-collapse btn-ghost">暂不处理</button>
+        </div>
+      </div>
+    </div>
+    <div className="exemptions-standalone" style={{ position: 'fixed', right: '1rem', bottom: '3rem', zIndex: 30 }}>
+      <div className="exemptions-popover" style={{ position: 'static' }}>
+        <ul className="approval-exemptions-list" style={{ margin: 0 }}>
+          <li>
+            <span className="approval-exemption-class">send_hex</span>
+            <button className="approval-exemption-clear">清除</button>
+          </li>
+          <li>
+            <button className="approval-exemptions-clear-all">全部清除</button>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </>
+)
+
+function Preview() {
+  const [current, setCurrent] = useState(1)
+  const [theme, setTheme] = useState<'light' | 'dark'>('light')
+  const pages = [
+    { key: 1, title: '串口 /dev/ttyUSB0', kind: 'terminal' as const },
+    { key: 2, title: 'TCP 192.168.1.50:4001', kind: 'send_receive' as const },
+  ]
+  // 主题落根元素的 data-theme，与 shell/theme.ts 的落法一致。
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
+  const active = pages.find((page) => page.key === current)!
+  return (
+    <main className="shell">
+      <div
+        style={{
+          position: 'fixed',
+          top: '0.4rem',
+          right: '0.6rem',
+          zIndex: 40,
+          display: 'flex',
+          gap: '0.4rem',
+        }}
+      >
+        <button className="btn-secondary" onClick={() => setTheme('light')}>
+          浅色
+        </button>
+        <button className="btn-secondary" onClick={() => setTheme('dark')}>
+          深色
+        </button>
+      </div>
+      <Tabbar pages={pages} current={current} onSelect={setCurrent} />
+      <section className="page-area">
+        {active.kind === 'terminal' ? <TerminalPage /> : <SendReceivePage />}
+      </section>
+      <footer className="statusbar">
+        <span className="status state-pill state-pill-open">已连接</span>
+        <span className="notice notice-ok">已新建「串口 /dev/ttyUSB0」</span>
+        <button className="ai-toggle btn-ghost">AI 写：允许</button>
+        <div className="exemptions-standalone">
+          <button className="btn-ghost approval-exemptions-toggle">免问白名单（1）</button>
+        </div>
+      </footer>
+      <Dialogs />
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <Preview />
+  </StrictMode>,
+)

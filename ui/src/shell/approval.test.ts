@@ -51,13 +51,12 @@ describe('ApprovalGate', () => {
     expect(gate.pending).toHaveLength(1)
   })
 
-  it('一键化：y/Enter 批准，Esc/n 拒绝，别的键不认（票 01 评审）', () => {
-    expect(keyToChoice('y')).toBe('allow-once')
-    expect(keyToChoice('Y')).toBe('allow-once')
+  it('一键化：Enter 批准，Esc 拒绝，别的键不认（票 01 评审；ui-polish3 收敛掉 y/n）', () => {
     expect(keyToChoice('Enter')).toBe('allow-once')
     expect(keyToChoice('Escape')).toBe('deny')
-    expect(keyToChoice('n')).toBe('deny')
-    expect(keyToChoice('N')).toBe('deny')
+    // y/n 不再认：双键同义是记忆负担。
+    expect(keyToChoice('y')).toBeNull()
+    expect(keyToChoice('n')).toBeNull()
     // 别的键不认：框开着时人在别处敲键盘不误触。
     expect(keyToChoice('a')).toBeNull()
     expect(keyToChoice('Shift')).toBeNull()

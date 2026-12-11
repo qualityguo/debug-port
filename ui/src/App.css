@@ -18,6 +18,9 @@
   --font-size-body: 0.85rem;
   --font-size-secondary: 0.75rem;
   --font-size-group: 0.95rem;
+  /* 原生控件与滚动条随浅色走（web-design-guidelines 审查：深色主题下
+     Windows 的原生 select/滚动条不再留浅色样式）。 */
+  color-scheme: light;
   --bg: #f6f7f8;
   --bg-panel: #ffffff;
   --bg-menu: #ffffff;
@@ -77,7 +80,9 @@
      一档，配原生 disabled 语义——真不可点，不是看着灰。 */
   --disabled: #b0b6bf;
   --overlay: rgba(0, 0, 0, 0.35);
-  --shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  /* 阴影双层（借鉴 VS Code 的浮层做法）：近处一层贴底撑起轮廓，远处一层
+     大范围低透明度晕开——单层大阴影要么发虚要么发脏。 */
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 [data-theme='dark'] {
@@ -88,6 +93,7 @@
   --font-size-body: 0.85rem;
   --font-size-secondary: 0.75rem;
   --font-size-group: 0.95rem;
+  color-scheme: dark;
   --bg: #1e1e1e;
   --bg-panel: #252526;
   --bg-menu: #2d2d2d;
@@ -137,7 +143,7 @@
   --ai-echo: #22d3ee;
   --disabled: #565b64;
   --overlay: rgba(0, 0, 0, 0.45);
-  --shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 .shell {
@@ -162,21 +168,26 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  border: 1px solid var(--border);
-  /* 底边的两像素是选中态强调色的位置（票 ui-polish/01）：平时透明，负 margin
-   * 把它压到 tabbar 的 border-bottom 上（tabbar 高度不变）；背景裁到 padding
-   * 盒，未选中时这两像素透出 tabbar 的灰线，不至于把线盖断。 */
+  /* 扁平标签（借鉴 VS Code）：平时不描边不框盒子，只留底边两像素给选中态
+   * 强调色（票 ui-polish/01）；负 margin 把它压到 tabbar 的 border-bottom 上
+   * （tabbar 高度不变），未选中时这两像素透出 tabbar 的灰线，不把线盖断。
+   * hover 给一层浅底（TS 2 的 .tab:not(.tab-current):hover），选中块翻回 --bg。 */
   border-bottom: 2px solid transparent;
   margin-bottom: -2px;
-  background: var(--bg-panel);
   background-clip: padding-box;
-  border-radius: 6px 6px 0 0;
+  border-radius: 4px 4px 0 0;
   /* 未选中的标签文字比 muted 再暗一档（票 ui-polish/01），选中那块翻回 --text。 */
   color: var(--text-faint);
   padding: 0.25rem 0.5rem 0.25rem 0.9rem;
   font-size: 0.85rem;
   cursor: pointer;
   user-select: none;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.tab:not(.tab-current):hover {
+  background: var(--hover);
+  color: var(--text-muted);
 }
 
 .tab-current {
@@ -224,11 +235,21 @@
   color: var(--text-muted);
   font-size: 0.9rem;
   line-height: 1;
-  padding: 0 0.15rem;
+  /* 方形小钮加圆角（借鉴 VS Code 的标签 ×）：hover 时给一块圆形浅底，
+     × 变警示红——目标区大一点，手不抖。 */
+  border-radius: 50%;
+  width: 1.1rem;
+  height: 1.1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
 .tab-close:hover {
+  background: var(--hover);
   color: var(--danger);
 }
 
@@ -243,6 +264,8 @@
   z-index: 20;
   /* 进场微过渡（ui-polish2/04）：100ms 淡入，回应「弹出来确认」。 */
   animation: fade-in var(--transition-ui);
+  /* 小屏上框超高可滚时，滚动不链到背后的页面（web-design-guidelines 审查）。 */
+  overscroll-behavior: contain;
 }
 
 @keyframes fade-in {
@@ -258,8 +281,26 @@
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 8px;
+  box-shadow: var(--shadow);
   padding: 1rem 1.2rem;
   max-width: 24rem;
+  /* 审批框打开时聚焦框体本身（tabIndex=-1），容器的焦点环不画——框就是
+     焦点位置的可见表达（web-design-guidelines 审查的配套）。 */
+  outline: none;
+  /* 进场微过渡的第二段（ui-polish2/04 只许三处动效，这仍是「确认框进场」
+     一处）：遮罩淡入之外面板轻微缩放回落，弹出感更实。 */
+  animation: dialog-in var(--transition-ui);
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .confirm p {
@@ -279,8 +320,38 @@
   background: none;
   color: var(--text);
   font-size: 0.85rem;
-  padding: 0.25rem 1rem;
+  padding: 0.3rem 1rem;
   cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.confirm-actions button:hover {
+  background: var(--hover);
+}
+
+/* 审批框的主行动（ui-polish3 人工核对定稿）：允许升 accent 底，勾了
+   「本次不再询问」后文字变「之后都允许」。主次靠颜色区分，宽度对齐
+   （min-width）不靠大小。 */
+.confirm-actions .approval-allow-once {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  min-width: 6em;
+  text-align: center;
+}
+
+.confirm-actions .approval-allow-once:hover {
+  background: var(--accent-hover);
+}
+
+.confirm-actions .approval-allow-once:active {
+  background: var(--accent-active);
+}
+
+.confirm-actions .approval-deny {
+  min-width: 6em;
+  text-align: center;
 }
 
 .confirm-actions .confirm-yes {
@@ -291,7 +362,10 @@
 /* 审批框（票 ai-operation-modes/01）：原文照抄的原文块、黑名单红警示行、
    三选按钮的次序是「放行 / 免问 / 拒绝」，危险的那颗靠红字自辨。 */
 .approval-text {
-  background: var(--bg-panel);
+  /* 原文块走 --bg-code：面板底上再深一档（借鉴编辑器代码块的做法），
+     AI 写入的原文一眼能圈出来。 */
+  background: var(--bg-code);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-size: 0.85rem;
   margin: 0 0 0.8rem;
@@ -320,6 +394,18 @@
   font-size: 0.8rem;
 }
 
+/* 「本次不再询问」勾选行（ui-polish3 人工核对定稿）：跟提示行同档——次要
+   字号加 muted 字色，不与正文抢；class 亮在文案里。勾上后允许钮变
+   「之后都允许」（行为折算在 App.tsx）。 */
+.approval-again {
+  align-items: center;
+  color: var(--text-muted);
+  display: flex;
+  font-size: 0.8rem;
+  gap: 0.4rem;
+  margin: 0 0 0.8rem;
+}
+
 .confirm-actions .approval-deny {
   border-color: var(--danger);
   color: var(--danger);
@@ -336,6 +422,32 @@
 .approval-exemptions {
   margin: 0.4rem 0 0.8rem;
 }
+
+/* 豁免白名单的独立入口（票 ai-write-waiting）：状态栏按钮加向上弹的清单，
+   不依赖审批框开着——面板挂在按钮上方，锚点是它自己的 wrapper。 */
+.exemptions-standalone {
+  position: relative;
+  margin-left: auto;
+}
+
+.exemptions-standalone .exemptions-popover {
+  position: absolute;
+  bottom: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 30;
+  min-width: 16rem;
+  max-width: 24rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+}
+
+.exemptions-popover .approval-exemptions {
+  margin: 0;
+}
+
 
 .approval-exemptions-toggle {
   appearance: none;
@@ -355,7 +467,8 @@
 }
 
 .approval-exemptions-list {
-  background: var(--bg-panel);
+  background: var(--bg-code);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font-size: 0.85rem;
   list-style: none;
@@ -386,9 +499,17 @@
 }
 
 /* 一键化（票 01 评审）：框的收起钮（不表态，只藏框）与状态栏的待批提示
-   （点击唤回框）。 */
+   （点击唤回框）。收起改「暂不处理」后仍走弱钮款：无边框、同高不对框
+   （ui-polish3：一行三颗，高度对齐，分量靠主钮扛）。 */
 .confirm-actions .approval-collapse {
+  border: none;
   color: var(--text-muted);
+  padding: 0.3rem 0.6rem;
+}
+
+.confirm-actions .approval-collapse:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .approval-summon {
@@ -528,9 +649,18 @@
 }
 
 .term-side {
-  width: 230px;
+  /* 收窄一档（ui-polish3 人工核对反馈）：表单行 3.2em 标签加控件 200px 装得下
+     （SSH 的端口/用户名/密码行也一样），余下的宽度让给终端区。 */
+  width: 200px;
   flex: none;
   overflow-y: auto;
+  /* 侧栏成卡片（借鉴 VS Code 的侧边面板）：面板底加描边圆角，与右侧黑色
+     终端区一深一浅拉开层次；内衬与终端的 10px 衬垫同档。 */
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  box-sizing: border-box;
 }
 
 .term-conn {
@@ -669,10 +799,14 @@
 }
 
 /* 意图状态行（票 ai-operation-modes/02）：终端页顶部一行「🤖 正在做：<意图>」，
-   下一条意图来了替换，无意图时整个不渲染（不留空行）。点开往下展开近期带
-   意图标记的命令历史。色用 AI 回显的同一档（--ai-echo）：同是「AI 的动作」。 */
+   下一条意图来了替换，无意图时整个不渲染（不留空行）。悬停/点开在下方悬浮
+   展开近期带意图标记的命令历史（issue ai-intent-popover：浮层不占文档流）。
+   色用 AI 回显的同一档（--ai-echo）：同是「AI 的动作」。 */
 .ai-intent {
   flex: none;
+  /* 历史浮层的定位锚（issue ai-intent-popover）：展开的历史挂在状态行下方
+     悬浮，不占文档流——终端行列不被挤压重算。 */
+  position: relative;
 }
 
 .ai-intent-line {
@@ -690,7 +824,15 @@
 }
 
 .ai-intent-history {
-  margin: 0.1rem 0 0.3rem;
+  /* 悬浮展开（issue ai-intent-popover）：面板浮在状态行正下方，盖在终端上，
+     离开/收起后终端纹丝不动。超高内部滚动，阴影与边界和右键菜单同一档语言。 */
+  position: absolute;
+  top: 100%;
+  left: 0.2rem;
+  z-index: 30;
+  min-width: min(34rem, 80vw);
+  box-shadow: var(--shadow);
+  margin: 0;
   padding: 0.3rem 0.8rem;
   list-style: none;
   border: 1px solid var(--border);
@@ -812,7 +954,7 @@
   flex-direction: column;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: var(--shadow);
   min-width: 96px;
 }
@@ -833,13 +975,16 @@
   color: var(--accent-text);
 }
 
-/* 状态栏：三态连接文案、临时提示、退出入口。字号落次要档（ui-polish2/02）。 */
+/* 状态栏：三态连接文案、临时提示、「AI 写」、免问白名单。字号落次要档
+   （ui-polish2/02）。底色用面板色（借鉴 VS Code 的状态栏）：与页面区一档
+   之差，界面的下边界感。退出入口在标签栏右端（ui-polish3 人工核对反馈）。 */
 .statusbar {
   display: flex;
   align-items: center;
   gap: 1rem;
   padding: 0.35rem 0.8rem;
   font-size: var(--font-size-secondary);
+  background: var(--bg-panel);
   border-top: 1px solid var(--border);
 }
 
@@ -949,6 +1094,14 @@
 
 .ai-toggle {
   margin-left: auto;
+}
+
+/* 退出入口（ui-polish3 人工核对反馈）：在标签栏右端，与页签、加号一行——
+   推到最右，自身在行内居中。 */
+.tabbar .exit {
+  margin-left: auto;
+  align-self: center;
+  margin-right: 0.2rem;
 }
 
 .ai-toggle-blocked {
@@ -1073,6 +1226,8 @@
   margin-left: auto;
   color: var(--text-muted);
   font-size: var(--font-size-secondary);
+  /* 字节数一跳一跳地变，等宽数字不抖动（web-design-guidelines 审查）。 */
+  font-variant-numeric: tabular-nums;
 }
 
 /* 发送区：设置一行 + 输入域。 */
@@ -1106,6 +1261,28 @@
   cursor: not-allowed;
 }
 
+/* 全局键盘焦点可见性（借鉴 VS Code）：凡可点控件，键盘进来都给一圈强调色
+   描边。终端页参数控件有更贴合的贴边描边（.term-page 那条特异性更高，
+   照旧生效）；鼠标点击不给圈（:focus-visible 只认键盘路径）。 */
+:is(button, select, input, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 菜单/右键菜单项的键盘焦点：描边之外再给一层 hover 同款浅底，
+   方向键走到哪一眼可见。 */
+.tab-menu button:focus-visible,
+.term-menu > button:focus-visible,
+.context-menu button:focus-visible {
+  outline: none;
+  background: var(--hover);
+}
+
+.file-entry:focus-visible {
+  outline: none;
+  background: var(--hover);
+}
+
 /* 右键菜单（接收区/发送区共用：清空、全选、切换字符集）。 */
 .context-menu {
   position: fixed;
@@ -1114,8 +1291,9 @@
   flex-direction: column;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0.15rem;
+  box-shadow: var(--shadow);
 }
 
 .context-menu button {
@@ -1168,6 +1346,7 @@
   align-items: center;
   justify-content: center;
   background: var(--overlay);
+  overscroll-behavior: contain;
 }
 
 .file-dialog {
@@ -1178,8 +1357,11 @@
   max-height: 70vh;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: 8px;
   padding: 0.7rem;
+  box-shadow: var(--shadow);
+  /* 进场微过渡与关闭确认框同一处动效预算（ui-polish2/04：对话框进场）。 */
+  animation: dialog-in var(--transition-ui);
 }
 
 .file-dialog-title {

@@ -980,6 +980,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <input
                 className="conn-device"
                 list="serial-port-list"
+                name="serial-device"
+                autoComplete="off"
                 value={device}
                 disabled={!usability.serialParams}
                 placeholder="扫描列表里选，或直接填设备路径"
@@ -1089,6 +1091,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <input
                 className="conn-host"
                 list="remote-host-list"
+                name="tcp-remote-host"
+                autoComplete="off"
                 value={remoteHost}
                 disabled={!usability.remoteHost}
                 onChange={(event) => setRemoteHost(event.target.value)}
@@ -1103,6 +1107,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               端口{' '}
               <input
                 className="conn-port"
+                name="tcp-remote-port"
+                autoComplete="off"
                 value={port}
                 disabled={!usability.remoteHost}
                 onChange={(event) => setPort(event.target.value)}
@@ -1131,6 +1137,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               端口{' '}
               <input
                 className="conn-port"
+                name="tcp-listen-port"
+                autoComplete="off"
                 value={port}
                 disabled={!usability.listenAddr}
                 onChange={(event) => setPort(event.target.value)}
@@ -1164,6 +1172,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <input
                 className="conn-udp-remote"
                 list="udp-remote-list"
+                name="udp-remote"
+                autoComplete="off"
                 value={udpRemote}
                 disabled={!usability.remoteHost}
                 onChange={(event) => setUdpRemote(event.target.value)}

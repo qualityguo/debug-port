@@ -723,6 +723,8 @@ export function TerminalPage({ page, token, active, notify }: Props) {
               <label className="term-row">
                 <span>主机</span>
                 <input
+                  name="ssh-host"
+                  autoComplete="off"
                   value={sshHost}
                   disabled={!usability.params}
                   onChange={(event) => setSshHost(event.target.value)}
@@ -731,6 +733,8 @@ export function TerminalPage({ page, token, active, notify }: Props) {
               <label className="term-row">
                 <span>端口</span>
                 <input
+                  name="ssh-port"
+                  autoComplete="off"
                   value={sshPort}
                   disabled={!usability.params}
                   onChange={(event) => setSshPort(event.target.value)}
@@ -739,6 +743,8 @@ export function TerminalPage({ page, token, active, notify }: Props) {
               <label className="term-row">
                 <span>用户</span>
                 <input
+                  name="ssh-user"
+                  autoComplete="off"
                   value={sshUser}
                   disabled={!usability.params}
                   onChange={(event) => setSshUser(event.target.value)}
@@ -748,6 +754,10 @@ export function TerminalPage({ page, token, active, notify }: Props) {
                 <span>密码</span>
                 <input
                   type="password"
+                  name="ssh-password"
+                  /* new-password 压住密码管理器的自动填充弹窗：这是调试机的
+                     SSH 密码，不是要保存的网站登录。 */
+                  autoComplete="new-password"
                   value={sshPassword}
                   placeholder="密码"
                   disabled={!usability.params}
