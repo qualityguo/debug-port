@@ -2,6 +2,7 @@
 
 pub mod addresses;
 pub mod approval;
+pub mod approval_gate;
 pub mod client;
 pub(crate) mod core;
 pub mod discovery;
