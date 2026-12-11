@@ -19,9 +19,9 @@ page: PageId,
  */
 text: string, 
 /**
- * 这次写是不是 hex 发送。
+ * 这次写是不是 hex 发送（框上标注「HEX」）。
  */
-hex: boolean, 
+is_hex: boolean, 
 /**
  * 同类豁免的归类标签。
  */

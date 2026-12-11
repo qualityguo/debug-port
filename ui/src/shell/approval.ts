@@ -10,7 +10,7 @@ export interface PendingApproval {
   page: number
   /** 写的原文（hex 发送是带空格的 HEX 展示）。 */
   text: string
-  hex: boolean
+  is_hex: boolean
   /** 同类豁免的归类标签。 */
   class: string
   /** 黑名单警示行（命中才有）。 */
@@ -22,8 +22,17 @@ export interface PendingApproval {
 /** 审批框三选（票 01）。 */
 export type ApprovalChoice = 'allow-once' | 'allow-class' | 'deny'
 
-/** 发一次三选的抓手：把选择发给核心，回答兑现；失败就拒绝。 */
-export type ResolveApproval = (request: number, choice: ApprovalChoice) => Promise<void>
+/** 一键化（票 01 评审）：框开着时的键盘批准——y/Enter 批准，Esc/n 拒绝，
+ *  别的键不认。认不出的键给 null，界面就不动作。 */
+export const keyToChoice = (key: string): ApprovalChoice | null => {
+  if (key === 'Enter' || key.toLowerCase() === 'y') {
+    return 'allow-once'
+  }
+  if (key === 'Escape' || key.toLowerCase() === 'n') {
+    return 'deny'
+  }
+  return null
+}
 
 export class ApprovalGate {
   /** 现在挂着还没批的单据（界面照它画框）。 */
@@ -55,11 +64,6 @@ export class ApprovalGate {
       return
     }
     this.replace(this.items.filter((each) => each.request !== request))
-  }
-
-  /** 点了三选之一：发给核心。现状不动——收起认核心的结果事件。 */
-  async resolve(send: ResolveApproval, request: number, choice: ApprovalChoice): Promise<void> {
-    await send(request, choice)
   }
 
   /** 只动画面：换掉整份清单并喊一声。 */

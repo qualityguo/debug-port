@@ -354,8 +354,6 @@ struct PendingApproval {
     request: u64,
     /// 写落在哪个页面（按会话的稳定键记账）。
     key: PageKey,
-    /// 扣条时解析好的页面写法，回答与落板都用它。
-    page_ref: String,
     /// 广播给外壳的单据内容（`list_pending_approvals` 也用它回话）。
     info: PendingApprovalInfo,
     /// 原始的 send 参数：批准后原样落板。
@@ -376,8 +374,7 @@ const TIMEOUT_GUIDANCE: &str =
 const SWITCHED_OFF_GUIDANCE: &str =
     "人拨下了总闸，AI 写全部暂停，这条待批的写作废。等总闸放开、人同意后再试。";
 /// 页面被关掉压过在途待批的落拒文案：与另外三路同一指路口径（评审裁决）。
-const PAGE_CLOSED_GUIDANCE: &str =
-    "这个页面已经关了，这条待批的写作废。先向人说明这条操作的用意与后果，人同意后再对还开着的页面试。";
+const PAGE_CLOSED_GUIDANCE: &str = "这个页面已经关了，这条待批的写作废。先向人说明这条操作的用意与后果，人同意后再对还开着的页面试。";
 
 /// 本地接口的方法名总表。`dispatch` 的 match 臂与它一一对应（见那边的注释），
 /// 未知方法的报错文案由它生成——名单是唯一的一份，别在文案里再抄一遍。
@@ -1247,7 +1244,7 @@ impl Core {
             request,
             page,
             text,
-            hex,
+            is_hex: hex,
             class: class.clone(),
             danger: danger.map(str::to_owned),
             intent: params.intent.clone(),
@@ -1255,7 +1252,6 @@ impl Core {
         let pending = PendingApproval {
             request,
             key: self.pages[index].key(),
-            page_ref: params.page.clone(),
             info,
             params,
             id,

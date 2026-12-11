@@ -228,7 +228,11 @@ async fn pending_approval_carries_declared_intent() {
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     }
     let listed = call(&human, "list_pending_approvals", json!({})).await;
-    assert_eq!(listed["requests"][0]["intent"], json!("确认内核版本"), "{listed}");
+    assert_eq!(
+        listed["requests"][0]["intent"],
+        json!("确认内核版本"),
+        "{listed}"
+    );
     let request = listed["requests"][0]["request"].as_u64().unwrap();
     call(
         &human,
@@ -251,7 +255,11 @@ async fn pending_approval_carries_declared_intent() {
     .expect("等不到第二条 approval_pending");
     assert_eq!(intent, None);
     let listed = call(&human, "list_pending_approvals", json!({})).await;
-    assert_eq!(listed["requests"][0].get("intent"), Some(&Value::Null), "{listed}");
+    assert_eq!(
+        listed["requests"][0].get("intent"),
+        Some(&Value::Null),
+        "{listed}"
+    );
     let request = listed["requests"][0]["request"].as_u64().unwrap();
     call(
         &human,
@@ -413,7 +421,7 @@ async fn allow_class_exempts_until_cleared() {
     let ai_call = ai_send(&fixture, json!({ "page": "gui:0", "text": "ps aux" })).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let request = match next_approval_event(&ui).await {
-        CoreEvent::ApprovalPending { request, .. } => request,
+        CoreEvent::ApprovalPending { info } => info.request,
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     };
     call(
@@ -482,11 +490,13 @@ async fn blacklist_hits_warn_but_still_go_through_approval() {
     let ai_call = ai_send(&fixture, json!({ "page": "gui:0", "text": "rm -rf /" })).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let request = match next_approval_event(&ui).await {
-        CoreEvent::ApprovalPending {
-            request, danger, ..
-        } => {
-            assert!(danger.is_some(), "黑名单命中该带红警示：{danger:?}");
-            request
+        CoreEvent::ApprovalPending { info } => {
+            assert!(
+                info.danger.is_some(),
+                "黑名单命中该带红警示：{:?}",
+                info.danger
+            );
+            info.request
         }
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     };
@@ -515,17 +525,11 @@ async fn hex_writes_go_through_the_gate_with_readable_display() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     fixture.assert_board_quiet().await;
     let request = match next_approval_event(&ui).await {
-        CoreEvent::ApprovalPending {
-            request,
-            text,
-            hex,
-            class,
-            ..
-        } => {
-            assert_eq!(text, "01 03 00 00", "HEX 原文该可读");
-            assert!(hex);
-            assert!(!class.is_empty(), "帧也得有归类标签");
-            request
+        CoreEvent::ApprovalPending { info } => {
+            assert_eq!(info.text, "01 03 00 00", "HEX 原文该可读");
+            assert!(info.is_hex);
+            assert!(!info.class.is_empty(), "帧也得有归类标签");
+            info.request
         }
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     };
@@ -554,7 +558,7 @@ async fn master_switch_overrides_whitelist_and_pending() {
     let ai_call = ai_send(&fixture, json!({ "page": "gui:0", "text": "uptime" })).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let request = match next_approval_event(&ui).await {
-        CoreEvent::ApprovalPending { request, .. } => request,
+        CoreEvent::ApprovalPending { info } => info.request,
         other => panic!("该是 approval_pending 事件，来的是 {other:?}"),
     };
     call(

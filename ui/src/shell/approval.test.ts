@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ApprovalGate, type PendingApproval } from './approval'
+import { ApprovalGate, keyToChoice, type PendingApproval } from './approval'
 
 // 审批框的外壳侧状态（票 ai-operation-modes/01）：单据存核心，外壳连上时查一次
 // 现状（list_pending_approvals），之后只听 approval_pending / approval_resolved
@@ -10,7 +10,7 @@ const item: PendingApproval = {
   request: 7,
   page: 1,
   text: 'uname -a',
-  hex: false,
+  is_hex: false,
   class: 'uname',
   danger: null,
 }
@@ -51,18 +51,16 @@ describe('ApprovalGate', () => {
     expect(gate.pending).toHaveLength(1)
   })
 
-  it('三选都发 resolve_approval，单据等核心结果收起', async () => {
-    const gate = new ApprovalGate()
-    gate.init([item])
-    const calls: Array<[number, string]> = []
-    await gate.resolve(async (request, choice) => {
-      calls.push([request, choice])
-    }, item.request, 'allow-once')
-    expect(calls).toEqual([[7, 'allow-once']])
-
-    // resolve 本身不动现状：收起认核心的 approval_resolved。
-    expect(gate.pending).toHaveLength(1)
-    gate.followResolved(7)
-    expect(gate.pending).toHaveLength(0)
+  it('一键化：y/Enter 批准，Esc/n 拒绝，别的键不认（票 01 评审）', () => {
+    expect(keyToChoice('y')).toBe('allow-once')
+    expect(keyToChoice('Y')).toBe('allow-once')
+    expect(keyToChoice('Enter')).toBe('allow-once')
+    expect(keyToChoice('Escape')).toBe('deny')
+    expect(keyToChoice('n')).toBe('deny')
+    expect(keyToChoice('N')).toBe('deny')
+    // 别的键不认：框开着时人在别处敲键盘不误触。
+    expect(keyToChoice('a')).toBeNull()
+    expect(keyToChoice('Shift')).toBeNull()
+    expect(keyToChoice('Tab')).toBeNull()
   })
 })

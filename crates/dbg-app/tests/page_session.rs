@@ -2165,8 +2165,7 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
         } else {
             WAIT
         };
-        let Some(CoreEvent::PageLog { seq, text, .. }) = event_within(&mut ui, quiet).await
-        else {
+        let Some(CoreEvent::PageLog { seq, text, .. }) = event_within(&mut ui, quiet).await else {
             break;
         };
         seqs.push(seq);
