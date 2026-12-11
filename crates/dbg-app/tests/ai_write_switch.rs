@@ -61,6 +61,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("ai-write-switch")),
+        instance_name: None,
         settings_path: Some(settings_file("ai-write-switch")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -310,6 +311,7 @@ async fn restart_resets_the_switch_to_allowed() {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(dir.clone()),
+        instance_name: None,
         settings_path: Some(settings_path.clone()),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -327,6 +329,7 @@ async fn restart_resets_the_switch_to_allowed() {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(dir),
+        instance_name: None,
         settings_path: Some(settings_path),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),

@@ -9,7 +9,7 @@ use dbg_core::osc::{FrameMemory, Pattern, WaitMachine, WaitOutcome};
 use rmcp::model::ErrorData as McpError;
 use serde_json::{Value, json};
 
-use crate::{DebugPortMcp, GuiPageId, call_with_rebind, rebind::CallFailure};
+use crate::{DebugPortMcp, GuiPageId};
 
 /// 等待循环每轮 recv 的时限（秒），也是拨表的步距（旧版 0.5s recv + 0.05s 睡）。
 const POLL_SLICE: f64 = 0.1;
@@ -35,8 +35,8 @@ impl DebugPortMcp {
         map
     }
 
-    /// 原始增量读一段（不清洗：状态机要的是带 OSC 标记的原文）。
-    /// 连接层失败（实例换了）时经带重绑的入口（票 03）重绑一次再重试本轮读取。
+    /// 原始增量读一段（不清洗：状态机要的是带 OSC 标记的原文）。绑定的实例
+    /// 没起来就报「实例没起来」，不换实例（票 single-instance，重绑已退役）。
     pub(crate) async fn recv_raw(&self, page: &str, timeout: f64) -> Result<String, McpError> {
         let params = dbg_core::wire::RecvParams {
             page: page.to_owned(),
@@ -45,16 +45,11 @@ impl DebugPortMcp {
             peek: false,
             clean: false,
         };
-        let result = call_with_rebind(
-            self.current_client(),
-            || self.rebind(),
-            |client| {
-                let params = params.clone();
-                async move { client.recv(params).await.map_err(CallFailure::from) }
-            },
-        )
-        .await
-        .map_err(crate::rebind_outcome_to_error)?;
+        let client = self.ensure_client().await?;
+        let result = client
+            .recv(params)
+            .await
+            .map_err(|error| self.client_error(error))?;
         Ok(result.text)
     }
 
@@ -69,8 +64,8 @@ impl DebugPortMcp {
         loop {
             let slice_start = self.clock.now();
             // 最后一轮 recv 的时限卡在超时点上，不越过它干等。
-            // 帧记忆只在喂状态机时拿：recv_raw 里可能发生重绑（换实例要清空
-            // 记忆），不能攥着记忆的锁跨过它。
+            // 帧记忆只在喂状态机时拿（票 single-instance 后重绑退役，锁序不再
+            // 依赖 recv_raw 里可能的清空，但先读后记的形状照旧）。
             let text = self.recv_raw(&id, POLL_SLICE).await?;
             let mut frames = self.frame_memory(&id).await;
             let memory = frames.get_mut(&id).expect(FRAME_ENTRY_PROMISE);

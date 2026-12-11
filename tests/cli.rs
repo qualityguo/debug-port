@@ -32,6 +32,20 @@ fn first_url(stdout: impl Read + Send + 'static) -> String {
         .to_owned()
 }
 
+/// 后台线程把一整股输出收成字符串，收完发回。
+fn collect_output(stderr: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<String> {
+    let (found, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let text = BufReader::new(stderr)
+            .lines()
+            .map_while(Result::ok)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let _ = found.send(text);
+    });
+    rx
+}
+
 /// 把地址拆成“主机:端口”和 `#` 片段里的令牌。
 fn split_url(url: &str) -> (String, String) {
     let rest = url.strip_prefix("http://").expect("地址以 http:// 开头");
@@ -55,6 +69,29 @@ impl Serve {
             )],
         );
         (serve, dir)
+    }
+
+    /// 同 [`Self::start_with`]，但标准错误也接回来：单实例守卫的拒绝文案
+    /// （票 single-instance）写在标准错误上，测试要断言它。
+    fn start_with_captured_stderr(
+        args: &[&str],
+        env: &[(&str, String)],
+    ) -> (Self, std::sync::mpsc::Receiver<String>) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_debug-port"));
+        command.args(args);
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .expect("起得来 debug-port");
+        let stderr = child.stderr.take().unwrap();
+        let receiver = collect_output(stderr);
+        (Serve(child), receiver)
     }
 
     /// 带上参数和环境变量起 `debug-port`。
@@ -362,5 +399,68 @@ fn mcp_lists_its_tools_over_stdio_and_says_why_a_call_fails() {
         .expect("有 tools/call 的回答");
     assert!(called.contains("没有在运行"), "{called}");
     // 收尾兜底：这个目录里不该再有活着的实例。
+    sweep_instances(&dir);
+}
+
+// ---- 票 single-instance：默认单实例，多实例显式命名 ----
+
+#[test]
+fn a_second_serve_in_the_same_directory_is_rejected_with_the_running_url() {
+    let dir = temp_dir("single-instance");
+    let instance_dir_env = dir.to_string_lossy().into_owned();
+    let (mut first, _) = Serve::start_with_captured_stderr(
+        &["serve", "--listen", "127.0.0.1:0"],
+        &[("DEBUG_PORT_INSTANCE_DIR", instance_dir_env.clone())],
+    );
+    let url = {
+        // 第一个实例的地址从标准输出拿（captured 变体的标准输出是接回的）。
+        let stdout = first.0.stdout.take().expect("标准输出是接回的");
+        first_url(stdout)
+    };
+
+    // 默认实例已在跑：同目录再跑一次 serve 被单实例守卫拒绝（退出非零），
+    // 文案里有现有实例的 gui_url 和「并行隔离用 --instance <名字>」的逃生口。
+    let (second, stderr) = Serve::start_with_captured_stderr(
+        &["serve", "--listen", "127.0.0.1:0"],
+        &[("DEBUG_PORT_INSTANCE_DIR", instance_dir_env)],
+    );
+    let status = second.finish();
+    assert!(!status.success(), "第二个 serve 应该被拒绝：{status}");
+    let message = stderr
+        .recv_timeout(WAIT)
+        .expect("守卫的拒绝文案写在标准错误上");
+    assert!(message.contains(&url), "文案要带现有实例的地址：{message}");
+    assert!(
+        message.contains("--instance"),
+        "文案要带逃生口提示：{message}"
+    );
+
+    press_ctrl_c(&first);
+    assert!(first.finish().success());
+    sweep_instances(&dir);
+}
+
+#[test]
+fn a_named_instance_lands_in_its_own_discovery_file() {
+    let dir = temp_dir("named-instance");
+    let serve = Serve::start_with(
+        &["serve", "--listen", "127.0.0.1:0", "--instance", "lab"],
+        &[(
+            "DEBUG_PORT_INSTANCE_DIR",
+            dir.to_string_lossy().into_owned(),
+        )],
+    );
+
+    // 命名实例落同名发现文件 instance-lab.json，名字进了文件内容。
+    let file = read_when_written(&dir.join("instance-lab.json"));
+    let info: dbg_app::discovery::InstanceInfo = serde_json::from_str(&file).unwrap();
+    assert_eq!(info.name.as_deref(), Some("lab"), "名字进发现内容：{file}");
+
+    // 默认实例的位置空着：命名实例不占 instance.json。
+    assert!(!dir.join("instance.json").exists());
+
+    press_ctrl_c(&serve);
+    let status = serve.finish();
+    assert!(status.success(), "退出状态是 {status}");
     sweep_instances(&dir);
 }

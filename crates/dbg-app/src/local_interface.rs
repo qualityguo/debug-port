@@ -39,6 +39,9 @@ pub struct Options {
     pub pages: Vec<Spec>,
     /// 实例发现文件放哪个目录（[`crate::discovery`]）。不给就用默认的；测试一律给临时目录。
     pub instance_dir: Option<PathBuf>,
+    /// 实例的名字（票 single-instance）：`serve --instance <名字>` 给的，
+    /// `None` 是默认实例，钉死 `instance.json`。命名实例落 `instance-<名字>.json`。
+    pub instance_name: Option<String>,
     /// 设置文件在哪（[`crate::settings`]）。不给就用平台默认；测试一律给临时目录。
     pub settings_path: Option<PathBuf>,
     /// 内嵌的界面，在本地接口自己的地址上提供。没有构建产物就是空的。
@@ -134,15 +137,29 @@ pub async fn serve(options: Options) -> anyhow::Result<Instance> {
         },
     };
     let discovery_file = match instance_dir {
-        Some(dir) => Some(crate::discovery::claim(
-            &dir,
-            &crate::discovery::InstanceInfo {
-                pid: std::process::id(),
-                id: crate::discovery::new_id(),
-                addr,
-                token: token.clone(),
-            },
-        )?),
+        Some(dir) => {
+            let name = options.instance_name.as_deref();
+            match crate::discovery::claim(
+                &dir,
+                name,
+                &crate::discovery::InstanceInfo {
+                    pid: std::process::id(),
+                    id: crate::discovery::new_id(),
+                    addr,
+                    token: token.clone(),
+                    name: name.map(str::to_owned),
+                },
+            ) {
+                Ok(file) => Some(file),
+                // 单实例守卫拒了（同目录同一目标文件已有活实例，报错文案里带
+                // 现有实例的 gui_url，票 single-instance）：核心已经起了，先收掉
+                // 再把错误交出去。
+                Err(error) => {
+                    core.abort();
+                    return Err(error.into());
+                }
+            }
+        }
         None => None,
     };
     let state = Arc::new(InterfaceState {

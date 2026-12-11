@@ -32,6 +32,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
+        instance_name: None,
         settings_path: Some(settings_file("page-session")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -66,6 +67,7 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
+        instance_name: None,
         settings_path: Some(settings_file("page-session")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),

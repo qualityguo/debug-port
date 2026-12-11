@@ -45,8 +45,9 @@ pub struct Response {
     pub code: Option<String>,
 }
 
-/// 连接层失败的错误码：客户端据此结构判别「要不要重绑重试」，
-/// 不再比对中文文案（spec 决定 3，票 03）。
+/// 连接层失败的错误码：客户端据此结构判别「实例是不是没了」（重绑机制已
+/// 由票 single-instance 退役，判别仍用于报「实例没起来」），不再比对中文
+/// 文案（spec 决定 3，票 03）。
 pub const CODE_CORE_GONE: &str = "core-gone";
 
 impl Response {

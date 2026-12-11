@@ -25,6 +25,8 @@
 
 ## Comments（2026-12-08 子代理）
 
+**沿革（2026-12-11，票 single-instance）**：本票建立的重绑机制（「重扫目录连第一个活着的」）被 `.scratch/single-instance/spec.md` 指名连取代——MCP 的绑定目标启动时定死（默认 → `instance.json`，`DEBUG_PORT_INSTANCE` 给名 → `instance-<名字>.json`），连不上报「实例没起来」，绝不换实例；「换实例清帧记忆」的补偿随之下线。`rebind.rs`/`call_with_rebind` 已删除，集成接缝 `crates/dbg-mcp/tests/rebind.rs` 按新语义改写。
+
 **改动文件**
 
 - `crates/dbg-mcp/src/lib.rs`：

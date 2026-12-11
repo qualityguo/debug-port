@@ -8,7 +8,8 @@
 //! 环境变量沿用旧名：`DBGMCP_AUTOSTART_GUI` 默认开（`0`/`false`/`no`/`off` 关）、
 //! `DBGMCP_GUI_CMD` 自定义启动命令、`DBGMCP_LOG_DIR` 下落 `gui-autostart.log`。
 //! 旧版的 `DEBUG_ASSISTANT_GUI_SOCK` 由 M3 的实例发现文件取代，不再读取。
-//! 等就绪查发现文件的槽位（15 秒上限、0.5 秒一轮），时钟可注入，测试不真等。
+//! 等就绪查绑定的那个发现文件（15 秒上限、0.5 秒一轮），时钟可注入，测试不真
+//! 等。名字绑定（票 single-instance）的守卫与拉起命令都按绑定名字来。
 //!
 //! 看门狗（票 31）也在这份文件里：实例掉线自动重拉，连败
 //! `WATCHDOG_MAX_FAILURES`（3）次才放弃置标志（附录 C 第 1 条修正），成功一次
@@ -78,27 +79,38 @@ pub fn split_command(text: &str) -> Vec<String> {
 }
 
 /// 默认命令：本可执行文件加 `serve` 子命令（拉起的是新版核心，不是浏览器）。
-pub fn default_command() -> Vec<String> {
+/// 绑定了实例名字（票 single-instance）就带 `--instance <名字>`：命名实例的
+/// MCP 拉起的是同名实例，不会被默认实例顶替。
+pub fn default_command(name: Option<&str>) -> Vec<String> {
     let exe = std::env::current_exe()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "debug-port".to_owned());
-    vec![exe, "serve".to_owned()]
+    let mut command = vec![exe, "serve".to_owned()];
+    if let Some(name) = name {
+        command.push("--instance".to_owned());
+        command.push(name.to_owned());
+    }
+    command
 }
 
 // ---------- 拉起锁：附录 C 第 10 条修正 ----------
 
 /// 拉起锁的路径：新版实例目录约定下（`$XDG_RUNTIME_DIR/debug-port` 一类），
-/// 旧版语义是「每用户一份独占锁」。
-pub fn lock_path(instance_dir: &Path) -> PathBuf {
-    instance_dir.join("gui-autostart.lock")
+/// 旧版语义是「每用户一份独占锁」。名字绑定的实例（票 single-instance）各有
+/// 各的锁（`gui-autostart-<名字>.lock`），默认实例沿用旧文件名。
+pub fn lock_path(instance_dir: &Path, name: Option<&str>) -> PathBuf {
+    match name {
+        None => instance_dir.join("gui-autostart.lock"),
+        Some(name) => instance_dir.join(format!("gui-autostart-{name}.lock")),
+    }
 }
 
 /// 拿锁：独占创建（`O_EXCL`），权限 `0600`，内容写本进程号；已有的锁超龄视为
 /// 陈旧，删掉重抢。拿不到返回 false（另一个 MCP 客户端正在拉起）。
-pub fn acquire_lock(instance_dir: &Path, now: f64) -> bool {
+pub fn acquire_lock(instance_dir: &Path, name: Option<&str>, now: f64) -> bool {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    let path = lock_path(instance_dir);
+    let path = lock_path(instance_dir, name);
     let _ = std::fs::create_dir_all(instance_dir);
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -121,7 +133,7 @@ pub fn acquire_lock(instance_dir: &Path, now: f64) -> bool {
                         .map(|duration| duration.as_secs_f64())
                         .unwrap_or(now);
                 if age > LOCK_STALE_SECONDS && std::fs::remove_file(&path).is_ok() {
-                    return acquire_lock(instance_dir, now);
+                    return acquire_lock(instance_dir, name, now);
                 }
             }
             false
@@ -131,8 +143,8 @@ pub fn acquire_lock(instance_dir: &Path, now: f64) -> bool {
 
 /// 释放锁：只删自己的（内容里的进程号是本进程才删），不是自己的不动。
 /// 返回是否真的释放了一把属于自己的锁。
-pub fn release_lock(instance_dir: &Path) -> bool {
-    let path = lock_path(instance_dir);
+pub fn release_lock(instance_dir: &Path, name: Option<&str>) -> bool {
+    let path = lock_path(instance_dir, name);
     let ours = std::fs::read_to_string(&path)
         .ok()
         .is_some_and(|content| content.trim() == std::process::id().to_string());
@@ -269,6 +281,7 @@ pub fn spawn_watchdog(config: Config, state: Arc<Mutex<WatchdogState>>, reaper: 
         .spawn(move || {
             let instance_dir = config.instance_dir.clone();
             let probe_dir = instance_dir.clone();
+            let instance_name = config.instance_name.clone();
             let run_config = config;
             let mut reap = move || reaper.reap();
             let mut respawn = move || {
@@ -278,14 +291,21 @@ pub fn spawn_watchdog(config: Config, state: Arc<Mutex<WatchdogState>>, reaper: 
                 let now = run_config.now.clone();
                 let sleep = run_config.sleep.clone();
                 wait_for_ready(
-                    || !dbg_app::discovery::find_alive(&probe_dir).is_empty(),
+                    || {
+                        dbg_app::discovery::is_instance_alive(
+                            &probe_dir,
+                            run_config.instance_name.as_deref(),
+                        )
+                    },
                     move || now(),
                     move |step| sleep(step),
                 )
             };
             run_watchdog(
                 &state,
-                move || !dbg_app::discovery::find_alive(&instance_dir).is_empty(),
+                move || {
+                    dbg_app::discovery::is_instance_alive(&instance_dir, instance_name.as_deref())
+                },
                 &mut reap,
                 &mut respawn,
                 |seconds| std::thread::sleep(std::time::Duration::from_secs_f64(seconds)),
@@ -348,6 +368,10 @@ pub type SleepFn = Arc<dyn Fn(f64) + Send + Sync>;
 pub struct Config {
     /// 实例发现文件的目录（也是拉起锁的目录）。
     pub instance_dir: PathBuf,
+    /// 绑定的实例名字（票 single-instance）：`None` 拉起默认实例（守卫看
+    /// `instance.json`），`Some` 拉起同名命名实例（守卫看 `instance-<名字>.json`、
+    /// 拉起命令带 `--instance <名字>`、锁也按名字分开）。
+    pub instance_name: Option<String>,
     /// 自动拉起日志的目录（`DBGMCP_LOG_DIR`）。
     pub log_dir: PathBuf,
     pub env: EnvFn,
@@ -381,8 +405,10 @@ pub fn maybe_autostart(config: &Config) -> Outcome {
     if !enabled_from((config.env)(SWITCH_ENV).as_deref()) {
         return Outcome::Disabled;
     }
-    // 第二步：实例发现文件的槽位里已有活着实例（任一实例存活即算）。
-    if !dbg_app::discovery::find_alive(&config.instance_dir).is_empty() {
+    // 第二步：绑定的那个发现文件里已有活着实例（票 single-instance：守卫按
+    // 绑定目标文件判，不是「目录里随便哪个实例活着就算」）。
+    if dbg_app::discovery::is_instance_alive(&config.instance_dir, config.instance_name.as_deref())
+    {
         return Outcome::InstanceAlive;
     }
     // 第三步：没有显示环境就跳过。
@@ -398,13 +424,14 @@ pub fn maybe_autostart(config: &Config) -> Outcome {
     }
     // 第四步：拉起锁。
     let now = (config.now)();
-    if !acquire_lock(&config.instance_dir, now) {
+    if !acquire_lock(&config.instance_dir, config.instance_name.as_deref(), now) {
         return Outcome::LockBusy;
     }
-    // 第五步：拉起。命令按 `DBGMCP_GUI_CMD` 拆段，没设就用本程序 serve。
+    // 第五步：拉起。命令按 `DBGMCP_GUI_CMD` 拆段，没设就用本程序 serve
+    // （绑定名字的带上 `--instance <名字>`，票 single-instance）。
     let command = match (config.env)("DBGMCP_GUI_CMD").as_deref() {
         Some(custom) if !custom.trim().is_empty() => split_command(custom),
-        _ => default_command(),
+        _ => default_command(config.instance_name.as_deref()),
     };
     let log_path = config.log_dir.join(LOG_FILE_NAME);
     match (config.launch)(&command, &log_path) {
@@ -413,14 +440,21 @@ pub fn maybe_autostart(config: &Config) -> Outcome {
                 &config.log_dir,
                 &format!("拉起核心(serve): {} (pid {pid})", command.join(" ")),
             );
+            // 等就绪、放锁。任何一步出错只记日志，绝不影响 MCP 服务。
+            // 等的是绑定的那个实例回到发现文件（票 single-instance）。
             let instance_dir = config.instance_dir.clone();
+            let instance_name = config.instance_name.clone();
             let log_dir = config.log_dir.clone();
             let now = config.now.clone();
             let sleep = config.sleep.clone();
-            // 等就绪、放锁。任何一步出错只记日志，绝不影响 MCP 服务。
             let came_up = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 wait_for_ready(
-                    || !dbg_app::discovery::find_alive(&instance_dir).is_empty(),
+                    || {
+                        dbg_app::discovery::is_instance_alive(
+                            &instance_dir,
+                            instance_name.as_deref(),
+                        )
+                    },
                     move || now(),
                     move |step| sleep(step),
                 )
@@ -434,12 +468,12 @@ pub fn maybe_autostart(config: &Config) -> Outcome {
                     &format!("{READY_TIMEOUT:.0}s 内未见发现文件,停止等待(进程可能仍在启动)"),
                 );
             }
-            release_lock(&config.instance_dir);
+            release_lock(&config.instance_dir, config.instance_name.as_deref());
             Outcome::Launched { pid }
         }
         Err(error) => {
             log_line(&config.log_dir, &format!("自动拉起失败: {error}"));
-            release_lock(&config.instance_dir);
+            release_lock(&config.instance_dir, config.instance_name.as_deref());
             Outcome::LaunchFailed
         }
     }
@@ -528,10 +562,12 @@ pub fn log_dir_from_env() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp/dbg-mcp"))
 }
 
-/// 生产环境的一整套注入：读真实环境、真系统时钟、真睡、真拉起。
+/// 生产环境的一整套注入：读真实环境、真系统时钟、真睡、真拉起。名字默认没绑
+/// （默认实例，票 single-instance）；绑了名字的调用方自己补 `instance_name`。
 pub fn production_config(instance_dir: PathBuf, log_dir: PathBuf) -> Config {
     Config {
         instance_dir,
+        instance_name: None,
         log_dir,
         env: Arc::new(|key| std::env::var(key).ok()),
         now: Arc::new(|| {

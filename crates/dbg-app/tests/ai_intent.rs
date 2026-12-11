@@ -34,6 +34,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("ai-intent")),
+        instance_name: None,
         settings_path: Some(settings_file("ai-intent")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),

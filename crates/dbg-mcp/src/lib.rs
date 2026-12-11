@@ -32,30 +32,44 @@ pub use clock::{Clock, FakeClock};
 /// 无显示环境（SSH 远程）会跳过、开关关着也不拉，详情都在自动拉起日志里
 /// （双轴评审第 8 条：原话「已在后台进行」在跳过场景下不真实）。
 /// 开关名与日志文件名从 `autostart` 取（票 03：改名只动一处，文案跟着走）。
-fn no_instance_note() -> String {
+/// 绑定指名（票 single-instance）：默认实例与命名实例各有各的说辞。
+fn no_instance_note(name: Option<&str>) -> String {
+    let which = match name {
+        Some(name) => format!("指名的实例「{name}」"),
+        None => "默认实例".to_owned(),
+    };
     format!(
-        "调试助手没有在运行：没有找到活着的实例。已尝试后台自动拉起（无显示环境如 SSH 远程、\
-         或开关 {} 关着时会跳过，详情见 {}），稍等重试；或先运行 debug-port 起一个。",
+        "调试助手没有在运行：没有找到{which}的发现文件。已尝试后台自动拉起（无显示环境如 SSH 远程、\
+         或开关 {} 关着时会跳过，详情见 {}），稍等重试；或先运行 debug-port 起一个\
+         （命名实例加 --instance <名字>）。",
         autostart::SWITCH_ENV,
         autostart::LOG_FILE_NAME
     )
 }
 
-/// [`RebindOutcome`] 翻成给 agent 的错误。
-pub(crate) fn rebind_outcome_to_error(outcome: RebindOutcome) -> McpError {
-    match outcome {
-        RebindOutcome::NoInstance => McpError::internal_error(no_instance_note(), None),
-        RebindOutcome::Failed(reason) => McpError::internal_error(reason, None),
-    }
+/// 连接层失败（实例进程没了、接口断了）翻成给 agent 的错误：指名连的语义下
+/// 不自动换实例（票 single-instance），如实报「实例没起来了」并指路，让外壳
+/// 转述给人，而不是把写操作落到别的实例上。
+fn instance_gone_error(name: Option<&str>, reason: &str) -> McpError {
+    let which = match name {
+        Some(name) => format!("指名的实例「{name}」"),
+        None => "绑定的默认实例".to_owned(),
+    };
+    McpError::internal_error(
+        format!(
+            "{which}连不上了（可能已退出）：{reason}。MCP 不会自动换实例；\
+             请确认它在运行或重新起一个（默认实例：debug-port serve；\
+             命名实例：加 --instance <名字>，MCP 侧环境变量 DEBUG_PORT_INSTANCE 指名）"
+        ),
+        None,
+    )
 }
 
 /// pattern 编译 + 失败翻成给 agent 的参数错误（wait_for / send_and_wait 共用，
 /// 评审第 9 条去重；实现与说辞在 `wait` 模块）。
 use wait::{FRAME_ENTRY_PROMISE, compile_pattern};
 
-pub(crate) mod rebind;
 pub mod wait;
-use rebind::{CallFailure, RebindOutcome, call_with_rebind};
 
 /// `gui_restart` 拉起后等实例回到发现文件的上限（旧版 10 秒）与轮询步距。
 const RESTART_READY_TIMEOUT: f64 = 10.0;
@@ -66,9 +80,13 @@ pub struct DebugPortMcp {
     tool_router: ToolRouter<Self>,
     /// 实例发现文件的目录（`gui_restart` 的收尾判定和重新拉起都用它）。
     instance_dir: PathBuf,
-    /// 连着的那一个实例：客户端和给人打开的网址一并读、一并换（票 1 的重绑
-    /// 要在 `&self` 里换掉它们，靠 `RwLock` 的内部可变性）。没有实例时客户端
-    /// 是空的，工具一调就报错（或先试着重扫）。
+    /// 绑定的实例名字（票 single-instance）：启动时定死，`None` 是默认实例
+    /// （钉死 `instance.json`），命名实例是 `Some`。之后所有连接都只对准这
+    /// 一个目标文件，连不上就报错，绝不换实例（重绑机制已退役）。
+    instance_name: Option<String>,
+    /// 连着的那一个实例：客户端和给人打开的网址一并读、一并换（懒连接要在
+    /// `&self` 里换掉它们，靠 `RwLock` 的内部可变性）。没有实例时客户端是
+    /// 空的，工具一调就报错；绑定目标启动时定死，绝不换实例（票 single-instance）。
     conn: std::sync::Arc<tokio::sync::RwLock<Connection>>,
     /// 等待循环的时钟：真钟生产用，假钟给协议层测试拨表。
     clock: Clock,
@@ -275,14 +293,21 @@ impl std::fmt::Debug for DebugPortMcp {
 
 #[tool_router]
 impl DebugPortMcp {
-    /// 连到第一个活着的实例；一个都没有时工具仍然能列出来，调用会报错。
+    /// 连到默认实例（发现文件 `instance.json`，票 single-instance）；一个都
+    /// 没有时工具仍然能列出来，调用会报错。
     pub async fn connect(instance_dir: &Path) -> Result<Self> {
-        Self::connect_with(instance_dir, Clock::Real(std::time::Instant::now())).await
+        Self::connect_instance_with_restart(instance_dir, None, Self::real_clock(), None).await
+    }
+
+    /// 连到指名的实例（发现文件 `instance-<名字>.json`，票 single-instance）。
+    /// 绑定目标启动时定死：之后绝不重扫换实例，连不上就报「实例没起来」。
+    pub async fn connect_instance(instance_dir: &Path, name: Option<&str>) -> Result<Self> {
+        Self::connect_instance_with_restart(instance_dir, name, Self::real_clock(), None).await
     }
 
     /// 同 [`Self::connect`]，但等待循环的时钟由调用方给：协议层测试注入假钟。
     pub async fn connect_with(instance_dir: &Path, clock: Clock) -> Result<Self> {
-        Self::connect_with_restart(instance_dir, clock, None).await
+        Self::connect_instance_with_restart(instance_dir, None, clock, None).await
     }
 
     /// 同 [`Self::connect_with`]，但 `gui_restart` 的重新拉起编排由调用方给：
@@ -292,8 +317,19 @@ impl DebugPortMcp {
         clock: Clock,
         restart: Option<autostart::Config>,
     ) -> Result<Self> {
-        let found = dbg_app::discovery::find_alive(instance_dir);
-        let connection = match found.first() {
+        Self::connect_instance_with_restart(instance_dir, None, clock, restart).await
+    }
+
+    /// 绑定的本体：目录、名字、时钟、拉起编排全由调用方给。
+    pub async fn connect_instance_with_restart(
+        instance_dir: &Path,
+        instance_name: Option<&str>,
+        clock: Clock,
+        restart: Option<autostart::Config>,
+    ) -> Result<Self> {
+        // 指名连（票 single-instance）：只看绑定的那一个发现文件，连得上就连，
+        // 连不上先空着——工具一调就报「实例没起来」，不扫目录、不换实例。
+        let connection = match dbg_app::discovery::read_instance(instance_dir, instance_name) {
             Some(instance) => {
                 let url = instance.url();
                 match dbg_app::client::LocalClient::connect(instance.addr, &instance.token).await {
@@ -312,6 +348,7 @@ impl DebugPortMcp {
         Ok(Self {
             tool_router: Self::tool_router(),
             instance_dir: instance_dir.to_path_buf(),
+            instance_name: instance_name.map(str::to_owned),
             conn: std::sync::Arc::new(tokio::sync::RwLock::new(connection)),
             clock,
             frames: std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new())),
@@ -320,6 +357,11 @@ impl DebugPortMcp {
                 autostart::WatchdogState::default(),
             )),
         })
+    }
+
+    /// 真时钟：connect 系列的缺省（测试才注入假钟）。
+    fn real_clock() -> Clock {
+        Clock::Real(std::time::Instant::now())
     }
 
     /// 看门狗状态的句柄：票 31 的循环本体在别处持有同一份，测试也从这里拿。
@@ -332,92 +374,95 @@ impl DebugPortMcp {
         self.conn.read().await.client.clone()
     }
 
-    /// 重扫发现文件，连上第一个连得上的实例：更新客户端和 `gui_url`，
-    /// 并清空帧记忆——换实例等价换目标，旧实例的页号和帧 uuid 全部作废。
-    /// 一个都连不上时返回 `None`，现有的连接原地不动。
-    async fn rebind(&self) -> Option<std::sync::Arc<dbg_app::client::LocalClient>> {
-        for instance in dbg_app::discovery::find_alive(&self.instance_dir) {
-            let Ok(client) =
-                dbg_app::client::LocalClient::connect(instance.addr, &instance.token).await
-            else {
-                tracing::warn!(pid = instance.pid, "发现文件里的实例连不上，看下一个");
-                continue;
-            };
-            let client = std::sync::Arc::new(client);
-            {
-                let mut conn = self.conn.write().await;
-                conn.client = Some(client.clone());
-                conn.gui_url = Some(instance.url());
-            }
-            self.frames.lock().await.clear();
-            tracing::info!(pid = instance.pid, "重绑到新的实例");
-            return Some(client);
+    /// 拿到可用的客户端：先看绑着的，没绑着就懒连接一次绑定的目标文件
+    /// （票 single-instance：实例可能在 MCP 服务起来之后才出现；懒连接只对准
+    /// 这一个目标，绝不重扫目录换实例）。目标文件也不在时报「实例没起来」。
+    async fn ensure_client(
+        &self,
+    ) -> Result<std::sync::Arc<dbg_app::client::LocalClient>, McpError> {
+        if let Some(client) = self.current_client().await {
+            return Ok(client);
         }
-        None
+        let name = self.instance_name.as_deref();
+        if let Some(instance) = dbg_app::discovery::read_instance(&self.instance_dir, name) {
+            let url = instance.url();
+            if let Ok(client) =
+                dbg_app::client::LocalClient::connect(instance.addr, &instance.token).await
+            {
+                let client = std::sync::Arc::new(client);
+                *self.conn.write().await = Connection {
+                    client: Some(client.clone()),
+                    gui_url: Some(url),
+                };
+                return Ok(client);
+            }
+        }
+        Err(McpError::internal_error(no_instance_note(name), None))
     }
 
     /// 连接层失败的结构判别：比错误码不比文案（票 03）。`LocalClient` 连不上
     /// 实例、连接断了或等不到回答时替核心回的那句（[`dbg_app::client::core_gone`]）
-    /// 带着码；业务错误（页面不存在、参数错——核心正常返回的 Response）没有码，
-    /// 不触发重绑。
+    /// 带着码；业务错误（页面不存在、参数错——核心正常返回的 Response）没有码。
     fn is_connection_lost(response: &dbg_core::wire::Response) -> bool {
         dbg_app::client::is_core_gone(response)
     }
 
+    /// 客户端的 `RecvError`（send/recv 共用的连接层/业务二分）翻成给 agent 的
+    /// 错误：连接层失败报「实例没起来」（不重试、不换实例，票 single-instance），
+    /// 业务失败原样回来。
+    fn client_error(&self, error: dbg_app::client::RecvError) -> McpError {
+        match error {
+            dbg_app::client::RecvError::CoreGone(reason) => {
+                instance_gone_error(self.instance_name.as_deref(), &reason)
+            }
+            dbg_app::client::RecvError::Reason(reason) => McpError::internal_error(reason, None),
+        }
+    }
+
     async fn call(&self, method: &str, params: Value) -> Result<Value, McpError> {
+        let client = self.ensure_client().await?;
         let method = method.to_owned();
-        call_with_rebind(
-            self.current_client(),
-            || self.rebind(),
-            |client| {
-                let method = method.clone();
-                let params = params.clone();
-                async move {
-                    let response = client.call(&method, params).await;
-                    if DebugPortMcp::is_connection_lost(&response) {
-                        Err(CallFailure::ConnectionLost(
-                            response.error.unwrap_or_else(|| "核心没说原因".to_owned()),
-                        ))
-                    } else {
-                        Self::classify_response(response)
-                    }
-                }
-            },
-        )
-        .await
-        .map_err(rebind_outcome_to_error)
+        let response = client.call(&method, params).await;
+        if Self::is_connection_lost(&response) {
+            // 绑定的实例没了：把连接清掉（下次调用对同一目标文件懒重连），
+            // 错误如实报「实例没起来」，不换实例。
+            *self.conn.write().await = Connection::default();
+            return Err(instance_gone_error(
+                self.instance_name.as_deref(),
+                response
+                    .error
+                    .unwrap_or_else(|| "核心没说原因".to_owned())
+                    .as_str(),
+            ));
+        }
+        Self::classify_response(response).map_err(|reason| McpError::internal_error(reason, None))
     }
 
     /// 类型化的发送（票 ai-write-waiting）：走客户端的窗口分批问，写命中审批
-    /// 门时一直等到裁决才回来，不再被单次调用超时误诊成实例退出。连接层失败
-    /// 照码触发重绑重试（票 03），业务失败原样回来。
+    /// 门时一直等到裁决才回来，不再被单次调用超时误诊成实例退出。业务失败
+    /// 原样回来；连接层失败报「实例没起来」，不重绑（票 single-instance）。
     async fn typed_send(
         &self,
         params: dbg_core::wire::SendParams,
     ) -> Result<dbg_core::wire::SendResult, McpError> {
-        call_with_rebind(
-            self.current_client(),
-            || self.rebind(),
-            |client| {
-                let params = params.clone();
-                async move { client.send(params).await.map_err(CallFailure::from) }
-            },
-        )
-        .await
-        .map_err(rebind_outcome_to_error)
+        let client = self.ensure_client().await?;
+        client
+            .send(params)
+            .await
+            .map_err(|error| self.client_error(error))
     }
 
-    /// 核心的 Response 翻成结果或业务失败（连接层失败在上面已按码分走）。
-    fn classify_response(response: dbg_core::wire::Response) -> Result<Value, CallFailure> {
+    /// 核心的 Response 翻成结果或业务失败原因（连接层失败在上面已按码分走）。
+    fn classify_response(response: dbg_core::wire::Response) -> Result<Value, String> {
         match response {
             dbg_core::wire::Response {
                 ok: true,
                 result: Some(result),
                 ..
             } => Ok(result),
-            dbg_core::wire::Response { error, .. } => Err(CallFailure::Business(
-                error.unwrap_or_else(|| "核心没说原因".to_owned()),
-            )),
+            dbg_core::wire::Response { error, .. } => {
+                Err(error.unwrap_or_else(|| "核心没说原因".to_owned()))
+            }
         }
     }
 
@@ -482,18 +527,13 @@ impl DebugPortMcp {
             peek: args.peek.unwrap_or(false),
             clean: args.clean.unwrap_or(false),
         };
-        // 带重绑的调用（票 03）：连接层失败（错误码判别）→ 重绑一次 → 重试；
-        // 类型化返回的分叉由泛型入口的 invoke 闭包容纳。
-        let mut result = call_with_rebind(
-            self.current_client(),
-            || self.rebind(),
-            |client| {
-                let params = params.clone();
-                async move { client.recv(params).await.map_err(CallFailure::from) }
-            },
-        )
-        .await
-        .map_err(rebind_outcome_to_error)?;
+        // 连接层失败报「实例没起来」，不重绑（票 single-instance）；类型化的
+        // 返回值照旧。
+        let client = self.ensure_client().await?;
+        let mut result = client
+            .recv(params)
+            .await
+            .map_err(|error| self.client_error(error))?;
         result.conn_id = page.into_inner();
         Ok(Json(
             serde_json::to_value(result).expect("结果一定能转成 JSON"),
@@ -506,44 +546,47 @@ impl DebugPortMcp {
         Parameters(_args): Parameters<TransportListArgs>,
     ) -> Result<Json<Value>, McpError> {
         // 页面：实例在就列，不在就空（旧 transport_list 在 GUI 未运行时也能回答）。
-        // 没连着先试着重扫一次：实例可能是在 MCP 服务起来之后才出现的。
-        if self.current_client().await.is_none() {
-            self.rebind().await;
-        }
-        let bound = self.conn.read().await.client.is_some();
+        // 票 single-instance：重扫挑实例的机制退役；这里只对绑定的目标文件做
+        // 一次懒连接（实例可能在 MCP 起来后才出现），绝不换实例。绑定的实例
+        // 死了也如实列空（连接在下面 call 里判明后清掉），不让枚举工具整个报错。
+        let _ = self.ensure_client().await;
+        let bound = self.current_client().await.is_some();
         let gui_pages = if bound {
-            self.call("pages", json!({}))
-                .await?
-                .get("pages")
-                .cloned()
-                .unwrap_or_else(|| json!([]))
+            match self.call("pages", json!({})).await {
+                Ok(result) => result.get("pages").cloned().unwrap_or_else(|| json!([])),
+                Err(_) => json!([]),
+            }
         } else {
             json!([])
         };
         let running = gui_pages.as_array().is_some_and(|pages| !pages.is_empty());
         // 串口：枚举本机设备，形状照旧（device/description，hwid 新版没有就不编）。
         let serial_ports = if bound {
-            let result = self.call("list_serial_ports", json!({})).await?;
-            let ports = result.get("ports").cloned().unwrap_or_else(|| json!([]));
-            ports
-                .as_array()
-                .map(|ports| {
-                    Value::Array(
-                        ports
-                            .iter()
-                            .map(|port| {
-                                json!({
-                                    "device": port.get("port").cloned().unwrap_or(Value::Null),
-                                    "description": port
-                                        .get("description")
-                                        .cloned()
-                                        .unwrap_or(Value::Null),
-                                })
-                            })
-                            .collect(),
-                    )
-                })
-                .unwrap_or_else(|| json!([]))
+            match self.call("list_serial_ports", json!({})).await {
+                Ok(result) => {
+                    let ports = result.get("ports").cloned().unwrap_or_else(|| json!([]));
+                    ports
+                        .as_array()
+                        .map(|ports| {
+                            Value::Array(
+                                ports
+                                    .iter()
+                                    .map(|port| {
+                                        json!({
+                                            "device": port.get("port").cloned().unwrap_or(Value::Null),
+                                            "description": port
+                                                .get("description")
+                                                .cloned()
+                                                .unwrap_or(Value::Null),
+                                        })
+                                    })
+                                    .collect(),
+                            )
+                        })
+                        .unwrap_or_else(|| json!([]))
+                }
+                Err(_) => json!([]),
+            }
         } else {
             json!([])
         };
@@ -557,7 +600,7 @@ impl DebugPortMcp {
         Ok(Json(json!({
             "gui_pages": gui_pages,
             "gui_note": gui_note,
-            // 输出时再读 gui_url：上面的 call 可能已经重绑过了。
+            // 输出时再读 gui_url：上面的懒连接可能已经绑上目标实例。
             "gui_url": self.conn.read().await.gui_url,
             "serial_ports": serial_ports,
             "board_info_file": board_info_file,
@@ -708,26 +751,35 @@ impl DebugPortMcp {
         Parameters(_args): Parameters<GuiRestartArgs>,
     ) -> Result<Json<Value>, McpError> {
         // 收尾：照票 18 `exit` 的同一条路（连接断开、记录文件写完整、发现文件删
-        // 掉），不另写第二套收尾。实例不在就跳过，直接进重新拉起。这里故意不用
-        // 会重绑的 `call()`：重绑会连上别的实例，把人家的 exit 当成收尾做掉。
+        // 掉），不另写第二套收尾。实例不在就跳过，直接进重新拉起。
         if let Some(client) = self.current_client().await {
             client.call("exit", json!({})).await;
+            // 收尾之后连接作废；重新拉起的目标还是同一个（名字不变，见下）。
+            *self.conn.write().await = Connection::default();
         }
         // 手动介入：复位看门狗的放弃标志，恢复自动自愈（附录 B.7 第 6 条）。
         self.watchdog.lock().expect("看门狗锁没坏").reset();
         // 重新拉起：走票 30 的自动拉起路径（守卫顺序、拉起锁、等就绪都在里面），
         // `serve` 模式的核心，不开浏览器。编排可注入，测试用假拉起。
+        // 票 single-instance：重启的是当前绑定的实例，拉起命令带原名字。
         let config = self.restart.clone().unwrap_or_else(|| {
-            autostart::production_config(self.instance_dir.clone(), autostart::log_dir_from_env())
+            let mut config = autostart::production_config(
+                self.instance_dir.clone(),
+                autostart::log_dir_from_env(),
+            );
+            config.instance_name = self.instance_name.clone();
+            config
         });
         let log = config.log_dir.join(autostart::LOG_FILE_NAME);
         autostart::maybe_autostart(&config);
-        // 等实例回到发现文件（旧版等套接字 10 秒、每 0.5 秒查一次）。
+        // 等绑定的那个实例回到发现文件（旧版等套接字 10 秒、每 0.5 秒查一次）。
         // 等待形状与 autostart::wait_for_ready 同一个（评审第 9 条：一处轮询骨架）。
+        let instance_dir = self.instance_dir.clone();
+        let instance_name = self.instance_name.clone();
         if self
             .clock
-            .wait_for(RESTART_READY_TIMEOUT, RESTART_POLL, || {
-                !dbg_app::discovery::find_alive(&self.instance_dir).is_empty()
+            .wait_for(RESTART_READY_TIMEOUT, RESTART_POLL, move || {
+                dbg_app::discovery::is_instance_alive(&instance_dir, instance_name.as_deref())
             })
             .await
         {
@@ -763,8 +815,8 @@ impl DebugPortMcp {
         let idle = args.idle.unwrap_or(2.0);
         // 发送前排空残留字节并把其中帧 uuid 记入记忆：否则上一条被 pattern 提前
         // 返回、帧还开着的命令，其残留起始标记会被本轮误认领（照旧版）。
-        // 记忆的锁在 recv_raw 之后才拿：recv_raw 里可能重绑（换实例清空记忆），
-        // 攥着锁跨过去会死锁，记进去的也是旧实例的残留。
+        // 记忆的锁在 recv_raw 之后才拿（先读后记的形状照旧；重绑退役后不再有
+        // 换实例清记忆的路径，票 single-instance）。
         let id = page.as_str().to_owned();
         if let Ok(leftover) = self.recv_raw(&id, 0.0).await {
             let mut frames = self.frame_memory(&id).await;
@@ -857,12 +909,19 @@ impl ServerHandler for DebugPortMcp {
 /// 起服务，经 stdio 和 MCP 客户端说话，直到对方断开。
 pub async fn run_stdio() -> Result<()> {
     let dir = dbg_app::discovery::default_dir()?;
+    // 绑定的实例名字（票 single-instance）：环境变量 DEBUG_PORT_INSTANCE 给了
+    // 就指名连 `instance-<名字>.json`，没给就连默认实例。绑定目标启动时定死，
+    // 之后连不上只报错，绝不换实例。
+    let instance_name = std::env::var("DEBUG_PORT_INSTANCE")
+        .ok()
+        .filter(|name| !name.is_empty());
     // 自动拉起照旧版走后台线程：先起服务应答，核心在旁边慢慢起来。
     // 守卫顺序、锁和等就绪都在里面；任何失败只记 gui-autostart.log。
     // 拉起的子进程交给看门狗的回收器，掉线重拉前好收尸。
     let log_dir = autostart::log_dir_from_env();
     let reaper = Arc::new(autostart::Reaper::default());
     let mut config = autostart::production_config(dir.clone(), log_dir.clone());
+    config.instance_name = instance_name.clone();
     config.launch = autostart::watchdog_launcher(reaper.clone());
     if let Err(error) = std::thread::Builder::new()
         .name("gui-autostart".to_owned())
@@ -877,8 +936,9 @@ pub async fn run_stdio() -> Result<()> {
     }
     // 看门狗：实例掉线自动重拉，连败 3 次放弃；gui_restart 复位的正是服务里
     // 这份 WatchdogState（watchdog() 句柄两边共用），放弃标志复位即恢复自愈。
-    let service = DebugPortMcp::connect_with_restart(
+    let service = DebugPortMcp::connect_instance_with_restart(
         &dir,
+        instance_name.as_deref(),
         Clock::Real(std::time::Instant::now()),
         Some(config.clone()),
     )
@@ -894,8 +954,8 @@ mod tests {
 
     #[test]
     fn 连接层失败按错误码判别_不看文案() {
-        // 同一句「实例不在」的文案、但没有错误码：这是业务错误，不该触发重绑
-        // （文案哨兵退场的理由：业务错误恰好长一样时会误重绑）。
+        // 同一句「实例不在」的文案、但没有错误码：这是业务错误，不该当成
+        // 实例没了（文案哨兵退场的理由：业务错误恰好长一样时会误判）。
         let business = dbg_core::wire::Response::error(
             None,
             dbg_app::client::core_gone().error.unwrap_or_default(),
@@ -913,18 +973,30 @@ mod tests {
 
     #[test]
     fn no_instance文案的开关名与日志路径来自autostart模块() {
-        let note = no_instance_note();
+        let note = no_instance_note(None);
         assert!(
             note.contains(autostart::SWITCH_ENV),
             "开关名要从 autostart 取：{note}"
         );
         assert!(
             note.contains(autostart::LOG_FILE_NAME),
-            "日志文件名要从 autostart 取：{note}"
+            "日志路径要从 autostart 取：{note}"
         );
         // 常量本身钉住真实值：改名只动 autostart 一处，文案跟着走。
         assert_eq!(autostart::SWITCH_ENV, "DBGMCP_AUTOSTART_GUI");
         assert_eq!(autostart::LOG_FILE_NAME, "gui-autostart.log");
+        // 指名连（票 single-instance）：命名实例的文案要能自述是谁没起来。
+        let named = no_instance_note(Some("lab"));
+        assert!(named.contains("lab"), "{named}");
+    }
+
+    #[test]
+    fn 实例没了的报错不回退_如实指路() {
+        let error = instance_gone_error(Some("lab"), "连接断了");
+        let message = error.message;
+        assert!(message.contains("lab"), "{message}");
+        assert!(message.contains("不会自动换实例"), "{message}");
+        assert!(message.contains("--instance"), "{message}");
     }
 
     /// 临时实例目录，每条测试自己的。
@@ -941,12 +1013,13 @@ mod tests {
         dir
     }
 
-    /// 起一个实例，空闲退出关掉——本文件测的是重绑，不是生命周期。
+    /// 起一个实例，空闲退出关掉——本文件测的是绑定，不是生命周期。
     async fn start_instance_in(dir: &Path) -> dbg_app::Instance {
         std::fs::write(dir.join("settings.json"), r#"{ "idle_exit_seconds": 0 }"#).unwrap();
         dbg_app::serve(dbg_app::Options {
             listen: "127.0.0.1:0".parse().unwrap(),
             instance_dir: Some(dir.to_path_buf()),
+            instance_name: None,
             settings_path: Some(dir.join("settings.json")),
             theme: dbg_core::wire::Theme::System,
             ui: Default::default(),
@@ -957,38 +1030,85 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rebind_switches_instance_and_clears_frame_memory() {
+    async fn 默认绑定只连_instance_json_绝不扫别的实例() {
         let dir = instance_dir();
-        let first = start_instance_in(&dir).await;
-        let service =
-            DebugPortMcp::connect_with_restart(&dir, Clock::Real(std::time::Instant::now()), None)
-                .await
-                .unwrap();
-        // 在旧实例名下留一份帧记忆（gui:0 的条目在，就说明记忆非空）。
-        service
-            .frames
-            .lock()
-            .await
-            .insert("gui:0".to_owned(), FrameMemory::default());
+        let instance = start_instance_in(&dir).await;
+        // 同目录再放一个「活着的」命名实例，指向没人听的假地址：
+        // 旧的重绑机制会扫到它，指名连（票 single-instance）不该看它一眼。
+        dbg_app::discovery::write(
+            &dir,
+            Some("decoy"),
+            &dbg_app::discovery::InstanceInfo {
+                pid: std::process::id(),
+                id: "decoy".to_owned(),
+                addr: "127.0.0.1:1".parse().unwrap(),
+                token: "decoy".to_owned(),
+                name: Some("decoy".to_owned()),
+            },
+        )
+        .unwrap();
 
-        // 第一个实例停了，第二个顶上：下一次调用（连接层失败）自动重绑。
-        first.shutdown().await;
-        let second = start_instance_in(&dir).await;
+        let service = DebugPortMcp::connect_instance_with_restart(
+            &dir,
+            None,
+            Clock::Real(std::time::Instant::now()),
+            None,
+        )
+        .await
+        .unwrap();
         let result = service
             .call("pages", serde_json::json!({}))
             .await
-            .expect("重绑后要连上新实例并成功");
+            .expect("绑定的默认实例要连上并成功");
         assert!(result.get("pages").is_some());
-        assert!(
-            service.frames.lock().await.is_empty(),
-            "换实例等价换目标，帧记忆要清空"
-        );
-        // gui_url 也跟着换到第二个实例。
         assert_eq!(
             service.conn.read().await.gui_url,
-            Some(second.url()),
-            "重绑要更新 gui_url"
+            Some(instance.url()),
+            "绑的是默认实例（instance.json），不是目录里第一个活着的"
         );
-        second.shutdown().await;
+        instance.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn 绑定的实例没了_报实例没起来_不回退到别的实例() {
+        let dir = instance_dir();
+        let instance = start_instance_in(&dir).await;
+        let name = "lab";
+        dbg_app::discovery::write(
+            &dir,
+            Some(name),
+            &dbg_app::discovery::InstanceInfo {
+                pid: std::process::id(),
+                id: "decoy".to_owned(),
+                addr: "127.0.0.1:1".parse().unwrap(),
+                token: "decoy".to_owned(),
+                name: Some(name.to_owned()),
+            },
+        )
+        .unwrap();
+        let service = DebugPortMcp::connect_instance_with_restart(
+            &dir,
+            Some(name),
+            Clock::Real(std::time::Instant::now()),
+            None,
+        )
+        .await
+        .unwrap();
+
+        // 绑定的命名实例文件被拿走（实例退出会删文件，这里模拟删掉），
+        // 同目录默认实例还活着：指名连报「实例没起来」，绝不回退到默认实例。
+        let _ = std::fs::remove_file(dbg_app::discovery::instance_path(&dir, Some(name)));
+        let error = service
+            .call("pages", serde_json::json!({}))
+            .await
+            .expect_err("目标文件没了要报错");
+        let message = error.message;
+        assert!(message.contains(name), "报错要自述是谁没起来：{message}");
+        assert!(message.contains("没有在运行"), "{message}");
+        assert!(
+            service.conn.read().await.gui_url.is_none(),
+            "没连上就不该有 gui_url"
+        );
+        instance.shutdown().await;
     }
 }

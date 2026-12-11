@@ -48,6 +48,13 @@ struct ServeArgs {
     /// 板子每重烧一次主机指纹就变，所以主机指纹一律接受。这是有意的。
     #[arg(long, value_name = "用户@主机:端口", value_parser = ssh_spec)]
     ssh: Option<SshSpec>,
+
+    /// 实例的名字：并行隔离用（票 single-instance）。不给了是默认实例（每用户
+    /// 一个，同目录再跑一次 serve 会被单实例守卫拒绝并给出已有实例的地址）；
+    /// 给了就落 `instance-<名字>.json`，MCP 侧用环境变量 DEBUG_PORT_INSTANCE
+    /// 指名连它。
+    #[arg(long, value_name = "名字", value_parser = dbg_app::discovery::validate_name)]
+    instance: Option<String>,
 }
 
 impl Default for ServeArgs {
@@ -56,6 +63,7 @@ impl Default for ServeArgs {
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             serial: None,
             ssh: None,
+            instance: None,
         }
     }
 }
@@ -164,6 +172,8 @@ async fn run(args: ServeArgs, open_browser: bool) -> anyhow::Result<()> {
         listen: args.listen,
         pages,
         instance_dir: None,
+        // 票 single-instance：命名实例落同名发现文件，默认实例钉死 instance.json。
+        instance_name: args.instance,
         settings_path: None,
         theme,
         ui: dbg_app::UiAssets(ASSETS),

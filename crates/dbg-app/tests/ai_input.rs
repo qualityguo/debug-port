@@ -47,6 +47,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("ai-input")),
+        instance_name: None,
         settings_path: Some(settings_file("ai-input")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -318,6 +319,7 @@ async fn send_receive_page_send_announces_too() {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("ai-input")),
+        instance_name: None,
         settings_path: Some(settings_file("ai-input")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),

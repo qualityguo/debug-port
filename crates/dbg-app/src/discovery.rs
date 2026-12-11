@@ -1,8 +1,10 @@
 //! 实例发现文件：MCP 服务靠它找到在运行的实例和令牌（取代旧版的套接字路径）。
 //!
-//! 文件在仅本人可进的目录里（0700），仅本人可读写（0600），因为里面有令牌。槽位沿用
-//! 旧版的做法：主路径 `instance.json` 加 `instance-2.json` 到 `instance-8.json`，按序
-//! 探测，先找活着的那个；槽位的主人进程不在了就由新实例接管。
+//! 文件在仅本人可进的目录里（0700），仅本人可读写（0600），因为里面有令牌。
+//! 每个实例占一个固定的文件（票 single-instance）：默认实例钉死 `instance.json`，
+//! 命名实例（`serve --instance <名字>`）落 `instance-<名字>.json`；同目录同一
+//! 目标文件已有活实例时申请失败（单实例守卫），主人进程不在了就由新实例接管。
+//! 列表不再有「最多 8 个槽位」的硬编码，按目录动态扫描。
 //!
 //! 约定在 M3 定稿（见方案第 5 节 M3）：目录 `$XDG_RUNTIME_DIR/debug-port`，没有运行时
 //! 目录就落到临时目录下按用户分的那份，`DEBUG_PORT_INSTANCE_DIR` 可改。旧版的
@@ -12,9 +14,6 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-
-/// 最多同时记这么多实例。
-const MAX_INSTANCES: usize = 8;
 
 /// 发现文件里记的一个实例。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -27,6 +26,11 @@ pub struct InstanceInfo {
     pub addr: SocketAddr,
     /// 连本地接口要带的令牌。
     pub token: String,
+    /// 实例的名字：`serve --instance <名字>` 给的。默认实例没有名字（`None`）。
+    /// 名字进文件内容是为了「连不上报错时能自述身份」（票 single-instance）。
+    /// 旧文件的发现内容没有这个字段：缺省按默认实例算，不破坏既有文件。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl InstanceInfo {
@@ -78,11 +82,31 @@ pub fn default_dir() -> std::io::Result<PathBuf> {
     Ok(std::env::temp_dir().join(format!("debug-port-{}", uid)))
 }
 
-fn slot_path(dir: &Path, slot: usize) -> PathBuf {
-    if slot == 1 {
-        dir.join("instance.json")
+/// 实例名字的合法形状：非空、纯 ASCII 字母数字加 `-` 和 `_`、最长 64。
+/// 名字要进文件名（`instance-<名字>.json`），不能放行路径分隔符一类的字符
+/// （票 single-instance）。合法时把名字原样带回去（clap 的 value_parser 形状）。
+pub fn validate_name(name: &str) -> Result<String, String> {
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        });
+    if ok {
+        Ok(name.to_owned())
     } else {
-        dir.join(format!("instance-{slot}.json"))
+        Err(format!(
+            "实例名字 {name:?} 不合法：只认字母、数字、- 和 _，最长 64 个字符"
+        ))
+    }
+}
+
+/// 一个实例的发现文件路径：默认实例钉死 `instance.json`（票 single-instance
+/// 用户故事 7：现有「槽位 1 优先」的代码路径不改语义），命名实例落
+/// `instance-<名字>.json`。
+pub fn instance_path(dir: &Path, name: Option<&str>) -> PathBuf {
+    match name {
+        None => dir.join("instance.json"),
+        Some(name) => dir.join(format!("instance-{name}.json")),
     }
 }
 
@@ -101,36 +125,35 @@ fn read_slot(path: &Path) -> Option<InstanceInfo> {
     serde_json::from_str(&text).ok()
 }
 
-/// 写一份发现文件，占第一个空着的或者原主已经不在的槽位。返回文件路径，实例退出时删掉它。
-pub fn claim(dir: &Path, info: &InstanceInfo) -> std::io::Result<PathBuf> {
+/// 写一份发现文件，占住这个实例的目标文件。同目录同一目标文件已有活着的
+/// 实例（复用 [`InstanceInfo::is_alive`]，含僵尸判断）就报错——单实例守卫
+/// 在 serve 侧的落点（票 single-instance），报错文案带着现有实例的 `gui_url`
+/// 与「并行隔离用 `--instance <名字>`」的逃生口提示。原主进程不在了（过期
+/// 文件）就由本实例接管。返回文件路径，实例退出时删掉它。
+pub fn claim(dir: &Path, name: Option<&str>, info: &InstanceInfo) -> std::io::Result<PathBuf> {
     prepare_dir(dir)?;
-    for slot in 1..=MAX_INSTANCES {
-        let path = slot_path(dir, slot);
-        match read_slot(&path) {
-            // 活着的实例占着这个槽位，看下一个。
-            Some(occupied) if occupied.is_alive() && !occupied.describes(info) => continue,
-            Some(_) => {
-                // 过期的文件，拿掉再占。
-                let _ = std::fs::remove_file(&path);
-            }
-            None => {}
+    let path = instance_path(dir, name);
+    match read_slot(&path) {
+        // 活着的实例占着这个目标文件：申请失败，如实在报错里说清是谁占的。
+        Some(occupied) if occupied.is_alive() && !occupied.describes(info) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "这个目录已有这个实例在运行：{}（发现文件 {}）。要并行隔离，\
+                     用 --instance <名字> 起命名实例",
+                    occupied.url(),
+                    path.display()
+                ),
+            ));
         }
-        // 读着是空的，写的时候可能别人已经抢先占了：这格让给它，看下一格。
-        if let Err(error) = write_file(&path, info) {
-            if error.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(error);
-            }
-            continue;
+        // 过期的文件，拿掉再占。
+        Some(_) => {
+            let _ = std::fs::remove_file(&path);
         }
-        return Ok(path);
+        None => {}
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        format!(
-            "已经有 {MAX_INSTANCES} 个实例在运行，{} 里没有空槽位",
-            dir.display()
-        ),
-    ))
+    write_file(&path, info)?;
+    Ok(path)
 }
 
 fn write_file(path: &Path, info: &InstanceInfo) -> std::io::Result<()> {
@@ -153,21 +176,49 @@ pub fn new_id() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 写到固定的槽位，给测试用。
-pub fn write(dir: &Path, info: &InstanceInfo) -> std::io::Result<PathBuf> {
+/// 写一个实例的发现文件到它的目标路径，给测试用。
+pub fn write(dir: &Path, name: Option<&str>, info: &InstanceInfo) -> std::io::Result<PathBuf> {
     prepare_dir(dir)?;
-    let path = slot_path(dir, 1);
+    let path = instance_path(dir, name);
     let _ = std::fs::remove_file(&path);
     write_file(&path, info)?;
     Ok(path)
 }
 
-/// 按槽位顺序列出还活着的实例。
+/// 读出某个实例（按名字，`None` 是默认实例）的发现文件，主人在才算数。
+pub fn read_instance(dir: &Path, name: Option<&str>) -> Option<InstanceInfo> {
+    read_slot(&instance_path(dir, name)).filter(InstanceInfo::is_alive)
+}
+
+/// 某个实例（按名字）的发现文件在且主人活着。
+pub fn is_instance_alive(dir: &Path, name: Option<&str>) -> bool {
+    read_instance(dir, name).is_some()
+}
+
+/// 列出目录里还活着的实例：动态扫描 `instance*.json`（票 single-instance
+/// 用户故事 8：没有「最多 8 个」的硬编码）。默认实例排最前——「槽位 1 优先」
+/// 的现状语义只剩这一处含义。
 pub fn find_alive(dir: &Path) -> Vec<InstanceInfo> {
-    (1..=MAX_INSTANCES)
-        .filter_map(|slot| read_slot(&slot_path(dir, slot)))
-        .filter(InstanceInfo::is_alive)
-        .collect()
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(PathBuf, InstanceInfo)> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name == "instance.json"
+                        || (name.starts_with("instance-") && name.ends_with(".json"))
+                })
+        })
+        .filter_map(|path| read_slot(&path).map(|info| (path, info)))
+        .filter(|(_, info)| info.is_alive())
+        .collect();
+    found.sort_by_key(|(path, _)| path.file_name().map(|name| name.to_owned()));
+    // 默认实例固定排最前。
+    found.sort_by_key(|(path, _)| path.file_name() != Some(std::ffi::OsStr::new("instance.json")));
+    found.into_iter().map(|(_, info)| info).collect()
 }
 
 #[cfg(test)]
@@ -216,6 +267,7 @@ mod tests {
             id: new_id(),
             addr: "127.0.0.1:1".parse().unwrap(),
             token: String::new(),
+            name: None,
         };
         assert!(!info.is_alive(), "僵尸进程不该算活着");
     }
@@ -227,6 +279,7 @@ mod tests {
             id: new_id(),
             addr: "127.0.0.1:1".parse().unwrap(),
             token: String::new(),
+            name: None,
         };
         assert!(info.is_alive());
     }
@@ -238,6 +291,7 @@ mod tests {
             id: new_id(),
             addr: "127.0.0.1:1".parse().unwrap(),
             token: String::new(),
+            name: None,
         };
         assert!(!info.is_alive(), "收过尸的 pid 不该算活着");
     }
@@ -248,5 +302,123 @@ mod tests {
         assert_eq!(stat_state("1 (systemd) S 0 0 0 0"), Some('S'));
         assert_eq!(stat_state("7 (a)b) Z 1 2 3 4"), Some('Z'));
         assert_eq!(stat_state("没有括号的乱串"), None);
+    }
+
+    // ---- 票 single-instance：单实例守卫、名字字段、动态扫描 ----
+
+    /// 活着（本进程）的假实例信息。
+    fn live_info(id: &str, name: Option<&str>) -> InstanceInfo {
+        InstanceInfo {
+            pid: std::process::id(),
+            id: id.to_owned(),
+            addr: "127.0.0.1:1".parse().unwrap(),
+            token: id.to_owned(),
+            name: name.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn 同一目标文件第二个申请被拒_文案带现有实例的地址() {
+        let dir = std::env::temp_dir().join(format!(
+            "debug-port-discovery-guard-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let first = live_info("first", None);
+        claim(&dir, None, &first).unwrap();
+
+        // 单实例守卫：同目录同一目标文件，第二个活实例申请被拒，报错文案里
+        // 带现有实例的 gui_url 和逃生口提示（票 single-instance 用户故事 1、2）。
+        let error = claim(&dir, None, &live_info("second", None)).unwrap_err();
+        assert!(error.to_string().contains(&first.url()), "{error}");
+        assert!(error.to_string().contains("--instance"), "{error}");
+
+        // 命名实例同一规则：同名目标文件被活实例占着也拒。
+        claim(&dir, Some("lab"), &live_info("lab", Some("lab"))).unwrap();
+        let error = claim(&dir, Some("lab"), &live_info("other", Some("lab"))).unwrap_err();
+        assert!(error.to_string().contains("--instance"), "{error}");
+
+        // 自己（pid 和编号都一样）重新申请不算冲突——收尾重写的场景。
+        claim(&dir, None, &first).unwrap();
+    }
+
+    #[test]
+    fn 命名实例落同名文件_名字进发现内容() {
+        let dir = std::env::temp_dir().join(format!(
+            "debug-port-discovery-named-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = claim(&dir, Some("lab"), &live_info("lab", Some("lab"))).unwrap();
+        assert_eq!(path, instance_path(&dir, Some("lab")));
+        assert!(path.to_string_lossy().ends_with("instance-lab.json"));
+
+        // 名字进了文件内容：读回来还在（连不上报错时要能自述身份）。
+        let info = read_instance(&dir, Some("lab")).unwrap();
+        assert_eq!(info.name.as_deref(), Some("lab"));
+        // 旧文件没有名字字段也能读：缺省按默认实例算。
+        let legacy = serde_json::json!({
+            "pid": std::process::id(),
+            "id": "legacy",
+            "addr": "127.0.0.1:1",
+            "token": "t",
+        });
+        std::fs::write(
+            dir.join("instance.json"),
+            serde_json::to_string(&legacy).unwrap(),
+        )
+        .unwrap();
+        let info = read_instance(&dir, None).unwrap();
+        assert_eq!(info.name, None);
+    }
+
+    #[test]
+    fn 列表动态扫描_没有八个的上限_默认实例排最前() {
+        let dir = std::env::temp_dir().join(format!(
+            "debug-port-discovery-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        // 十二个命名实例全部活着：旧的上限是 8 个槽位，现在不受约束。
+        for index in 0..12 {
+            let name = format!("inst-{index}");
+            write(&dir, Some(&name), &live_info(&name, Some(&name))).unwrap();
+        }
+        write(&dir, None, &live_info("default", None)).unwrap();
+
+        let found = find_alive(&dir);
+        assert_eq!(found.len(), 13, "动态扫描不受旧 8 槽位上限约束");
+        assert_eq!(found[0].name, None, "默认实例（instance.json）排最前");
+        assert!(
+            found[1..].iter().all(|info| info.name.is_some()),
+            "其余是命名实例"
+        );
+
+        // 死实例（收过尸的 pid）不算活着。
+        let dead = InstanceInfo {
+            pid: reaped_pid(),
+            ..live_info("dead", Some("dead"))
+        };
+        write(&dir, Some("dead"), &dead).unwrap();
+        assert_eq!(find_alive(&dir).len(), 13);
+    }
+
+    #[test]
+    fn 实例名字的形状校验() {
+        assert!(validate_name("lab").is_ok());
+        assert!(validate_name("a-b_9").is_ok());
+        assert!(validate_name("").is_err(), "空名字不合法");
+        assert!(validate_name("a/b").is_err(), "路径分隔符不放行");
+        assert!(validate_name("有汉字").is_err());
+        assert!(validate_name(&"x".repeat(65)).is_err(), "超长不放行");
     }
 }

@@ -39,6 +39,7 @@ async fn start_two_serial() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("tab-shell")),
+        instance_name: None,
         settings_path: Some(settings_file("tab-shell")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -635,6 +636,7 @@ async fn after_a_reorder_clear_counters_lands_on_the_session_at_that_position() 
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("tab-shell")),
+        instance_name: None,
         settings_path: Some(settings_file("tab-shell")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -794,6 +796,7 @@ async fn start_with_settings(settings_path: std::path::PathBuf) -> dbg_app::Inst
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("tab-shell")),
+        instance_name: None,
         settings_path: Some(settings_path),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -935,6 +938,7 @@ async fn cli_startup_pages_beat_the_saved_tabs() {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("tab-shell")),
+        instance_name: None,
         settings_path: Some(path),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),

@@ -15,6 +15,7 @@ async fn start(forced: Theme) -> dbg_app::Instance {
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("theme")),
+        instance_name: None,
         settings_path: Some(settings_file("theme")),
         ui: Default::default(),
         pages: Vec::new(),

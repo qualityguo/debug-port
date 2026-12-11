@@ -40,6 +40,7 @@ async fn start() -> Fixture {
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("interface")),
+        instance_name: None,
         settings_path: Some(settings_file("interface")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -314,6 +315,7 @@ async fn the_interface_refuses_to_listen_on_anything_but_ipv4_loopback() {
             listen: listen.parse().unwrap(),
             pages: Vec::new(),
             instance_dir: Some(instance_dir("interface")),
+            instance_name: None,
             settings_path: Some(settings_file("interface")),
             theme: dbg_core::wire::Theme::System,
             ui: Default::default(),
@@ -881,6 +883,7 @@ async fn start_tcp_client_page(host: &str, port: u16) -> (Instance, LocalClient)
     let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("interface-tcp-client")),
+        instance_name: None,
         settings_path: Some(settings_file("interface-tcp-client")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),

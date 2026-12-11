@@ -31,6 +31,7 @@ async fn start_an_instance_in(dir: &std::path::Path) -> (dbg_app::Instance, SshT
     let instance = dbg_app::serve(dbg_app::Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(dir.to_path_buf()),
+        instance_name: None,
         settings_path: Some(dir.join("settings.json")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -235,6 +236,7 @@ async fn send_only_hints_terminal_pages_and_text_sends() {
     let instance = dbg_app::serve(dbg_app::Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(dir.to_path_buf()),
+        instance_name: None,
         settings_path: Some(dir.join("settings.json")),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),
@@ -815,6 +817,7 @@ mod restart {
         });
         Config {
             instance_dir: dir.to_path_buf(),
+            instance_name: None,
             log_dir: dir.to_path_buf(),
             env,
             now,
@@ -851,8 +854,9 @@ mod restart {
                 id: "restarted".to_owned(),
                 addr: "127.0.0.1:1".parse().unwrap(),
                 token: "t".to_owned(),
+                name: None,
             };
-            dbg_app::discovery::write(&listing, &info).unwrap();
+            dbg_app::discovery::write(&listing, None, &info).unwrap();
             launch(command, log_path)
         });
         (launch, calls)

@@ -35,6 +35,7 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
     serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("record-files")),
+        instance_name: None,
         settings_path: Some(settings_path),
         theme: dbg_core::wire::Theme::System,
         ui: Default::default(),

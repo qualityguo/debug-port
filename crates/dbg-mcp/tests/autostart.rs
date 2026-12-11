@@ -88,6 +88,7 @@ fn config(dir: &Path, launch: LaunchFn, env: EnvFn) -> Config {
     let sleep_time = time;
     Config {
         instance_dir: dir.to_path_buf(),
+        instance_name: None,
         log_dir: dir.to_path_buf(),
         env,
         now,
@@ -103,8 +104,9 @@ fn put_live_instance(dir: &Path, id: &str) {
         id: id.to_owned(),
         addr: "127.0.0.1:1".parse().unwrap(),
         token: "t".to_owned(),
+        name: None,
     };
-    dbg_app::discovery::write(dir, &info).unwrap();
+    dbg_app::discovery::write(dir, None, &info).unwrap();
 }
 
 /// 把文件的修改时间改成指定的时刻。
@@ -157,7 +159,7 @@ fn 第四步_拉起锁被占_返回不拉起() {
     let (launch, calls) = fake_launcher();
     let config = config(&dir, launch, env_from(&[("DISPLAY", ":0")]));
     // 别的进程刚拿走锁。
-    assert!(autostart::acquire_lock(&dir, (config.now)()));
+    assert!(autostart::acquire_lock(&dir, None, (config.now)()));
     let outcome = autostart::maybe_autostart(&config);
     assert_eq!(outcome, Outcome::LockBusy);
     assert!(calls.lock().unwrap().is_empty());
@@ -217,9 +219,9 @@ fn 自定义命令设了_按它拉起() {
 fn 锁权限是0600() {
     let dir = temp_dir("lock-perms");
     let config = config(&dir, fake_launcher().0, empty_env());
-    assert!(autostart::acquire_lock(&dir, (config.now)()));
+    assert!(autostart::acquire_lock(&dir, None, (config.now)()));
     use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(autostart::lock_path(&dir))
+    let mode = std::fs::metadata(autostart::lock_path(&dir, None))
         .unwrap()
         .permissions()
         .mode();
@@ -230,8 +232,8 @@ fn 锁权限是0600() {
 fn 锁内容写进程号() {
     let dir = temp_dir("lock-pid");
     let config = config(&dir, fake_launcher().0, empty_env());
-    assert!(autostart::acquire_lock(&dir, (config.now)()));
-    let content = std::fs::read_to_string(autostart::lock_path(&dir)).unwrap();
+    assert!(autostart::acquire_lock(&dir, None, (config.now)()));
+    let content = std::fs::read_to_string(autostart::lock_path(&dir, None)).unwrap();
     assert_eq!(content.trim(), std::process::id().to_string());
 }
 
@@ -240,17 +242,17 @@ fn 释放锁校验归属_别人的锁不删() {
     let dir = temp_dir("lock-own");
     let config = config(&dir, fake_launcher().0, empty_env());
     // 写一个不是本进程的锁。
-    std::fs::write(autostart::lock_path(&dir), "1\n").unwrap();
+    std::fs::write(autostart::lock_path(&dir, None), "1\n").unwrap();
     assert!(
-        !autostart::release_lock(&dir),
+        !autostart::release_lock(&dir, None),
         "不是自己的锁，不该删也不该报成功"
     );
-    assert!(autostart::lock_path(&dir).exists(), "别人的锁还该在");
+    assert!(autostart::lock_path(&dir, None).exists(), "别人的锁还该在");
     // 别人的锁拿不开（被占），拿掉它再拿：这次是自己的。
-    std::fs::remove_file(autostart::lock_path(&dir)).unwrap();
-    assert!(autostart::acquire_lock(&dir, (config.now)()));
-    assert!(autostart::release_lock(&dir));
-    assert!(!autostart::lock_path(&dir).exists());
+    std::fs::remove_file(autostart::lock_path(&dir, None)).unwrap();
+    assert!(autostart::acquire_lock(&dir, None, (config.now)()));
+    assert!(autostart::release_lock(&dir, None));
+    assert!(!autostart::lock_path(&dir, None).exists());
 }
 
 #[test]
@@ -263,14 +265,15 @@ fn 陈旧锁二十秒后接管_新鲜锁不动() {
     let clock_time = time.clone();
     let now: NowFn = Arc::new(move || *clock_time.read().unwrap());
     // 时间此刻拿的锁就是「现在」的参照。
-    std::fs::write(autostart::lock_path(&dir), "1\n").unwrap();
+    std::fs::write(autostart::lock_path(&dir, None), "1\n").unwrap();
     let stale_time = std::time::UNIX_EPOCH
         + std::time::Duration::from_secs_f64(start - autostart::LOCK_STALE_SECONDS - 1.0);
-    set_mtime(&autostart::lock_path(&dir), stale_time);
+    set_mtime(&autostart::lock_path(&dir, None), stale_time);
     let (launch, calls) = fake_launcher();
     let sleep_time = time;
     let stale_config = Config {
         instance_dir: dir.clone(),
+        instance_name: None,
         log_dir: dir.clone(),
         env: env_from(&[("DISPLAY", ":0")]),
         now,
@@ -287,12 +290,12 @@ fn 陈旧锁二十秒后接管_新鲜锁不动() {
     assert_eq!(calls.lock().unwrap().len(), 1);
     // 等完就绪（这里实例一直没出现，虚拟时钟下零等待）锁已释放：
     // 锁的归属、内容在 acquire/release 的测试里单独验。
-    assert!(!autostart::lock_path(&dir).exists());
+    assert!(!autostart::lock_path(&dir, None).exists());
 
     // 新鲜的锁（刚拿走）：别人不该动它。
     let dir2 = temp_dir("lock-fresh");
     let fresh = config(&dir2, fake_launcher().0, env_from(&[("DISPLAY", ":0")]));
-    assert!(autostart::acquire_lock(&dir2, (fresh.now)()));
+    assert!(autostart::acquire_lock(&dir2, None, (fresh.now)()));
     assert_eq!(autostart::maybe_autostart(&fresh), Outcome::LockBusy);
 }
 
@@ -369,6 +372,7 @@ fn 拉起成功后等就绪_锁被释放() {
     let (launch, _calls) = fake_launcher();
     let config = Config {
         instance_dir: dir.clone(),
+        instance_name: None,
         log_dir: dir.clone(),
         env: env_from(&[("DISPLAY", ":0")]),
         now,
@@ -380,7 +384,7 @@ fn 拉起成功后等就绪_锁被释放() {
         Outcome::Launched { .. }
     ));
     assert!(
-        !autostart::lock_path(&dir).exists(),
+        !autostart::lock_path(&dir, None).exists(),
         "等完就绪该释放锁（自己的锁）"
     );
 }

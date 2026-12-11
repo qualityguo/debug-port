@@ -234,7 +234,7 @@ pub fn core_gone() -> Response {
     response
 }
 
-/// `recv` 失败的两条出路（票 03 的枚举适配器）：连接层失败值得重绑重试，
+/// `recv` 失败的两条出路（票 03 的枚举适配器）：连接层失败意味着实例没了，
 /// 业务失败是核心的正常回答，重试无意义。
 #[derive(Debug, Clone, PartialEq)]
 pub enum RecvError {

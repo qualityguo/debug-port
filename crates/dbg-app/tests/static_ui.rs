@@ -11,6 +11,7 @@ async fn start(ui: UiAssets) -> dbg_app::Instance {
         listen: "127.0.0.1:0".parse().unwrap(),
         pages: Vec::new(),
         instance_dir: Some(instance_dir("static-ui")),
+        instance_name: None,
         settings_path: Some(settings_file("static-ui")),
         theme: dbg_core::wire::Theme::System,
         ui,
