@@ -359,6 +359,31 @@ async fn ai_send_pends_until_approved_and_human_writes_pass() {
     fixture.instance.shutdown().await;
 }
 
+/// 空写直接拒（不进审批流）：text / hex 都空（或都缺）的 send 报错，不弹框、
+/// 板子没字节——空标签进了白名单还会让后续空写静默放行，堵在源头。
+#[tokio::test]
+async fn empty_send_is_rejected_without_approval() {
+    let fixture = start().await;
+
+    for (label, params) in [
+        ("none", json!({ "page": "gui:0" })),
+        ("empty-text", json!({ "page": "gui:0", "text": "" })),
+        (
+            "blank-both",
+            json!({ "page": "gui:0", "text": "  ", "hex": "  " }),
+        ),
+    ] {
+        let answer = call_err(&fixture.client().await, "send", params).await;
+        assert!(
+            answer.contains("send 的内容是空的"),
+            "指路文案没提空写：{answer}"
+        );
+    }
+    fixture.assert_board_quiet().await;
+
+    fixture.instance.shutdown().await;
+}
+
 /// 验收第 1 条的后半（拒绝收指路文案）与三选的「放行一次只放当前条」：
 /// 拒绝后 AI 的 send 报错、文案指路，板子没收到字节；同类命令再发还得再批
 /// （allow-once 没进白名单）。

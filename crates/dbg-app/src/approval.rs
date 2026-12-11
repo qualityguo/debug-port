@@ -23,26 +23,63 @@ fn classify(params: &SendParams) -> (String, bool) {
 
 /// 写的归类标签：同类豁免（「本会话此类免问」）按它记账。终端页的文本命令按
 /// 首词归（`ls -la` 和 `ls /` 是一类）；其余（文本帧、hex 帧）按整段原文归——
-/// 帧是字节不是 shell 语法，整段相同才算同类，保守不放。
+/// 帧是字节不是 shell 语法，整段相同才算同类，保守不放。纯控制字符/空白
+/// （比如单发一个回车）切不出首词，退回可视化原文归类——标签永不为空，
+/// 「」类这种空标签进不了白名单的账。
 pub fn write_class(params: &SendParams, is_terminal: bool) -> String {
     let (display, is_hex) = classify(params);
     if is_hex {
         return display;
     }
     if is_terminal {
-        display
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned()
+        match display.split_whitespace().next() {
+            Some(word) => word.to_owned(),
+            None if !display.is_empty() => visible_text(&display),
+            None => String::new(),
+        }
     } else {
-        display.trim().to_owned()
+        let trimmed = display.trim();
+        if trimmed.is_empty() && !display.is_empty() {
+            visible_text(&display)
+        } else {
+            trimmed.to_owned()
+        }
     }
 }
 
-/// 框上显示的原文：文本原样；hex 是带空格的 HEX 展示（解析失败退回原串）。
+/// 控制字符按转义序列原样显示（审批框展示与归类兜底共用）：`\r` / `\n` / `\t`
+/// 就写成字面的 `\r` / `\n` / `\t`，其余控制符转 `\u{XX}` 字面——原文框里
+/// 不再出现「看不见的空框」，AI 写了什么回车换行人一眼读得出来。
+pub fn visible_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' && chars.peek() == Some(&'\n') {
+            chars.next();
+            out.push_str("\\r\\n");
+        } else if c == '\r' {
+            out.push_str("\\r");
+        } else if c == '\n' {
+            out.push_str("\\n");
+        } else if c == '\t' {
+            out.push_str("\\t");
+        } else if c.is_control() {
+            out.push_str(&format!("\\u{{{:02X}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// 框上显示的原文：文本过 [`visible_text`]（控制字符现形）；hex 是带空格的
+/// HEX 展示（解析失败退回原串）。
 pub fn write_display(params: &SendParams) -> (String, bool) {
-    classify(params)
+    let (display, is_hex) = classify(params);
+    if is_hex {
+        return (display, true);
+    }
+    (visible_text(&display), false)
 }
 
 /// 黑名单荧光笔：命中的给一句警示文案，没命中给 None。只认文本命令——帧是
@@ -117,6 +154,23 @@ mod tests {
     fn terminal_text_classes_by_first_word() {
         let params = text_params("  ls -la ");
         assert_eq!(write_class(&params, true), "ls");
+    }
+
+    #[test]
+    fn display_makes_control_chars_visible() {
+        // 单发一个回车：框上不再是看不见的空框，「」类的空标签也没了。
+        assert_eq!(visible_text("ls\r"), "ls\\r");
+        assert_eq!(visible_text("\r\n"), "\\r\\n");
+        assert_eq!(visible_text("\t"), "\\t");
+        assert_eq!(visible_text("\u{1b}[2J"), "\\u{1B}[2J");
+        assert_eq!(visible_text("uname -a"), "uname -a");
+        let enter = text_params("\r");
+        assert_eq!(write_display(&enter), ("\\r".to_owned(), false));
+        assert_eq!(write_class(&enter, true), "\\r");
+        // 命令带回车（一条 send 的正常形态）：归类仍按首词，转义不并进类。
+        let command = text_params("ls\r");
+        assert_eq!(write_display(&command), ("ls\\r".to_owned(), false));
+        assert_eq!(write_class(&command, true), "ls");
     }
 
     #[test]
