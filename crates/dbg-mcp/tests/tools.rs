@@ -39,6 +39,9 @@ async fn start_an_instance_in(dir: &std::path::Path) -> (dbg_app::Instance, SshT
     .await
     .unwrap();
     board.wait_for_shell().await;
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这些夹具不测
+    // 审批，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
     (instance, board)
 }
 
@@ -216,8 +219,10 @@ async fn send_hints_to_split_compound_commands_on_terminal_pages() {
     instance.shutdown().await;
 }
 
-/// 票 01：hint 只对终端页的文本发送——普通文本、hex 发送、收发页都不提示
-/// （收发页不是 shell，`&&`/`;` 是普通数据；hex 是字节不是命令行）。
+/// 票 ai-operation-modes/02：hint 只对终端页的文本发送的拆分约束——普通文本、
+/// hex 发送、收发页都不给拆分 hint（收发页不是 shell，`&&`/`;` 是普通数据；
+/// hex 是字节不是命令行）。缺 intent 的非致命提示（同票）不分页面、不分
+/// text/hex，这几条都不带 intent，所以都有意图 hint——断言按此更新。
 #[tokio::test]
 async fn send_only_hints_terminal_pages_and_text_sends() {
     // gui:0 终端页（SSH 假调试机）+ gui:1 收发页（TCP client 对着本地监听，
@@ -244,6 +249,9 @@ async fn send_only_hints_terminal_pages_and_text_sends() {
     .await
     .unwrap();
     board.wait_for_shell().await;
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这条测的是拆分
+    // hint 的面，不测审批，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
     let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
 
     // 等收发页握手完成：连上才有得发。
@@ -260,7 +268,7 @@ async fn send_only_hints_terminal_pages_and_text_sends() {
     }
     assert!(connected, "收发页该连上本地监听");
 
-    // 终端页普通文本：无 hint。
+    // 终端页普通文本：只有意图 hint，没有拆分 hint。
     let sent = call(
         &client,
         "send",
@@ -268,15 +276,18 @@ async fn send_only_hints_terminal_pages_and_text_sends() {
     )
     .await
     .unwrap();
-    assert!(sent.get("hint").is_none(), "{sent}");
+    let hint = sent["hint"].as_str().expect("缺 intent 该有非致命提示");
+    assert!(hint.contains("意图"), "{sent}");
+    assert!(!hint.contains("拆成多条发送"), "{sent}");
 
-    // 终端页 hex 发送：无 hint。
+    // 终端页 hex 发送：同样只有意图 hint。
     let sent = call(&client, "send", json!({ "conn_id": "gui:0", "hex": "03" }))
         .await
         .unwrap();
-    assert!(sent.get("hint").is_none(), "{sent}");
+    let hint = sent["hint"].as_str().expect("缺 intent 该有非致命提示");
+    assert!(hint.contains("意图"), "{sent}");
 
-    // 收发页发含 && 的文本：无 hint。
+    // 收发页发含 && 的文本：只有意图 hint——拆分 hint 不出终端页。
     let sent = call(
         &client,
         "send",
@@ -284,7 +295,101 @@ async fn send_only_hints_terminal_pages_and_text_sends() {
     )
     .await
     .unwrap();
+    let hint = sent["hint"].as_str().expect("缺 intent 该有非致命提示");
+    assert!(hint.contains("意图"), "{sent}");
+    assert!(!hint.contains("拆成多条发送"), "{sent}");
+
+    client.close().await.unwrap();
+    instance.shutdown().await;
+}
+
+/// 票 ai-operation-modes/02 的行为半边：缺 `intent` 的 `send` 返回值附非致命
+/// 提示（不拒绝、内容照常到调试机），带 `intent` 就不提示——与拆分 hint 同一
+/// 模式，两者都缺时合成一条。
+#[tokio::test]
+async fn send_hints_a_missing_intent_and_stays_quiet_when_it_is_declared() {
+    let dir = instance_dir();
+    let (instance, board) = start_an_instance_in(&dir).await;
+    let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
+
+    // 缺 intent：带意图 hint；字节照常到调试机——非致命，不拦不改。
+    let sent = call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:0", "text": "ls", "append_newline": true }),
+    )
+    .await
+    .unwrap();
+    let hint = sent["hint"].as_str().expect("缺 intent 该有非致命提示");
+    assert!(hint.contains("意图"), "{sent}");
+    assert_eq!(sent["sent"], 3);
+    assert_eq!(board.received(3).await, b"ls\r");
+
+    // 带 intent：没有 hint。
+    let sent = call(
+        &client,
+        "send",
+        json!({
+            "conn_id": "gui:0",
+            "text": "pwd",
+            "append_newline": true,
+            "intent": "确认当前目录",
+        }),
+    )
+    .await
+    .unwrap();
     assert!(sent.get("hint").is_none(), "{sent}");
+    assert_eq!(sent["sent"], 4);
+    // 板子的 received 从头累计（tools.rs 同款口径）：含上一条的 "ls\r"。
+    assert_eq!(board.received(7).await, b"ls\rpwd\r");
+
+    client.close().await.unwrap();
+    instance.shutdown().await;
+}
+
+/// 票 ai-operation-modes/02：缺 intent 的提示与拆分 hint 合成一条（都非致命）。
+#[tokio::test]
+async fn missing_intent_hint_combines_with_the_split_hint() {
+    let dir = instance_dir();
+    let (instance, _board) = start_an_instance_in(&dir).await;
+    let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
+
+    let sent = call(
+        &client,
+        "send",
+        json!({ "conn_id": "gui:0", "text": "make && make install", "append_newline": true }),
+    )
+    .await
+    .unwrap();
+    let hint = sent["hint"].as_str().unwrap();
+    assert!(hint.contains("意图"), "{sent}");
+    assert!(hint.contains("拆成多条发送"), "{sent}");
+
+    client.close().await.unwrap();
+    instance.shutdown().await;
+}
+
+/// 票 ai-operation-modes/02：说明半边——send/send_and_wait 的说明立「开始新
+/// 动作前申报 intent」的规矩；send_and_wait 同样收 intent（事件半边在 dbg-app
+/// 的 ai_intent 测过透传，这里只看说明与缺省不报错）。
+#[tokio::test]
+async fn send_docs_state_the_intent_rule() {
+    let dir = instance_dir();
+    let (instance, _board) = start_an_instance_in(&dir).await;
+    let mut client = mcp_client(DebugPortMcp::connect(&dir).await.unwrap()).await;
+
+    let tools = client.list_all_tools().await.unwrap();
+    for name in ["send", "send_and_wait"] {
+        let doc = tools
+            .iter()
+            .find(|tool| tool.name.as_ref() == name)
+            .unwrap_or_else(|| panic!("{name} 该在工具列表里"))
+            .description
+            .as_deref()
+            .expect("工具都有说明")
+            .to_owned();
+        assert!(doc.contains("intent"), "{name} 的说明没立意图规矩：{doc}");
+    }
 
     client.close().await.unwrap();
     instance.shutdown().await;

@@ -7,15 +7,17 @@ use std::sync::OnceLock;
 
 use dbg_core::settings::{Input, Net, Protocol, Settings, Tabs, Terminal, Window};
 use dbg_core::wire::{
-    AddressesResult, AiWriteAllowedResult, ClearCountersParams, ClearCountersResult,
-    ClearScreenParams, ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams,
-    CoreEvent, DirEntry, DisconnectClientParams, DisconnectClientResult, ListDirParams,
-    ListDirResult, LogParams, LogResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState,
-    PagesResult, ReadAtParams, ReadAtResult, RecordKind, RecordParams, RecordResult, RecvParams,
-    RecvResult, ReorderPagesParams, ReorderPagesResult, Request, Response, ScreenParams,
-    ScreenResult, SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult,
-    SerialPortInfo, SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams,
-    SetTermSizeParams, SetTermSizeResult, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
+    AddressesResult, AiWriteAllowedResult, ApprovalChoice, ClearCountersParams,
+    ClearCountersResult, ClearExemptionsParams, ClearExemptionsResult, ClearScreenParams,
+    ClearScreenResult, ClosePageParams, ClosePageResult, ConnectParams, CoreEvent, DirEntry,
+    DisconnectClientParams, DisconnectClientResult, ExemptionsResult, ListDirParams, ListDirResult,
+    LogParams, LogResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState, PagesResult,
+    PendingApprovalInfo, PendingApprovalsResult, ReadAtParams, ReadAtResult, RecordKind,
+    RecordParams, RecordResult, RecvParams, RecvResult, ReorderPagesParams, ReorderPagesResult,
+    Request, ResolveApprovalParams, ResolveApprovalResult, Response, ScreenParams, ScreenResult,
+    SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo,
+    SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams,
+    SetTermSizeResult, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
     UpdateOptionsResult,
 };
 use ts_rs::TS;
@@ -118,6 +120,14 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<SetSettingsParams>(generated("SetSettingsParams"));
     check::<SetAiWriteAllowedParams>(generated("SetAiWriteAllowedParams"));
     check::<AiWriteAllowedResult>(generated("AiWriteAllowedResult"));
+    check::<PendingApprovalInfo>(generated("PendingApprovalInfo"));
+    check::<PendingApprovalsResult>(generated("PendingApprovalsResult"));
+    check::<ApprovalChoice>(generated("ApprovalChoice"));
+    check::<ResolveApprovalParams>(generated("ResolveApprovalParams"));
+    check::<ResolveApprovalResult>(generated("ResolveApprovalResult"));
+    check::<ExemptionsResult>(generated("ExemptionsResult"));
+    check::<ClearExemptionsParams>(generated("ClearExemptionsParams"));
+    check::<ClearExemptionsResult>(generated("ClearExemptionsResult"));
     check::<Theme>(generated("Theme"));
     check::<ThemeResult>(generated("ThemeResult"));
     check::<serde_json::Value>(json_value_path());

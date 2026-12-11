@@ -63,7 +63,7 @@ async fn start() -> Fixture {
 
 /// 起一个页面配置自给的实例。
 async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
-    serve(Options {
+    let instance = serve(Options {
         listen: "127.0.0.1:0".parse().unwrap(),
         instance_dir: Some(instance_dir("page-session")),
         settings_path: Some(settings_file("page-session")),
@@ -72,12 +72,19 @@ async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {
         pages,
     })
     .await
-    .unwrap()
+    .unwrap();
+    // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具不测
+    // 审批，挂一个自动批准人替界面点框。
+    dbg_app::testutil::auto_approve(&instance).await;
+    instance
 }
 
 impl Fixture {
     /// 照 MCP 服务的方式连上去。回来时核心已经知道这个外壳连上了。
     async fn client(&self) -> LocalClient {
+        // 审批门（票 ai-operation-modes/01）之后 AI 的写默认必问：这份夹具
+        // 不测审批，挂一个自动批准人替界面点框。
+        dbg_app::testutil::auto_approve(&self.instance).await;
         let client = LocalClient::connect(self.instance.addr(), self.instance.token())
             .await
             .unwrap();
@@ -428,6 +435,7 @@ async fn connect_switches_devices_disconnecting_the_old_connection_first() {
         text: Some("to new board".into()),
         hex: None,
         append_newline: false,
+        intent: None,
     };
     call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
     assert_eq!(second.read(12, WAIT).await.unwrap(), b"to new board");
@@ -468,6 +476,7 @@ async fn connect_switches_a_terminal_page_between_serial_and_ssh_with_credential
         text: Some("ls".into()),
         hex: None,
         append_newline: false,
+        intent: None,
     };
     call(&client, "send", serde_json::to_value(&page_input).unwrap()).await;
     assert_eq!(fixture.ssh_board.received(2).await, b"ls");
@@ -1478,6 +1487,8 @@ fn event_text(event: CoreEvent) -> String {
         CoreEvent::AiInput { .. } => String::new(),
         // 「AI 写」开关事件（票 ai-input-visibility/04）也不是日志。
         CoreEvent::AiWriteChanged { .. } => String::new(),
+        // 审批门（票 ai-operation-modes/01）的事件不进日志：跳过。
+        CoreEvent::ApprovalPending { .. } | CoreEvent::ApprovalResolved { .. } => String::new(),
     }
 }
 
@@ -2143,12 +2154,18 @@ async fn the_display_log_pushes_two_million_characters_without_repeats_or_gaps()
     assert_eq!(page.rx_count, bytes.len() as u64);
 
     // 收事件直到安静下来：这期间日志一路裁剪，推送不许重复、不许跳字。
+    // 安静窗只对「已收满预期量」有效：2.5MB 合并成一条巨型事件时，串行写
+    // 各外壳加单线程 runtime 上的交付可能超过 1.5 秒，提前关窗会把在途的
+    // 推送误判成「没人推」。
     let mut concat = String::new();
     let mut seqs = Vec::new();
     loop {
-        let Some(CoreEvent::PageLog { seq, text, .. }) =
-            event_within(&mut ui, Duration::from_millis(1500)).await
-        else {
+        let quiet = if concat.len() >= expected.len() {
+            Duration::from_millis(1500)
+        } else {
+            WAIT
+        };
+        let Some(CoreEvent::PageLog { seq, text, .. }) = event_within(&mut ui, quiet).await else {
             break;
         };
         seqs.push(seq);

@@ -565,10 +565,19 @@ pub struct PageSession {
     selected_path: Option<String>,
     /// 终端页开着的记录。收发页的记录在 [`SendReceiveState`] 里（接收/发送路径都要写）。
     terminal_record: Option<TerminalRecord>,
-    /// 攒着没广播的 AI 输入原文（票 02）：AI 的 send 真写到连接上了才记，核心
+    /// 攒着没广播的 AI 输入（票 02）：AI 的 send 真写到连接上了才记，核心
     /// 在回答 send 之前取走广播 [`CoreEvent::AiInput`]。人的写、hex 发送（没有
-    /// 原文）、没发出去的（`sent == 0`）都不记。
-    pending_ai_input: Option<String>,
+    /// 原文）、没发出去的（`sent == 0`）都不记。意图（票 ai-operation-modes/02）
+    /// 跟着原文一起攒：核心只透传，不解析。
+    pending_ai_input: Option<PendingAiInput>,
+}
+
+/// 攒着的 AI 输入：原文必带（没有原文根本不记），意图可缺（票 ai-operation-modes/02）。
+/// 核心在回答 send 之前取走广播（`take_ai_input`），crate 内可见。
+#[derive(Debug)]
+pub(crate) struct PendingAiInput {
+    pub text: String,
+    pub intent: Option<String>,
 }
 
 impl PageSession {
@@ -591,6 +600,12 @@ impl PageSession {
 
     pub fn key(&self) -> PageKey {
         self.key
+    }
+
+    /// 这是不是终端页（审批门的归类口径）：终端页的文本按命令归（首词），
+    /// 其余按帧整段归。
+    pub fn is_terminal(&self) -> bool {
+        !matches!(&self.kind, PageKind::SendReceive { .. })
     }
 
     pub fn title(&self) -> &str {
@@ -969,8 +984,8 @@ impl PageSession {
         std::mem::take(&mut self.screen_cleared)
     }
 
-    /// 取走攒着的 AI 输入原文：核心在回答 send 之前广播 [`CoreEvent::AiInput`]。
-    pub fn take_ai_input(&mut self) -> Option<String> {
+    /// 取走攒着的 AI 输入：核心在回答 send 之前广播 [`CoreEvent::AiInput`]。
+    pub fn take_ai_input(&mut self) -> Option<PendingAiInput> {
         self.pending_ai_input.take()
     }
 
@@ -1021,7 +1036,7 @@ impl PageSession {
         }
         // AI 的 send 真发出去才记（`sent == 0` 是没有收件人或写失败，没落页）。
         if sent > 0 {
-            self.note_ai_input(source, params.text.as_deref());
+            self.note_ai_input(source, params.text.as_deref(), params.intent.as_deref());
         }
         Ok(json!(SendResult {
             sent,
@@ -1059,7 +1074,7 @@ impl PageSession {
         // AI 键入的原文记账（`note_ai_input`，票 02）；hex 没有原文不记。开着记录
         // 时同一拍把 `[AI] ` 前缀段写进记录文件（票 06）：走日志文件的独立写行，
         // 不进清洗器的字节输入，scrub 状态机照常吃回显，两边互不干扰。
-        self.note_ai_input(source, params.text.as_deref());
+        self.note_ai_input(source, params.text.as_deref(), params.intent.as_deref());
         Ok(json!(SendResult {
             sent,
             note: "字节已按键盘输入写入连接".to_owned(),
@@ -1070,11 +1085,15 @@ impl PageSession {
     /// 在回答 send 之前取走广播 `ai_input`。hex 发送没有原文、人的 send 不是 AI——
     /// 都不记。收发页 `send` 与终端页 `send_terminal` 两处发送路径共用的记账形状
     /// （评审修复收拢于此）；收发页没有终端记录，前缀段那半边在那里自然空过。
-    fn note_ai_input(&mut self, source: WriteSource, text: Option<&str>) {
+    /// 意图（票 ai-operation-modes/02）跟着原文一起攒，核心只透传。
+    fn note_ai_input(&mut self, source: WriteSource, text: Option<&str>, intent: Option<&str>) {
         if source == WriteSource::Ai
             && let Some(text) = text
         {
-            self.pending_ai_input = Some(text.to_owned());
+            self.pending_ai_input = Some(PendingAiInput {
+                text: text.to_owned(),
+                intent: intent.map(str::to_owned),
+            });
             self.write_ai_record_segment(text);
         }
     }

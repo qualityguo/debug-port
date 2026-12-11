@@ -43,6 +43,12 @@ pub enum CoreEvent {
         page: PageId,
         /// AI 发送的原文。
         text: String,
+        /// AI 申报的意图（票 ai-operation-modes/02）：send 的 `intent` 原样透传，
+        /// 自由文本。缺省不带这个字段（`skip_serializing_if`）——无意图的事件
+        /// 与旧形状一模一样。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        intent: Option<String>,
     },
     /// 全局「AI 写」开关变了（票 ai-input-visibility/04）：屏蔽、解除都推给
     /// 所有外壳，界面的状态栏按钮照它就地翻（票 05）。开关存核心、不落盘，
@@ -50,5 +56,21 @@ pub enum CoreEvent {
     AiWriteChanged {
         /// 现在还允不允许 AI 写。
         allowed: bool,
+    },
+    /// AI 的写被审批门挂起（票 ai-operation-modes/01）：单据信息原样带在
+    /// `info` 里（与 `list_pending_approvals` 的单据同一形状 [`PendingApprovalInfo`]）。
+    /// 批准前不落板。所有外壳都收到，界面拿它弹审批框。
+    ApprovalPending {
+        info: super::methods::PendingApprovalInfo,
+    },
+    /// 一张审批单有了结果（票 01）：人批了、拒了、超时视同拒绝、总闸压过
+    /// 待批，都从这条广播。界面拿它收起对应的审批框；MCP 那头的结果走它
+    /// 自己 `send` 调用的回答（错误文案里带原因）。
+    ApprovalResolved {
+        /// 对应 `approval_pending` 的单号。
+        #[ts(type = "number")]
+        request: u64,
+        /// 批准（真落板了）还是没批（拒/超时/总闸）。
+        approved: bool,
     },
 }
