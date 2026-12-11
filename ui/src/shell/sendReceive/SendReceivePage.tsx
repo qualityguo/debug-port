@@ -366,10 +366,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // ---- 页面状态读回（票 25）：核心的发送框被别人（AI）写了，界面的框跟着走。 ----
   useEffect(() => {
     const next = receiveSendText(echoRef.current, page.send_text)
-    echoRef.current = next
-    if (next.box !== sendTextRef.current) {
-      setSendBox(next.box)
+    if (next === echoRef.current) {
+      // 自家同步在路上或自家回声：不跟。注意不能拿 next.box 回写输入框——
+      // 被忽略时 next 是旧观察（box 可能还是打字前的值），回写会把刚敲的字清掉。
+      return
     }
+    echoRef.current = next
+    setSendBox(next.box)
   }, [page.send_text, setSendBox])
 
   // ---- 设置：启动读一次播种表单，改了写回 set_settings（历史类记忆的通路） ----
