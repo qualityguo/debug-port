@@ -136,7 +136,7 @@ test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，
           const slot = '.page-slot:not([hidden])'
           const area = document.querySelector(`${slot} .send-area`)
           const text = document.querySelector(`${slot} .send-text`)
-          const row = document.querySelector(`${slot} .options-row`)
+          const row = document.querySelector(`${slot} .send-area .options-row`)
           if (area === null || text === null || row === null) return Number.NaN
           const areaBox = area.getBoundingClientRect()
           const textBox = text.getBoundingClientRect()

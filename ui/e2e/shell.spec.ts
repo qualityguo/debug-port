@@ -64,6 +64,8 @@ test.describe('冒烟：退出入口', () => {
     // 开壳是连着的，退出入口在状态栏右端。
     await expect(shell.page.locator('.status')).toHaveText('已连接')
     await shell.page.locator('.exit').click()
+    // 退出先确认（ui-polish2/02）：确认框里点「退出」才真的走。
+    await shell.page.locator('.confirm-yes').click()
     // 三态文案沿用 M0 语义：核心收尾退出，连接断开，外壳如实显示。
     await expect(shell.page.locator('.status')).toHaveText(
       '和核心的连接断了。重新启动 debug-port，再刷新这一页。',

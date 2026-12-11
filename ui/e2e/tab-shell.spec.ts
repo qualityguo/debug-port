@@ -288,6 +288,11 @@ test.describe('加号菜单钳制在视口内（验收修复：原先落在静�
     const menu = page.locator('.tab-menu')
     await expect(menu).toBeVisible()
 
+    // 弹出有微过渡（ui-polish2/04，100ms 淡入加下落）：等动画播完再量几何，
+    // 否则 boundingBox 量到的是还在下落半路的菜单位置。
+    await page.evaluate(() =>
+      Promise.all(Array.from(document.getAnimations()).map((a) => a.finished.catch(() => {}))),
+    )
     const box = await menu.boundingBox()
     expect(box).not.toBeNull()
     const viewport = page.viewportSize()

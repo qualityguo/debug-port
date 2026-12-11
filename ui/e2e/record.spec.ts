@@ -7,7 +7,7 @@
 // 目录导航的点击路线在场景 1 里单独钉。
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
 import { test, type Shell } from './harness'
@@ -48,29 +48,36 @@ async function connectSerial(page: Page, device: string) {
 }
 
 test.describe('文件选择对话框', () => {
-  test.use({ startup: { kind: 'send-receive' } })
+  // 置灰语义（票 ui-availability/02）：操作区要连接开着才能动，所以给一块
+  // PTY 板子先连上——文件对话框是操作区的动作。
+  test.use({ startup: { kind: 'send-receive-pty' } })
 
   test('文件选择对话框：列目录（list_dir 从家目录开始）、上级、进入目录的导航、取消', async ({
     shell,
   }) => {
-    const { page } = shell
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
     await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
 
     // 勾「文件数据源」打开对话框（对话框是两种用途共用的一个组件）。
     await vis(page, '.opt-send-file').click()
     const dialog = vis(page, '.file-dialog')
     await expect(dialog).toBeVisible()
 
-    // 不给路径就从家目录开始（list_dir 的约定）：列出了条目，当前目录是家目录。
-    await expect(dialog.locator('.file-dialog-path')).toHaveText(homedir())
+    // 不给路径就从家目录开始（list_dir 的约定；夹具把实例的家目录指到小
+    // 目录，不碰真用户的家）：列出了条目，当前目录是家目录。
+    await expect(dialog.locator('.file-dialog-path')).toHaveText(shell.home)
     const entries = dialog.locator('.file-dialog-list button')
     await expect(entries.first()).toBeVisible()
 
     // 上级：到家目录的父目录；再点家目录同名条目进回来。
     await dialog.locator('.file-dialog-up').click()
-    await expect(dialog.locator('.file-dialog-path')).toHaveText(join(homedir(), '..'))
-    await entries.filter({ hasText: basename(homedir()) }).first().click()
-    await expect(dialog.locator('.file-dialog-path')).toHaveText(homedir())
+    await expect(dialog.locator('.file-dialog-path')).toHaveText(join(shell.home, '..'))
+    await entries.filter({ hasText: basename(shell.home) }).first().click()
+    await expect(dialog.locator('.file-dialog-path')).toHaveText(shell.home)
 
     // 取消：对话框收起，勾选弹回（什么都没选）。
     await dialog.locator('.file-dialog-cancel').click()
@@ -80,13 +87,18 @@ test.describe('文件选择对话框', () => {
 })
 
 test.describe('记录类型选择', () => {
-  test.use({ startup: { kind: 'send-receive' } })
+  // 同上：操作区在连接开着时才可用（票 ui-availability/02）。
+  test.use({ startup: { kind: 'send-receive-pty' } })
 
   test('记录类型选择照旧版：勾选「记录」后弹类型选择（两个按钮：数据文件/日志文件），选完进对话框挑位置', async ({
     shell,
   }) => {
-    const { page } = shell
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
     await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
 
     await withFiles({}, async (dir) => {
       // 勾「记录」：先弹类型选择，两个按钮（旧版 send_receive.py 的弹窗语义）。
@@ -322,13 +334,18 @@ test.describe('暂停期间的记录', () => {
 })
 
 test.describe('路径保留', () => {
-  test.use({ startup: { kind: 'send-receive' } })
+  // 同上：选路径是操作区的动作，连接开着才能点（票 ui-availability/02）。
+  test.use({ startup: { kind: 'send-receive-pty' } })
 
   test('路径保留：记录文件路径与数据源路径刷新网页后还在（核心 selected_path 随 pages 回来；两种用途在核心是同一份选中状态）', async ({
     shell,
   }) => {
-    const { page } = shell
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
     await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
 
     await withFiles({}, async (dir) => {
       // 先用记录流程把路径选进去（选到一半就够：路径存核心）。

@@ -20,7 +20,9 @@ function aiCall(
     const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
     ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
     ws.onmessage = (event) => {
-      const message = JSON.parse(String(event.data)) as {
+      // 终端流帧走二进制（Blob），只有文本帧才是接口回答，跳过流帧。
+      if (typeof event.data !== 'string') return
+      const message = JSON.parse(event.data) as {
         id?: number
         ok?: boolean
         error?: string | null
@@ -51,11 +53,11 @@ test.describe('状态栏「AI 写」toggle', () => {
   }) => {
     const toggle = shell.page.locator('.ai-toggle')
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    await expect(toggle).toHaveText('🤖 AI: 允许')
+    await expect(toggle).toHaveText('AI 写：允许')
 
     // 点击即翻（乐观更新）：按钮先变，屏蔽态有警示色描边。
     await toggle.click()
-    await expect(toggle).toHaveText('🤖 AI: 已屏蔽')
+    await expect(toggle).toHaveText('AI 写：已屏蔽')
     await expect(toggle).toHaveClass(/ai-toggle-blocked/)
 
     // AI 侧被拒：没有 Origin 的外壳就是 AI（MCP 服务同一路），业务层文案
@@ -68,18 +70,20 @@ test.describe('状态栏「AI 写」toggle', () => {
     const other = await secondShell(shell.page, shell.url)
     const otherToggle = other.locator('.ai-toggle')
     await expect(other.locator('.status')).toHaveText('已连接')
-    await expect(otherToggle).toHaveText('🤖 AI: 已屏蔽')
+    await expect(otherToggle).toHaveText('AI 写：已屏蔽')
 
     // 那边点回允许，这边跟着事件就地回：两个外壳同一份全局状态。
     await otherToggle.click()
-    await expect(toggle).toHaveText('🤖 AI: 允许')
+    await expect(toggle).toHaveText('AI 写：允许')
     await expect(toggle).not.toHaveClass(/ai-toggle-blocked/)
-    await expect(otherToggle).toHaveText('🤖 AI: 允许')
+    await expect(otherToggle).toHaveText('AI 写：允许')
 
-    // 解除后 AI 写恢复（工具响应 ok，send 落到假调试机上）。
-    await expect
-      .poll(() => aiCall(shell.url, 'send', SEND), { timeout: 10_000 })
-      .toMatchObject({ ok: true })
+    // 解除后 AI 写恢复：AI 的写先过审批框（ai-operation-modes/01），批准后
+    // 扣着的工具响应兑现 ok，send 落到假调试机上。
+    const restored = aiCall(shell.url, 'send', SEND)
+    await expect(shell.page.locator('.approval-allow-once')).toBeVisible()
+    await shell.page.locator('.approval-allow-once').click()
+    await expect(restored).resolves.toMatchObject({ ok: true })
     await other.close()
   })
 })

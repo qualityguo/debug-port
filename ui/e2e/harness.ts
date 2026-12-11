@@ -54,6 +54,9 @@ export interface ServeOptions {
 export interface ServeHandle {
   /** 实例的带令牌地址（# 片段里是令牌）。 */
   url: string
+  /** 实例进程的家目录：夹具造的小目录，不碰真用户的家（list_dir 等默认
+   *  路径的场景据此断言，CI 家目录大小/内容不受控，照实列会慢或空）。 */
+  home: string
   /** 假板子的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
   ssh: { target: string; password: string } | null
   /** 假板子的地址（ssh://root@host:port；serial 启动页没有板子，是 null）。 */
@@ -137,6 +140,7 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
   const url = `http://${info.addr}/#${info.token}`
   return {
     url,
+    home: env.HOME ?? '',
     ssh:
       boardAddr === null
         ? null
@@ -159,6 +163,8 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
 export interface Shell {
   /** 开到带令牌地址上的页面。 */
   page: Page
+  /** 实例进程的家目录（夹具造的小目录，见 ServeHandle.home）。 */
+  home: string
   /** 实例的带令牌地址（# 片段里是令牌）。 */
   url: string
   /** 假板子的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
@@ -178,17 +184,26 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
 
   shell: async ({ startup, page }, use) => {
     const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-'))
+    // 给实例一个小而受控的家目录：核心 list_dir 的默认起点在这，不碰真用户
+    // 的家（CI 的家目录可能巨大或为空，列目录会慢或列不出东西）。
+    const home = join(work, 'home')
+    mkdirSync(home, { recursive: true })
+    // 家目录里放一个文件：对话框列目录有东西可列（空目录也行，但有个条目
+    // 能顺带验出「列出了内容」）。
+    writeFileSync(join(home, 'readme.txt'), '')
     let served: ServeHandle | null = null
     try {
       served = await startServe({
         configDir: join(work, 'config'),
         instanceDir: join(work, 'instances'),
         startup,
+        env: { HOME: home },
       })
       await page.goto(served.url)
       await use({
         page,
         url: served.url,
+        home,
         ssh: served.ssh,
         boardAddr: served.boardAddr,
         killBoard: served.killBoard,
