@@ -354,12 +354,46 @@ export default function App() {
   }, [ready, status, pages, selectedIndex])
 
   // 有新单据：框自动弹出（一键化）。收起过的框别抢着再开——只在新单据来到时弹。
+  // 渲染期直接调整状态（React 认可的模式），不走 effect。
   const pendingCount = approvals.length
-  useEffect(() => {
-    if (pendingCount > 0) {
-      setApprovalOpen(true)
+  const [seenPending, setSeenPending] = useState(0)
+  if (pendingCount > seenPending) {
+    setSeenPending(pendingCount)
+    setApprovalOpen(true)
+  }
+
+  // 审批框三选（票 ai-operation-modes/01）：把选择发给核心，单据由
+  // approval_resolved 事件收起；失败送状态栏提示。（定义在键盘 effect 之前，
+  // 避免访问先于声明的引用失效问题。）
+  const resolveApproval = (request: number, choice: ApprovalChoice) => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
     }
-  }, [pendingCount])
+    connection
+      .call('resolve_approval', { request, choice })
+      .then((answer: Response) => {
+        if (!answer.ok) {
+          throw new Error(answer.error ?? '没说原因')
+        }
+      })
+      .catch((error: unknown) =>
+        notices.show(`审批没送出去：${error instanceof Error ? error.message : String(error)}`),
+      )
+  }
+
+  // 豁免白名单的重查（票 01 评审）：初查与清除后的重查都走这。
+  const refreshExemptions = (connection: CoreConnection) => {
+    connection
+      .call('list_exemptions', {})
+      .then((answer: Response) => {
+        if (answer.ok) {
+          const result = answer.result as { classes?: string[] } | null
+          exemptionsPanel.set(result?.classes ?? [])
+        }
+      })
+      .catch(() => {})
+  }
 
   // 一键化（票 01 评审）：框开着时的键盘批准——y/Enter 批、Esc/n 拒。
   // 人在输入控件里敲字时不劫持按键。
@@ -443,38 +477,6 @@ export default function App() {
           notices.show(`AI 开关没翻过去：${reason}`, undefined, 'danger')
         }
       })
-  }
-
-  // 审批框三选（票 ai-operation-modes/01）：把选择发给核心，单据由
-  // approval_resolved 事件收起；失败送状态栏提示。
-  const resolveApproval = (request: number, choice: ApprovalChoice) => {
-    const connection = connectionRef.current
-    if (connection === null) {
-      return
-    }
-    connection
-      .call('resolve_approval', { request, choice })
-      .then((answer: Response) => {
-        if (!answer.ok) {
-          throw new Error(answer.error ?? '没说原因')
-        }
-      })
-      .catch((error: unknown) =>
-        notices.show(`审批没送出去：${error instanceof Error ? error.message : String(error)}`),
-      )
-  }
-
-  // 豁免白名单的重查（票 01 评审）：初查与清除后的重查都走这。
-  const refreshExemptions = (connection: CoreConnection) => {
-    connection
-      .call('list_exemptions', {})
-      .then((answer: Response) => {
-        if (answer.ok) {
-          const result = answer.result as { classes?: string[] } | null
-          exemptionsPanel.set(result?.classes ?? [])
-        }
-      })
-      .catch(() => {})
   }
 
   // 清豁免（票 01 评审）：class 给了只清那一条，没给全清；清完重查现状。
