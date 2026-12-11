@@ -365,7 +365,7 @@ async fn ai_send_pends_until_approved_and_human_writes_pass() {
 async fn empty_send_is_rejected_without_approval() {
     let fixture = start().await;
 
-    for (label, params) in [
+    for (_label, params) in [
         ("none", json!({ "page": "gui:0" })),
         ("empty-text", json!({ "page": "gui:0", "text": "" })),
         (
