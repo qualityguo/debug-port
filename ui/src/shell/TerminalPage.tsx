@@ -489,6 +489,23 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     }
   }, [menu])
 
+  // 意图历史浮层（ui-polish3）：点开合、Esc 兜底收掉；键盘聚焦后回车同样
+  // 走按钮的 click（aria-expanded 语义在按钮上）。
+  useEffect(() => {
+    if (!intentOpen) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIntentOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [intentOpen])
+
   /** 清屏走接口：核心屏幕清空、广播清屏帧，界面照帧清自己的画面。 */
   const clearScreen = async () => {
     const connection = connectionRef.current
@@ -791,12 +808,14 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       </aside>
       <div className="term-main">
         {/* 意图状态行（票 ai-operation-modes/02）：AI 申报了意图才显示，无意图
-            不渲染不留空行；下一条意图来了替换。点开展开近期带意图标记的命令。 */}
+            不渲染不留空行；下一条意图来了替换。点开在下方浮出近期带意图标记的
+            命令——浮层绝对定位盖在终端上，不推走工具条与屏幕（ui-polish3）。 */}
         {intentView.active !== null && (
           <div className="ai-intent">
             <button
               className="ai-intent-line"
               title="AI 申报的当前意图，点开看近期带意图的命令"
+              aria-expanded={intentOpen}
               onClick={() => setIntentOpen((open) => !open)}
             >
               🤖 正在做：{intentView.active}

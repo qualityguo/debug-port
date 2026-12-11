@@ -49,6 +49,14 @@
 - `npx tsc -b` 通过；`npx vitest run` 24 文件 193 条全绿。
 - e2e 冒烟 `npx playwright test -g "意图状态行"`：1 条通过（需先 `just ui-build` + `just build`，产物嵌在可执行文件里）。
 
+### 2026-12-11 ui-polish3 Comment（历史改悬浮浮层）：
+
+人工核对反馈：历史列表挤在状态行下方会把工具条和终端屏幕整体下推，收放时终端行列跟着重算。改为**绝对定位浮层**：`.ai-intent` 作定位锚，历史面板 `position: absolute` 挂在状态行正下方，盖在终端上、不占文档流；点状态行开合（展开态给一行下划线），Esc 兜底收掉；「正在做」状态行本身保留。超高内部滚动，阴影/边界与右键菜单同档。
+
+同时去掉了 WIP 里的 hover 开合：悬停已展开、再点一下又收起（点击 toggle 与 hover 双触发互抵），e2e 的「点开看历史」因此红。开合统一归点击，键盘聚焦后回车走按钮 click，Esc 收起。
+
+验证：`npx tsc -b`、`npx eslint src` 通过，vitest 27 文件 214 条全绿；`e2e/intent.spec.ts` + `e2e/approval.spec.ts` 5 条通过。
+
 ### 2026-12-11 评审修复轮 Comment（send_and_wait 的口径裁决）：
 
 评审确认：`send_and_wait` 不重复意图提示，维持票面字面。意图状态行/历史只吃 `send` 的 `intent`（`ai_input` 事件原样透传那一条路）；`send_and_wait` 作为 send 的等待变体，不再额外发一次意图提示——同一次写不能在界面上顶掉/重复前一条意图。

@@ -79,7 +79,19 @@ const TerminalPage = () => (
     </aside>
     <div className="term-main">
       <div className="ai-intent">
-        <button className="ai-intent-line">🤖 正在做：查看内核日志尾部</button>
+        <button className="ai-intent-line" aria-expanded="true">
+          🤖 正在做：查看内核日志尾部
+        </button>
+        <ul className="ai-intent-history" role="list">
+          <li>
+            <span className="ai-intent-what">查看内核日志尾部</span>
+            <code>dmesg | tail -n 50</code>
+          </li>
+          <li>
+            <span className="ai-intent-what">确认板子温度</span>
+            <code>cat /sys/class/thermal/thermal_zone0/temp</code>
+          </li>
+        </ul>
       </div>
       <div className="term-bar">
         <div className="term-record">

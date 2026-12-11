@@ -799,13 +799,13 @@
 }
 
 /* 意图状态行（票 ai-operation-modes/02）：终端页顶部一行「🤖 正在做：<意图>」，
-   下一条意图来了替换，无意图时整个不渲染（不留空行）。悬停/点开在下方悬浮
-   展开近期带意图标记的命令历史（issue ai-intent-popover：浮层不占文档流）。
+   下一条意图来了替换，无意图时整个不渲染（不留空行）。点开在下方浮出近期带
+   意图标记的命令（绝对定位浮层，ui-polish3 人工核对定稿：不占文档流、不把
+   工具条和屏幕往下推；开合归点击，hover 开合会和点击双触发互抵）。
    色用 AI 回显的同一档（--ai-echo）：同是「AI 的动作」。 */
 .ai-intent {
   flex: none;
-  /* 历史浮层的定位锚（issue ai-intent-popover）：展开的历史挂在状态行下方
-     悬浮，不占文档流——终端行列不被挤压重算。 */
+  /* 历史浮层的定位锚。 */
   position: relative;
 }
 
@@ -823,11 +823,17 @@
   text-align: left;
 }
 
+/* 展开态给状态行一条下划线：浮层开着时锚点仍看得出来。 */
+.ai-intent-line[aria-expanded='true'] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .ai-intent-history {
-  /* 悬浮展开（issue ai-intent-popover）：面板浮在状态行正下方，盖在终端上，
-     离开/收起后终端纹丝不动。超高内部滚动，阴影与边界和右键菜单同一档语言。 */
+  /* 悬浮展开：面板浮在状态行正下方，盖在终端上，收起后终端纹丝不动。
+     超高内部滚动，阴影与边界和右键菜单同一档语言。 */
   position: absolute;
-  top: 100%;
+  top: calc(100% + 2px);
   left: 0.2rem;
   z-index: 30;
   min-width: min(34rem, 80vw);
