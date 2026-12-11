@@ -45,7 +45,7 @@ async function secondShell(page: Page, url: string): Promise<Page> {
   return other
 }
 
-test.describe('状态栏「AI 写」toggle', () => {
+test.describe('标签栏「AI 写」toggle', () => {
   test.use({ startup: { kind: 'ssh' } })
 
   test('点击翻转（乐观更新，屏蔽态警示描边）；另一外壳事件跟随、新外壳初值一致；AI 侧被拒的错误在工具响应里', async ({
@@ -85,5 +85,18 @@ test.describe('状态栏「AI 写」toggle', () => {
     await shell.page.locator('.approval-allow-once').click()
     await expect(restored).resolves.toMatchObject({ ok: true })
     await other.close()
+  })
+
+  test('总闸挨着退出（approval-dialog-polish）：在标签栏里、退出左边', async ({ shell }) => {
+    const { page } = shell
+    const toggle = page.locator('.tabbar .ai-toggle')
+    await expect(toggle).toBeVisible()
+    const [toggleBox, exitBox] = await Promise.all([
+      toggle.boundingBox(),
+      page.locator('.tabbar .exit').boundingBox(),
+    ])
+    expect(toggleBox).not.toBeNull()
+    expect(exitBox).not.toBeNull()
+    expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(exitBox!.x)
   })
 })

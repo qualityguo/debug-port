@@ -59,6 +59,39 @@ const waitLive = async (page: Page) => {
 
 const approvalBox = (page: Page) => page.locator('.confirm[aria-label="AI 写待审批"]')
 
+/** 原文块必须可读（approval-dialog-polish）：内容非空之外，文字色与底色还
+ *  得分得清——「白纸白字」「黑底黑字」这类看不清的回归机器拦在这。 */
+const expectReadableText = async (page: Page) => {
+  const styles = await approvalBox(page)
+    .locator('.approval-text')
+    .evaluate((element) => {
+      const computed = getComputedStyle(element)
+      return { color: computed.color, background: computed.backgroundColor }
+    })
+  expect(styles.color).not.toBe(styles.background)
+}
+
+/** 三颗铺满最后一行（approval-dialog-polish）：等宽，且总宽占满框的排布行。 */
+const expectFullRowActions = async (page: Page) => {
+  const dialog = await approvalBox(page).boundingBox()
+  const rows = await approvalBox(page).locator('.confirm-actions').boundingBox()
+  const buttons = await approvalBox(page).locator('.confirm-actions button').all()
+  expect(buttons).toHaveLength(3)
+  const widths: number[] = []
+  for (const button of buttons) {
+    const box = await button.boundingBox()
+    widths.push(box!.width)
+  }
+  expect(widths).toHaveLength(3)
+  const [allow, deny, later] = widths as [number, number, number]
+  expect(Math.abs(allow - deny)).toBeLessThan(2)
+  expect(Math.abs(deny - later)).toBeLessThan(2)
+  // 铺满：三颗加间隙顶到排布行的两端（按钮行与框同宽内缩）。
+  const gaps = 2 * 9.6 // .confirm-actions 的 gap 0.6rem
+  expect(rows!.width).toBeGreaterThan(dialog!.width - 64)
+  expect(allow + deny + later + gaps).toBeGreaterThanOrEqual(rows!.width - 2)
+}
+
 test.describe('审批框（票 ai-operation-modes/01）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
@@ -71,6 +104,10 @@ test.describe('审批框（票 ai-operation-modes/01）', () => {
     await expect(approvalBox(page).locator('.approval-text')).toHaveText('uname -a', {
       timeout: WAIT,
     })
+
+    // 原文可读、三颗铺满最后一行（approval-dialog-polish）。
+    await expectReadableText(page)
+    await expectFullRowActions(page)
 
     // 批准：回答兑现，框收起，命令落板（假板子回显键入）。
     await approvalBox(page).locator('.approval-allow-once').click()

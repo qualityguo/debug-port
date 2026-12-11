@@ -718,6 +718,21 @@ export default function App() {
             </div>
           )}
         </div>
+        {/* 「AI 写」toggle（票 ai-input-visibility/05）：初值到手才画；屏蔽态
+            有警示色描边，一眼可辨（aria-pressed 表达按下=屏蔽）。图标不用 emoji：
+            跨平台渲染不一且与全 UI 气质不搭（ui-polish2/01）。
+            位置（approval-dialog-polish 人工反馈）：两个全局开关归一处——总闸
+            紧挨「退出」左边，状态栏右下只留免问白名单。 */}
+        {aiAllowed !== null && (
+          <button
+            className={`ai-toggle btn-ghost${aiAllowed ? '' : ' ai-toggle-blocked'}`}
+            onClick={toggleAiWrite}
+            aria-pressed={!aiAllowed}
+            title="全局屏蔽 AI 对调试机的写操作（send 类工具）；只挡 AI，人的操作不受影响"
+          >
+            {aiAllowed ? 'AI 写：允许' : 'AI 写：已屏蔽'}
+          </button>
+        )}
         {/* 退出先确认（ui-polish2/02）：退出会杀核心、断所有连接，别一键走人。
             入口在标签栏右端（ui-polish3 人工核对反馈：状态栏让位给状态与提示，
             退出是全局操作，跟页签加号一行）。 */}
@@ -766,19 +781,8 @@ export default function App() {
             {notice.text}
           </span>
         )}
-        {/* 「AI 写」toggle（票 ai-input-visibility/05）：初值到手才画；屏蔽态
-            有警示色描边，一眼可辨（aria-pressed 表达按下=屏蔽）。图标不用 emoji：
-            跨平台渲染不一且与全 UI 气质不搭（ui-polish2/01）。 */}
-        {aiAllowed !== null && (
-          <button
-            className={`ai-toggle btn-ghost${aiAllowed ? '' : ' ai-toggle-blocked'}`}
-            onClick={toggleAiWrite}
-            aria-pressed={!aiAllowed}
-            title="全局屏蔽 AI 对调试机的写操作（send 类工具）；只挡 AI，人的操作不受影响"
-          >
-            {aiAllowed ? 'AI 写：允许' : 'AI 写：已屏蔽'}
-          </button>
-        )}
+        {/* 「AI 写」toggle 已挪到标签栏（approval-dialog-polish 人工反馈）：
+            与「退出」两个全局开关归一处。 */}
         {/* 一键化（票 01 评审）：框收起了单据还在挂——状态栏常驻待批提示，
             点击唤回审批框。 */}
         {approvals.length > 0 && !approvalOpen && (
@@ -807,8 +811,8 @@ export default function App() {
             </div>
           )}
         </div>
-        {/* 退出入口已挪到标签栏右端（ui-polish3 人工核对反馈）：状态栏只留
-            状态、提示、「AI 写」与免问白名单。 */}
+        {/* 退出与「AI 写」都在标签栏（ui-polish3 / approval-dialog-polish）：
+            状态栏只留状态、提示与免问白名单。 */}
       </footer>
       {confirmClose !== null && (
         <div className="confirm-backdrop">
@@ -837,7 +841,7 @@ export default function App() {
               聚焦在三选按钮上任一颗都会让 Enter 双触发（按钮 click + 全局键），
               聚焦框体最稳。 */}
           <div
-            className="confirm"
+            className="confirm approval-dialog"
             role="dialog"
             aria-modal="true"
             aria-label="AI 写待审批"
@@ -866,12 +870,8 @@ export default function App() {
               />
               本次不再询问（「{approval.class}」类）
             </label>
-            {/* 豁免白名单面板（票 01 评审）：跟着审批框的样式走，清单存核心。 */}
-            <ExemptionsBody
-              exemptions={exemptions}
-              onToggle={() => exemptionsPanel.toggle()}
-              onClear={clearExemptions}
-            />
+            {/* 白名单格子已撤（approval-dialog-polish 人工反馈）：审批框只管
+                「批不批这一条」，免问白名单只在状态栏右下角的独立入口。 */}
             <div className="confirm-actions">
               <button
                 className="approval-allow-once btn-primary"
@@ -951,26 +951,5 @@ function ExemptionsList({
   )
 }
 
-// 审批框里那一格：开合钮加清单。
-function ExemptionsBody({
-  exemptions,
-  onToggle,
-  onClear,
-}: {
-  exemptions: ExemptionsSnapshot
-  onToggle: () => void
-  onClear: (classToClear?: string) => void
-}) {
-  return (
-    <div className="approval-exemptions">
-      <button
-        className="approval-exemptions-toggle"
-        onClick={onToggle}
-        aria-expanded={exemptions.open}
-      >
-        本会话免问白名单（{exemptions.classes.length}）
-      </button>
-      {exemptions.open && <ExemptionsList classes={exemptions.classes} onClear={onClear} />}
-    </div>
-  )
-}
+// 审批框里那一格已撤（approval-dialog-polish）：ExemptionsBody 随审批框里的
+// 白名单格子一并退场，清单画法 ExemptionsList 由状态栏独立入口继续用。

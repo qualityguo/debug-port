@@ -41,6 +41,8 @@ const Tabbar = ({
         <button role="menuitem">终端页</button>
       </div>
     </div>
+    {/* 总闸挨着退出（approval-dialog-polish）：两个全局开关归一处。 */}
+    <button className="ai-toggle btn-ghost">AI 写：允许</button>
     <button className="exit btn-ghost" title="退出 debug-port（会关闭所有页面和连接）">
       退出
     </button>
@@ -187,7 +189,7 @@ const SendReceivePage = () => (
 const Dialogs = () => (
   <>
     <div className="confirm-backdrop">
-      <div className="confirm" role="dialog" aria-modal="true" aria-label="审批框样例">
+      <div className="confirm approval-dialog" role="dialog" aria-modal="true" aria-label="审批框样例">
         <p>AI 想往「HEX」写入第 1 页：</p>
         <pre className="approval-text">AT+CWJAP="ssid","password"\r\n</pre>
         <p className="approval-intent">🤖 意图：配置模组连上测试热点</p>
@@ -256,7 +258,6 @@ function Preview() {
       <footer className="statusbar">
         <span className="status state-pill state-pill-open">已连接</span>
         <span className="notice notice-ok">已新建「串口 /dev/ttyUSB0」</span>
-        <button className="ai-toggle btn-ghost">AI 写：允许</button>
         <div className="exemptions-standalone">
           <button className="btn-ghost approval-exemptions-toggle">免问白名单（1）</button>
         </div>

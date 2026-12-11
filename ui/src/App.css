@@ -331,13 +331,12 @@
 }
 
 /* 审批框的主行动（ui-polish3 人工核对定稿）：允许升 accent 底，勾了
-   「本次不再询问」后文字变「之后都允许」。主次靠颜色区分，宽度对齐
-   （min-width）不靠大小。 */
+   「本次不再询问」后文字变「之后都允许」。主次靠颜色区分。
+   approval-dialog-polish：三颗铺满最后一行（等宽 flex:1），不再缩在右边。 */
 .confirm-actions .approval-allow-once {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
-  min-width: 6em;
   text-align: center;
 }
 
@@ -350,8 +349,19 @@
 }
 
 .confirm-actions .approval-deny {
-  min-width: 6em;
   text-align: center;
+}
+
+/* approval-dialog-polish：三选铺满审批框的最后一行，等宽等高；只作用于
+   审批框，退出/关闭确认框的靠右排布不受影响。 */
+/* approval-dialog-polish：三选铺满审批框的最后一行，等宽等高；只作用于
+   审批框，退出/关闭确认框的靠右排布不受影响。 */
+.approval-dialog .confirm-actions button {
+  flex: 1;
+  /* 等宽按盒算（border-box）；min-width:0 摘掉 min-content 钳制——
+     「暂不处理」四个字的下限在窄框里会把均分挤歪（实测 Edge）。 */
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .confirm-actions .confirm-yes {
@@ -417,11 +427,8 @@
   color: var(--danger);
 }
 
-/* 豁免白名单面板（票 01 评审）：跟着审批框的样式走——面板是框里的一格，
-   条目清单复用原文块的底色，清除钮跟三选同款描边钮。 */
-.approval-exemptions {
-  margin: 0.4rem 0 0.8rem;
-}
+/* 审批框里的白名单格子已撤（approval-dialog-polish）：.approval-exemptions
+   一并退场；状态栏独立入口直接挂清单（.approval-exemptions-list）。 */
 
 /* 豁免白名单的独立入口（票 ai-write-waiting）：状态栏按钮加向上弹的清单，
    不依赖审批框开着——面板挂在按钮上方，锚点是它自己的 wrapper。 */
@@ -442,10 +449,6 @@
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: var(--shadow);
-}
-
-.exemptions-popover .approval-exemptions {
-  margin: 0;
 }
 
 
@@ -500,11 +503,14 @@
 
 /* 一键化（票 01 评审）：框的收起钮（不表态，只藏框）与状态栏的待批提示
    （点击唤回框）。收起改「暂不处理」后仍走弱钮款：无边框、同高不对框
-   （ui-polish3：一行三颗，高度对齐，分量靠主钮扛）。 */
+   （ui-polish3：一行三颗，高度对齐，分量靠主钮扛）。
+   approval-dialog-polish：三颗铺满一行（flex 等宽）后，弱钮的盒度量得跟
+   描边钮一致——边框改透明（观感仍是无框）、水平 padding 对齐，flex 才把
+   三颗分得一样宽。 */
 .confirm-actions .approval-collapse {
-  border: none;
+  border: 1px solid transparent;
   color: var(--text-muted);
-  padding: 0.3rem 0.6rem;
+  padding: 0.3rem 1rem;
 }
 
 .confirm-actions .approval-collapse:hover {
@@ -1099,7 +1105,9 @@
 }
 
 .ai-toggle {
-  margin-left: auto;
+  /* 总闸在标签栏（approval-dialog-polish）：紧挨「退出」左边，右边距归
+     .tabbar .exit 的推最右，这里不再自己 margin-left:auto。 */
+  align-self: center;
 }
 
 /* 退出入口（ui-polish3 人工核对反馈）：在标签栏右端，与页签、加号一行——
