@@ -16,6 +16,7 @@ import type { Window } from '../../generated/Window'
 import type { CoreConnection } from '../../protocol/connection'
 import { FileDialog } from '../FileDialog'
 import { usePageShell } from '../usePageShell'
+import type { NoticeTone } from '../notice'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -84,7 +85,7 @@ interface Props {
   /** 这个页面是不是当前选中的：Ctrl+Enter 只作用当前页就看它。 */
   active: boolean
   /** 状态栏的临时提示（App 的 NoticeSlot，新提示顶掉旧的）。 */
-  notify: (text: string) => void
+  notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
 }
 
 interface SerialPort {
@@ -170,33 +171,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     setRecvHeight(height)
   }
 
-  // ---- 设置快照（get_settings 的回答；写回用全量，写回的回答再当新快照）。
-  // 读改写收口到 saver（票 1）：并发写串行排队、快照缺席现读、陈旧播种不采纳。
-  const saverRef = useRef<SettingsSaver<SettingsShape> | null>(null)
-  if (saverRef.current === null) {
-    saverRef.current = createSettingsSaver<SettingsShape>(
-      async () => {
-        const answer = await call('get_settings', {})
-        if (!answer.ok) {
-          throw new Error('get_settings 失败')
-        }
-        const value = (answer.result as { settings?: SettingsShape } | null)?.settings
-        if (value === undefined) {
-          throw new Error('get_settings 没带全量')
-        }
-        return value
-      },
-      async (draft) => {
-        const answer = await call('set_settings', { settings: draft })
-        if (!answer.ok) {
-          throw new Error('set_settings 失败')
-        }
-        const result = (answer.result as { settings?: SettingsShape } | null)?.settings
-        return result ?? draft
-      },
-    )
-  }
-  const settings = saverRef.current
+  // ---- 设置快照：惰性建在 state 里（echoHighlight 同款写法，react-hooks/refs
+  // 不许渲染期摸 ref）；定义挪到 call 之后（回调闭着它）。 ----
   const [hostHistory, setHostHistory] = useState<string[]>([])
   const [udpHistory, setUdpHistory] = useState<string[]>([])
 
@@ -211,8 +187,34 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // 换位窗口里被页号过滤掉的增量会以 seq 缺口现形，对账路（log 快照重来）自己
   // 接上，logFeed.test.ts 钉住这条。
   const connectionRef = useRef<CoreConnection | null>(null)
+  // ---- 接收区追加的批量 flush（ui-polish2/06）：page_log 一帧一拼 2MB 字符串
+  // 在高吞吐下是每秒几十次的大复制——增量先攒进缓冲，按 rAF 一帧一 flush，
+  // trimDisplay 只在 flush 时做一次。「暂停显示」的丢弃路在核心侧，flush 不受
+  // 影响；「锁定」只管滚动。 ----
+  const pendingAppendRef = useRef('')
+  const flushTimerRef = useRef<number | null>(null)
+  const flushAppend = () => {
+    flushTimerRef.current = null
+    const chunk = pendingAppendRef.current
+    if (chunk === '') {
+      return
+    }
+    pendingAppendRef.current = ''
+    setReceiveText((prev) => trimDisplay(prev + chunk, MAX_TEXT_LEN))
+  }
   const applyAppend = (text: string) => {
-    setReceiveText((prev) => trimDisplay(prev + text, MAX_TEXT_LEN))
+    pendingAppendRef.current += text
+    if (flushTimerRef.current === null) {
+      flushTimerRef.current = requestAnimationFrame(flushAppend)
+    }
+  }
+  /** 丢弃攒着的半截（对账重来前、卸载时）：种子盖住它之前的一切增量。 */
+  const dropPendingAppend = () => {
+    pendingAppendRef.current = ''
+    if (flushTimerRef.current !== null) {
+      cancelAnimationFrame(flushTimerRef.current)
+      flushTimerRef.current = null
+    }
   }
   /** 对账重来（wire/events.rs 的约定）：log 快照盖住它之前的一切增量。 */
   const resync = async () => {
@@ -228,6 +230,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       return
     }
     const result = answer.result as { text?: string } | null
+    dropPendingAppend()
     setReceiveText(trimDisplay(result?.text ?? '', MAX_TEXT_LEN))
     // 种子（log 的快照）盖住它之前的一切增量：快照的回答在核心那一侧排在
     // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取
@@ -261,6 +264,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           clearTimeout(sendSyncTimer.current)
           sendSyncTimer.current = null
         }
+        dropPendingAppend()
       }
     },
   })
@@ -277,12 +281,42 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     [],
   )
 
+  // ---- 设置快照（get_settings 的回答；写回用全量，写回的回答再当新快照）。
+  // 读改写收口到 saver（票 1）：并发写串行排队、快照缺席现读、陈旧播种不采纳。
+  // 惰性建在 state 里（ui/src/shell/echoHighlight 同款）：一次建好不再动。
+  // 规则误报豁免：初始化器只造闭包，connectionRef 的读取都在闭包被异步调用
+  // 的那拍（事件处理器/效果里），渲染期不碰 ref。 ----
+  // eslint-disable-next-line react-hooks/refs -- 初始化器不读 ref，见上
+  const [settings] = useState<SettingsSaver<SettingsShape>>(() =>
+    createSettingsSaver<SettingsShape>(
+      async () => {
+        const answer = await call('get_settings', {})
+        if (!answer.ok) {
+          throw new Error('get_settings 失败')
+        }
+        const value = (answer.result as { settings?: SettingsShape } | null)?.settings
+        if (value === undefined) {
+          throw new Error('get_settings 没带全量')
+        }
+        return value
+      },
+      async (draft) => {
+        const answer = await call('set_settings', { settings: draft })
+        if (!answer.ok) {
+          throw new Error('set_settings 失败')
+        }
+        const result = (answer.result as { settings?: SettingsShape } | null)?.settings
+        return result ?? draft
+      },
+    ),
+  )
+
   /** 选项更新：错误如实送状态栏（旧版弹窗的提示都在核心的错误文案里）。 */
   const updateOptions = useCallback(
     async (patch: Record<string, unknown>): Promise<boolean> => {
       const answer = await call('update_options', { page: page.id, ...patch })
       if (!answer.ok && answer.error !== null) {
-        notify(answer.error)
+        notify(answer.error, undefined, 'danger')
       }
       return answer.ok
     },
@@ -373,14 +407,14 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     return () => {
       alive = false
     }
-  }, [call])
+  }, [call, settings])
 
   const saveSettings = useCallback(
     (mutate: (value: SettingsShape) => void) =>
       // 票 1：读改写收口到 saver——并发写串行排队，快照缺席现读现写（不再跳过）。
       // 失败静默吞掉与旧实现一致（save 不弹错，历史下次改动再带上）。
       settings.save(mutate).catch(() => {}),
-    [],
+    [settings],
   )
 
   // ---- 分隔条（票 23）：拖动与记忆 ----
@@ -463,7 +497,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
     }
     void load()
-  }, [active, call])
+  }, [active, call, settings])
 
   // ---- 串口扫描：启动、点开下拉框、定时轮询；数量变化送状态栏 ----
   const scannedCount = useRef<number | null>(null)
@@ -518,7 +552,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     if (prevState.current === 'open' && page.state === 'closed') {
       setAutosend(false)
       if (page.reason !== null && page.reason !== undefined && page.reason !== '') {
-        notify(`连接已断开：${page.reason}`)
+        notify(`连接已断开：${page.reason}`, undefined, 'danger')
       }
     }
     prevState.current = page.state
@@ -529,9 +563,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     if (connected || page.state === 'connecting') {
       const answer = await call('connect', { page: page.id, open: false })
       if (answer.ok) {
-        notify('连接已关闭')
+        notify('连接已关闭', undefined, 'ok')
       } else if (answer.error !== null) {
-        notify(answer.error)
+        notify(answer.error, undefined, 'danger')
       }
       return
     }
@@ -543,7 +577,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     if (connType === 'udp') {
       const split = splitRemote(udpRemote)
       if (split === null) {
-        notify('远程主机要填成 IP:端口')
+        notify('远程主机要填成 IP:端口', undefined, 'danger')
         return
       }
       host = split.host
@@ -551,7 +585,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     } else if (connType !== 'serial') {
       const parsed = parsePort(port)
       if (parsed === null) {
-        notify('端口非法：端口必须是 1..65535 的整数')
+        notify('端口非法：端口必须是 1..65535 的整数', undefined, 'danger')
         return
       }
       portValue = parsed
@@ -589,9 +623,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     if (answer.ok) {
       // 回答是切完之后的页面信息：串口这类打开即建立的，此刻就已打开。
       const info = answer.result as { state?: string } | null
-      notify(info?.state === 'open' ? `已连接 ${describeTarget()}` : `正在打开 ${describeTarget()}`)
+      notify(
+        info?.state === 'open' ? `已连接 ${describeTarget()}` : `正在打开 ${describeTarget()}`,
+        undefined,
+        info?.state === 'open' ? 'ok' : 'warn',
+      )
     } else if (answer.error !== null) {
-      notify(answer.error)
+      notify(answer.error, undefined, 'danger')
     }
   }
 
@@ -620,7 +658,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     const answer = await call('send', params)
     if (!answer.ok) {
       if (answer.error !== null) {
-        notify(answer.error)
+        notify(answer.error, undefined, 'danger')
       }
       return
     }
@@ -628,7 +666,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     // 回填显示格式，轮询会把框对齐成显示格式（与接口语义一致）。
     echoRef.current = { ...echoRef.current, known: String(params.text ?? params.hex ?? text) }
     const result = answer.result as { sent?: number } | null
-    notify(`已发送 ${result?.sent ?? 0} 字节`)
+    notify(`已发送 ${result?.sent ?? 0} 字节`, undefined, 'ok')
   }
 
   // ---- 循环发送（票 ui-availability/02）：开关随操作区置灰，「未连接勾选弹回
@@ -706,7 +744,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const toggleRecord = (on: boolean) => {
     if (!on) {
       setRecordOn(false)
-      void call('record', { page: page.id, on: false }).then(() => notify('记录已停止'))
+      void call('record', { page: page.id, on: false }).then(() => notify('记录已停止', undefined, 'ok'))
       return
     }
     setKindDialog(true)
@@ -728,11 +766,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     const answer = await call('record', { page: page.id, on: true, kind: pendingKind })
     if (!answer.ok) {
       setRecordOn(false)
-      notify(answer.error ?? '记录没开成')
+      notify(answer.error ?? '记录没开成', undefined, 'danger')
       return
     }
     setRecordOn(true)
-    notify(`记录中：${path}`)
+    notify(`记录中：${path}`, undefined, 'ok')
   }
 
   const cancelRecordFile = () => {
@@ -745,9 +783,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     const peer = selectedClient === '__all__' ? '' : selectedClient
     const answer = await call('disconnect_client', { page: page.id, peer })
     if (answer.ok) {
-      notify(peer === '' ? '已断开全部客户端' : `已断开 ${peer}`)
+      notify(peer === '' ? '已断开全部客户端' : `已断开 ${peer}`, undefined, 'ok')
     } else if (answer.error !== null) {
-      notify(answer.error)
+      notify(answer.error, undefined, 'danger')
     }
   }
 
@@ -798,8 +836,26 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     }
   }, [menu])
 
+  // ---- 记录类型弹窗：Esc 收起（ui-polish2/02） ----
+  useEffect(() => {
+    if (!kindDialog) {
+      return
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setKindDialog(false)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [kindDialog])
+
   // ---- 右键菜单的三件事（清空、全选、切换字符集），接收区/发送区各一套 ----
-  const clearReceive = useCallback(() => setReceiveText(''), [])
+  const clearReceive = useCallback(() => {
+    setReceiveText('')
+    // 清空有反馈（ui-polish2/02）：缓冲最长 2MB，用户得知道清空生效了。
+    notify('已清空接收缓冲', undefined, 'ok')
+  }, [notify])
   const selectAllReceive = useCallback(() => receiveRef.current?.select(), [])
   const flipRxCharset = useCallback(() => {
     setRxCharset((prev) => {
@@ -906,13 +962,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               ))}
             </select>
           </label>
-          <span className={`conn-state conn-state-${page.state}`}>
+          <span className={`conn-state state-pill state-pill-${page.state}`}>
             {STATE_TEXT[page.state] ?? page.state}
             {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
               <span className="conn-reason">：{page.reason}</span>
             )}
           </span>
-          <button className="conn-toggle" onClick={() => void toggleConnection()}>
+          <button className="conn-toggle btn-primary" onClick={() => void toggleConnection()}>
             {connected || page.state === 'connecting' ? '关闭连接' : '打开连接'}
           </button>
         </div>
@@ -1095,7 +1151,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                   </option>
                 ))}
               </select>
-              <button className="client-disconnect" onClick={() => void disconnectClient()}>
+              <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
                 断开
               </button>
             </span>
@@ -1171,6 +1227,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             <input
               className="opt-wrap-interval"
               value={wrapInterval}
+              inputMode="numeric"
               onChange={(event) => setWrapInterval(event.target.value)}
               onBlur={() => settleInterval('wrap')}
             />
@@ -1225,7 +1282,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             接收 <span className="rx-count">{page.rx_count}</span> 字节 · 发送{' '}
             <span className="tx-count">{page.tx_count}</span> 字节
             <button
-              className="clear-counters"
+              className="clear-counters btn-ghost"
               disabled={!usability.actions}
               onClick={async () => {
                 await call('clear_counters', { page: page.id })
@@ -1266,45 +1323,49 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         style={recvHeight !== null ? { flex: 1, minHeight: 0 } : undefined}
       >
         <div className="options-row">
-          <label>
-            <input
-              type="radio"
-              name={`send-mode-${page.key}`}
-              className="opt-send-ascii"
-              checked={!sendHex}
-              onChange={() => {
-                setSendHex(false)
-                void updateOptions({ send_hex: false })
-              }}
-            />
-            ASCII
-          </label>
-          <label>
-            <input
-              type="radio"
-              name={`send-mode-${page.key}`}
-              className="opt-send-hex"
-              checked={sendHex}
-              onChange={() => {
-                setSendHex(true)
-                void updateOptions({ send_hex: true })
-              }}
-            />
-            HEX
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-send-escape"
-              checked={sendEscape}
-              disabled={!usability.actions}
-              onChange={(event) => {
-                setSendEscape(event.target.checked)
-                void updateOptions({ send_escape: event.target.checked })
-              }}
-            />
-            解析转义
-          </label>
+          {/* 从属分组（ui-polish2/03）：ASCII/HEX 与解析转义一组，循环发送与
+              周期一组——换行后从属关系不断。 */}
+          <span className="opt-group">
+            <label>
+              <input
+                type="radio"
+                name={`send-mode-${page.key}`}
+                className="opt-send-ascii"
+                checked={!sendHex}
+                onChange={() => {
+                  setSendHex(false)
+                  void updateOptions({ send_hex: false })
+                }}
+              />
+              ASCII
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={`send-mode-${page.key}`}
+                className="opt-send-hex"
+                checked={sendHex}
+                onChange={() => {
+                  setSendHex(true)
+                  void updateOptions({ send_hex: true })
+                }}
+              />
+              HEX
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                className="opt-send-escape"
+                checked={sendEscape}
+                disabled={!usability.actions}
+                onChange={(event) => {
+                  setSendEscape(event.target.checked)
+                  void updateOptions({ send_escape: event.target.checked })
+                }}
+              />
+              解析转义
+            </label>
+          </span>
           <label>
             <input
               type="checkbox"
@@ -1347,27 +1408,30 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <option value="custom">自定义</option>
             </select>
           </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-autosend"
-              checked={autosend}
-              disabled={!usability.actions}
-              onChange={(event) => void toggleAutosend(event.target.checked)}
-            />
-            循环发送
-          </label>
-          <label>
-            周期{' '}
-            <input
-              className="opt-autosend-interval"
-              value={autosendInterval}
-              disabled={!usability.actions}
-              onChange={(event) => setAutosendInterval(event.target.value)}
-              onBlur={() => settleInterval('loop')}
-            />
-            毫秒
-          </label>
+          <span className="opt-group">
+            <label>
+              <input
+                type="checkbox"
+                className="opt-autosend"
+                checked={autosend}
+                disabled={!usability.actions}
+                onChange={(event) => void toggleAutosend(event.target.checked)}
+              />
+              循环发送
+            </label>
+            <label>
+              周期{' '}
+              <input
+                className="opt-autosend-interval"
+                value={autosendInterval}
+                inputMode="numeric"
+                disabled={!usability.actions}
+                onChange={(event) => setAutosendInterval(event.target.value)}
+                onBlur={() => settleInterval('loop')}
+              />
+              毫秒
+            </label>
+          </span>
           <label>
             字符集{' '}
             <select
@@ -1383,7 +1447,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             </select>
           </label>
           <button
-            className="send-button"
+            className="send-button btn-secondary"
             disabled={!usability.actions}
             onClick={() => void doSend()}
           >

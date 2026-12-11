@@ -34,13 +34,18 @@ import { parseSshPort, unifyNewlines } from './terminalForm'
 import { usabilityOf } from './usability'
 import { gridFromContentBox, xtermCellHeight } from './termGrid'
 import { terminalTheme } from './terminalTheme'
+import type { NoticeTone } from './notice'
 
-// 和 xterm 实例一致的字体与行高（票 ui-polish/04）：行列换算、格子探针都用它。
-// 等宽栈带 CJK 回退（调试机输出常含中文）；App.css 的 .terminal 一字不差地
-// 配着同一份。字号取票面 13–14px 的上档（从 15 收一档），行高 1.3。
-const FONT_FAMILY = 'ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, "Noto Sans Mono CJK SC", monospace'
+// 与 xterm 实例一致的字号与行高（票 ui-polish/04）：行列换算、格子探针都用它。
+// 等宽栈的单一来源在 App.css 主题块的 --font-mono 变量里（ui-polish2/01）：
+// 构造与探针现读同一份，CSS 的 .terminal、收发页文本域、文件对话框路径引的是
+// 同一个变量，四处不再漂移。字号取票面 13–14px 的上档（从 15 收一档），行高 1.3。
 const FONT_SIZE = 14
 const LINE_HEIGHT = 1.3
+/** 读主题的 --font-mono：App.css 已随模块加载，取不到就落回通用等宽兜底。 */
+const fontMono = (): string =>
+  getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() ||
+  'monospace'
 // 拖动窗口停下 150 毫秒后才重算行列（旧版 RESIZE_DELAY_MS）。
 const RESIZE_DELAY_MS = 150
 // 页面状态还没有事件广播（票 19）：已打开的页面按秒轮询 pages，
@@ -66,7 +71,7 @@ interface Props {
   /** 这个页面是不是当前选中的：选中时才挂连接、才抢焦点。 */
   active: boolean
   /** 状态栏的临时提示（旧版 status_message 信号，槽在外壳）。 */
-  notify: (text: string, durationMs?: number) => void
+  notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
 }
 
 /** 量一个字符格子的尺寸：同字体的探针，量完就摘。高度按 xterm 6 的取整链
@@ -77,7 +82,7 @@ function measureCell(): { width: number; height: number } {
   probe.style.position = 'absolute'
   probe.style.visibility = 'hidden'
   probe.style.whiteSpace = 'pre'
-  probe.style.font = `${FONT_SIZE}px ${FONT_FAMILY}`
+  probe.style.font = `${FONT_SIZE}px ${fontMono()}`
   // font 简写会把 line-height 归位 normal，显式写一遍，和 xterm 的量法对齐。
   probe.style.lineHeight = 'normal'
   probe.textContent = 'W'
@@ -197,7 +202,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       const terminal = new Terminal({
         cols: startGrid.cols,
         rows: startGrid.rows,
-        fontFamily: FONT_FAMILY,
+        fontFamily: fontMono(),
         fontSize: FONT_SIZE,
         // 行高与探针（xtermCellHeight）走同一条 xterm 6 取整链，行列换算才和它
         // 画的屏幕一致；光标闪烁（票面的「轮廓或闪烁」取闪烁）；主题色从变量
@@ -348,7 +353,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         previous.reason !== next.reason)
     if (freshClose) {
       const title = next.conn_type === 'ssh' ? 'SSH 错误' : '串口错误'
-      notifyRef.current(`${title}：${next.reason}`)
+      notifyRef.current(`${title}：${next.reason}`, undefined, 'danger')
     }
   }
 
@@ -400,7 +405,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
 
   const clipboardOrExplain = (): Clipboard | null => {
     if (navigator.clipboard === undefined) {
-      notifyRef.current('浏览器没有给剪贴板（要用 localhost 的地址打开）')
+      notifyRef.current('浏览器没有给剪贴板（要用 localhost 的地址打开）', undefined, 'danger')
       return null
     }
     return navigator.clipboard
@@ -428,7 +433,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     try {
       text = await clipboard.readText()
     } catch {
-      notifyRef.current('读不到剪贴板')
+      notifyRef.current('读不到剪贴板', undefined, 'danger')
       return
     }
     const data = unifyNewlines(text)
@@ -479,19 +484,19 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     }
     const answer = await connection.call('clear_screen', { page: page.id })
     if (!answer.ok) {
-      notifyRef.current(answer.error ?? '清屏没成功')
+      notifyRef.current(answer.error ?? '清屏没成功', undefined, 'danger')
     }
   }
 
   const applyAnswer = (answer: Response) => {
     if (!answer.ok) {
-      notifyRef.current(`打开失败：${answer.error ?? '没说原因'}`)
+      notifyRef.current(`打开失败：${answer.error ?? '核心没有说明原因'}`, undefined, 'danger')
       return
     }
     const next = answer.result as PageInfo
     setAndNoteInfo(next, true)
     if (next.state === 'open') {
-      notifyRef.current(`已打开 ${next.target}`)
+      notifyRef.current(`已打开 ${next.target}`, undefined, 'ok')
     }
   }
 
@@ -553,7 +558,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       setRecording(false)
       void connectionRef.current
         ?.call('record', { page: page.id, on: false })
-        .then(() => notifyRef.current('已停止记录'))
+        .then(() => notifyRef.current('已停止记录', undefined, 'ok'))
       return
     }
     setFileDialog(true)
@@ -568,11 +573,11 @@ export function TerminalPage({ page, token, active, notify }: Props) {
     await connection.call('select_path', { page: page.id, path })
     const answer = await connection.call('record', { page: page.id, on: true, kind: 'log' })
     if (!answer.ok) {
-      notifyRef.current(answer.error ?? '记录没开成')
+      notifyRef.current(answer.error ?? '记录没开成', undefined, 'danger')
       return
     }
     setRecording(true)
-    notifyRef.current(`记录中：${path}`)
+    notifyRef.current(`记录中：${path}`, undefined, 'ok')
   }
 
   /** 列目录的通路：对话框用页面自己的连接调 list_dir（ADR 0005）。 */
@@ -602,6 +607,10 @@ export function TerminalPage({ page, token, active, notify }: Props) {
       <aside className="term-side">
         <section className="term-conn">
           <div className="term-group-title">连接</div>
+          {/* 连接态折叠成摘要、配置态才展开表单（ui-polish2/03）：打开后左栏
+              不再是一栏灰色禁用表单，目标与状态一眼可读，「修改」先断开再展开。 */}
+          {closed ? (
+          <>
           <label className="term-row">
             <span>连接</span>
             <select
@@ -734,13 +743,27 @@ export function TerminalPage({ page, token, active, notify }: Props) {
               </label>
             </>
           )}
-          <div className={`term-state term-state-${info.state}`}>
+          <div className={`term-state state-pill state-pill-${info.state}`}>
             {STATE_TEXT[info.state] ?? info.state}
           </div>
           {reason !== null && <div className="term-reason">{reason}</div>}
-          <button className="term-open" onClick={() => void toggleConnection()}>
-            {closed ? '打开' : '关闭'}
+          <button className="term-open btn-primary" onClick={() => void toggleConnection()}>
+            打开
           </button>
+          </>
+          ) : (
+            <div className="term-summary">
+              <div className="term-summary-target">
+                {mode === 'serial' ? '串口' : 'SSH'} · {info.target}
+              </div>
+              <div className={`term-state state-pill state-pill-${info.state}`}>
+                {STATE_TEXT[info.state] ?? info.state}
+              </div>
+              <button className="term-open btn-secondary" onClick={() => void toggleConnection()}>
+                修改（先断开）
+              </button>
+            </div>
+          )}
         </section>
       </aside>
       <div className="term-main">

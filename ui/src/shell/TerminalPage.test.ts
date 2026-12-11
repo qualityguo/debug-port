@@ -3,12 +3,19 @@
 // 已连接反过来（表单置灰、记录可用）。在这里只看首帧渲染的 disabled 属性
 // （判定本身的矩阵归 usability.test.ts），交互归 e2e terminal.spec。环境是
 // node（vite.config.ts），用 react-dom/server 的 renderToString 只看首帧。
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { PageInfo } from '../generated/PageInfo'
 import { TerminalPage } from './TerminalPage'
 import { controlTag } from './testHelpers'
+
+/** 源文本检查缝（同 themeCss.test 的先例）：读源文件做文本断言。 */
+const readSrc = (name: string): string =>
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', name), 'utf8')
 
 /** 首帧渲染要用的最小页面信息：串口表单的默认态（closed、未连任何东西）。 */
 const page: PageInfo = {
@@ -70,23 +77,23 @@ describe('终端页可用性接线（票 ui-availability/03）', () => {
     expect(rowControlTag(ssh, '密码')).not.toMatch(/\sdisabled[=\s/>]/)
   })
 
-  it('open：连接表单 disabled（串口与 SSH），记录开关可点；connecting 同 closed', () => {
+  it('open：连接态折叠成摘要（ui-polish2/03），记录开关可点；connecting 同 open', () => {
     const open = renderPage({ state: 'open' })
+    // polish2 折叠后打开态没有表单可置灰——「表单灰」被「表单收起」替代；
+    // 摘要 + 「修改（先断开）」在，记录开关可用。
+    expect(controlTag(open, 'term-mode'), 'open 态表单应收起').toBe('')
+    expect(open).toContain('term-state')
+    expect(controlTag(open, 'term-open')).not.toBe('')
     expect(controlTag(open, 'term-record-toggle')).not.toMatch(/\sdisabled[=\s/>]/)
-    for (const cls of ['term-mode', 'term-port']) {
-      expect(controlTag(open, cls), cls).toMatch(/\sdisabled[=\s/>]/)
-    }
-    expect(rowControlTag(open, '波特率')).toMatch(/\sdisabled[=\s/>]/)
-    const sshOpen = renderPage({ state: 'open', conn_type: 'ssh' })
-    expect(rowControlTag(sshOpen, '主机')).toMatch(/\sdisabled[=\s/>]/)
-    expect(rowControlTag(sshOpen, '密码')).toMatch(/\sdisabled[=\s/>]/)
-    // connecting 等同断开态：记录置灰、表单可编辑（过渡态不半可用）。
+    // connecting 也不展开表单，记录开关置灰（过渡态不半可用）。
     const connecting = renderPage({ state: 'connecting' })
     expect(controlTag(connecting, 'term-record-toggle')).toMatch(/\sdisabled[=\s/>]/)
-    expect(controlTag(connecting, 'term-port')).not.toMatch(/\sdisabled[=\s/>]/)
-    expect(rowControlTag(connecting, '波特率')).not.toMatch(/\sdisabled[=\s/>]/)
+    expect(controlTag(connecting, 'term-port'), 'connecting 态表单同样收起').toBe('')
+    // 表单只在配置态渲染，届时连接参数恒可编辑（usability.params 的 disabled
+    // 接线保留在 JSX 上作为不变量，配置态永不触发）。
+    expect(readSrc('shell/TerminalPage.tsx')).toMatch(      /className="term-mode"[\s\S]{0,200}disabled=\{!usability\.params\}/,
+    )
   })
-
   it('断开遮罩与「未连接」药丸照旧在（票 ui-polish/04 的成果不动）', () => {
     const html = renderPage()
     expect(html).toContain('terminal-offline-pill')

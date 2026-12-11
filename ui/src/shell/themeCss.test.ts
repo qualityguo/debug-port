@@ -62,9 +62,9 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
   // 主题化的半透明色，滚动条轨道必须接主题变量，终端的衬垫与工具栏分割线
   // 是票面点名的两处呼吸感。
   it('连接三态的色点各走各的主题变量（未连灰、连接中黄、已连绿）', () => {
-    expect(ruleBody('App.css', '.term-state-closed::before')).toContain('var(--text-faint)')
-    expect(ruleBody('App.css', '.term-state-connecting::before')).toContain('var(--warn)')
-    expect(ruleBody('App.css', '.term-state-open::before')).toContain('var(--ok)')
+    expect(ruleBody('App.css', '.state-pill-closed::before')).toContain('var(--text-faint)')
+    expect(ruleBody('App.css', '.state-pill-connecting::before')).toContain('var(--warn)')
+    expect(ruleBody('App.css', '.state-pill-open::before')).toContain('var(--ok)')
   })
 
   it('断开遮罩用主题化的半透明色铺底', () => {
@@ -96,7 +96,8 @@ describe('置灰观感底子（票 ui-availability/01）', () => {
   // 置灰观感全工程统一的机器缝，同一条先例：观感深浅归人工，这里钉不变量——
   // 置灰的色走主题变量 --disabled（浅深两套各一档，覆盖完整性由上面的通用
   // 检查兜住），统一的 disabled 观感底子用原生 :disabled 语义把按钮与输入
-  // 一并罩住；既有的局部 disabled 规则不再各写各的色。
+  // 一并罩住；既有的局部 disabled 规则不再各写各的色。polish2 把发送按钮
+  // 归队 .btn-secondary 后，按钮三款的屏蔽态色也收敛到同一变量。
   it('统一 disabled 底子罩住按钮与输入类控件，色走主题变量', () => {
     const body = ruleBody('App.css', ':is(button, input, select, textarea):disabled')
     expect(body).toContain('color: var(--disabled)')
@@ -104,35 +105,32 @@ describe('置灰观感底子（票 ui-availability/01）', () => {
   })
 
   it('既有局部 disabled 规则不再各写各的色（统一走 --disabled）', () => {
-    expect(ruleBody('App.css', '.send-button:disabled')).toContain('color: var(--disabled)')
+    expect(ruleBody('App.css', '.btn-secondary:disabled')).toContain('color: var(--disabled)')
     expect(ruleBody('App.css', '.file-dialog-row button:disabled')).toContain(
       'color: var(--disabled)',
     )
   })
 })
 
-describe('等宽栈一致性（票 ui-polish/04：探针、xterm 构造、.terminal 三处对齐）', () => {
-  // 等宽栈有两份字面量：TerminalPage 的 FONT_FAMILY（格子探针与 xterm 构造
-  // 用它）与 App.css 的 .terminal font-family（终端区的继承底）。两处差一个
-  // 字，探针量出的格子就不再是 xterm 画出来的格子，行列换算跟着歪。照本文件
-  // 的源文本检查缝钉住：两份栈剥掉引号、逐族一致。观感本身归人工。
+describe('等宽栈单一来源（ui-polish2/01：--font-mono 变量，四处引用一份定义）', () => {
+  // 单一来源是 App.css 主题块的 --font-mono：终端区、收发页两处文本域、文件
+  // 对话框路径引它，TerminalPage 的格子探针与 xterm 构造经 getComputedStyle
+  // 读它。栈差一个字，探针量出的格子就不再是 xterm 画出来的格子，行列换算
+  // 跟着歪。照本文件的源文本检查缝钉住：变量值就是票面那六族、深浅同值、
+  // 引用处不许再写字面量栈。观感本身归人工。
   const families = (stack: string): string[] =>
     stack
       .replace(/['"]/g, '')
       .split(',')
       .map((family) => family.trim())
 
-  it('TerminalPage 的 FONT_FAMILY 与 App.css 的 .terminal font-family 一字不差', () => {
-    const declared = readSrc('shell/TerminalPage.tsx').match(/^const FONT_FAMILY = '(.+)'$/m)?.[1]
-    expect(declared, 'TerminalPage.tsx 里找不到 FONT_FAMILY 字面量').toBeDefined()
-    const css = ruleBody('App.css', '.terminal').match(/font-family\s*:\s*([^;]+);/)?.[1]
-    expect(css, 'App.css 的 .terminal 里找不到 font-family').toBeDefined()
-    expect(families(css!)).toEqual(families(declared!))
-  })
+  const varValue = (body: string): string =>
+    body.match(/--font-mono\s*:\s*([^;]+);/)?.[1] ?? ''
 
-  it('期望值独立字面量防恒真：栈就是票面那六族（不含旧栈的 Courier New）', () => {
-    const declared = readSrc('shell/TerminalPage.tsx').match(/^const FONT_FAMILY = '(.+)'$/m)?.[1]
-    expect(families(declared!)).toEqual([
+  it(':root 与深色块的 --font-mono 同值，且就是票面那六族（不含旧栈的 Courier New）', () => {
+    const light = varValue(ruleBody('App.css', ':root'))
+    const dark = varValue(ruleBody('App.css', "[data-theme='dark']"))
+    expect(families(light)).toEqual([
       'ui-monospace',
       'Cascadia Mono',
       'JetBrains Mono',
@@ -140,6 +138,16 @@ describe('等宽栈一致性（票 ui-polish/04：探针、xterm 构造、.termi
       'Noto Sans Mono CJK SC',
       'monospace',
     ])
-    expect(families(declared!)).not.toContain('Courier New')
+    expect(families(dark)).toEqual(families(light))
+    expect(light).not.toContain('Courier New')
+  })
+
+  it('四处引用都走变量：.terminal、.receive-text、.send-text、.file-dialog-path', () => {
+    for (const selector of ['.terminal', '.receive-text', '.send-text', '.file-dialog-path']) {
+      expect(ruleBody('App.css', selector)).toContain('var(--font-mono)')
+    }
+    expect(readSrc('shell/TerminalPage.tsx')).toContain("getPropertyValue('--font-mono')")
+    // 旧的两份字面量栈不许回来。
+    expect(readSrc('App.css')).not.toContain('Courier New')
   })
 })
