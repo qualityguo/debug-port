@@ -71,9 +71,8 @@ const expectReadableText = async (page: Page) => {
   expect(styles.color).not.toBe(styles.background)
 }
 
-/** 三颗铺满最后一行（approval-dialog-polish）：等宽，且总宽占满框的排布行。 */
+/** 三颗铺满最后一行（approval-dialog-polish）：等宽，且总宽顶满排布行。 */
 const expectFullRowActions = async (page: Page) => {
-  const dialog = await approvalBox(page).boundingBox()
   const rows = await approvalBox(page).locator('.confirm-actions').boundingBox()
   const buttons = await approvalBox(page).locator('.confirm-actions button').all()
   expect(buttons).toHaveLength(3)
@@ -86,10 +85,14 @@ const expectFullRowActions = async (page: Page) => {
   const [allow, deny, later] = widths as [number, number, number]
   expect(Math.abs(allow - deny)).toBeLessThan(2)
   expect(Math.abs(deny - later)).toBeLessThan(2)
-  // 铺满：三颗加间隙顶到排布行的两端（按钮行与框同宽内缩）。
-  const gaps = 2 * 9.6 // .confirm-actions 的 gap 0.6rem
-  expect(rows!.width).toBeGreaterThan(dialog!.width - 64)
-  expect(allow + deny + later + gaps).toBeGreaterThanOrEqual(rows!.width - 2)
+  // 铺满：首尾两颗顶到排布行两端（gap 从样式现读，不钉像素）。
+  const boxes = []
+  for (const button of buttons) {
+    boxes.push(await button.boundingBox())
+  }
+  expect(Math.abs(boxes[0]!.x - rows!.x)).toBeLessThan(2)
+  const last = boxes[boxes.length - 1]!
+  expect(Math.abs(last.x + last.width - (rows!.x + rows!.width))).toBeLessThan(2)
 }
 
 test.describe('审批框（票 ai-operation-modes/01）', () => {
@@ -128,6 +131,7 @@ test.describe('审批框（票 ai-operation-modes/01）', () => {
     await expect(approvalBox(page).locator('.approval-text')).toHaveText('whoami', {
       timeout: WAIT,
     })
+    await expectReadableText(page)
 
     // 拒绝：send 的回答是错误，带指路文案（不拒之门外）；框跟着结果事件收起。
     await approvalBox(page).locator('.approval-deny').click()
@@ -146,6 +150,7 @@ test.describe('审批框（票 ai-operation-modes/01）', () => {
     await expect(approvalBox(page).locator('.approval-text')).toHaveText('df -h', {
       timeout: WAIT,
     })
+    await expectReadableText(page)
     await approvalBox(page).locator('.approval-again input').check()
     await approvalBox(page).locator('.approval-allow-once').click()
     await expect.poll(() => first).toMatchObject({ ok: true })

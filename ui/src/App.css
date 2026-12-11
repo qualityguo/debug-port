@@ -354,8 +354,6 @@
 
 /* approval-dialog-polish：三选铺满审批框的最后一行，等宽等高；只作用于
    审批框，退出/关闭确认框的靠右排布不受影响。 */
-/* approval-dialog-polish：三选铺满审批框的最后一行，等宽等高；只作用于
-   审批框，退出/关闭确认框的靠右排布不受影响。 */
 .approval-dialog .confirm-actions button {
   flex: 1;
   /* 等宽按盒算（border-box）；min-width:0 摘掉 min-content 钳制——

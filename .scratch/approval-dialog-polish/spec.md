@@ -68,3 +68,4 @@ Status: ready-for-agent
 
 - 2026-12-11（实现时）：原文块空白未能复现——`approval.spec.ts` 三条场景全绿（原文 `uname -a`/`whoami`/`df -h` 都上框），真实例截图里原文可读。最可能是截图当时页面载的是旧构建产物（`ui/dist` 嵌进可执行文件，重建后旧页签不自动刷新）。可读性已加机器缝：`expectReadableText`（文字色 ≠ 底色）进第一条批准场景；若再现，按本票 Implementation Decisions 先诊断记录再修。
 - 2026-12-11（实现时）：三颗铺满的实测坑——「暂不处理」的 min-content 下限（四字 + 内距）在窄框里压过均分（flex `min-width:auto` 钳制），Edge 实测三颗差 8px；`min-width: 0` + border-box + 弱钮透明描边后等宽。隔离复现的最小样例在会话记录里（`.row button{flex:1}` 269.9px 容器）。
+- 2026-12-11（评审回应）：可读断言按评审补齐到三条场景各一道（批准/拒绝/同类免问）；「铺满」断言改验首尾两颗顶到排布行两端，gap 不再钉像素。`themeCss.test.ts` 不需要动：本票没有新增任何配色字面量，主题块约束原样成立。工作树里 justfile 的 `artifact` 改 `bin/` 是本票之前就有的未提交改动（配合上条「gitignore bin/」提交），不属于本票、未进本票提交。
