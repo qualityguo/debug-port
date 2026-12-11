@@ -781,8 +781,6 @@ export default function App() {
             {notice.text}
           </span>
         )}
-        {/* 「AI 写」toggle 已挪到标签栏（approval-dialog-polish 人工反馈）：
-            与「退出」两个全局开关归一处。 */}
         {/* 一键化（票 01 评审）：框收起了单据还在挂——状态栏常驻待批提示，
             点击唤回审批框。 */}
         {approvals.length > 0 && !approvalOpen && (
