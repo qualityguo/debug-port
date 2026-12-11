@@ -46,4 +46,53 @@ describe('xtermTheme：主题变量接进 Terminal 的 theme', () => {
     expect(theme.selectionBackground).toBeUndefined()
     expect(theme.scrollbarSliderBackground).toBeUndefined()
   })
+
+  // ---- ANSI 16 色（ui-polish2/05）：16 色 SGR 与 256 色表的前 16 项走主题 ----
+
+  it('ANSI 16 色逐字段接对变量（黑到白、亮黑到亮白）', () => {
+    const theme = xtermTheme(
+      fakeGet({
+        '--terminal-ansi-black': '#141414',
+        '--terminal-ansi-red': '#f14c4c',
+        '--terminal-ansi-green': '#23d18b',
+        '--terminal-ansi-yellow': '#f5f543',
+        '--terminal-ansi-blue': '#3b8eea',
+        '--terminal-ansi-magenta': '#d670d6',
+        '--terminal-ansi-cyan': '#29b8db',
+        '--terminal-ansi-white': '#e5e5e5',
+        '--terminal-ansi-bright-black': '#767676',
+        '--terminal-ansi-bright-red': '#f14c4c',
+        '--terminal-ansi-bright-green': '#23d18b',
+        '--terminal-ansi-bright-yellow': '#f5f543',
+        '--terminal-ansi-bright-blue': '#3b8eea',
+        '--terminal-ansi-bright-magenta': '#d670d6',
+        '--terminal-ansi-bright-cyan': '#29b8db',
+        '--terminal-ansi-bright-white': '#ffffff',
+      }),
+    )
+    expect(theme.black).toBe('#141414')
+    expect(theme.red).toBe('#f14c4c')
+    expect(theme.green).toBe('#23d18b')
+    expect(theme.yellow).toBe('#f5f543')
+    expect(theme.blue).toBe('#3b8eea')
+    expect(theme.magenta).toBe('#d670d6')
+    expect(theme.cyan).toBe('#29b8db')
+    expect(theme.white).toBe('#e5e5e5')
+    expect(theme.brightBlack).toBe('#767676')
+    expect(theme.brightRed).toBe('#f14c4c')
+    expect(theme.brightGreen).toBe('#23d18b')
+    expect(theme.brightYellow).toBe('#f5f543')
+    expect(theme.brightBlue).toBe('#3b8eea')
+    expect(theme.brightMagenta).toBe('#d670d6')
+    expect(theme.brightCyan).toBe('#29b8db')
+    expect(theme.brightWhite).toBe('#ffffff')
+  })
+
+  it('ANSI 表缺了也不给字段：接缝名单里的 16 个变量缺一个就落回 xterm 默认', () => {
+    const theme = xtermTheme(fakeGet({}))
+    expect(theme.black).toBeUndefined()
+    expect(theme.red).toBeUndefined()
+    expect(theme.cyan).toBeUndefined()
+    expect(theme.brightWhite).toBeUndefined()
+  })
 })

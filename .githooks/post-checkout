@@ -1,0 +1,14 @@
+#!/bin/sh
+# 新 worktree 自动把 target/ 链到主仓库共享编译目录（本机约定 2026-12-10）。
+# 仅当共享目录存在（即主仓库建过 .shared-target）时生效；普通分支 checkout（$3=1 且 $1 非 0000）不动作。
+[ "$3" = "1" ] || exit 0
+[ "$1" = "0000000000000000000000000000000000000000" ] || exit 0
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
+shared="$common/../.shared-target"
+[ -d "$shared" ] || exit 0
+# 已有实体 target 目录且为空则移除；非空（正在编译）则不动
+if [ -e target ] && [ ! -L target ]; then
+  rmdir target 2>/dev/null || exit 0
+fi
+[ -e target ] || ln -s "$shared" target
+exit 0

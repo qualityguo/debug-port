@@ -11,3 +11,10 @@ body {
   background: var(--bg);
   font-family: system-ui, 'Segoe UI', Roboto, 'Noto Sans CJK SC', sans-serif;
 }
+
+/* 勾选框/单选钮随主题换肤（ui-polish2/01）：原生控件本身不动，只把颜色
+   接到主题强调色上。 */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+}
