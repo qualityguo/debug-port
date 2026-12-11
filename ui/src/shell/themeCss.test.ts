@@ -92,6 +92,26 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
   })
 })
 
+describe('置灰观感底子（票 ui-availability/01）', () => {
+  // 置灰观感全工程统一的机器缝，同一条先例：观感深浅归人工，这里钉不变量——
+  // 置灰的色走主题变量 --disabled（浅深两套各一档，覆盖完整性由上面的通用
+  // 检查兜住），统一的 disabled 观感底子用原生 :disabled 语义把按钮与输入
+  // 一并罩住；既有的局部 disabled 规则不再各写各的色。polish2 把发送按钮
+  // 归队 .btn-secondary 后，按钮三款的屏蔽态色也收敛到同一变量。
+  it('统一 disabled 底子罩住按钮与输入类控件，色走主题变量', () => {
+    const body = ruleBody('App.css', ':is(button, input, select, textarea):disabled')
+    expect(body).toContain('color: var(--disabled)')
+    expect(body).toMatch(/cursor\s*:\s*not-allowed/)
+  })
+
+  it('既有局部 disabled 规则不再各写各的色（统一走 --disabled）', () => {
+    expect(ruleBody('App.css', '.btn-secondary:disabled')).toContain('color: var(--disabled)')
+    expect(ruleBody('App.css', '.file-dialog-row button:disabled')).toContain(
+      'color: var(--disabled)',
+    )
+  })
+})
+
 describe('等宽栈单一来源（ui-polish2/01：--font-mono 变量，四处引用一份定义）', () => {
   // 单一来源是 App.css 主题块的 --font-mono：终端区、收发页两处文本域、文件
   // 对话框路径引它，TerminalPage 的格子探针与 xterm 构造经 getComputedStyle

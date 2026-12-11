@@ -1,6 +1,6 @@
 // 票 20 的场景：对齐清单「收发页」段逐条，场景名贴清单原文（docs/场景约定.md）。
-// 板子那一头用 PTY 回声板子充当（接缝 4；夹具 harness.ts 的 startPtyBoard）：
-// 核心把串口从端设成原始模式，写到板子的字节原样回来，收发路径全程是真的。
+// 调试机那一头用 PTY 回声调试机充当（接缝 4；夹具 harness.ts 的 startPtyBoard）：
+// 核心把串口从端设成原始模式，写到调试机的字节原样回来，收发路径全程是真的。
 //
 // 两处如实注明与清单的出入：
 // - 串口数量变化的状态栏提示：这台机器枚举不出会动态增减的串口（无 udev，
@@ -11,7 +11,7 @@
 // 评审 B 的裁决：核心的暂停现在对 TX 也是全停（spec story 34「显示、计数和
 // 记录都停住」的字面义）。票 20 Comments 记的「只挡接收路径」是观察不是裁决
 // （旧版行为查不到，当年写着「由接口侧定」）——没有既成决定，spec 胜出；
-// 字节照常写到板子，停的是本地回显、计数与记录。
+// 字节照常写到调试机，停的是本地回显、计数与记录。
 // 票 25 落地后，收发页的 connect 换型/串口全参数/网络目标都是接口语义了，
 // 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。
 
@@ -470,27 +470,36 @@ test.describe('发送区六项', () => {
 test.describe('循环发送', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('循环发送（周期非法回 3000、未连接勾选弹回提示、连接断开自停）', async ({ shell }) => {
+  test('循环发送（周期非法回 3000、断开置灰点击无效果、连接断开自停）', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 板子')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 未连接：勾选弹回并提示（提示照核心的错误原话；弹回是同步的，用点击）。
-    await page.locator('.opt-autosend').click()
-    await expect(page.locator('.notice')).toContainText('请先打开连接再启用循环发送')
+    // 未连接：操作区真 disabled（票 ui-availability/02，「勾选弹回提示」的
+    // 提示路径随置灰退场——置灰控件点击无效果，不再弹状态栏提示）。
+    await expect(page.locator('.opt-autosend')).toBeDisabled()
+    await expect(page.locator('.opt-record')).toBeDisabled()
+    await expect(page.locator('.clear-counters')).toBeDisabled()
+    await expect(page.locator('.send-text')).toBeDisabled()
+    // 连接参数区照旧可编辑；置灰的循环发送点了没反应（force 点击落在 disabled
+    // 控件上，勾不动、也不弹状态栏提示）。
+    await expect(page.locator('.conn-type')).toBeEnabled()
+    await page.locator('.opt-autosend').click({ force: true })
     await expect(page.locator('.opt-autosend')).not.toBeChecked()
+    await expect(page.locator('.notice')).toHaveCount(0)
 
+    // 连上（周期属操作区，断开时真 disabled——非法周期的回退改在连接后验）：
     // 周期非法：失焦回 3000（界面上看得见的回退）。
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
     await page.locator('.opt-autosend-interval').fill('0')
     await page.locator('.opt-autosend-interval').blur()
     await expect(page.locator('.opt-autosend-interval')).toHaveValue('3000')
 
-    // 连上，最小周期跑起来：计数持续增长；停了就冻结。发送框先有内容——
+    // 最小周期跑起来：计数持续增长；停了就冻结。发送框先有内容——
     // 核心对空内容如实拒绝（发送内容为空），循环就没得发了。
-    await connectSerial(page, board.path)
-    await expect(page.locator('.conn-state')).toContainText('已打开')
     await page.locator('.send-text').fill('AB')
     await page.locator('.opt-autosend-interval').fill('10')
     await page.locator('.opt-autosend-interval').blur()
@@ -586,6 +595,69 @@ test.describe('计数', () => {
   })
 })
 
+test.describe('可用性置灰（票 ui-availability/02）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('置灰区跟随连接状态与连接种类：断开时操作区灰参数区亮，连接后反过来，关闭后恢复', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 断开：操作区真 disabled，连接参数区（类型选择、设备、波特率）可编辑。
+    await expect(page.locator('.send-text')).toBeDisabled()
+    await expect(page.locator('.opt-record')).toBeDisabled()
+    await expect(page.locator('.conn-type')).toBeEnabled()
+    await expect(page.locator('.conn-device')).toBeEnabled()
+    await expect(page.locator('.serial-baud')).toBeEnabled()
+
+    // 连接（串口）：置灰区立即跟随——参数区灰、操作区亮。
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+    await expect(page.locator('.conn-type')).toBeDisabled()
+    await expect(page.locator('.conn-device')).toBeDisabled()
+    await expect(page.locator('.serial-baud')).toBeDisabled()
+    await expect(page.locator('.send-text')).toBeEnabled()
+    await expect(page.locator('.opt-record')).toBeEnabled()
+
+    // 全种类选项（HEX、自动换行、字符集）任何连接下都不置灰。
+    await expect(page.locator('.opt-hex')).toBeEnabled()
+    await expect(page.locator('.opt-wrap')).toBeEnabled()
+    await expect(page.locator('.rx-charset')).toBeEnabled()
+    await expect(page.locator('.tx-charset')).toBeEnabled()
+
+    // 关闭：恢复断开态的置灰分布。
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭')
+    await expect(page.locator('.serial-baud')).toBeEnabled()
+    await expect(page.locator('.send-text')).toBeDisabled()
+  })
+
+  test('断开时切换连接种类：置灰跟随种类，各表单的参数区可编辑（互斥组只属当前种类）', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 串口：串口参数组亮。
+    await expect(page.locator('.serial-baud')).toBeEnabled()
+    // TCP Client：远程主机组亮。
+    await page.locator('.conn-type').selectOption('tcp-client')
+    await expect(page.locator('.conn-host')).toBeEnabled()
+    await expect(page.locator('[data-conn-form="tcp-client"] .conn-port')).toBeEnabled()
+    // TCP Server：监听地址组亮。
+    await page.locator('.conn-type').selectOption('tcp-server')
+    await expect(page.locator('.conn-listen')).toBeEnabled()
+    await expect(page.locator('[data-conn-form="tcp-server"] .conn-port')).toBeEnabled()
+    // UDP：远程主机组亮。
+    await page.locator('.conn-type').selectOption('udp')
+    await expect(page.locator('.conn-udp-remote')).toBeEnabled()
+  })
+})
+
 test.describe('右键菜单', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
@@ -628,12 +700,17 @@ test.describe('右键菜单', () => {
 })
 
 test.describe('各项记忆', () => {
-  test.use({ startup: { kind: 'send-receive' } })
+  // 票 ui-availability/02：循环周期属操作区，断开时真 disabled——周期的记忆
+  // 改在连接后落（夹具换 send-receive-pty，与循环发送那条同款）。
+  test.use({ startup: { kind: 'send-receive-pty' } })
 
   test('各项记忆：端口、远程主机历史（≤8 条）、UDP 远程历史（≤8 条）、自动换行间隔、循环周期——写回 set_settings 的对应键，刷新后还在', async ({
     shell,
   }) => {
-    const { page } = shell
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
     await expect(page.locator('.status')).toHaveText('已连接')
 
     // TCP Client：填主机和端口点打开（票 25 起表单真的驱动 connect——本机保留
@@ -648,16 +725,24 @@ test.describe('各项记忆', () => {
     await page.locator('.conn-type').selectOption('udp')
     await page.locator('.conn-udp-remote').fill('192.0.2.10:6100')
     await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
 
-    // 间隔与周期（合法值直接存）。
+    // 自动换行间隔（全种类选项，恒可用）；循环周期（操作区）在连接后落。
     await page.locator('.opt-wrap-interval').fill('500')
     await page.locator('.opt-wrap-interval').blur()
+    await page.locator('.conn-type').selectOption('serial')
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
     await page.locator('.opt-autosend-interval').fill('1500')
     await page.locator('.opt-autosend-interval').blur()
 
-    // 刷新：全部回来。
+    // 刷新：全部回来（串口连接是核心状态，刷新不关——先关掉才能动类型选择，
+    // 票 ui-availability/02 起连接后参数区真 disabled）。
     await page.reload()
     await expect(page.locator('.status')).toHaveText('已连接')
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
     await page.locator('.conn-type').selectOption('tcp-client')
     await expect(page.locator('.conn-port')).toHaveValue('1')
     await expect(page.locator('#remote-host-list option').first()).toHaveAttribute(

@@ -73,6 +73,9 @@
   /* AI 输入回显的整段前景色（票 03）：青色，深浅两套各一档。浅色这档深一点，
      黑底终端上仍分得清层次。 */
   --ai-echo: #0891b2;
+  /* 置灰控件的色（票 ui-availability/01）：浅深两套各一档，比 muted 再暗/再淡
+     一档，配原生 disabled 语义——真不可点，不是看着灰。 */
+  --disabled: #b0b6bf;
   --overlay: rgba(0, 0, 0, 0.35);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
@@ -132,6 +135,7 @@
   --warn: #dcdcaa;
   --info: #9cdcfe;
   --ai-echo: #22d3ee;
+  --disabled: #565b64;
   --overlay: rgba(0, 0, 0, 0.45);
   --shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
@@ -747,10 +751,17 @@
   background: var(--hover);
 }
 
-.btn-secondary:disabled,
+/* 屏蔽态色统一走主题变量 --disabled（与置灰底子一套语义，票 ui-availability
+   评审澄清：不得出现两套 disabled 观感，polish2 原用 --text-faint 收敛掉）。 */
+.btn-secondary:disabled {
+  background: var(--bg-panel);
+  color: var(--disabled);
+  cursor: not-allowed;
+}
+
 .btn-primary:disabled {
   background: var(--bg-panel);
-  color: var(--text-faint);
+  color: var(--disabled);
   cursor: not-allowed;
 }
 
@@ -929,6 +940,14 @@
 
 /* 发送按钮归队 .btn-secondary（ui-polish2/01），这里不再有私有样式。 */
 
+/* 置灰观感底子（票 ui-availability/01）：全工程统一的 disabled 观感——原生
+   :disabled 语义罩住按钮与输入类控件，色走主题变量 --disabled，不写死色值。
+   置灰 = 真不可点，各分区接线时用 disabled 属性消费 usability 判定。 */
+:is(button, input, select, textarea):disabled {
+  color: var(--disabled);
+  cursor: not-allowed;
+}
+
 /* 右键菜单（接收区/发送区共用：清空、全选、切换字符集）。 */
 .context-menu {
   position: fixed;
@@ -1076,8 +1095,8 @@
 }
 
 .file-dialog-row button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  color: var(--disabled);
+  cursor: not-allowed;
 }
 
 .file-dialog-row button:hover:not(:disabled) {

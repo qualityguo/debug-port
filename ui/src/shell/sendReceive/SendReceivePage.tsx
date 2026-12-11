@@ -48,6 +48,7 @@ import {
   type SettingsSaver,
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
+import { usabilityOf, type ConnType as UsabilityConnType } from '../usability'
 
 /** 连接三态的文案（照核心 PageInfo.state 的三个值）。 */
 const STATE_TEXT: Record<string, string> = {
@@ -104,6 +105,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
   // ---- 连接区的表单状态 ----
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
+  // 可用性（票 ui-availability/02）：判定收口在 usabilityOf（票 01 的纯函数模块），
+  // 页面只消费判定结果挂 disabled，不在组件里手写条件。
+  const usability = usabilityOf(page.state, asUsabilityConnType(connType))
   const [device, setDevice] = useState('')
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
@@ -665,13 +669,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     notify(`已发送 ${result?.sent ?? 0} 字节`, undefined, 'ok')
   }
 
-  // ---- 循环发送：没连接勾选弹回（提示照核心的错误原话） ----
+  // ---- 循环发送（票 ui-availability/02）：开关随操作区置灰，「未连接勾选弹回
+  //  提示」的守卫随真 disabled 退场（spec 决定 2）。 ----
   const toggleAutosend = async (on: boolean) => {
-    if (on && !connected) {
-      setAutosend(false)
-      notify('请先打开连接再启用循环发送')
-      return
-    }
     setAutosend(on)
     await updateOptions({ autosend: on })
   }
@@ -952,6 +952,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             <select
               className="conn-type"
               value={connType}
+              disabled={!usability.params}
               onChange={(event) => setConnType(asConnType(event.target.value))}
             >
               {(Object.keys(CONN_TYPE_TEXT) as ConnType[]).map((value) => (
@@ -980,6 +981,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 className="conn-device"
                 list="serial-port-list"
                 value={device}
+                disabled={!usability.serialParams}
                 placeholder="扫描列表里选，或直接填设备路径"
                 onChange={(event) => setDevice(event.target.value)}
                 onFocus={() => void scanSerial()}
@@ -1003,6 +1005,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 <select
                   className="serial-baud"
                   value={serialParams.baud}
+                  disabled={!usability.serialParams}
                   onChange={(event) =>
                     setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
                   }
@@ -1017,6 +1020,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 <select
                   className="serial-data-bits"
                   value={serialParams.dataBits}
+                  disabled={!usability.serialParams}
                   onChange={(event) =>
                     setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
                   }
@@ -1031,6 +1035,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 <select
                   className="serial-stop-bits"
                   value={serialParams.stopBits}
+                  disabled={!usability.serialParams}
                   onChange={(event) =>
                     setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
                   }
@@ -1045,6 +1050,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 <select
                   className="serial-parity"
                   value={serialParams.parity}
+                  disabled={!usability.serialParams}
                   onChange={(event) =>
                     setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
                   }
@@ -1061,6 +1067,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 <select
                   className="serial-flow-control"
                   value={serialParams.flowControl}
+                  disabled={!usability.serialParams}
                   onChange={(event) =>
                     setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
                   }
@@ -1083,6 +1090,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 className="conn-host"
                 list="remote-host-list"
                 value={remoteHost}
+                disabled={!usability.remoteHost}
                 onChange={(event) => setRemoteHost(event.target.value)}
               />
               <datalist id="remote-host-list">
@@ -1096,6 +1104,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <input
                 className="conn-port"
                 value={port}
+                disabled={!usability.remoteHost}
                 onChange={(event) => setPort(event.target.value)}
               />
             </label>
@@ -1108,6 +1117,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <select
                 className="conn-listen"
                 value={listenAddr}
+                disabled={!usability.listenAddr}
                 onChange={(event) => setListenAddr(event.target.value)}
               >
                 {addresses.map((addr) => (
@@ -1122,6 +1132,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <input
                 className="conn-port"
                 value={port}
+                disabled={!usability.listenAddr}
                 onChange={(event) => setPort(event.target.value)}
               />
             </label>
@@ -1154,6 +1165,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 className="conn-udp-remote"
                 list="udp-remote-list"
                 value={udpRemote}
+                disabled={!usability.remoteHost}
                 onChange={(event) => setUdpRemote(event.target.value)}
               />
               <datalist id="udp-remote-list">
@@ -1226,6 +1238,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               type="checkbox"
               className="opt-record"
               checked={recordOn}
+              disabled={!usability.actions}
               onChange={(event) => toggleRecord(event.target.checked)}
             />
             记录
@@ -1270,6 +1283,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             <span className="tx-count">{page.tx_count}</span> 字节
             <button
               className="clear-counters btn-ghost"
+              disabled={!usability.actions}
               onClick={async () => {
                 await call('clear_counters', { page: page.id })
               }}
@@ -1343,6 +1357,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 type="checkbox"
                 className="opt-send-escape"
                 checked={sendEscape}
+                disabled={!usability.actions}
                 onChange={(event) => {
                   setSendEscape(event.target.checked)
                   void updateOptions({ send_escape: event.target.checked })
@@ -1356,6 +1371,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               type="checkbox"
               className="opt-send-file"
               checked={sendFile}
+              disabled={!usability.actions}
               onChange={(event) => toggleSendFile(event.target.checked)}
             />
             文件数据源
@@ -1365,6 +1381,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               type="checkbox"
               className="opt-send-newline"
               checked={sendNewline}
+              disabled={!usability.actions}
               onChange={(event) => {
                 setSendNewline(event.target.checked)
                 void updateOptions({ send_newline: event.target.checked })
@@ -1377,6 +1394,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             <select
               className="opt-checksum"
               value={checksum}
+              disabled={!usability.actions}
               onChange={(event) => {
                 const value = event.target.value as SendChecksum
                 setChecksum(value)
@@ -1396,6 +1414,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 type="checkbox"
                 className="opt-autosend"
                 checked={autosend}
+                disabled={!usability.actions}
                 onChange={(event) => void toggleAutosend(event.target.checked)}
               />
               循环发送
@@ -1406,6 +1425,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 className="opt-autosend-interval"
                 value={autosendInterval}
                 inputMode="numeric"
+                disabled={!usability.actions}
                 onChange={(event) => setAutosendInterval(event.target.value)}
                 onBlur={() => settleInterval('loop')}
               />
@@ -1428,7 +1448,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           </label>
           <button
             className="send-button btn-secondary"
-            disabled={!connected}
+            disabled={!usability.actions}
             onClick={() => void doSend()}
           >
             发送
@@ -1438,6 +1458,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           ref={sendRef}
           className="send-text"
           value={sendText}
+          disabled={!usability.actions}
           placeholder="要发送的内容（Ctrl+Enter 发送）"
           onChange={(event) => syncSendBox(event.target.value)}
           onContextMenu={(event) => {
@@ -1501,4 +1522,18 @@ function asConnType(label: string): ConnType {
     return label
   }
   return 'serial'
+}
+
+/** 表单的四格标签换成可用性判定模块的五格口径（票 ui-availability/02）。 */
+function asUsabilityConnType(connType: ConnType): UsabilityConnType {
+  switch (connType) {
+    case 'tcp-client':
+      return 'tcp_client'
+    case 'tcp-server':
+      return 'tcp_server'
+    case 'udp':
+      return 'udp'
+    case 'serial':
+      return 'serial'
+  }
 }
