@@ -13,19 +13,27 @@
     'Noto Sans Mono CJK SC', monospace;
   --transition-fast: 50ms ease;
   --transition-ui: 100ms ease;
-  /* 字号三档（ui-polish2/02）：正文不动（0.85rem），次要信息收一档，
-     极少数分组标题升一档配加重字重。深浅两块同值（覆盖检查要求名单一致）。 */
+  /* 字号档（ui-polish2/02 定正文/次要两档；ui-restyle-b 起分组标题落次要档
+     0.75rem——分层改靠 600 字重 + 0.06em 字距 + 上方细线，不再靠大一号的字，
+     见 docs/界面改版方案-B.md §2.3）。深浅两块同值（覆盖检查要求名单一致）。 */
   --font-size-body: 0.85rem;
   --font-size-secondary: 0.75rem;
-  --font-size-group: 0.95rem;
+  --font-size-group: 0.75rem;
+  /* 自绘下拉箭头（10×6 描边折线，ui-restyle-b §2.6）：原生箭头 Windows /
+     Chromium / GTK 三种长相，改自绘并收进主题块。%23 是 url 里转义过的 #，
+     主题检查的 COLOR_LITERAL 不会误判；两块的变量名单保持一致。 */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236e7781' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   /* 原生控件与滚动条随浅色走（web-design-guidelines 审查：深色主题下
      Windows 的原生 select/滚动条不再留浅色样式）。 */
   color-scheme: light;
-  --bg: #f6f7f8;
+  /* 表面三层（ui-restyle-b §2.1）：页底压深一档、输入井比卡片暗一档成独立
+     层；层间都是低对比，边界靠 1px 描边兑现——井的区分几乎全靠描边是有意
+     为之（让眼睛先看到「这里可以打字」）。 */
+  --bg: #eff1f4;
   --bg-panel: #ffffff;
   --bg-menu: #ffffff;
   --bg-input: #ffffff;
-  --bg-code: #ffffff;
+  --bg-code: #fafbfc;
   /* 终端面板的底色：浅色主题里终端恒黑（票 23 的 Tabby 观感），前景配浅灰。
      恒黑是产品决定（黑屏=终端的行业心智、ANSI 转义色按黑底调），勿随主题化。 */
   --terminal-bg: #000000;
@@ -61,13 +69,19 @@
   --terminal-ansi-bright-white: #ffffff;
   --text: #24292f;
   --text-muted: #6e7781;
-  --text-faint: #afb3bb;
-  --border: #d5d8de;
+  /* 弱档只给图形不给正文（ui-restyle-b §2.2：从 #afb3bb 提亮是让「未连接」
+     状态点达标；可读文本一律走 --text / --text-muted）。 */
+  --text-faint: #8b939e;
+  --border: #dde1e7;
   --border-strong: #b9bec7;
   --hover: #eaeef2;
   --accent: #1d7bd1;
   --accent-hover: #1668b3;
   --accent-active: #125a9c;
+  /* 强调的「线」支线（ui-restyle-b §2.7）：页签下边线、焦点环这类细线用它，
+     填充（主按钮底 + 白字）继续走 --accent。与浅色 accent 同值：浅色本身
+     已达标（对页签栏 4.37:1），不必造第二个蓝。 */
+  --accent-line: #1d7bd1;
   --accent-text: #ffffff;
   --ok: #1a7f37;
   --danger: #d1242f;
@@ -97,14 +111,18 @@
   --transition-ui: 100ms ease;
   --font-size-body: 0.85rem;
   --font-size-secondary: 0.75rem;
-  --font-size-group: 0.95rem;
+  --font-size-group: 0.75rem;
+  /* 自绘下拉箭头（§2.6）：与浅色块同位置一份，stroke 换深色的次要档。 */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239e9e9e' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   color-scheme: dark;
-  --bg: #1e1e1e;
-  --bg-panel: #252526;
+  /* 表面三层（§2.1）：页底再压深一档，卡片微提亮（#252526 → #232324），
+     输入井翻成比卡片暗一档的独立层。 */
+  --bg: #181819;
+  --bg-panel: #232324;
   --bg-menu: #2d2d2d;
   --bg-input: #252526;
-  --bg-code: #141414;
-  /* 深色下终端底色比页面底色（#1e1e1e）略深一档：「屏幕嵌在壳里」的层次
+  --bg-code: #1a1a1b;
+  /* 深色下终端底色比页面底色略深一档：「屏幕嵌在壳里」的层次
      （票 ui-polish/04；浅色那侧仍是恒黑，见 :root 的注释）。 */
   --terminal-bg: #141414;
   --terminal-fg: #d4d4d4;
@@ -133,13 +151,18 @@
   --terminal-ansi-bright-white: #ffffff;
   --text: #d4d4d4;
   --text-muted: #9e9e9e;
-  --text-faint: #555555;
-  --border: #333333;
+  /* 弱档只给图形不给正文（§2.2：提亮是让「未连接」状态点在深色下达标
+     3.81:1）。 */
+  --text-faint: #7d7d7d;
+  --border: #343436;
   --border-strong: #444444;
   --hover: #37373d;
   --accent: #0e639c;
   --accent-hover: #1177bb;
   --accent-active: #0d5e93;
+  /* 强调的「线」支线（§2.7）：取 accent 的 hover 档——深色下对页签栏
+     3.28:1、对页底 3.70:1（accent 本身压在页签栏上只有 2.46:1，不达 3:1）。 */
+  --accent-line: #1177bb;
   --accent-text: #ffffff;
   --ok: #6a9955;
   --danger: #f48771;
@@ -164,13 +187,18 @@
   color: var(--text);
 }
 
-/* 标签栏：一个标签一个页面，加号在末尾；种类菜单锚在这里。 */
+/* 标签栏：一个标签一个页面，加号在末尾；种类菜单锚在这里。
+   ui-restyle-b §4.1：页签通高（align-items: stretch），2px 强调线落到栏底
+   ——页签读作「页」，不读作浮在栏中的一排按钮；栏底与卡片同色，选中块的
+   凹面（翻回 --bg）才成立。 */
 .tabbar {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0.3rem 0.6rem 0;
+  align-items: stretch;
+  gap: 1px;
+  height: 34px;
+  padding: 0 8px;
+  background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
 }
 
@@ -178,18 +206,19 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  /* 扁平标签（借鉴 VS Code）：平时不描边不框盒子，只留底边两像素给选中态
-   * 强调色（票 ui-polish/01）；负 margin 把它压到 tabbar 的 border-bottom 上
-   * （tabbar 高度不变），未选中时这两像素透出 tabbar 的灰线，不把线盖断。
-   * hover 给一层浅底（TS 2 的 .tab:not(.tab-current):hover），选中块翻回 --bg。 */
+  /* 扁平页签（借鉴 VS Code）：平时不描边不框盒子，只留底边两像素给选中态
+   * 强调线；负 margin 把它压到 tabbar 的 border-bottom 上。通高页签加圆角
+   * 会读成按钮，radius 归零（ui-restyle-b §4.1）。未选中时这两像素透出
+   * tabbar 的灰线，不把线盖断。 */
   border-bottom: 2px solid transparent;
   margin-bottom: -2px;
   background-clip: padding-box;
-  border-radius: 4px 4px 0 0;
-  /* 未选中的标签文字比 muted 再暗一档（票 ui-polish/01），选中那块翻回 --text。 */
-  color: var(--text-faint);
-  padding: 0.25rem 0.5rem 0.25rem 0.9rem;
-  font-size: 0.85rem;
+  border-radius: 0;
+  /* 未选中页签走可读的次要档（ui-restyle-b §2.2 改判：原弱档在页底上实测
+   * 1.96:1，读不出来），选中那块翻回 --text。 */
+  color: var(--text-muted);
+  padding: 0 0.45rem 0 0.75rem;
+  font-size: 0.8125rem;
   cursor: pointer;
   user-select: none;
   transition: background var(--transition-fast), color var(--transition-fast);
@@ -197,13 +226,15 @@
 
 .tab:not(.tab-current):hover {
   background: var(--hover);
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 .tab-current {
   background: var(--bg);
   color: var(--text);
-  border-bottom-color: var(--accent);
+  /* 强调线走「线」支线（ui-restyle-b §2.7/§5.2）：--accent 在深色页签栏上
+   * 只有 2.46:1；填充仍走 --accent，只有「线」换 --accent-line。 */
+  border-bottom-color: var(--accent-line);
   font-weight: 600;
 }
 
@@ -242,20 +273,28 @@
   appearance: none;
   border: none;
   background: none;
-  color: var(--text-muted);
-  font-size: 0.9rem;
+  /* 未选中页签上别抢字（ui-restyle-b §4.1）：字色降到弱档；选中页签上的
+     关闭钮由下一条规则回到可读档。 */
+  color: var(--text-faint);
+  font-size: 0.85rem;
   line-height: 1;
   /* 方形小钮加圆角（借鉴 VS Code 的标签 ×）：hover 时给一块圆形浅底，
      × 变警示红——目标区大一点，手不抖。 */
   border-radius: 50%;
-  width: 1.1rem;
-  height: 1.1rem;
+  width: 1rem;
+  height: 1rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   cursor: pointer;
   transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+/* 选中页签上的关闭钮回到可读档（ui-restyle-b §4.1）：页签标题已是 muted，
+   × 不能比标题还暗。 */
+.tab-current .tab-close {
+  color: var(--text-muted);
 }
 
 .tab-close:hover {
@@ -540,10 +579,21 @@
   appearance: none;
   border: none;
   background: none;
-  color: var(--text-muted);
+  /* 通高页签栏里加号不跟着拉伸（ui-restyle-b §4.1）：定 22px 方钮居中，
+     hover 与页签同一套语言。 */
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
   font-size: 1rem;
-  padding: 0.25rem 0.6rem;
+  line-height: 1;
+  color: var(--text-muted);
   cursor: pointer;
+}
+
+.tab-add:hover {
+  background: var(--hover);
 }
 
 /* 加号的外壳：种类菜单的定位锚——菜单跟在加号正下方，不跟标签栏走。 */
@@ -653,13 +703,27 @@
 }
 
 /* 终端页：左侧连接栏（固定宽度，变窄时压缩的是右侧终端区，照旧版）、
-   右侧「记录」挂点加黑色终端。 */
+   右侧「记录」挂点加黑色终端。ui-restyle-b §4.10：页内间距收到 10px。 */
 .term-page {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 12px;
+  gap: 10px;
   padding: 8px 12px 12px;
+}
+
+/* 两侧栏共用的外框（ui-restyle-b §4.3）：align-self: flex-start 让外框贴
+   内容高度、不再拉满视口——视口下方那块空边框消失；max-height: 100% 保住
+   矮窗时内部滚动的能力。连接组锁高（--sr-conn-min-h）不在这一层管：它锁
+   .sr-conn 的组内高度（切连接类型下方两组不跳），与外框贴内容各管一层，
+   两者不矛盾（锁高留白是明确接受的取舍）。 */
+.sr-side,
+.term-side {
+  align-self: flex-start;
+  max-height: 100%;
+  border-radius: 8px;
+  padding: 12px;
+  gap: 6px;
 }
 
 .term-side {
@@ -668,12 +732,10 @@
   width: 200px;
   flex: none;
   overflow-y: auto;
-  /* 侧栏成卡片（借鉴 VS Code 的侧边面板）：面板底加描边圆角，与右侧黑色
-     终端区一深一浅拉开层次；内衬与终端的 10px 衬垫同档。 */
+  /* 侧栏成卡片（借鉴 VS Code 的侧边面板）：面板底加描边，与右侧黑色
+     终端区一深一浅拉开层次（圆角与内衬在上面的共用外框规则里）。 */
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px 12px;
   box-sizing: border-box;
 }
 
@@ -687,29 +749,33 @@
   font-size: 0.8rem;
 }
 
+.sr-group-title,
 .term-group-title {
+  /* 两页分组标题同体（ui-restyle-b §4.3）：不再靠字号变大分层，600 字重 +
+     0.06em 字距 + 上方细线（细线见 .sr-side > .sr-opt-group）。 */
   font-weight: 600;
   color: var(--text-muted);
   font-size: var(--font-size-group);
+  letter-spacing: 0.06em;
 }
 
 .term-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .term-row > span {
   flex: none;
   width: 3.2em;
   color: var(--text-muted);
+  font-size: 0.8rem;
 }
 
 .term-row > select,
 .term-row > input {
   flex: 1;
   min-width: 0;
-  box-sizing: border-box;
 }
 
 /* 连接打开后的左栏摘要（ui-polish2/03）：配置态与连接态两种明确状态——
@@ -728,32 +794,40 @@
   overflow-wrap: anywhere;
 }
 
-/* 连接参数控件的观感（终端页与收发页连接组同一份皮肤，票 sr-side-groups/02
-   起收发页连接组照终端页做到一样）：原生控件、主题描边底色。字号收半档
-   （0.8rem，介于正文与次要档之间，2026-12 直接指示连接栏文本与输入框收紧）、
-   衬垫收一档。 */
-.term-page select,
-.term-page input,
-.sr-conn select,
-.sr-conn input {
-  appearance: auto;
+/* 全局控件度量（ui-restyle-b §4.4）：单行控件统一 24px 高、5px 圆角、自绘
+   下拉箭头（--select-arrow 只进主题块）。不写 color：字色继承 .shell 的
+   --text，disabled 时由统一置灰底子接管——写了反而会以更高特异性压掉
+   --disabled，置灰控件看起来还能点。终端页/收发页连接组原来的皮肤规则
+   （票 sr-side-groups/02 的 .term-page/.sr-conn 一段）由这条全局规则接管：
+   度量与外观同源，原生箭头退役（appearance: auto 与自绘箭头打架，双箭头），
+   贴边焦点环仍在下面单独一条。 */
+select,
+input:not([type='checkbox']):not([type='radio']) {
+  height: 24px;
+  box-sizing: border-box;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-input);
-  color: var(--text);
+  border-radius: 5px;
+  background-color: var(--bg-input);
   font-size: 0.8rem;
-  padding: 0.1rem 0.25rem;
+  padding: 0 6px;
 }
 
-/* 参数控件的统一悬停/聚焦态（票 ui-polish/04）：悬停描边加重一档，
-   聚焦用强调色一圈，键盘或鼠标进来都看得见焦点在哪。 */
-.term-page select:hover,
-.term-page input:hover,
-.sr-conn select:hover,
-.sr-conn input:hover {
+select {
+  appearance: none;
+  padding-right: 20px;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 9px;
+}
+
+select:hover,
+input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   border-color: var(--border-strong);
 }
 
+/* 参数控件的聚焦态（票 ui-polish/04）：连接表单里贴边一圈强调色，键盘或
+   鼠标进来都看得见焦点在哪（换「线」支线色归弹层与焦点环那步，§4.11）。 */
 .term-page select:focus-visible,
 .term-page input:focus-visible,
 .sr-conn select:focus-visible,
@@ -768,11 +842,18 @@
 
 /* 连接三态的圆点药丸（ui-polish2/02）：全界面唯一的状态表达——终端页、
    收发页、外壳状态栏三处共用（旧的 .term-state / .conn-state-* / .status-*
-   三套语言收掉）。圆点与文字同色：已打开绿、连接中黄、已关闭灰。 */
+   三套语言收掉）。圆点与文字同色：已打开绿、连接中黄、已关闭灰。
+   底色也挂这一份（ui-restyle-b §4.2）：同一个状态不许三处三种长相；
+   ::before 的 8px 色点与三态色全部原样保留（themeCss 钉着的锚点）。 */
 .state-pill {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 左窄右宽：先色点后文字。 */
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  font-weight: 500;
 }
 
 .state-pill::before {
@@ -793,6 +874,7 @@
 
 .state-pill-connecting {
   color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
 
 .state-pill-connecting::before {
@@ -801,6 +883,7 @@
 
 .state-pill-closed {
   color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
 }
 
 .state-pill-closed::before {
@@ -833,11 +916,13 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-bottom: 6px;
+  gap: 10px;
+  /* 固定行高（ui-restyle-b §4.6）：有没有意图文字都占位，两页工具条同构。 */
+  min-height: 30px;
+  padding: 0 2px 4px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 8px;
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
   /* 历史浮层的定位锚。 */
   position: relative;
 }
@@ -906,9 +991,15 @@
 .term-record {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   color: var(--text-muted);
+  font-size: 0.75rem;
+  /* 靠右是这个组件唯一的排版约定（票 0e509ac 定下的位置不动）。 */
   margin-left: auto;
+}
+
+.term-record:hover {
+  color: var(--text);
 }
 
 .terminal-wrap {
@@ -917,8 +1008,9 @@
   min-height: 0;
   background: var(--terminal-bg);
   /* 无边框（ui-polish2/03）：黑屏直接沉进页面，视觉重心落在屏幕上，
-     四周的控件退后。圆角与衬垫保留。 */
-  border-radius: 6px;
+     四周的控件退后。ui-restyle-b §4.10：圆角对齐面档 8px；黑屏不加描边
+     是票 ui-polish2/03 的决定，保留。 */
+  border-radius: 8px;
   overflow: hidden;
 }
 
@@ -1007,17 +1099,25 @@
   color: var(--accent-text);
 }
 
-/* 状态栏：三态连接文案、临时提示、「AI 写」、免问白名单。字号落次要档
-   （ui-polish2/02）。底色用面板色（借鉴 VS Code 的状态栏）：与页面区一档
-   之差，界面的下边界感。退出入口在标签栏右端（ui-polish3 人工核对反馈）。 */
+/* 状态栏：三态连接文案、临时提示、免问白名单。字号落次要档
+   （ui-polish2/02）。ui-restyle-b §4.2：定高 32px（含 border-top），「AI 写」
+   与退出迁进来后仍容得下（迁移归下一张票）；底色用面板色（借鉴 VS Code
+   的状态栏），界面的下边界感。 */
 .statusbar {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 0.35rem 0.8rem;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  box-sizing: border-box;
   font-size: var(--font-size-secondary);
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
+}
+
+/* 状态栏里药丸是行内项，别被 notice 挤（ui-restyle-b §4.2）。 */
+.status {
+  flex: none;
 }
 
 /* 临时提示：看得出来，不挡视线（新提示顶掉旧的，到时自动消失）。
@@ -1151,33 +1251,36 @@
 }
 
 /* 收发页（票 20，骨架重排 sr-relayout/01）：左连接栏 aside + 右三段面板
-   （意图行 → 数据日志卡 → 分隔条 → 数据发送卡）。 */
+   （意图行 → 数据日志卡 → 分隔条 → 数据发送卡）。ui-restyle-b §4.5：字号
+   落容器档 13px，间距走 4 起的阶梯。 */
 .send-receive {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 0.75rem;
-  padding: 0.5rem 0.75rem 0.75rem;
-  font-size: 0.85rem;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  font-size: 0.8125rem;
 }
 
-/* 左栏（票 sr-side-groups/01）：200px（与终端页侧栏同档），卡片式描边；
-   aside 三组竖排——连接（票 sr-side-groups/02 重做成行式）、接收设置、
-   发送设置；放不下时仍能滚轮滚，但滚动条不显示也不占宽（2026-12 直接指示：
-   竖横滚动条都不要，右边那条竖滚动条平时挤掉一截内容宽，省出来给三栏）。
-   连接分组的最小高度（--sr-conn-min-h）：按串口模式（行数最多）锁最小高度
-   ——切到网络模式行数变少、连接与断开，组高都不变，下方两组与右侧布局不抖
-   （footer 随表单进流、空隙留在组底，2026-12 直接指示撤钉底）。票
-   sr-side-groups/02 按行式表单重估成 19rem（实量 293px）；2026-12 直接指示
-   连接栏文本与输入框紧凑一档（字号定稿 0.8rem）后按同法重估成 17.25rem
-   （预览实量串口配置态内容 265px，留约 11px 字体度量余量）。设置组两列网格的左列宽
-   （--sr-opt-col1）也挂在这里：两组共用一份、右列对齐（Qt 参照版
-   columnMinimumWidth 的先例）。变量挂在 .sr-side（不进 :root 主题变量组——
-   主题覆盖测试要求浅色变量都有深色对，布局量不属主题）。 */
+/* 左栏（票 sr-side-groups/01）：卡片式描边；aside 三组竖排——连接（票
+   sr-side-groups/02 重做成行式）、接收设置、发送设置；放不下时仍能滚轮滚，
+   但滚动条不显示也不占宽（2026-12 直接指示：竖横滚动条都不要，右边那条
+   竖滚动条平时挤掉一截内容宽，省出来给三栏）。ui-restyle-b §4.3：宽度放
+   到 208px（给行式表单的控件多 8px），外框贴内容（共用外框规则见
+   .sr-side/.term-side 合并段）。连接分组的最小高度（--sr-conn-min-h）：按
+   串口模式（行数最多）锁最小高度——切到网络模式行数变少、连接与断开，组高
+   都不变，下方两组与右侧布局不抖（footer 随表单进流、空隙留在组底，2026-12
+   直接指示撤钉底）。票 sr-side-groups/02 按行式表单重估成 19rem（实量
+   293px）；2026-12 直接指示连接栏文本与输入框紧凑一档（字号定稿 0.8rem）
+   后按同法重估成 17.25rem（预览实量串口配置态内容 265px，留约 11px 字体
+   度量余量）。设置组两列网格的左列宽（--sr-opt-col1）也挂在这里：两组共用
+   一份、右列对齐（Qt 参照版 columnMinimumWidth 的先例）。变量挂在
+   .sr-side（不进 :root 主题变量组——主题覆盖测试要求浅色变量都有深色对，
+   布局量不属主题）。 */
 .sr-side {
   --sr-conn-min-h: 17.25rem;
   --sr-opt-col1: 5.5rem;
-  width: 200px;
+  width: 208px;
   flex: none;
   /* 横向不出滚动条（网格标签 nowrap，超宽只会被裁）；纵向保留滚轮滚动能力
      （矮窗三组建得比视口高时还能滚到底），滚动条本体由 scrollbar-width:none
@@ -1188,11 +1291,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px 12px;
   box-sizing: border-box;
 }
 
@@ -1214,17 +1314,20 @@
 }
 
 /* 「连接」分组标题（样式对齐终端页 .term-group-title）；接收设置/发送设置
-   两组（票 sr-side-groups/01）同款标题。 */
-.sr-group-title {
-  font-weight: 600;
-  color: var(--text-muted);
-  font-size: var(--font-size-group);
-}
+   两组（票 sr-side-groups/01）同款标题——三处都走上面 .term-group-title
+   一段的合并规则（.sr-group-title 同选择器收录在内，ui-restyle-b §4.3）。 */
 
 /* 左栏设置组（票 sr-side-groups/01）：接收设置、发送设置两组竖排在连接组
    之后；组内两列网格照 Qt 参照版 _build_receive_options_group /
    _build_send_options_group 的摆法——复选框占左列，成对的输入框/下拉紧跟
-   右列同一行。 */
+   右列同一行。第二、三组上方一条细线（ui-restyle-b §4.3）：分组边界不靠
+   空行，靠线。 */
+.sr-side > .sr-opt-group {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 .sr-opt-group {
   flex: none;
   display: flex;
@@ -1285,16 +1388,34 @@
 
 /* 状态药丸与「打开/修改（先断开）」跟随表单（终端页 .term-conn 的位置，
    2026-12 直接指示撤钉底）：footer 排在表单/摘要之后顺序进流，不再吃
-   margin-top:auto 的弹性空行；组高仍由 .sr-conn 的 min-height 锁住，空隙
-   留在组底，下方两组的位置照旧不动（依旧向下对齐）。 */
+   margin-top:auto 的弹性空行（这条禁令 themeCss 钉着，见 §5.4）；组高仍由
+   .sr-conn 的 min-height 锁住，空隙留在组底，下方两组的位置照旧不动
+   （依旧向下对齐）。ui-restyle-b §4.3：footer 与表单留一口气。 */
 .sr-conn-footer {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* 侧栏是纵向 flex：药丸加底后收窄、不拉满行宽（否则成一条长条）——
+   与终端页 .term-state 同一条规矩（ui-restyle-b §4.3）。 */
+.sr-conn-footer .state-pill,
+.term-state {
+  align-self: flex-start;
+}
+
+.sr-conn-footer .state-pill {
+  font-size: 0.8rem;
 }
 
 .sr-conn-footer .conn-toggle {
   width: 100%;
+  /* 通栏 26px（ui-restyle-b §4.3）：颜色档位不动——仍是 btn-primary 主色
+     实底，「打开连接 / 断开」是这一页的主操作，只改尺寸不降权重。 */
+  height: 26px;
+  padding: 0;
+  border-radius: 5px;
 }
 
 /* 客户端栏（tcp-server）：竖排字段里选择与断开按钮同行（票 03 会把整条
@@ -1310,23 +1431,22 @@
   min-width: 0;
 }
 
-/* 右收发面板（票 sr-relayout/01）：纵向三段，三段不带边框线，靠底色与间距
-   分层（qt 原型的 qt-panes 观感）。 */
+/* 右收发面板（票 sr-relayout/01）：纵向三段。ui-restyle-b §4.6 删掉旧的
+   「意图行不画线」覆盖（.send-receive .ai-intent）后，收发页的工具条回到
+   .ai-intent 基础形态（有行高、有下沿细线），与终端页天然同构；两页的
+   纵向间距分工：终端页吃 .ai-intent 自己的 8px 下距，收发页由这里的 gap
+   统一管（.sr-panes > .ai-intent 归零外距，否则中间 8 + 8 = 16px）。 */
 .sr-panes {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 8px;
 }
 
-/* 意图行（票 sr-relayout/01）：终端页的机制与类名照搬；这里撤掉终端页那条
-   分割线（三段不带边框线），「记录」挂行右端，浮层照旧绝对定位盖在面板上。 */
-.send-receive .ai-intent {
-  border-bottom: none;
+.sr-panes > .ai-intent {
   margin-bottom: 0;
-  flex: none;
 }
 
 /* 连接区的行：旧版布局的横向行（现在只剩 preview 静态页还在用；收发页
@@ -1374,17 +1494,26 @@
   color: var(--text-muted);
 }
 
-/* 数据日志卡（票 sr-relayout/01，原接收区）：设置一行 + 只读文本域。
-   卡片不带边框线，靠面板底色与右面板的间距分层。 */
+/* 收发两卡的共用描边壳（ui-restyle-b §4.5）：深色下没这条 1px 边卡就糊在
+   页底里；padding 左右给卡头通栏（负 margin 抵消），顶部不留衬垫。井的
+   区分几乎全靠描边是有意为之（§2.1）。 */
+.receive-area,
+.send-area {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 10px 10px;
+  gap: 8px;
+  position: relative;
+  box-sizing: border-box;
+}
+
+/* 数据日志卡（票 sr-relayout/01，原接收区）：卡头 + 只读文本域。 */
 .receive-area {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
   background: var(--bg-panel);
-  border-radius: 6px;
-  padding: 0.5rem;
 }
 
 .options-row {
@@ -1396,16 +1525,50 @@
 
 /* 卡片顶行（票 sr-side-groups/01 瘦身）：标题紧挨编码/字符集两下拉；接收/
    发送设置已进左栏三组，顶行只剩标题 + 编码 + 字符集（数据日志行右端还有
-   计数/清零，数据发送行右端还有模式控件）。标题加重一档分层。观感深浅归
-   人工核对清单。 */
+   计数/清零，数据发送行右端还有模式控件）。ui-restyle-b §4.5：卡头行 34px
+   通栏（负 margin 抵消卡内衬），下沿细线分层。 */
 .sr-card-head {
-  column-gap: 0.55rem;
+  min-height: 34px;
+  margin: 0 -10px 2px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  column-gap: 10px;
 }
 
 .sr-card-title {
   font-weight: 600;
   color: var(--text);
-  margin-right: 0.15rem;
+  /* 卡头标题落标签档 0.75rem（ui-restyle-b §4.5）：原继承 0.85 比标签还大；
+     分层靠 600 字重 + 字距，gap 已管间距，外距归零。 */
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+}
+
+/* 卡头里的标签落标签档（ui-restyle-b §4.5）。 */
+.sr-card-head label {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+/* 计数落微档（ui-restyle-b §4.5：计数的专属档，唯一例外是卡头按钮）。 */
+.sr-card-head .counters {
+  font-size: 0.72rem;
+}
+
+/* 「清零」从次按钮降成文字档（ui-restyle-b §4.5）：卡头里不需要一个描边
+   按钮去和标题抢（类名换 btn-ghost 的那处 JSX 归空态那张票，这里先把
+   档位的 CSS 备好）。 */
+.sr-card-head .btn-ghost {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.sr-card-head .btn-ghost:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 
 /* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 客户端栏、UDP
@@ -1418,14 +1581,15 @@
 /* 收发两卡顶行的行内控件同高、行高不随连接类型变（tcp-server 的「断开」
    按钮此前自带 btn-secondary 的 0.25rem 上下衬垫，比同行下拉高 8px——
    行被撑到 30px，切到别的类型又缩回 22.6px，整行高度随类型跳；「清零」
-   从弱档换次按钮档后是同一坑）：下拉/输入/按钮统一钉同一盒高（1.4rem，
-   与原生下拉实量 22.19px 同档），box-sizing 照 sr-opt-grid 数字框的先例
-   （原生 input 是 content-box）；按钮只去上下衬垫、行高 1.2，文字仍由
-   按钮自身垂直居中，宽度观感不变。两卡顶行共用一条，行高也彼此一致。 */
+   从弱档换次按钮档后是同一坑）：下拉/输入/按钮统一钉全局控件档 24px
+   （ui-restyle-b §4.4 连带必改——否则卡头控件比侧栏控件矮 1.6px，看起来
+   「顶行更矮」）；box-sizing 照 sr-opt-grid 数字框的先例（原生 input 是
+   content-box）；按钮只去上下衬垫、行高 1.2，文字仍由按钮自身垂直居中，
+   宽度观感不变。两卡顶行共用一条，行高也彼此一致。 */
 .sr-card-head select,
 .sr-card-head input,
 .sr-card-head .btn-secondary {
-  height: 1.4rem;
+  height: 24px;
   box-sizing: border-box;
 }
 
@@ -1488,13 +1652,22 @@
   width: 5rem;
 }
 
+/* 输入井（ui-restyle-b §4.7）：独立成层——比卡片暗一档（--bg-code）、比页底
+   亮一档，井的区分几乎全靠描边；补内衬与行高，字不贴边框。 */
+.receive-text,
+.send-text {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
 .receive-text {
   flex: 1;
   min-height: 6rem;
   background: var(--bg-code);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 4px;
   font-family: var(--font-mono);
   white-space: pre;
   resize: none;
@@ -1508,15 +1681,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 数据发送卡（票 sr-relayout/01，原发送区）：设置一行 + 输入域，同数据日志
-   卡的分层观感。 */
+/* 数据发送卡（票 sr-relayout/01，原发送区）：顶行 + 输入域 + 发送行，
+   描边壳与数据日志卡共用一条。 */
 .send-area {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
   background: var(--bg-panel);
-  border-radius: 6px;
-  padding: 0.5rem;
 }
 
 .send-text {
@@ -1526,22 +1696,21 @@
   height: auto;
   background: var(--bg-code);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 4px;
   font-family: var(--font-mono);
   white-space: pre;
   resize: none;
 }
 
-/* 发送框行（票 sr-side-groups/01）：发送框与发送按钮同行——按钮钉行最右、
-   与发送框同高（Qt 原版竖排发送按钮的形态：固定宽 96px、高度随框伸缩）。
-   行吃掉发送卡里除顶行外的全部空间，发送框的高度仍归分隔条的记忆管。 */
+/* 发送框行（票 sr-side-groups/01）：发送框与发送按钮同行。行吃掉发送卡里
+   除顶行外的全部空间，发送框的高度仍归分隔条的记忆管；ui-restyle-b §4.8
+   把按钮从「固定 6rem 通栏拉满整行高度的柱子」改回常规尺寸，贴发送框
+   右下角。 */
 .send-row {
   flex: 1;
   min-height: 0;
   display: flex;
   align-items: stretch;
-  gap: 0.4rem;
+  gap: 8px;
 }
 
 .send-row .send-text {
@@ -1551,7 +1720,13 @@
 
 .send-row .send-button {
   flex: none;
-  width: 6rem;
+  width: auto;
+  min-width: 5.5rem;
+  height: 30px;
+  padding: 0 1.1rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  align-self: flex-end;
 }
 
 /* 置灰观感底子（票 ui-availability/01）：全工程统一的 disabled 观感——原生

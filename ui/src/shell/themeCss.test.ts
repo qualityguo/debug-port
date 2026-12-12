@@ -41,18 +41,22 @@ describe('theme coverage of index.css', () => {
   })
 })
 
-describe('tab selection emphasis (票 ui-polish/01)', () => {
+describe('tab selection emphasis (票 ui-polish/01，字色与强调线锚点经 ui-restyle-b/01 改判)', () => {
   // 选中态的机器缝照本文件的先例：对 App.css 源文本做纯文本检查。观感本身
   // （强调色压不压得住、字重显不显）归人工，截图随票；这里钉的是两条不变量：
-  // 选中 tab 必须带主题强调色与加重的字，未选中 tab 的文字必须比 muted 再暗一档。
+  // 选中 tab 必须带主题强调线色与加重的字，未选中 tab 的文字必须落在可读的
+  // muted 档（原「比 muted 再暗一档」实测 --text-faint 在页底上只有 1.96:1，
+  // 读不出来，2026-12 改判，见 docs/界面改版方案-B.md §2.2/§5.1）。
   it('marks the current tab with the themed accent line and heavier text', () => {
     const body = ruleBody('App.css', '.tab-current')
-    expect(body).toContain('var(--accent)')
+    // 强调线走 accent-line：accent 在深色页签栏上只有 2.46:1，不达 3:1
+    // （填充仍走 --accent，只有「线」换支线，见 §2.7/§5.2）。
+    expect(body).toContain('var(--accent-line)')
     expect(body).toMatch(/font-weight\s*:/)
   })
 
-  it('dims the idle tab text a notch below muted', () => {
-    expect(ruleBody('App.css', '.tab')).toContain('color: var(--text-faint)')
+  it('keeps idle tab text readable at muted (faint 实测 1.96:1 不达标，2026-12 改判)', () => {
+    expect(ruleBody('App.css', '.tab')).toContain('color: var(--text-muted)')
   })
 })
 
