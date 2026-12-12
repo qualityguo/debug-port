@@ -32,3 +32,7 @@ Blocked by: 02
 - e2e 全改：`sr.spec.ts` 连接流走「打开 → 摘要（目标 + 已打开药丸）→ 修改（先断开）→ 表单展开 + 已关闭 → 再打开」；置灰矩阵用例的 open 态断言从「参数区 disabled」改为「表单收起（toHaveCount(0)）+ 摘要在」（终端页 terminal.spec 的同款收敛）；锁高用例补摘要态/断开后同高断言。`record.spec.ts`/`reorder-ownership.spec.ts` 只用打开流，零改动。
 - 测试：vitest 全量 236 绿（含 themeCss.test.ts；SendReceivePage.test.ts 的 open/connecting 结构断言随折叠翻新，另钉「open 无表单、connecting 有表单且 conn-toggle disabled」）；tsc、eslint、cargo fmt/clippy/test 全干净；e2e 全量 85 绿（含锁高、置灰、记忆、循环发送弹回）。
 - 人工核对观察项（机器测不到的）：① 连接中（TCP Client 握手在途）「表单态 + 药丸连接中 + 主按钮置灰」的观感与置灰档位——串口/TCP Server/UDP 都是同步建立，e2e 钉不到这个瞬态，vitest 只钉了结构；② 摘要行在 200px 栏里的留白与 footer 松紧（组高锁定已机验，观感归人工）；③ connecting 主按钮文案「连接中」是本票新落（无既有文案可照），顺眼与否待核。
+
+### 2026-12-12（合并落点）
+
+`ticket-03`（8bfec0b）以 `--no-ff` 合入集成分支 `sr-side-groups`，合并提交 1041635；回归 `just ui-typecheck ui-test` 全绿（28 文件 236 用例，含 themeCss.test.ts）。
