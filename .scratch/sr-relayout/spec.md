@@ -2,7 +2,7 @@
 
 日期：2026-12-12。以 `/home/ghq/qt/debug-assistant` 的收发页布局为参照，经三轮原型（`ui/qt-preview.html`，dev-only）人工核对收敛的共识。
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
