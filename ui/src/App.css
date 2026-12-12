@@ -1382,6 +1382,25 @@
   flex-wrap: wrap;
 }
 
+/* 卡片顶行（票 sr-relayout/03）：标题紧挨编码/字符集下拉，接收/发送设置打散
+   在同一行；标题加重一档与设置项分层。观感深浅归人工核对清单。 */
+.sr-card-head {
+  column-gap: 0.55rem;
+}
+
+.sr-card-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-right: 0.15rem;
+}
+
+/* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 客户端栏、UDP
+   远程主机栏钉顶行右端（组间只用间距，不画竖线）。 */
+.send-area .client-bar,
+.send-area .sr-target {
+  margin-left: auto;
+}
+
 /* 发送区的从属分组（ui-polish2/03）：强相关控件缩间距成组（组内 0.35），
    组间拉开——换行后「周期」仍看得出属于「循环发送」。 */
 .opt-group {

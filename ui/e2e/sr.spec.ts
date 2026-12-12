@@ -113,7 +113,7 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     // UDP：远程主机（IP:端口）。没填就点打开：提示拦下，不发连接请求
     // （story 20 的「没填时得到提示」；拆不开的判定归 splitRemote 的向量）。
     await page.locator('.conn-type').selectOption('udp')
-    await expect(page.locator('[data-conn-form="udp"]')).toBeVisible()
+    await expect(page.locator(".sr-target")).toBeVisible()
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.notice')).toContainText('远程主机要填成 IP:端口')
     await expect(page.locator('.conn-state')).toContainText('已关闭')
@@ -274,13 +274,13 @@ test.describe('接收区六项', () => {
       .toContain('[RX][GBK]hi')
 
     // HEX：RX 整帧一行 `68 69`（"hi" 的字节；TX 行仍是文本模式）。
-    await page.locator('.opt-hex').check()
+    await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('hi')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]68 69')
-    await page.locator('.opt-hex').uncheck()
+    await page.locator('.rx-encoding').selectOption('ascii')
 
     // 记录：勾选先弹类型选择（票 22 的流程），取消则勾弹回（弹回是同步的，用点击）。
     await page.locator('.opt-record').click()
@@ -358,6 +358,36 @@ test.describe('接收区六项', () => {
   })
 })
 
+test.describe('卡片顶行（票 sr-relayout/03）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('自动换行默认勾选；编码下拉选 HEX 落 update_options（核心按 HEX 显示）；计数与清零在场可用', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    // 自动换行默认勾选（界面初始 state 落，页面起来同步给核心）。
+    await expect(page.locator('.opt-wrap')).toBeChecked()
+    // 编码下拉（数据日志顶行）选 HEX：发一发，回显按 HEX 显示——update_options
+    // 的 hex 键真的落到了核心。
+    await page.locator('.rx-encoding').selectOption('hex')
+    await connectSerial(page, board.path)
+    await page.locator('.send-text').fill('hi')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]68 69')
+    // 计数与清零在场可用（连接开着，操作区亮）。
+    await expect(page.locator('.counters')).toBeVisible()
+    await expect(page.locator('.clear-counters')).toBeEnabled()
+    await page.locator('.clear-counters').click()
+    await expect(page.locator('.rx-count')).toHaveText('0')
+  })
+})
+
 test.describe('字符集', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
@@ -408,13 +438,13 @@ test.describe('发送区六项', () => {
     await expect(page.locator('.conn-state')).toContainText('已打开')
 
     // HEX 非法字符报错：GG 发不出去，提示进状态栏。
-    await page.locator('.opt-send-hex').check()
+    await page.locator('.tx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('GG')
     await page.locator('.send-button').click()
     await expect(page.locator('.notice')).toContainText('非法十六进制字符')
 
     // 解析转义：`\x41` 解析成 A（发 AAC，回显就是 AAC）。
-    await page.locator('.opt-send-ascii').check()
+    await page.locator('.tx-encoding').selectOption('ascii')
     await page.locator('.opt-send-escape').check()
     await page.locator('.send-text').fill('A\\x41C')
     await page.locator('.send-button').click()
@@ -432,19 +462,19 @@ test.describe('发送区六项', () => {
 
     // 自动回车：末尾补 \r\n（先把接收切到 HEX，回显里看得见 0D 0A）。
     await page.locator('.opt-send-newline').check()
-    await page.locator('.opt-hex').check()
+    await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('nl')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('6E 6C 0D 0A')
-    await page.locator('.opt-hex').uncheck()
+    await page.locator('.rx-encoding').selectOption('ascii')
     await page.locator('.opt-send-newline').uncheck()
 
     // 自动校验：累加和在尾部追加（41 42 → 41 42 83）；自定义不追加。
-    await page.locator('.opt-hex').check()
+    await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.opt-checksum').selectOption('sum8')
-    await page.locator('.opt-send-hex').check()
+    await page.locator('.tx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('41 42')
     await page.locator('.send-button').click()
     await expect
@@ -456,7 +486,7 @@ test.describe('发送区六项', () => {
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toMatch(/41 42\n/)
     await page.locator('.opt-checksum').selectOption('off')
-    await page.locator('.opt-hex').uncheck()
+    await page.locator('.rx-encoding').selectOption('ascii')
 
     // 文件数据源：勾选先开文件选择对话框（票 22 的流程），取消则勾弹回
     // （弹回是同步的，用点击）。
@@ -624,7 +654,7 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
     await expect(page.locator('.opt-record')).toBeEnabled()
 
     // 全种类选项（HEX、自动换行、字符集）任何连接下都不置灰。
-    await expect(page.locator('.opt-hex')).toBeEnabled()
+    await expect(page.locator('.rx-encoding')).toBeEnabled()
     await expect(page.locator('.opt-wrap')).toBeEnabled()
     await expect(page.locator('.rx-charset')).toBeEnabled()
     await expect(page.locator('.tx-charset')).toBeEnabled()

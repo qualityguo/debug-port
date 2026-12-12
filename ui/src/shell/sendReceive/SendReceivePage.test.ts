@@ -160,10 +160,14 @@ describe('收发页连接栏（票 sr-relayout/02：竖排表单、状态/按钮
     expect(group).toContain('class="conn-host"')
     expect(group).toContain('class="conn-port"')
     expect(group).toContain('class="sr-conn-footer"')
+    // UDP 的远程主机栏挂数据发送顶行最右（票 sr-relayout/03 打散），左栏在
+    // UDP 模式下没有参数行；footer（钉底）照旧。
     const udp = connGroup(renderPage({ conn_type: 'udp' }))
-    expect(udp).toContain('data-conn-form="udp"')
-    expect(udp).toContain('class="conn-udp-remote"')
+    expect(udp).not.toContain('class="conn-udp-remote"')
     expect(udp).toContain('class="sr-conn-footer"')
+    const udpHtml = renderPage({ conn_type: 'udp' })
+    const udpSend = udpHtml.slice(udpHtml.indexOf('class="send-area'))
+    expect(udpSend).toContain('class="conn-udp-remote"')
   })
 })
 
@@ -209,6 +213,104 @@ describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录�
     const receiveEnd = html.indexOf('class="splitter', receiveStart)
     const receiveArea = html.slice(receiveStart, receiveEnd)
     expect(receiveArea).not.toContain('class="opt-record"')
+  })
+})
+
+// ---- 票 sr-relayout/03：设置打散到两张卡片的顶行。缝与上面相同：首帧渲染
+//  输出里按记号抠段比对；交互（下拉选值落 update_options）归 e2e sr.spec。 ----
+
+/** 渲染输出里有没有「毫秒」字样（间隔/周期框只留数字框，票 sr-relayout/03）。 */
+const hasMillisecondText = (html: string): boolean => html.includes('毫秒')
+
+describe('卡片顶行（票 sr-relayout/03：设置打散）', () => {
+  it('数据日志顶行：标题紧挨编码下拉（替代 HEX 勾选框）与字符集，接收设置在其后，计数挂行右端', () => {
+    const html = renderPage()
+    // 编码从单选/勾选改成下拉：opt-hex 勾选框退役，rx-encoding 下拉就位
+    // （ASCII/HEX 二选一语义不变，字面量独立于实现）。
+    expect(html).not.toContain('class="opt-hex"')
+    const encoding = html.indexOf('class="rx-encoding"')
+    expect(encoding, '编码下拉缺了').toBeGreaterThan(0)
+    const encodingControl = html.slice(html.lastIndexOf('<select', encoding), html.indexOf('</select>', encoding))
+    const options = [...encodingControl.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+    expect(options).toEqual(['ASCII', 'HEX'])
+    // 顶行次序：标题 → 编码 → 字符集 → 自动换行+间隔 → 日志模式 → 暂停 → 锁定 → 计数。
+    const receiveStart = html.indexOf('class="receive-area')
+    const receiveEnd = html.indexOf('class="receive-text"', receiveStart)
+    const head = html.slice(receiveStart, receiveEnd)
+    const marks = [
+      '>数据日志<',
+      'class="rx-encoding"',
+      'class="rx-charset"',
+      'class="opt-wrap"',
+      'class="opt-wrap-interval"',
+      'class="opt-log-mode"',
+      'class="opt-paused"',
+      'class="opt-locked"',
+      'class="counters"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = head.indexOf(mark)
+      expect(at, `${mark} 不在数据日志顶行`).toBeGreaterThan(last)
+      last = at
+    }
+    // 「记录」只在意图行：接收顶行不再有（票 01 已搬，打散后再钉一遍）。
+    expect(head).not.toContain('class="opt-record"')
+    // 间隔/周期框只留数字框：「毫秒」只许出现在 title 提示里，不做可见文字
+    // （spec：单位在标题/tooltip 里交代）。
+    expect(hasMillisecondText(html.replace(/title="[^"]*"/g, ''))).toBe(false)
+  })
+
+  it('自动换行默认勾选（界面初始 state 落，核心 wrap 键原样）', () => {
+    const html = renderPage()
+    expect(controlTag(html, 'opt-wrap')).toMatch(/checked/)
+  })
+
+  it('数据发送顶行：标题紧挨编码/字符集下拉，发送设置在后；循环发送与周期一组，周期框不带毫秒', () => {
+    const html = renderPage()
+    expect(html).not.toContain('class="opt-send-hex"')
+    expect(html).not.toContain('class="opt-send-ascii"')
+    const encoding = html.indexOf('class="tx-encoding"')
+    expect(encoding, '发送编码下拉缺了').toBeGreaterThan(0)
+    const sendStart = html.indexOf('class="send-area')
+    const sendEnd = html.indexOf('class="send-text"', sendStart)
+    const head = html.slice(sendStart, sendEnd)
+    const marks = [
+      '>数据发送<',
+      'class="tx-encoding"',
+      'class="tx-charset"',
+      'class="opt-send-escape"',
+      'class="opt-send-file"',
+      'class="opt-send-newline"',
+      'class="opt-checksum"',
+      'class="opt-autosend"',
+      'class="opt-autosend-interval"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = head.indexOf(mark)
+      expect(at, `${mark} 不在数据发送顶行`).toBeGreaterThan(last)
+      last = at
+    }
+    // 从属分组（ui-polish2/03）仍在：循环发送+周期一组。
+    expect(head).toContain('class="opt-group"')
+  })
+
+  it('TCP Server 的客户端栏、UDP 的远程主机栏挂数据发送顶行最右，不在左连接栏', () => {
+    const side = (connType: string) => {
+      const html = renderPage({ conn_type: connType })
+      const sideStart = html.indexOf('<aside class="sr-side"')
+      const panesStart = html.indexOf('<div class="sr-panes"')
+      return { side: html.slice(sideStart, panesStart), html }
+    }
+    const tcp = side('tcp-server')
+    expect(tcp.side).not.toContain('class="client-bar"')
+    const sendStart = tcp.html.indexOf('class="send-area')
+    expect(tcp.html.slice(sendStart)).toContain('class="client-bar"')
+    const udp = side('udp')
+    expect(udp.side).not.toContain('class="conn-udp-remote"')
+    const udpSendStart = udp.html.indexOf('class="send-area')
+    expect(udp.html.slice(udpSendStart)).toContain('class="conn-udp-remote"')
   })
 })
 
