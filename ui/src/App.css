@@ -802,13 +802,19 @@
   flex-direction: column;
 }
 
-/* 意图状态行（票 ai-operation-modes/02）：终端页顶部一行「🤖 正在做：<意图>」，
-   下一条意图来了替换，无意图时整个不渲染（不留空行）。点开在下方浮出近期带
-   意图标记的命令（绝对定位浮层，ui-polish3 人工核对定稿：不占文档流、不把
-   工具条和屏幕往下推；开合归点击，hover 开合会和点击双触发互抵）。
+/* 状态行（票 ui-polish3/01）：常驻一行，兼工具条——AI 意图按钮（有才画）与
+   「记录」勾选框同容器；原 term-bar 行已撤，终端多出一行高度。与终端区之间
+   一条细分割线（票 ui-polish/04 的原 .term-bar 语义归这一行）。
    色用 AI 回显的同一档（--ai-echo）：同是「AI 的动作」。 */
 .ai-intent {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+  font-size: 0.85rem;
   /* 历史浮层的定位锚。 */
   position: relative;
 }
@@ -871,17 +877,8 @@
   word-break: break-all;
 }
 
-/* 「记录」挂点在终端区右上（旧版 bar.addStretch + 记录）；工具栏与终端区
-   之间一条细分割线（票 ui-polish/04）。 */
-.term-bar {
-  display: flex;
-  justify-content: flex-end;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 8px;
-  font-size: 0.85rem;
-}
-
+/* 「记录」勾选框（票 ui-polish3/01：挂在状态行 .ai-intent 里，位置不随有没有
+   意图跳来跳去）。 */
 .term-record {
   display: flex;
   align-items: center;

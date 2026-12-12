@@ -94,8 +94,7 @@ const TerminalPage = () => (
             <code>cat /sys/class/thermal/thermal_zone0/temp</code>
           </li>
         </ul>
-      </div>
-      <div className="term-bar">
+        {/* 票 ui-polish3/01：「记录」并入状态行，term-bar 行已撤。 */}
         <div className="term-record">
           <button className="btn-ghost">记录</button>
         </div>

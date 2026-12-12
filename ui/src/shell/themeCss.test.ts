@@ -81,8 +81,8 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
     expect(ruleBody('App.css', '.terminal')).toMatch(/padding\s*:\s*10px\b/)
   })
 
-  it('工具栏与终端区之间有细分割线', () => {
-    expect(ruleBody('App.css', '.term-bar')).toContain('border-bottom: 1px solid var(--border)')
+  it('工具栏与终端区之间有细分割线（票 ui-polish3/01：意图行兼工具条，term-bar 已撤）', () => {
+    expect(ruleBody('App.css', '.ai-intent')).toContain('border-bottom: 1px solid var(--border)')
   })
 
   it('xterm 自带的黑底（.xterm-viewport）盖成主题的终端底色', () => {
