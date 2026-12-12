@@ -983,6 +983,23 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       <aside className="sr-side">
         <section className="sr-conn" aria-label="连接区">
         <div className="sr-group-title">连接</div>
+        {/* 连接态折叠成摘要、配置态才展开表单（票 sr-side-groups/03，照终端页
+            ui-polish2/03 的语义）：打开后中部收成一行摘要（类型标签 · 目标），
+            状态药丸与主按钮仍在组底 footer——钉底位置不动（票 02 的锁高照旧），
+            摘要只是把表单换成目标行。摘要复用终端页的 .term-summary/
+            .term-summary-target（同类名同皮肤，主题 var() 全走既有变量）。
+            连接中照票 03 保持表单态（不折叠），主按钮置灰——「关闭连接」直关
+            随折叠退场，关闭只走「修改（先断开）」的 connect open:false 同一条
+            路。e2e 的缝（.conn-type、.conn-device、.conn-state、.conn-toggle、
+            data-conn-form）原样保留。 */}
+        {page.state === 'open' ? (
+          <div className="term-summary">
+            <div className="term-summary-target">
+              {CONN_TYPE_TEXT[asConnType(page.conn_type)]} · {page.target}
+            </div>
+          </div>
+        ) : (
+          <>
         <label className="sr-row">
           <span>类型</span>
           <select
@@ -1177,8 +1194,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         )}
         {/* UDP 的远程主机栏已挂数据发送顶行最右（票 sr-relayout/03），左栏
             在 UDP 模式下没有参数行——连接目标与发送框同窗格。 */}
-        {/* 状态药丸与「打开/关闭」钉底（qt 原型的 footer 做法，票 02）：排在
-            整个表单之后、margin-top:auto 推到分组底部，参数行数变化不挪它。 */}
+          </>
+        )}
+        {/* 状态药丸与「打开/修改（先断开）」钉底（qt 原型的 footer 做法，票 02）：
+            排在整个表单之后、margin-top:auto 推到分组底部，参数行数变化不挪它，
+            折叠态（票 03）也在同一位置。 */}
         <div className="sr-conn-footer">
           <span className={`conn-state state-pill state-pill-${page.state}`}>
             {STATE_TEXT[page.state] ?? page.state}
@@ -1186,8 +1206,15 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <span className="conn-reason">：{page.reason}</span>
             )}
           </span>
-          <button className="conn-toggle btn-primary" onClick={() => void toggleConnection()}>
-            {connected || page.state === 'connecting' ? '关闭连接' : '打开连接'}
+          {/* 主按钮贯穿三态（票 sr-side-groups/03）：配置态「打开连接」；打开态
+              「修改（先断开）」——点击走 toggleConnection 的关闭分支（connect
+              open:false）断开并展开表单；连接中置灰（直关退场，过渡态不给关）。 */}
+          <button
+            className="conn-toggle btn-primary"
+            disabled={page.state === 'connecting'}
+            onClick={() => void toggleConnection()}
+          >
+            {connected ? '修改（先断开）' : page.state === 'connecting' ? '连接中' : '打开连接'}
           </button>
         </div>
         </section>

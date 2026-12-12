@@ -77,11 +77,19 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     }
   })
 
-  it('open：连接参数区 disabled，操作区可编辑；connecting 同 closed', () => {
-    const open = renderPage({ state: 'open' })
+  it('open：连接态折叠成摘要（票 sr-side-groups/03），操作区可编辑；connecting 保持表单态（参数可编辑照旧）', () => {
+    const open = renderPage({ state: 'open', target: '/dev/ttyUSB0' })
+    // 折叠后打开态没有表单可置灰——「表单灰」由「表单收起」替代（终端页
+    // ui-polish2/03 的语义）：类型/设备/参数都不在，摘要是「类型 · 目标」一行，
+    // 主按钮变「修改（先断开）」，操作区照旧可用。
     for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
-      expect(controlTag(open, cls), cls).toMatch(/\sdisabled[=\s/>]/)
+      expect(controlTag(open, cls), `open 态 ${cls} 应收起`).toBe('')
     }
+    expect(open).toContain('term-summary-target')
+    // renderToString 会在文本节点间插 <!-- --> 记号，剥掉再比对整行摘要。
+    expect(open.replace(/<!-- -->/g, '')).toContain('串口 · /dev/ttyUSB0')
+    expect(open).toContain('修改（先断开）')
+    expect(open).not.toContain('关闭连接')
     for (const cls of [
       'send-text',
       'opt-record',
@@ -92,9 +100,14 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     ]) {
       expect(controlTag(open, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
+    // 连接中照票 03 保持表单态（不折叠）：参数可编辑照旧（usabilityOf 的矩阵
+    // 不动），操作区置灰；主按钮置灰——「关闭连接」直关随折叠退场。
     const connecting = renderPage({ state: 'connecting' })
+    expect(controlTag(connecting, 'conn-type'), 'connecting 态表单不收起').not.toBe('')
+    expect(controlTag(connecting, 'conn-device'), 'connecting 态表单不收起').not.toBe('')
     expect(controlTag(connecting, 'send-text')).toMatch(/\sdisabled[=\s/>]/)
     expect(controlTag(connecting, 'serial-baud')).not.toMatch(/\sdisabled[=\s/>]/)
+    expect(controlTag(connecting, 'conn-toggle')).toMatch(/\sdisabled[=\s/>]/)
   })
 })
 
