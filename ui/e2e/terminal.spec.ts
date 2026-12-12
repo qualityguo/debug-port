@@ -534,5 +534,10 @@ test.describe('记录行并入意图行（票 ui-polish3/01）', () => {
     const row = page.locator('.term-main .ai-intent', { has: page.locator('.ai-intent-line') })
     await expect(row.locator('.ai-intent-line')).toContainText('演示意图：查看内核日志')
     await expect(row.locator('.term-record-toggle')).toBeVisible()
+    // 「记录」钉行右端（人工反馈：终端页与收发页一致，与「🤖 正在做」并列时
+    // 也在最右）：勾选框右缘贴状态行容器右缘，不跟意图文字走。
+    const rowBox = await row.boundingBox()
+    const recordBox = await row.locator('.term-record').boundingBox()
+    expect(rowBox!.x + rowBox!.width - recordBox!.x - recordBox!.width).toBeLessThan(4)
   })
 })

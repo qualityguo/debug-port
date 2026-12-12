@@ -890,12 +890,14 @@
 }
 
 /* 「记录」勾选框（票 ui-polish3/01：挂在状态行 .ai-intent 里，位置不随有没有
-   意图跳来跳去）。 */
+   意图跳来跳去）。钉行右端（人工反馈：终端页/收发页都一样，与「🤖 正在做」
+   并列时也在最右，不跟着意图文字走）。 */
 .term-record {
   display: flex;
   align-items: center;
   gap: 4px;
   color: var(--text-muted);
+  margin-left: auto;
 }
 
 .terminal-wrap {
@@ -1301,10 +1303,6 @@
   border-bottom: none;
   margin-bottom: 0;
   flex: none;
-}
-
-.send-receive .term-record {
-  margin-left: auto;
 }
 
 /* 连接区的行：旧版布局的横向行（现在只剩 preview 静态页还在用；收发页

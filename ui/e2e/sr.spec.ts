@@ -518,6 +518,14 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     await expect(page.locator('.ai-intent-line')).toContainText('🤖 正在做：核对收发意图行', {
       timeout: 15_000,
     })
+    // 「记录」钉行右端（人工反馈：与「🤖 正在做」并列时也在最右）：勾选框
+    // 在意图按钮右侧，右缘贴意图行容器右缘——不验就管不住 CSS 把钉右端的
+    // margin-left:auto 撤掉。缝在 .sr-panes 上——终端页那行同款结构也在 DOM。
+    const intentBox = await page.locator('.sr-panes .ai-intent-line').boundingBox()
+    const recordBox = await page.locator('.sr-panes .ai-intent .term-record').boundingBox()
+    const rowBox = await page.locator('.sr-panes .ai-intent').boundingBox()
+    expect(recordBox!.x).toBeGreaterThan(intentBox!.x + intentBox!.width)
+    expect(rowBox!.x + rowBox!.width - recordBox!.x - recordBox!.width).toBeLessThan(4)
     // 点开：历史浮层照终端页的语义（绝对定位，不推挤布局）。
     await page.locator('.ai-intent-line').click()
     await expect(page.locator('.ai-intent-history li').first()).toContainText('核对收发意图行')
