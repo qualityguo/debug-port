@@ -1007,23 +1007,26 @@
   color: var(--accent-text);
 }
 
-/* 状态栏：三态连接文案、临时提示、「AI 写」、免问白名单。字号落次要档
+/* 状态栏：三态连接文案、临时提示、免问白名单，末尾「AI 写」与退出（票
+   ui-restyle-b/02：两个全局开关归状态栏，页签行只放页签）。字号落次要档
    （ui-polish2/02）。底色用面板色（借鉴 VS Code 的状态栏）：与页面区一档
-   之差，界面的下边界感。退出入口在标签栏右端（ui-polish3 人工核对反馈）。 */
+   之差，界面的下边界感。 */
 .statusbar {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 0.35rem 0.8rem;
+  gap: 10px;                     /* 原 1rem */
+  height: 32px;                  /* 新增：原靠 padding 撑到 ~28px */
+  padding: 0 10px;               /* 原 0.35rem 0.8rem */
+  box-sizing: border-box;        /* 新增：32px 含 border-top */
   font-size: var(--font-size-secondary);
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
 }
 
 /* 临时提示：看得出来，不挡视线（新提示顶掉旧的，到时自动消失）。
-   限宽省略（ui-polish2/01）：核心的错误原话可能很长，不能把「AI 写」「退出」
-   挤出窗口——出错时恰恰最需要它们。语义档（ui-polish2/02）：成功的绿、
-   提示的黄、失败的红。 */
+   限宽省略（ui-polish2/01）：核心的错误原话可能很长。语义档（ui-polish2/02）：
+   成功的绿、提示的黄、失败的红。栏里唯一的 flex:1（票 ui-restyle-b/02，§3.4）：
+   窗口变窄时提示先被省略，其余项不压缩、不换行。 */
 .notice {
   flex: 1;
   min-width: 0;
@@ -1112,41 +1115,72 @@
   color: var(--text);
 }
 
-/* 「AI 写」toggle（票 ai-input-visibility/05，全局开关在外壳层）与退出入口：
-   toggle 样式档位（票 ui-polish3/02）挂主色按钮档（.btn-primary），这里只留
-   标签栏里的紧凑增量；exit 仍是弱按钮款外加同款描边。 */
-.exit {
-  margin: 0;
+/* 状态栏按钮统一「淡字 + hover 才显形」（票 ui-restyle-b/02，§4.2）：原标签栏
+   里的紧凑增量与推最右（.tabbar .exit）随 JSX 迁移一并退场。 */
+.statusbar .btn-ghost {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;  /* 占位，避免 hover 时文字位移 */
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 20px;
+}
+
+.statusbar .btn-ghost:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 退出是破坏性操作：hover 吃警示色，不是主色（票 ui-restyle-b/02）。 */
+.statusbar .exit:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+/* 「AI 写」总闸从主色实底降成描边 chip，保留「屏蔽态实底」这个安全例外
+   （票 ui-restyle-b/02，§4.2）：描边 chip 是"全局开关"的安静档，绿点是
+   "通"的信号。 */
+.statusbar .ai-toggle {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-size: var(--font-size-secondary);
-  padding: 0.15rem 0.7rem;
+  background: none;
+  color: var(--text);
+  font-size: 0.75rem;
+  line-height: 20px;
 }
 
-.ai-toggle {
-  /* 总闸在标签栏（approval-dialog-polish）：紧挨「退出」左边，右边距归
-     .tabbar .exit 的推最右，这里不再自己 margin-left:auto。字号与衬垫收一档，
-     总闸的份量靠主色实底撑，不占地方。 */
-  align-self: center;
-  font-size: var(--font-size-secondary);
-  padding: 0.15rem 0.7rem;
+.statusbar .ai-toggle::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  vertical-align: 1px;
 }
 
-/* 退出入口（ui-polish3 人工核对反馈）：在标签栏右端，与页签、加号一行——
-   推到最右，自身在行内居中。 */
-.tabbar .exit {
-  margin-left: auto;
-  align-self: center;
-  margin-right: 0.2rem;
-}
-
-/* 「已屏蔽」档（票 ui-polish3/02）：警示色实底——安全总闸挡上时不读文字也能
-   一眼看出；色走主题变量，深浅两套各一份。 */
-.ai-toggle-blocked,
-.ai-toggle-blocked:hover,
-.ai-toggle-blocked:active {
+/* 例外档：屏蔽是安全信号，允许它抢眼（警示色实底保留）。特异性写足
+   （0,3,0）：否则被上面 .statusbar .ai-toggle（0,2,0）压掉底色，屏蔽态退化成
+   没信号的黄字按钮——安全总闸不能糊。 */
+.statusbar .ai-toggle.ai-toggle-blocked {
   background: var(--warn);
   border-color: var(--warn);
+  color: var(--warn-text);
+}
+
+.statusbar .ai-toggle.ai-toggle-blocked::before {
+  background: var(--warn-text);
+}
+
+.statusbar .ai-toggle.ai-toggle-blocked:hover {
+  background: var(--warn);
   color: var(--warn-text);
 }
 

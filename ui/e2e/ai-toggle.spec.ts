@@ -45,7 +45,7 @@ async function secondShell(page: Page, url: string): Promise<Page> {
   return other
 }
 
-test.describe('标签栏「AI 写」toggle', () => {
+test.describe('状态栏「AI 写」toggle', () => {
   test.use({ startup: { kind: 'ssh' } })
 
   test('点击翻转（乐观更新，屏蔽态警示描边）；另一外壳事件跟随、新外壳初值一致；AI 侧被拒的错误在工具响应里', async ({
@@ -87,33 +87,33 @@ test.describe('标签栏「AI 写」toggle', () => {
     await other.close()
   })
 
-  test('总闸挨着退出（approval-dialog-polish）：在标签栏里、退出左边', async ({ shell }) => {
+  test('总闸挨着退出（approval-dialog-polish）：在状态栏里、退出左边', async ({ shell }) => {
     const { page } = shell
-    const toggle = page.locator('.tabbar .ai-toggle')
+    const toggle = page.locator('.statusbar .ai-toggle')
     await expect(toggle).toBeVisible()
     const [toggleBox, exitBox] = await Promise.all([
       toggle.boundingBox(),
-      page.locator('.tabbar .exit').boundingBox(),
+      page.locator('.statusbar .exit').boundingBox(),
     ])
     expect(toggleBox).not.toBeNull()
     expect(exitBox).not.toBeNull()
     expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(exitBox!.x)
   })
 
-  test('样式档位（票 ui-polish3/02）：允许挂主色按钮档，已屏蔽再挂警示色档', async ({
+  test('样式档位（票 ui-restyle-b/02）：允许挂描边 chip 档（btn-ghost），已屏蔽再挂警示色实底档', async ({
     shell,
   }) => {
-    const toggle = shell.page.locator('.tabbar .ai-toggle')
+    const toggle = shell.page.locator('.statusbar .ai-toggle')
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 允许一档：主色按钮（btn-primary，「打开连接」同款），没有警示色档。
+    // 允许一档：状态栏描边 chip（btn-ghost 打底），没有警示色档。
     await expect(toggle).toHaveText('AI 写：允许')
-    await expect(toggle).toHaveClass(/btn-primary/)
+    await expect(toggle).toHaveClass(/btn-ghost/)
     await expect(toggle).not.toHaveClass(/ai-toggle-blocked/)
 
-    // 已屏蔽一档：仍是主色按钮档打底，另挂 ai-toggle-blocked 换警示色实底。
+    // 已屏蔽一档：仍是描边 chip 档打底，另挂 ai-toggle-blocked 换警示色实底。
     await toggle.click()
     await expect(toggle).toHaveText('AI 写：已屏蔽')
-    await expect(toggle).toHaveClass(/btn-primary/)
+    await expect(toggle).toHaveClass(/btn-ghost/)
     await expect(toggle).toHaveClass(/ai-toggle-blocked/)
     await toggle.click()
     await expect(toggle).not.toHaveClass(/ai-toggle-blocked/)
