@@ -1,6 +1,6 @@
 # 01 终端页：记录并入意图行位置，撤 term-bar 行
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Spec: `../spec.md`（决定 1）。
 
@@ -15,3 +15,7 @@ Spec: `../spec.md`（决定 1）。
 
 - `ui/e2e/terminal.spec.ts` 加断言：记录勾选框与意图行同容器；无意图时「记录」仍可见。
 - 既有 `ui/e2e/record.spec.ts` 全部原样通过。
+
+## Comments
+
+- 已完成并合入集成分支 ui-polish3（review 修复 fb7598a），票关闭。

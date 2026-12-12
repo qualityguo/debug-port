@@ -1,6 +1,6 @@
 # 02 标签栏：AI 写总闸改主色按钮
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Spec: `../spec.md`（决定 2）。
 
@@ -14,3 +14,7 @@ Spec: `../spec.md`（决定 2）。
 
 - `ui/e2e/ai-toggle.spec.ts` 补样式档位断言：两档各挂哪个类。
 - 既有开关行为用例（翻转、失败回滚、多标签一致）原样通过。
+
+## Comments
+
+- 已完成并合入集成分支 ui-polish3（review 修复 fb7598a），票关闭。
