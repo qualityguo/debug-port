@@ -1010,41 +1010,34 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         }
       }}
     >
-      {/* ---- 左连接栏（票 sr-relayout/01）：200px 卡片式描边，观感对齐终端页
-          侧栏。本票只搭骨架，连接控件原样搬进栏内（竖排细化归票 02）。 ---- */}
+      {/* ---- 左连接栏（票 sr-relayout/01 骨架，本票 sr-relayout/02 细化）：
+          「连接」一组竖排表单——类型、设备/五参数（或网络地址/端口）每个字段
+          标签在上、控件在下；状态药丸与「打开/关闭」收进 footer 钉在分组底部
+          （不随参数行数漂移，组高按串口模式锁定）。e2e 的缝（.conn-type、
+          .conn-device、.conn-state、.conn-toggle、data-conn-form）原样保留。 ---- */}
       <aside className="sr-side">
         <section className="sr-conn" aria-label="连接区">
-        <div className="conn-row">
-          <label>
-            类型{' '}
-            <select
-              className="conn-type"
-              value={connType}
-              disabled={!usability.params}
-              onChange={(event) => setConnType(asConnType(event.target.value))}
-            >
-              {(Object.keys(CONN_TYPE_TEXT) as ConnType[]).map((value) => (
-                <option key={value} value={value}>
-                  {CONN_TYPE_TEXT[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className={`conn-state state-pill state-pill-${page.state}`}>
-            {STATE_TEXT[page.state] ?? page.state}
-            {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
-              <span className="conn-reason">：{page.reason}</span>
-            )}
-          </span>
-          <button className="conn-toggle btn-primary" onClick={() => void toggleConnection()}>
-            {connected || page.state === 'connecting' ? '关闭连接' : '打开连接'}
-          </button>
-        </div>
+        <div className="sr-group-title">连接</div>
+        <label className="conn-field">
+          <span className="conn-field-label">类型</span>
+          <select
+            className="conn-type"
+            value={connType}
+            disabled={!usability.params}
+            onChange={(event) => setConnType(asConnType(event.target.value))}
+          >
+            {(Object.keys(CONN_TYPE_TEXT) as ConnType[]).map((value) => (
+              <option key={value} value={value}>
+                {CONN_TYPE_TEXT[value]}
+              </option>
+            ))}
+          </select>
+        </label>
 
         {connType === 'serial' && (
-          <div className="conn-row" data-conn-form="serial">
-            <label>
-              设备{' '}
+          <div className="conn-form" data-conn-form="serial">
+            <label className="conn-field">
+              <span className="conn-field-label">设备</span>
               <span className="conn-device-wrap">
                 <input
                   className="conn-device"
@@ -1063,10 +1056,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                       : undefined
                   }
                 />
-                {/* 设备候选自绘下拉（ui-polish3 票 04）：datalist 退役——原生弹层
-                    不受外壳 CSS 控制，字体与外壳紧凑风格不搭。数据源仍是既有的
-                    串口扫描轮询，只换皮：聚焦/点击弹、点候选回填、点别处/Esc 收；
-                    字体走次要字号、配色走主题变量。 */}
+                {/* 设备候选自绘下拉（ui-polish3 票 04）：候选/回填/空态/键盘/
+                    置灰不弹的语义原样，只是搬进竖排连接栏（弹层锚在
+                    conn-device-wrap 上，照旧绝对定位）。 */}
                 {suggestOpen && usability.serialParams && (
                   <ul className="device-suggest" role="listbox" aria-label="串口设备候选">
                     {serialPorts.length === 0 ? (
@@ -1104,93 +1096,91 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 默认 115200 8N1 无流控（旧版界面的默认值）。波特率与终端页
                 同源（BAUD_RATES，票 03）——自由文本的界外值不再支持
                 （spec 决定 3 的有意收窄），选项表本就全合法。 */}
-            <span className="conn-serial-params">
-              <label>
-                波特率{' '}
-                <select
-                  className="serial-baud"
-                  value={serialParams.baud}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
-                  }
-                >
-                  {BAUD_RATES.map((rate) => (
-                    <option key={rate}>{rate}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                数据位{' '}
-                <select
-                  className="serial-data-bits"
-                  value={serialParams.dataBits}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
-                  }
-                >
-                  {DATA_BITS.map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                停止位{' '}
-                <select
-                  className="serial-stop-bits"
-                  value={serialParams.stopBits}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
-                  }
-                >
-                  {STOP_BITS.map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                校验{' '}
-                <select
-                  className="serial-parity"
-                  value={serialParams.parity}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
-                  }
-                >
-                  {PARITY.map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                流控{' '}
-                <select
-                  className="serial-flow-control"
-                  value={serialParams.flowControl}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
-                  }
-                >
-                  {FLOW_CONTROL.map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </span>
+            <label className="conn-field">
+              <span className="conn-field-label">波特率</span>
+              <select
+                className="serial-baud"
+                value={serialParams.baud}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
+                }
+              >
+                {BAUD_RATES.map((rate) => (
+                  <option key={rate}>{rate}</option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">数据位</span>
+              <select
+                className="serial-data-bits"
+                value={serialParams.dataBits}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
+                }
+              >
+                {DATA_BITS.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">停止位</span>
+              <select
+                className="serial-stop-bits"
+                value={serialParams.stopBits}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
+                }
+              >
+                {STOP_BITS.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">校验</span>
+              <select
+                className="serial-parity"
+                value={serialParams.parity}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
+                }
+              >
+                {PARITY.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">流控</span>
+              <select
+                className="serial-flow-control"
+                value={serialParams.flowControl}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
+                }
+              >
+                {FLOW_CONTROL.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         )}
         {connType === 'tcp-client' && (
-          <div className="conn-row" data-conn-form="tcp-client">
-            <label>
-              远程主机{' '}
+          <div className="conn-form" data-conn-form="tcp-client">
+            <label className="conn-field">
+              <span className="conn-field-label">远程主机</span>
               <input
                 className="conn-host"
                 list="remote-host-list"
@@ -1206,8 +1196,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </datalist>
             </label>
-            <label>
-              端口{' '}
+            <label className="conn-field">
+              <span className="conn-field-label">端口</span>
               <input
                 className="conn-port"
                 name="tcp-remote-port"
@@ -1220,9 +1210,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           </div>
         )}
         {connType === 'tcp-server' && (
-          <div className="conn-row" data-conn-form="tcp-server">
-            <label>
-              本机地址{' '}
+          <div className="conn-form" data-conn-form="tcp-server">
+            <label className="conn-field">
+              <span className="conn-field-label">本机地址</span>
               <select
                 className="conn-listen"
                 value={listenAddr}
@@ -1236,8 +1226,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label>
-              端口{' '}
+            <label className="conn-field">
+              <span className="conn-field-label">端口</span>
               <input
                 className="conn-port"
                 name="tcp-listen-port"
@@ -1247,31 +1237,34 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 onChange={(event) => setPort(event.target.value)}
               />
             </label>
-            {/* 客户端栏：列表随轮询的 PageInfo.clients 来，选一个或「全部」断开。 */}
-            <span className="client-bar">
-              客户端{' '}
-              <select
-                className="client-select"
-                value={selectedClient}
-                onChange={(event) => setSelectedClient(event.target.value)}
-              >
-                <option value="__all__">全部</option>
-                {page.clients.map((peer) => (
-                  <option key={peer} value={peer}>
-                    {peer}
-                  </option>
-                ))}
-              </select>
-              <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
-                断开
-              </button>
+            {/* 客户端栏：列表随轮询的 PageInfo.clients 来，选一个或「全部」断开。
+                （挂到数据发送标题行靠右是票 03 的打散，这里照旧留在连接栏。） */}
+            <span className="client-bar conn-field">
+              <span className="conn-field-label">客户端</span>
+              <span className="client-bar-controls">
+                <select
+                  className="client-select"
+                  value={selectedClient}
+                  onChange={(event) => setSelectedClient(event.target.value)}
+                >
+                  <option value="__all__">全部</option>
+                  {page.clients.map((peer) => (
+                    <option key={peer} value={peer}>
+                      {peer}
+                    </option>
+                  ))}
+                </select>
+                <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
+                  断开
+                </button>
+              </span>
             </span>
           </div>
         )}
         {connType === 'udp' && (
-          <div className="conn-row" data-conn-form="udp">
-            <label>
-              远程主机（IP:端口）{' '}
+          <div className="conn-form" data-conn-form="udp">
+            <label className="conn-field">
+              <span className="conn-field-label">远程主机（IP:端口）</span>
               <input
                 className="conn-udp-remote"
                 list="udp-remote-list"
@@ -1289,6 +1282,19 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             </label>
           </div>
         )}
+        {/* 状态药丸与「打开/关闭」钉底（qt 原型的 footer 做法）：排在整个表单
+            之后、margin-top:auto 推到分组底部，参数行数变化不挪它。 */}
+        <div className="sr-conn-footer">
+          <span className={`conn-state state-pill state-pill-${page.state}`}>
+            {STATE_TEXT[page.state] ?? page.state}
+            {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
+              <span className="conn-reason">：{page.reason}</span>
+            )}
+          </span>
+          <button className="conn-toggle btn-primary" onClick={() => void toggleConnection()}>
+            {connected || page.state === 'connecting' ? '关闭连接' : '打开连接'}
+          </button>
+        </div>
         </section>
       </aside>
 

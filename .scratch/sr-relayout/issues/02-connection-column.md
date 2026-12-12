@@ -1,7 +1,7 @@
 # 票 02：连接栏细化（竖排表单、状态/按钮钉底、设备自绘下拉搬迁）
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 
 ## 内容
@@ -19,3 +19,6 @@ Blocked by: 01
 - `themeCss.test.ts` 全绿；既有单测不破。
 
 ## Comments
+
+- 落点：分支 `ticket-02`（基于 sr-relayout 顶端 2cfd059），claim 1078720、实现 8fb7cbf。要点：「连接」分组标题 + 竖排表单（`.conn-form`/`.conn-field`，标签在上控件在下）；状态药丸与「打开/关闭」进 `.sr-conn-footer` 钉底（`margin-top:auto`，z-index 压过候选弹层、弹层限高 16rem 滚动——fill 后点按钮不被弹层挡住，e2e connectSerial 通路）；`.sr-conn` min-height 22rem 按串口模式锁定；ui-polish3/04 设备自绘下拉原样搬进新栏，e2e 缝（conn-type/conn-device/conn-state/conn-toggle/data-conn-form）不动；配色全 var()。
+- 测试：vitest 27 文件 222 用例全绿（含新增 SendReceivePage 连接栏结构三用例与 themeCss 的钉底/栏高/竖排三条机器缝）；e2e sr.spec 19、splitter/theme/shell/tab-shell 全过（worktree 内自建 debug-port 二进制跑的）。未尽：观感（min-height 数值、字段间距）归人工核对；TCP Server 客户端栏仍留在连接栏（挪数据发送标题行归票 03）。
