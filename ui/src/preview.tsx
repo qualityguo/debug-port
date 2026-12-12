@@ -42,7 +42,7 @@ const Tabbar = ({
       </div>
     </div>
     {/* 总闸挨着退出（approval-dialog-polish）：两个全局开关归一处。 */}
-    <button className="ai-toggle btn-ghost">AI 写：允许</button>
+    <button className="ai-toggle btn-primary">AI 写：允许</button>
     <button className="exit btn-ghost" title="退出 debug-port（会关闭所有页面和连接）">
       退出
     </button>
@@ -94,8 +94,7 @@ const TerminalPage = () => (
             <code>cat /sys/class/thermal/thermal_zone0/temp</code>
           </li>
         </ul>
-      </div>
-      <div className="term-bar">
+        {/* 票 ui-polish3/01：「记录」并入状态行，term-bar 行已撤。 */}
         <div className="term-record">
           <button className="btn-ghost">记录</button>
         </div>
@@ -111,78 +110,112 @@ const TerminalPage = () => (
 )
 
 const SendReceivePage = () => (
+  // 票 sr-relayout 的静态样例（dev-only）：左连接栏 + 右双卡片，与
+  // SendReceivePage.tsx 的骨架同款，观感核对用。
   <div className="send-receive">
-    <section className="conn-area" aria-label="连接区">
-      <div className="conn-row">
-        <label>
-          类型{' '}
+    <aside className="sr-side">
+      <section className="sr-conn" aria-label="连接区">
+        <div className="sr-group-title">连接</div>
+        <label className="conn-field">
+          <span className="conn-field-label">类型</span>
           <select className="conn-type" defaultValue="serial">
             <option value="serial">串口</option>
             <option value="tcp-client">TCP 客户端</option>
           </select>
         </label>
-        <span className="conn-state state-pill state-pill-connecting">连接中</span>
-        <button className="conn-toggle btn-primary">断开</button>
-      </div>
-      <div className="conn-row">
-        <label>
-          设备 <input className="conn-device" defaultValue="/dev/ttyUSB0" />
-        </label>
-        <span className="conn-serial-params">
-          <label>
-            波特率{' '}
+        <div className="conn-form" data-conn-form="serial">
+          <label className="conn-field">
+            <span className="conn-field-label">设备</span>
+            <input className="conn-device" defaultValue="/dev/ttyUSB0" />
+          </label>
+          <label className="conn-field">
+            <span className="conn-field-label">波特率</span>
             <select className="serial-baud" defaultValue="115200">
               <option>9600</option>
               <option>115200</option>
             </select>
           </label>
-          <label>
-            数据位{' '}
+          <label className="conn-field">
+            <span className="conn-field-label">数据位</span>
             <select className="serial-data-bits" defaultValue="8">
               <option>8</option>
             </select>
           </label>
-          <label>
-            校验{' '}
+          <label className="conn-field">
+            <span className="conn-field-label">校验</span>
             <select className="serial-parity" defaultValue="none">
               <option value="none">无</option>
             </select>
           </label>
-        </span>
-      </div>
-    </section>
-    <section className="receive-area" aria-label="接收区">
-      <div className="options-row">
-        <label className="opt-group">
-          <input type="checkbox" defaultChecked /> HEX 显示
-        </label>
-        <label className="opt-group">
-          <input type="checkbox" /> 时间戳
-        </label>
-        <span className="counters">收 12 340 字节</span>
-      </div>
-      <textarea className="receive-text" readOnly defaultValue={'54 65 73 74 0d 0a…'} />
-    </section>
-    <div className="splitter" />
-    <section className="send-area" aria-label="发送区">
-      <div className="options-row">
-        <label className="opt-group">
-          <input type="checkbox" /> HEX 发送
-        </label>
-        <label className="opt-group">
-          <input type="checkbox" /> 循环发送
-        </label>
-        <label className="opt-group">
-          周期(ms) <input className="opt-autosend-interval" defaultValue="1000" />
+        </div>
+        <div className="sr-conn-footer">
+          <span className="conn-state state-pill state-pill-connecting">连接中</span>
+          <button className="conn-toggle btn-primary">断开</button>
+        </div>
+      </section>
+    </aside>
+    <div className="sr-panes">
+      <div className="ai-intent">
+        <label className="term-record" title="把收发的数据整理保存到文件">
+          <input type="checkbox" /> 记录
         </label>
       </div>
-      <textarea className="send-text" defaultValue="ATZ\r\n" />
-      <div className="options-row">
-        <button className="btn-secondary">发送</button>
-        <button className="btn-secondary">清零</button>
-        <span className="counters">发 6 字节</span>
-      </div>
-    </section>
+      <section className="receive-area" aria-label="数据日志">
+        <div className="options-row sr-card-head">
+          <span className="sr-card-title">数据日志</span>
+          <label>
+            编码{' '}
+            <select className="rx-encoding" defaultValue="hex">
+              <option value="ascii">ASCII</option>
+              <option value="hex">HEX</option>
+            </select>
+          </label>
+          <label>
+            字符集{' '}
+            <select className="rx-charset" defaultValue="gbk">
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          <label className="opt-group">
+            <input type="checkbox" defaultChecked /> 自动换行
+          </label>
+          <span className="counters">接收 12 340 字节 · 发送 6 字节</span>
+        </div>
+        <textarea className="receive-text" readOnly defaultValue={'54 65 73 74 0d 0a…'} />
+      </section>
+      <div className="splitter" />
+      <section className="send-area" aria-label="数据发送">
+        <div className="options-row sr-card-head">
+          <span className="sr-card-title">数据发送</span>
+          <label>
+            编码{' '}
+            <select className="tx-encoding" defaultValue="ascii">
+              <option value="ascii">ASCII</option>
+              <option value="hex">HEX</option>
+            </select>
+          </label>
+          <label>
+            字符集{' '}
+            <select className="tx-charset" defaultValue="gbk">
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          <label className="opt-group">
+            <input type="checkbox" /> 循环发送
+          </label>
+          <label title="循环发送周期（毫秒）">
+            周期 <input className="opt-autosend-interval" defaultValue="1000" />
+          </label>
+        </div>
+        <textarea className="send-text" defaultValue="ATZ\r\n" />
+        <div className="options-row">
+          <button className="btn-secondary">发送</button>
+          <button className="clear-counters btn-ghost">清零</button>
+        </div>
+      </section>
+    </div>
   </div>
 )
 

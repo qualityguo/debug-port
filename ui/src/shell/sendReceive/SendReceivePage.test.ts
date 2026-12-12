@@ -98,6 +98,222 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
   })
 })
 
+/** 骨架（票 sr-relayout/01）：首帧渲染输出里按出现顺序抠出这些记号。 */
+const orderOf = (html: string, marks: string[]): number[] =>
+  marks.map((mark) => html.indexOf(mark))
+
+describe('收发页连接栏（票 sr-relayout/02：竖排表单、状态/按钮钉底）', () => {
+  /** 「连接」一组的整段：从连接分组开头到 aside 收尾。 */
+  const connGroup = (html: string): string => {
+    const start = html.indexOf('<section class="sr-conn"')
+    expect(start, '连接分组 section 缺了').toBeGreaterThan(0)
+    return html.slice(start, html.indexOf('</section>', start))
+  }
+
+  it('「连接」标题 + 类型行 + 串口竖排表单（每个字段标签在上、控件在下）', () => {
+    const html = renderPage()
+    const group = connGroup(html)
+    // 分组标题「连接」（qt 原型的 qt-group-title 语义）。
+    expect(group, '分组标题缺了').toContain('>连接</div>')
+    // 类型行仍是 .conn-type（e2e 的缝），且在竖排字段 label 里（标签在上）。
+    expect(group).toContain('class="conn-field"')
+    expect(group).toContain('class="conn-type"')
+    // 串口表单：设备 + 五参数各占一个竖排字段；设备框仍在 conn-device-wrap
+    // 里（自绘下拉的绝对定位锚点，ui-polish3/04 的缝不动）。
+    const formStart = group.indexOf('data-conn-form="serial"')
+    expect(formStart, '串口表单缺了').toBeGreaterThan(0)
+    const form = group.slice(formStart, group.indexOf('</div>', formStart))
+    for (const cls of ['conn-device', 'serial-baud', 'serial-data-bits', 'serial-stop-bits', 'serial-parity', 'serial-flow-control']) {
+      expect(form, cls).toContain(`class="${cls}"`)
+    }
+    expect(form).toContain('class="conn-device-wrap"')
+    // 竖排：串口表单里每个控件都包在 conn-field（display:flex column）里。
+    for (const cls of ['conn-device', 'serial-baud']) {
+      const fieldStart = form.lastIndexOf('class="conn-field"', form.indexOf(`class="${cls}"`))
+      expect(fieldStart, `${cls} 不在竖排字段里`).toBeGreaterThan(0)
+    }
+  })
+
+  it('状态药丸与打开/关闭按钮在 footer 里、排在整个表单之后（钉底）', () => {
+    const html = renderPage()
+    const group = connGroup(html)
+    // footer 在分组里，内部顺序：药丸（conn-state）→ 按钮（conn-toggle）。
+    const footerStart = group.indexOf('class="sr-conn-footer"')
+    expect(footerStart, '连接 footer 缺了').toBeGreaterThan(0)
+    const footer = group.slice(footerStart)
+    const pillAt = footer.indexOf('conn-state state-pill')
+    const toggleAt = footer.indexOf('class="conn-toggle')
+    expect(pillAt).toBeGreaterThan(0)
+    expect(toggleAt).toBeGreaterThan(pillAt)
+    // footer 排在表单之后（钉底的前提是它在文档序里最后）。
+    expect(footerStart).toBeGreaterThan(group.indexOf('data-conn-form="serial"'))
+    // 药丸文案与按钮文案照旧（e2e sr.spec 的断言依赖）。
+    expect(footer).toContain('已关闭')
+    expect(footer).toContain('打开连接')
+  })
+
+  it('切到网络模式：参数面板换成对应字段的竖排表单，footer 仍在', () => {
+    const html = renderPage({ conn_type: 'tcp-client' })
+    const group = connGroup(html)
+    expect(group).toContain('data-conn-form="tcp-client"')
+    expect(group.indexOf('data-conn-form="serial"')).toBe(-1)
+    expect(group).toContain('class="conn-host"')
+    expect(group).toContain('class="conn-port"')
+    expect(group).toContain('class="sr-conn-footer"')
+    // UDP 的远程主机栏挂数据发送顶行最右（票 sr-relayout/03 打散），左栏在
+    // UDP 模式下没有参数行；footer（钉底）照旧。
+    const udp = connGroup(renderPage({ conn_type: 'udp' }))
+    expect(udp).not.toContain('class="conn-udp-remote"')
+    expect(udp).toContain('class="sr-conn-footer"')
+    const udpHtml = renderPage({ conn_type: 'udp' })
+    const udpSend = udpHtml.slice(udpHtml.indexOf('class="send-area'))
+    expect(udpSend).toContain('class="conn-udp-remote"')
+  })
+})
+
+describe('收发页骨架（票 sr-relayout/01：左连接栏 aside + 右三段面板）', () => {
+  it('左栏 aside 装着连接控件，右面板依次是意图行 → 数据日志卡 → 分隔条 → 数据发送卡', () => {
+    const html = renderPage()
+    // 左栏：aside 里装着类型下拉与串口参数（连接控件原样搬进栏内，票 02 再细化）。
+    const sideStart = html.indexOf('<aside class="sr-side"')
+    expect(sideStart, '左连接栏 aside 缺了').toBeGreaterThan(0)
+    const panesStart = html.indexOf('<div class="sr-panes"')
+    expect(panesStart, '右收发面板缺了').toBeGreaterThan(sideStart)
+    // 连接控件在左栏里（aside 到 panes 之间）。
+    const side = html.slice(sideStart, panesStart)
+    for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
+      expect(side, cls).toContain(`class="${cls}"`)
+    }
+    // 右面板纵向三段：意图行 → 数据日志卡 → 分隔条 → 数据发送卡，按这个顺序。
+    const marks = [
+      'class="ai-intent"',
+      'class="receive-area',
+      'class="splitter',
+      'class="send-area',
+    ]
+    const positions = orderOf(html.slice(panesStart), marks)
+    for (let i = 0; i < positions.length; i++) {
+      expect(positions[i]).toBeGreaterThan(0)
+      const prev = i > 0 ? positions[i - 1] : undefined
+      if (prev !== undefined) {
+        expect(positions[i], `次序错：${marks[i]} 应在 ${marks[i - 1]} 之后`).toBeGreaterThan(prev)
+      }
+    }
+  })
+})
+
+describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录」挂行右端）', () => {
+  it('无意图时不画意图按钮，「记录」勾选框常驻且不再待在数据日志的选项行里', () => {
+    const html = renderPage()
+    // 没申报过：意图按钮不画（终端页同语义），整行只剩「记录」。
+    expect(html).not.toContain('class="ai-intent-line"')
+    expect(controlTag(html, 'opt-record')).toMatch(/\sdisabled[=\s/>]/)
+    // 「记录」搬出接收区：receive-area 的选项行里不再有 opt-record。
+    const receiveStart = html.indexOf('class="receive-area')
+    const receiveEnd = html.indexOf('class="splitter', receiveStart)
+    const receiveArea = html.slice(receiveStart, receiveEnd)
+    expect(receiveArea).not.toContain('class="opt-record"')
+  })
+})
+
+// ---- 票 sr-relayout/03：设置打散到两张卡片的顶行。缝与上面相同：首帧渲染
+//  输出里按记号抠段比对；交互（下拉选值落 update_options）归 e2e sr.spec。 ----
+
+/** 渲染输出里有没有「毫秒」字样（间隔/周期框只留数字框，票 sr-relayout/03）。 */
+const hasMillisecondText = (html: string): boolean => html.includes('毫秒')
+
+describe('卡片顶行（票 sr-relayout/03：设置打散）', () => {
+  it('数据日志顶行：标题紧挨编码下拉（替代 HEX 勾选框）与字符集，接收设置在其后，计数挂行右端', () => {
+    const html = renderPage()
+    // 编码从单选/勾选改成下拉：opt-hex 勾选框退役，rx-encoding 下拉就位
+    // （ASCII/HEX 二选一语义不变，字面量独立于实现）。
+    expect(html).not.toContain('class="opt-hex"')
+    const encoding = html.indexOf('class="rx-encoding"')
+    expect(encoding, '编码下拉缺了').toBeGreaterThan(0)
+    const encodingControl = html.slice(html.lastIndexOf('<select', encoding), html.indexOf('</select>', encoding))
+    const options = [...encodingControl.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+    expect(options).toEqual(['ASCII', 'HEX'])
+    // 顶行次序：标题 → 编码 → 字符集 → 自动换行+间隔 → 日志模式 → 暂停 → 锁定 → 计数。
+    const receiveStart = html.indexOf('class="receive-area')
+    const receiveEnd = html.indexOf('class="receive-text"', receiveStart)
+    const head = html.slice(receiveStart, receiveEnd)
+    const marks = [
+      '>数据日志<',
+      'class="rx-encoding"',
+      'class="rx-charset"',
+      'class="opt-wrap"',
+      'class="opt-wrap-interval"',
+      'class="opt-log-mode"',
+      'class="opt-paused"',
+      'class="opt-locked"',
+      'class="counters"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = head.indexOf(mark)
+      expect(at, `${mark} 不在数据日志顶行`).toBeGreaterThan(last)
+      last = at
+    }
+    // 「记录」只在意图行：接收顶行不再有（票 01 已搬，打散后再钉一遍）。
+    expect(head).not.toContain('class="opt-record"')
+    // 间隔/周期框只留数字框：「毫秒」只许出现在 title 提示里，不做可见文字
+    // （spec：单位在标题/tooltip 里交代）。
+    expect(hasMillisecondText(html.replace(/title="[^"]*"/g, ''))).toBe(false)
+  })
+
+  it('自动换行默认勾选（界面初始 state 落，核心 wrap 键原样）', () => {
+    const html = renderPage()
+    expect(controlTag(html, 'opt-wrap')).toMatch(/checked/)
+  })
+
+  it('数据发送顶行：标题紧挨编码/字符集下拉，发送设置在后；循环发送与周期一组，周期框不带毫秒', () => {
+    const html = renderPage()
+    expect(html).not.toContain('class="opt-send-hex"')
+    expect(html).not.toContain('class="opt-send-ascii"')
+    const encoding = html.indexOf('class="tx-encoding"')
+    expect(encoding, '发送编码下拉缺了').toBeGreaterThan(0)
+    const sendStart = html.indexOf('class="send-area')
+    const sendEnd = html.indexOf('class="send-text"', sendStart)
+    const head = html.slice(sendStart, sendEnd)
+    const marks = [
+      '>数据发送<',
+      'class="tx-encoding"',
+      'class="tx-charset"',
+      'class="opt-send-escape"',
+      'class="opt-send-file"',
+      'class="opt-send-newline"',
+      'class="opt-checksum"',
+      'class="opt-autosend"',
+      'class="opt-autosend-interval"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = head.indexOf(mark)
+      expect(at, `${mark} 不在数据发送顶行`).toBeGreaterThan(last)
+      last = at
+    }
+    // 从属分组（ui-polish2/03）仍在：循环发送+周期一组。
+    expect(head).toContain('class="opt-group"')
+  })
+
+  it('TCP Server 的客户端栏、UDP 的远程主机栏挂数据发送顶行最右，不在左连接栏', () => {
+    const side = (connType: string) => {
+      const html = renderPage({ conn_type: connType })
+      const sideStart = html.indexOf('<aside class="sr-side"')
+      const panesStart = html.indexOf('<div class="sr-panes"')
+      return { side: html.slice(sideStart, panesStart), html }
+    }
+    const tcp = side('tcp-server')
+    expect(tcp.side).not.toContain('class="client-bar"')
+    const sendStart = tcp.html.indexOf('class="send-area')
+    expect(tcp.html.slice(sendStart)).toContain('class="client-bar"')
+    const udp = side('udp')
+    expect(udp.side).not.toContain('class="conn-udp-remote"')
+    const udpSendStart = udp.html.indexOf('class="send-area')
+    expect(udp.html.slice(udpSendStart)).toContain('class="conn-udp-remote"')
+  })
+})
+
 describe('收发页波特率下拉框（票 03：与终端页同源同构，不再收自由文本）', () => {
   it('serial-baud 是 select 不是文本框；选项数值升序，默认选中 115200', () => {
     const html = renderPage()

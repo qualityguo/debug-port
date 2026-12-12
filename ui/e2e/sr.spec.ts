@@ -16,8 +16,58 @@
 // 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。
 
 import net from 'node:net'
-import { expect, type Page } from '@playwright/test'
+import { expect, type ElementHandle, type Page } from '@playwright/test'
 import { test } from './harness'
+
+/** AI 外壳的一嘴（intent.spec 同款）：Node 侧开一条不带 Origin 的 WebSocket，
+ * 调一个本地接口方法。intent 行的分流只认 AI 外壳，页面里发的不算。 */
+function aiCall(
+  url: string,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<{ ok: boolean; error: string | null }> {
+  const host = new URL(url).host
+  const token = url.split('#')[1] ?? ''
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
+    ws.onmessage = (event) => {
+      if (typeof event.data !== 'string') return
+      const message = JSON.parse(event.data) as { id?: number; ok?: boolean; error?: string | null }
+      if (message.id === 1) {
+        resolve({ ok: message.ok === true, error: message.error ?? null })
+        ws.close()
+      }
+    }
+    ws.onerror = () => resolve({ ok: false, error: '接口连不上' })
+  })
+}
+
+/** 后台轮询待批单逐条放行（AI 写默认必问；intent.spec 同款）。 */
+function autoApprove(url: string) {
+  const host = new URL(url).host
+  const token = url.split('#')[1] ?? ''
+  const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
+  let nextId = 1
+  const call = (method: string, params: Record<string, unknown>) =>
+    ws.send(JSON.stringify({ id: nextId++, method, params }))
+  ws.onopen = () => {
+    const timer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        clearInterval(timer)
+        return
+      }
+      call('list_pending_approvals', {})
+    }, 100)
+  }
+  ws.onmessage = (event) => {
+    if (typeof event.data !== 'string') return
+    const message = JSON.parse(event.data) as { result?: { requests?: Array<{ request: number }> } }
+    for (const each of message.result?.requests ?? []) {
+      call('resolve_approval', { request: each.request, choice: 'allow-once' })
+    }
+  }
+}
 
 /** 把设备路径填进串口设备框并点「打开连接」（限定可见页面槽）。 */
 async function connectSerial(page: Page, device: string) {
@@ -113,7 +163,7 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     // UDP：远程主机（IP:端口）。没填就点打开：提示拦下，不发连接请求
     // （story 20 的「没填时得到提示」；拆不开的判定归 splitRemote 的向量）。
     await page.locator('.conn-type').selectOption('udp')
-    await expect(page.locator('[data-conn-form="udp"]')).toBeVisible()
+    await expect(page.locator(".sr-target")).toBeVisible()
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.notice')).toContainText('远程主机要填成 IP:端口')
     await expect(page.locator('.conn-state')).toContainText('已关闭')
@@ -274,13 +324,13 @@ test.describe('接收区六项', () => {
       .toContain('[RX][GBK]hi')
 
     // HEX：RX 整帧一行 `68 69`（"hi" 的字节；TX 行仍是文本模式）。
-    await page.locator('.opt-hex').check()
+    await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('hi')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]68 69')
-    await page.locator('.opt-hex').uncheck()
+    await page.locator('.rx-encoding').selectOption('ascii')
 
     // 记录：勾选先弹类型选择（票 22 的流程），取消则勾弹回（弹回是同步的，用点击）。
     await page.locator('.opt-record').click()
@@ -358,6 +408,140 @@ test.describe('接收区六项', () => {
   })
 })
 
+test.describe('卡片顶行（票 sr-relayout/03）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('自动换行默认勾选；编码下拉选 HEX 落 update_options（核心按 HEX 显示）；计数与清零在场可用', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    // 自动换行默认勾选（界面初始 state 落，页面起来同步给核心）。
+    await expect(page.locator('.opt-wrap')).toBeChecked()
+    // 编码下拉（数据日志顶行）选 HEX：发一发，回显按 HEX 显示——update_options
+    // 的 hex 键真的落到了核心。
+    await page.locator('.rx-encoding').selectOption('hex')
+    await connectSerial(page, board.path)
+    await page.locator('.send-text').fill('hi')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]68 69')
+    // 计数与清零在场可用（连接开着，操作区亮）。
+    await expect(page.locator('.counters')).toBeVisible()
+    await expect(page.locator('.clear-counters')).toBeEnabled()
+    await page.locator('.clear-counters').click()
+    await expect(page.locator('.rx-count')).toHaveText('0')
+  })
+})
+
+test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('新结构在场：aside 连接栏 → 意图行 → 数据日志卡 → 分隔条 → 数据发送卡（review 补的次序断言）', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 次序用 DOM 文档位置断言（不钉像素）：左栏 aside 在最前，右面板里
+    // 意图行 → 数据日志卡 → 分隔条 → 数据发送卡依次排开。
+    const sels = ['aside.sr-side', '.sr-panes .ai-intent', '.receive-area', '.splitter', '.send-area']
+    const handles: Array<ElementHandle<SVGElement | HTMLElement>> = []
+    for (const sel of sels) {
+      const el = await page.locator(sel).first().elementHandle()
+      expect(el, `${sel} 缺了`).not.toBeNull()
+      handles.push(el!)
+    }
+    for (let i = 1; i < handles.length; i++) {
+      const after = await page.evaluate(
+        ([a, b]) => (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        [handles[i - 1], handles[i]],
+      )
+      expect(after, `${sels[i]} 应在 ${sels[i - 1]} 之后`).toBe(true)
+    }
+  })
+
+  test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时不画意图按钮、「记录」常驻', async ({
+    shell,
+  }) => {
+    const { page, board, url } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 意图行容器常驻；无意图时意图按钮不画、「记录」勾选框照旧在行右端
+    // （机制本身（替换/保持/历史浮层）已在终端页 intent.spec 钉住）。
+    await expect(page.locator('.sr-panes .ai-intent')).toBeVisible()
+    await expect(page.locator('.ai-intent-line')).toHaveCount(0)
+    await expect(page.locator('.ai-intent .term-record .opt-record')).toBeVisible()
+    await expect(page.locator('.ai-intent .opt-record')).not.toBeChecked()
+
+    // 「记录」只在意图行出现：数据日志顶行不再有它（story 10）。
+    await expect(page.locator('.receive-area .opt-record')).toHaveCount(0)
+
+    // AI 带 intent 的 send（AI 外壳的通路，审批由后台放行）：意图按钮画出来
+    // （意图机制在收发页同一份分流）。
+    await connectSerial(page, board.path)
+    autoApprove(url)
+    await expect
+      .poll(() => aiCall(url, 'send', { page: 'gui:0', text: 'x', hex: null, append_newline: false, intent: '核对收发意图行' }), { timeout: 15_000 })
+      .toMatchObject({ ok: true })
+    await expect(page.locator('.ai-intent-line')).toContainText('🤖 正在做：核对收发意图行', {
+      timeout: 15_000,
+    })
+    // 点开：历史浮层照终端页的语义（绝对定位，不推挤布局）。
+    await page.locator('.ai-intent-line').click()
+    await expect(page.locator('.ai-intent-history li').first()).toContainText('核对收发意图行')
+  })
+
+  test('卡片顶行结构：「数据日志」标题紧挨编码/字符集下拉、其右是接收设置与计数；「数据发送」标题紧挨同款下拉、其右是发送设置', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 数据日志顶行：标题 → 编码 → 字符集 → 接收设置（自动换行/日志模式/
+    // 暂停显示/锁定）→ 计数（行右端）。断言次序用 DOM 位置，不钉像素。
+    const logHead = page.locator('.receive-area .options-row.sr-card-head')
+    await expect(logHead.locator('.sr-card-title')).toHaveText('数据日志')
+    await expect(logHead.locator('.rx-encoding')).toBeVisible()
+    await expect(logHead.locator('.rx-charset')).toBeVisible()
+    for (const sel of ['.opt-wrap', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
+      await expect(logHead.locator(sel)).toBeVisible()
+    }
+    await expect(logHead.locator('.counters .clear-counters')).toBeVisible()
+    // 次序：标题/编码/字符集/自动换行都在行右端的计数之前。
+    const countersEl = await logHead.locator('.counters').elementHandle()
+    for (const sel of ['.sr-card-title', '.rx-encoding', '.rx-charset', '.opt-wrap']) {
+      const el = await logHead.locator(sel).elementHandle()
+      const before = await page.evaluate(
+        ([a, b]) =>
+          (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        [el, countersEl],
+      )
+      expect(before, `${sel} 应在计数之前`).toBe(true)
+    }
+
+    // 数据发送顶行：标题 → 编码 → 字符集 → 发送设置（解析转义/文件数据源/
+    // 自动回车/自动校验/循环发送+周期）。间隔框不带 ms 字样（story 9）。
+    const sendHead = page.locator('.send-area .options-row.sr-card-head')
+    await expect(sendHead.locator('.sr-card-title')).toHaveText('数据发送')
+    await expect(sendHead.locator('.tx-encoding')).toBeVisible()
+    await expect(sendHead.locator('.tx-charset')).toBeVisible()
+    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval']) {
+      await expect(sendHead.locator(sel)).toBeVisible()
+    }
+    // 间隔框不带「ms」字样（story 9，单位挪进了 input 的 title tooltip）。
+    const intervalInput = sendHead.locator('.opt-autosend-interval')
+    await expect(intervalInput).toHaveAttribute('title', /周期|毫秒/)
+  })
+})
+
 test.describe('字符集', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
@@ -408,13 +592,13 @@ test.describe('发送区六项', () => {
     await expect(page.locator('.conn-state')).toContainText('已打开')
 
     // HEX 非法字符报错：GG 发不出去，提示进状态栏。
-    await page.locator('.opt-send-hex').check()
+    await page.locator('.tx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('GG')
     await page.locator('.send-button').click()
     await expect(page.locator('.notice')).toContainText('非法十六进制字符')
 
     // 解析转义：`\x41` 解析成 A（发 AAC，回显就是 AAC）。
-    await page.locator('.opt-send-ascii').check()
+    await page.locator('.tx-encoding').selectOption('ascii')
     await page.locator('.opt-send-escape').check()
     await page.locator('.send-text').fill('A\\x41C')
     await page.locator('.send-button').click()
@@ -432,19 +616,19 @@ test.describe('发送区六项', () => {
 
     // 自动回车：末尾补 \r\n（先把接收切到 HEX，回显里看得见 0D 0A）。
     await page.locator('.opt-send-newline').check()
-    await page.locator('.opt-hex').check()
+    await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('nl')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('6E 6C 0D 0A')
-    await page.locator('.opt-hex').uncheck()
+    await page.locator('.rx-encoding').selectOption('ascii')
     await page.locator('.opt-send-newline').uncheck()
 
     // 自动校验：累加和在尾部追加（41 42 → 41 42 83）；自定义不追加。
-    await page.locator('.opt-hex').check()
+    await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.opt-checksum').selectOption('sum8')
-    await page.locator('.opt-send-hex').check()
+    await page.locator('.tx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('41 42')
     await page.locator('.send-button').click()
     await expect
@@ -456,7 +640,7 @@ test.describe('发送区六项', () => {
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toMatch(/41 42\n/)
     await page.locator('.opt-checksum').selectOption('off')
-    await page.locator('.opt-hex').uncheck()
+    await page.locator('.rx-encoding').selectOption('ascii')
 
     // 文件数据源：勾选先开文件选择对话框（票 22 的流程），取消则勾弹回
     // （弹回是同步的，用点击）。
@@ -624,7 +808,7 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
     await expect(page.locator('.opt-record')).toBeEnabled()
 
     // 全种类选项（HEX、自动换行、字符集）任何连接下都不置灰。
-    await expect(page.locator('.opt-hex')).toBeEnabled()
+    await expect(page.locator('.rx-encoding')).toBeEnabled()
     await expect(page.locator('.opt-wrap')).toBeEnabled()
     await expect(page.locator('.rx-charset')).toBeEnabled()
     await expect(page.locator('.tx-charset')).toBeEnabled()
@@ -661,7 +845,11 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
 test.describe('右键菜单', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('右键菜单：接收区/发送区（清空、全选、切换字符集）', async ({ shell }) => {
+  // 票 ui-polish3（issues/03）：右键菜单收窄——「切换字符集」随选项行的下拉
+  // 一句话一个入口，菜单只剩「清空」「全选」，两项都仍生效。
+  test('右键菜单：接收区/发送区只剩清空、全选（没有切换字符集），各项仍生效', async ({
+    shell,
+  }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 板子')
@@ -669,7 +857,7 @@ test.describe('右键菜单', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
 
-    // 接收区：菜单三项齐全，清空真的清（界面这一份；核心的日志归 AI 的 screen）。
+    // 接收区：菜单只有两项，清空真的清（界面这一份；核心的日志归 AI 的 screen）。
     await page.locator('.send-text').fill('menu-line')
     await page.locator('.send-button').click()
     await expect
@@ -679,20 +867,25 @@ test.describe('右键菜单', () => {
     await expect(page.locator('.context-menu')).toBeVisible()
     await expect(page.locator('.context-menu')).toContainText('清空')
     await expect(page.locator('.context-menu')).toContainText('全选')
-    await expect(page.locator('.context-menu')).toContainText('切换字符集')
+    await expect(page.locator('.context-menu')).not.toContainText('切换字符集')
+    // 全选仍生效：选区罩住全部内容。
+    await page.locator('.context-menu button', { hasText: '全选' }).click()
+    expect(
+      await page.locator('.receive-text').evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]),
+    ).toEqual([0, (await page.locator('.receive-text').inputValue()).length])
+    // 清空仍生效。
+    await page.locator('.receive-text').click({ button: 'right' })
     await page.locator('.context-menu button', { hasText: '清空' }).click()
     await expect(page.locator('.receive-text')).toHaveValue('')
 
-    // 接收区切换字符集：GBK 翻到 UTF8。
-    await page.locator('.receive-text').click({ button: 'right' })
-    await page.locator('.context-menu button', { hasText: '切换字符集' }).click()
-    await expect(page.locator('.rx-charset')).toHaveValue('utf-8')
-
-    // 发送区：清空把框清掉（并同步核心），切换字符集翻发送侧。
+    // 发送区：同样只剩两项，清空把框清掉（并同步核心）。
     await page.locator('.send-text').fill('send-menu')
     await page.locator('.send-text').click({ button: 'right' })
-    await page.locator('.context-menu button', { hasText: '切换字符集' }).click()
-    await expect(page.locator('.tx-charset')).toHaveValue('utf-8')
+    await expect(page.locator('.context-menu')).not.toContainText('切换字符集')
+    await page.locator('.context-menu button', { hasText: '全选' }).click()
+    expect(
+      await page.locator('.send-text').evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]),
+    ).toEqual([0, 'send-menu'.length])
     await page.locator('.send-text').click({ button: 'right' })
     await page.locator('.context-menu button', { hasText: '清空' }).click()
     await expect(page.locator('.send-text')).toHaveValue('')
@@ -756,6 +949,183 @@ test.describe('各项记忆', () => {
     )
     await expect(page.locator('.opt-wrap-interval')).toHaveValue('500')
     await expect(page.locator('.opt-autosend-interval')).toHaveValue('1500')
+  })
+})
+
+test.describe('串口设备候选自绘下拉（票 ui-polish3 issues/04）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('候选行渲染（路径+描述）、点击回填输入框、Esc/点别处收起、置灰时候选不弹', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    // 假串口清单（接缝在 WebSocket）：list_serial_ports 的回答换成编的清单——
+    // 一条带描述的假设备 + 真 PTY 路径（置灰段还要拿它真连上）。其余请求原样放行。
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      const ports = [
+        { port: '/dev/ttyFAKE0', description: '假串口零号' },
+        { port: board.path, description: null },
+      ]
+      ws.onMessage((message) => {
+        const text = typeof message === 'string' ? message : message.toString()
+        const req = JSON.parse(text) as { id: number; method: string }
+        if (req.method === 'list_serial_ports') {
+          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports }, error: null }))
+          return
+        }
+        server.send(text)
+      })
+      server.onMessage((message) => {
+        ws.send(typeof message === 'string' ? message : message.toString())
+      })
+    })
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    const suggest = page.locator('.device-suggest')
+    const items = suggest.locator('.device-suggest-item')
+
+    // 聚焦设备框弹候选：候选行渲染路径与描述两段（描述缺席的行只有路径）。
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await expect(items).toHaveCount(2)
+    await expect(items.first()).toContainText('/dev/ttyFAKE0')
+    await expect(items.first()).toContainText('假串口零号')
+    await expect(items.nth(1)).toContainText(board.path)
+    // 深浅主题下配色走 CSS 变量（ui-polish3 code-review：原来对着类名断言自己
+    // 是恒真的，钉不住主题机制）：改成验候选行字号真的吃到 --font-size-secondary——
+    // 拿同一个变量现算出的像素值来比对（颜色本身机器验不值，人工核对见
+    // docs/人工核对清单.md 的惯例）。
+    const rowFontPx = await items.nth(0).evaluate((el: HTMLElement) => getComputedStyle(el).fontSize)
+    const secondaryPx = await page.evaluate(() => {
+      const probe = document.createElement('span')
+      probe.style.fontSize = 'var(--font-size-secondary)'
+      document.body.append(probe)
+      const px = getComputedStyle(probe).fontSize
+      probe.remove()
+      return px
+    })
+    expect(rowFontPx).toBe(secondaryPx)
+    await expect(suggest.locator('.device-suggest-desc')).toHaveCount(1)
+
+    // 点击候选行回填输入框，弹层收起。
+    await items.nth(1).click()
+    await expect(page.locator('.conn-device')).toHaveValue(board.path)
+    await expect(suggest).not.toBeVisible()
+
+    // Esc 收起。
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(suggest).not.toBeVisible()
+
+    // 点别处收起。
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await page.locator('.conn-type').click()
+    await expect(suggest).not.toBeVisible()
+
+    // 可用性不松：连上后设备框置灰，点了也不弹候选。
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+    await expect(page.locator('.conn-device')).toBeDisabled()
+    await page.locator('.conn-device').click({ force: true })
+    await expect(suggest).not.toBeVisible()
+  })
+
+  // ui-polish3 code-review：候选下拉挂了 role="listbox"/"option" 却没有键盘
+  // 通路，语义超前于实现——补最小键盘导航后用这条钉住。
+  test('键盘导航：方向键上下移动高亮候选、Enter 选中回填输入框并收起（Esc 收起由前一条钉）', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    // 假串口清单同前一条：两条候选好验上下移动。
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      const ports = [
+        { port: '/dev/ttyFAKE0', description: '假串口零号' },
+        { port: board.path, description: null },
+      ]
+      ws.onMessage((message) => {
+        const text = typeof message === 'string' ? message : message.toString()
+        const req = JSON.parse(text) as { id: number; method: string }
+        if (req.method === 'list_serial_ports') {
+          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports }, error: null }))
+          return
+        }
+        server.send(text)
+      })
+      server.onMessage((message) => {
+        ws.send(typeof message === 'string' ? message : message.toString())
+      })
+    })
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    const suggest = page.locator('.device-suggest')
+    const items = suggest.locator('.device-suggest-item')
+
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await expect(items).toHaveCount(2)
+
+    // 初始高亮落在第一条；方向键下挪到第二条（到底停在末条）。
+    await expect(items.nth(0)).toHaveClass(/device-suggest-active/)
+    await page.keyboard.press('ArrowDown')
+    await expect(items.nth(1)).toHaveClass(/device-suggest-active/)
+    await expect(items.nth(0)).not.toHaveClass(/device-suggest-active/)
+    await page.keyboard.press('ArrowDown')
+    await expect(items.nth(1)).toHaveClass(/device-suggest-active/)
+    // 方向键上：挪回第一条。
+    await page.keyboard.press('ArrowUp')
+    await expect(items.nth(0)).toHaveClass(/device-suggest-active/)
+
+    // Enter 选中：回填输入框、弹层收起。
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.conn-device')).toHaveValue('/dev/ttyFAKE0')
+    await expect(suggest).not.toBeVisible()
+  })
+})
+
+test.describe('串口候选空态（票 ui-polish3 code-review）', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('扫描结果为空时聚焦设备框：弹「未检测到串口设备」的空态行，没有可点选的候选', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    // 扫描回空清单（接缝同前：只换 list_serial_ports 的回答）。
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      ws.onMessage((message) => {
+        const text = typeof message === 'string' ? message : message.toString()
+        const req = JSON.parse(text) as { id: number; method: string }
+        if (req.method === 'list_serial_ports') {
+          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports: [] }, error: null }))
+          return
+        }
+        server.send(text)
+      })
+      server.onMessage((message) => {
+        ws.send(typeof message === 'string' ? message : message.toString())
+      })
+    })
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 聚焦设备框：弹层照弹，里面是空态行，没有可选的候选项。
+    const suggest = page.locator('.device-suggest')
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await expect(suggest).toContainText('未检测到串口设备')
+    await expect(suggest.locator('.device-suggest-item')).toHaveCount(0)
   })
 })
 

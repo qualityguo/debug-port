@@ -81,8 +81,8 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
     expect(ruleBody('App.css', '.terminal')).toMatch(/padding\s*:\s*10px\b/)
   })
 
-  it('工具栏与终端区之间有细分割线', () => {
-    expect(ruleBody('App.css', '.term-bar')).toContain('border-bottom: 1px solid var(--border)')
+  it('工具栏与终端区之间有细分割线（票 ui-polish3/01：意图行兼工具条，term-bar 已撤）', () => {
+    expect(ruleBody('App.css', '.ai-intent')).toContain('border-bottom: 1px solid var(--border)')
   })
 
   it('xterm 自带的黑底（.xterm-viewport）盖成主题的终端底色', () => {
@@ -149,5 +149,25 @@ describe('等宽栈单一来源（ui-polish2/01：--font-mono 变量，四处引
     expect(readSrc('shell/TerminalPage.tsx')).toContain("getPropertyValue('--font-mono')")
     // 旧的两份字面量栈不许回来。
     expect(readSrc('App.css')).not.toContain('Courier New')
+  })
+})
+
+describe('收发页连接栏（票 sr-relayout/02）', () => {
+  // 机器缝同一条先例：竖排、钉底、栏高锁定这三条是票面点名的布局不变量，
+  // 用 CSS 文本钉住；观感本身归人工核对。
+  it('状态药丸与「打开/关闭」钉底（margin-top:auto 的弹性空行做法）', () => {
+    expect(ruleBody('App.css', '.sr-conn-footer')).toMatch(/margin-top\s*:\s*auto/)
+  })
+
+  it('连接分组栏高按串口模式锁最小高度（min-height 走 --sr-conn-min-h 变量，切网络模式右侧不抖）', () => {
+    expect(ruleBody('App.css', '.sr-conn')).toMatch(/min-height\s*:\s*var\(--sr-conn-min-h\)/)
+    // 变量本体在场、值不丢（review 修复：22rem 提成变量，断言跟着变量走；
+    // 变量挂在 .sr-side 上——不进 :root 主题变量组，见 App.css 注释）。
+    expect(ruleBody('App.css', '.sr-side')).toMatch(/--sr-conn-min-h\s*:\s*22rem/)
+  })
+
+  it('参数表单竖排（字段纵向排、标签在上控件在下）', () => {
+    expect(ruleBody('App.css', '.conn-form')).toMatch(/flex-direction\s*:\s*column/)
+    expect(ruleBody('App.css', '.conn-field')).toMatch(/flex-direction\s*:\s*column/)
   })
 })

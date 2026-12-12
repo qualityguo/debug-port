@@ -718,14 +718,16 @@ export default function App() {
             </div>
           )}
         </div>
-        {/* 「AI 写」toggle（票 ai-input-visibility/05）：初值到手才画；屏蔽态
-            有警示色描边，一眼可辨（aria-pressed 表达按下=屏蔽）。图标不用 emoji：
-            跨平台渲染不一且与全 UI 气质不搭（ui-polish2/01）。
-            位置（approval-dialog-polish 人工反馈）：两个全局开关归一处——总闸
-            紧挨「退出」左边，状态栏右下只留免问白名单。 */}
+        {/* 「AI 写」toggle（票 ai-input-visibility/05）：初值到手才画。样式档位
+            （票 ui-polish3/02）：主色按钮档（btn-primary，「打开连接」同款），
+            屏蔽态再挂 ai-toggle-blocked 换警示色实底——安全总闸一眼可辨
+            （aria-pressed 表达按下=屏蔽）。图标不用 emoji：跨平台渲染不一且与
+            全 UI 气质不搭（ui-polish2/01）。机制（乐观更新、回滚、事件跟随）
+            零改动——只换皮。位置（approval-dialog-polish 人工反馈）：两个全局
+            开关归一处——总闸紧挨「退出」左边，状态栏右下只留免问白名单。 */}
         {aiAllowed !== null && (
           <button
-            className={`ai-toggle btn-ghost${aiAllowed ? '' : ' ai-toggle-blocked'}`}
+            className={`ai-toggle btn-primary${aiAllowed ? '' : ' ai-toggle-blocked'}`}
             onClick={toggleAiWrite}
             aria-pressed={!aiAllowed}
             title="全局屏蔽 AI 对调试机的写操作（send 类工具）；只挡 AI，人的操作不受影响"

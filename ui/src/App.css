@@ -72,6 +72,8 @@
   --ok: #1a7f37;
   --danger: #d1242f;
   --warn: #9a6700;
+  /* 警示色实底上的文字色（票 ui-polish3/02：AI 写总闸「已屏蔽」档换警示实底）。 */
+  --warn-text: #ffffff;
   --info: #0969da;
   /* AI 输入回显的整段前景色（票 03）：青色，深浅两套各一档。浅色这档深一点，
      黑底终端上仍分得清层次。 */
@@ -139,6 +141,8 @@
   --ok: #6a9955;
   --danger: #f48771;
   --warn: #dcdcaa;
+  /* 警示色实底上的文字色（票 ui-polish3/02：深色 --warn 是浅黄，字用深底色）。 */
+  --warn-text: #1e1e1e;
   --info: #9cdcfe;
   --ai-echo: #22d3ee;
   --disabled: #565b64;
@@ -802,13 +806,19 @@
   flex-direction: column;
 }
 
-/* 意图状态行（票 ai-operation-modes/02）：终端页顶部一行「🤖 正在做：<意图>」，
-   下一条意图来了替换，无意图时整个不渲染（不留空行）。点开在下方浮出近期带
-   意图标记的命令（绝对定位浮层，ui-polish3 人工核对定稿：不占文档流、不把
-   工具条和屏幕往下推；开合归点击，hover 开合会和点击双触发互抵）。
+/* 状态行（票 ui-polish3/01）：常驻一行，兼工具条——AI 意图按钮（有才画）与
+   「记录」勾选框同容器；原 term-bar 行已撤，终端多出一行高度。与终端区之间
+   一条细分割线（票 ui-polish/04 的原 .term-bar 语义归这一行）。
    色用 AI 回显的同一档（--ai-echo）：同是「AI 的动作」。 */
 .ai-intent {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+  font-size: 0.85rem;
   /* 历史浮层的定位锚。 */
   position: relative;
 }
@@ -871,17 +881,8 @@
   word-break: break-all;
 }
 
-/* 「记录」挂点在终端区右上（旧版 bar.addStretch + 记录）；工具栏与终端区
-   之间一条细分割线（票 ui-polish/04）。 */
-.term-bar {
-  display: flex;
-  justify-content: flex-end;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 8px;
-  font-size: 0.85rem;
-}
-
+/* 「记录」勾选框（票 ui-polish3/01：挂在状态行 .ai-intent 里，位置不随有没有
+   意图跳来跳去）。 */
 .term-record {
   display: flex;
   align-items: center;
@@ -1091,9 +1092,8 @@
 }
 
 /* 「AI 写」toggle（票 ai-input-visibility/05，全局开关在外壳层）与退出入口：
-   弱按钮款（.btn-ghost），toggle 的靠右对齐单独增量，屏蔽态用警示色描边加
-   警示字色再增量，一眼可辨。 */
-.ai-toggle,
+   toggle 样式档位（票 ui-polish3/02）挂主色按钮档（.btn-primary），这里只留
+   标签栏里的紧凑增量；exit 仍是弱按钮款外加同款描边。 */
 .exit {
   margin: 0;
   border: 1px solid var(--border);
@@ -1104,8 +1104,11 @@
 
 .ai-toggle {
   /* 总闸在标签栏（approval-dialog-polish）：紧挨「退出」左边，右边距归
-     .tabbar .exit 的推最右，这里不再自己 margin-left:auto。 */
+     .tabbar .exit 的推最右，这里不再自己 margin-left:auto。字号与衬垫收一档，
+     总闸的份量靠主色实底撑，不占地方。 */
   align-self: center;
+  font-size: var(--font-size-secondary);
+  padding: 0.15rem 0.7rem;
 }
 
 /* 退出入口（ui-polish3 人工核对反馈）：在标签栏右端，与页签、加号一行——
@@ -1116,35 +1119,151 @@
   margin-right: 0.2rem;
 }
 
-.ai-toggle-blocked {
+/* 「已屏蔽」档（票 ui-polish3/02）：警示色实底——安全总闸挡上时不读文字也能
+   一眼看出；色走主题变量，深浅两套各一份。 */
+.ai-toggle-blocked,
+.ai-toggle-blocked:hover,
+.ai-toggle-blocked:active {
+  background: var(--warn);
   border-color: var(--warn);
-  color: var(--warn);
+  color: var(--warn-text);
 }
 
-/* 收发页（票 20）：连接区、接收区、发送区竖排。 */
+/* 收发页（票 20，骨架重排 sr-relayout/01）：左连接栏 aside + 右三段面板
+   （意图行 → 数据日志卡 → 分隔条 → 数据发送卡）。 */
 .send-receive {
   flex: 1;
   min-height: 0;
   display: flex;
-  flex-direction: column;
-  padding: 0.4rem 0.8rem;
-  gap: 0.4rem;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem 0.75rem;
   font-size: 0.85rem;
 }
 
-/* 连接区：类型、三态、开关一行，下面是所选类型的表单行。配角退后
-   （ui-polish2/03）：去边框去底色，收成紧凑行，把空间留给收发数据。 */
-.conn-area {
-  padding: 0.2rem 0.2rem 0.3rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+/* 左连接栏（票 sr-relayout/01 骨架、02 细化）：200px（与终端页侧栏同档），
+   卡片式描边。竖排表单、状态药丸与「打开/关闭」钉底都在 .sr-conn 一组里。
+   连接分组的最小高度（review 修复提成变量，值 22rem）：按串口模式（行数最多）
+   锁最小高度——切到网络模式行数变少，组高不变，footer 依旧钉底，右侧布局
+   不抖。变量挂在 .sr-side（.sr-conn 的容器，继承得到），不进 :root 主题变量
+   组——主题覆盖测试要求浅色变量都有深色对，布局量不属主题。 */
+.sr-side {
+  --sr-conn-min-h: 22rem;
+  width: 200px;
+  width: 200px;
+  flex: none;
+  overflow-y: auto;
+  min-height: 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  box-sizing: border-box;
 }
 
+.sr-conn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  /* 栏高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 22rem）：
+     切到网络模式行数变少，组高不变，footer 依旧钉底，右侧布局不抖
+     （qt 原型 .qt-conn-group 的做法）。 */
+  min-height: var(--sr-conn-min-h);
+}
+
+/* 「连接」分组标题（qt 原型的 qt-group-title 观感）。 */
+.sr-group-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* 竖排表单（票 sr-relayout/02）：一组参数字段纵向排布，每个字段标签在上、
+   控件在下（qt 原型的表单观感，栏宽 200px 里控件占满整行）。 */
+.conn-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.conn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+/* 连接栏里的控件占满栏宽（覆盖旧的固定宽度——18rem 设备框在 200px 栏里放不下）。 */
+.sr-conn .conn-type,
+.sr-conn input,
+.sr-conn select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* 状态药丸与「打开/关闭」钉底（qt 原型的 qt-conn-footer 做法）：弹性空行
+   把它们推到分组底部，不随参数行数漂移。z-index 压过候选弹层：候选列表
+   再长也不挡住「打开/关闭」（fill 之后焦点在设备框、弹层开着，点按钮必须
+   一步到位——e2e connectSerial 的通路）。 */
+.sr-conn-footer {
+  position: relative;
+  z-index: 11;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.sr-conn-footer .conn-state {
+  justify-content: center;
+}
+
+.sr-conn-footer .conn-toggle {
+  width: 100%;
+}
+
+/* 客户端栏（tcp-server）：竖排字段里选择与断开按钮同行（票 03 会把整条
+   挪到数据发送标题行，这里只保证在窄栏里放得下）。 */
+.client-bar-controls {
+  display: flex;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.client-bar-controls .client-select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 右收发面板（票 sr-relayout/01）：纵向三段，三段不带边框线，靠底色与间距
+   分层（qt 原型的 qt-panes 观感）。 */
+.sr-panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+/* 意图行（票 sr-relayout/01）：终端页的机制与类名照搬；这里撤掉终端页那条
+   分割线（三段不带边框线），「记录」挂行右端，浮层照旧绝对定位盖在面板上。 */
+.send-receive .ai-intent {
+  border-bottom: none;
+  margin-bottom: 0;
+  flex: none;
+}
+
+.send-receive .term-record {
+  margin-left: auto;
+}
+
+/* 连接区的行：旧版布局的横向行（现在只剩 preview 静态页还在用；收发页的
+   竖排表单在 .sr-conn/.conn-form/.conn-field 一组里）。 */
 .conn-row {
   display: flex;
   align-items: center;
-  gap: 0.8rem;
+  gap: 0.5rem;
   flex-wrap: wrap;
 }
 
@@ -1163,8 +1282,73 @@
   padding: 0.1rem 0.3rem;
 }
 
+.conn-device-wrap {
+  position: relative;
+  display: inline-block;
+}
+
 .conn-device {
   width: 18rem;
+}
+
+/* 设备候选自绘下拉（ui-polish3 票 04）：换掉原生 datalist 的弹层——字体用
+   外壳次要字号，配色全走主题变量（颜色好不好看归人工核对清单）。列表限高
+   滚动：钉底 footer 的 z-index 在它之上（见上），限高保证候选行再多也不被
+   footer 盖出难看的截断。 */
+.device-suggest {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  min-width: 100%;
+  max-height: 16rem;
+  overflow-y: auto;
+  margin: 0.15rem 0 0;
+  padding: 0.15rem;
+  list-style: none;
+  background: var(--bg-menu);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  font-size: var(--font-size-secondary);
+}
+
+.device-suggest-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  width: 100%;
+  appearance: none;
+  border: none;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+  white-space: nowrap;
+  /* button 不吃继承的字体（浏览器默认 13.33px），显式接住弹层的次要字号——
+     ui-polish3 code-review 的字号断言钉的就是这条。 */
+  font: inherit;
+}
+
+.device-suggest-item:hover,
+.device-suggest-item:focus-visible,
+/* 键盘导航的高亮档（ui-polish3 code-review）：与悬停同一档底色。 */
+.device-suggest-item.device-suggest-active {
+  outline: none;
+  background: var(--hover);
+}
+
+/* 空态行（ui-polish3 code-review）：不可选，退到次要字色。 */
+.device-suggest-empty {
+  padding: 0.2rem 0.5rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* 描述段退一档（次要字色）；路径段继承候选行的本色。 */
+.device-suggest-desc {
+  color: var(--text-muted);
 }
 
 .conn-host {
@@ -1185,13 +1369,17 @@
   color: var(--text-muted);
 }
 
-/* 接收区：设置一行 + 只读文本域。 */
+/* 数据日志卡（票 sr-relayout/01，原接收区）：设置一行 + 只读文本域。
+   卡片不带边框线，靠面板底色与右面板的间距分层。 */
 .receive-area {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  background: var(--bg-panel);
+  border-radius: 6px;
+  padding: 0.5rem;
 }
 
 .options-row {
@@ -1199,6 +1387,25 @@
   align-items: center;
   gap: 0.7rem;
   flex-wrap: wrap;
+}
+
+/* 卡片顶行（票 sr-relayout/03）：标题紧挨编码/字符集下拉，接收/发送设置打散
+   在同一行；标题加重一档与设置项分层。观感深浅归人工核对清单。 */
+.sr-card-head {
+  column-gap: 0.55rem;
+}
+
+.sr-card-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-right: 0.15rem;
+}
+
+/* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 客户端栏、UDP
+   远程主机栏钉顶行右端（组间只用间距，不画竖线）。 */
+.send-area .client-bar,
+.send-area .sr-target {
+  margin-left: auto;
 }
 
 /* 发送区的从属分组（ui-polish2/03）：强相关控件缩间距成组（组内 0.35），
@@ -1242,11 +1449,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 发送区：设置一行 + 输入域。 */
+/* 数据发送卡（票 sr-relayout/01，原发送区）：设置一行 + 输入域，同数据日志
+   卡的分层观感。 */
 .send-area {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  background: var(--bg-panel);
+  border-radius: 6px;
+  padding: 0.5rem;
 }
 
 .send-text {
@@ -1295,7 +1506,8 @@
   background: var(--hover);
 }
 
-/* 右键菜单（接收区/发送区共用：清空、全选、切换字符集）。 */
+/* 右键菜单（接收区/发送区共用：清空、全选——ui-polish3 票 03 起菜单收窄成
+   两项，字符集切换只走选项行的下拉）。 */
 .context-menu {
   position: fixed;
   z-index: 10;
@@ -1322,14 +1534,15 @@
   background: var(--hover);
 }
 
-/* 分隔条（票 23）：接收区/发送区之间的把手，拖完的位置记进设置（window.splitter），
-   所有收发页共用最后调的那一次。 */
+/* 分隔条（票 23）：数据日志卡与数据发送卡之间的把手，拖完的位置记进设置
+   （window/splitter），所有收发页共用最后调的那一次。票 sr-relayout/01 起
+   收成 4px 窄缝，hover 才显形（qt 原型的观感）。 */
 .splitter {
   flex: none;
-  height: 6px;
-  margin: 0 -0.4rem;
+  height: 4px;
+  margin: 0 -0.25rem;
   cursor: row-resize;
-  border-radius: 3px;
+  border-radius: 2px;
   touch-action: none;
   user-select: none;
 }
@@ -1337,16 +1550,6 @@
 .splitter:hover,
 .splitter-dragging {
   background: var(--hover);
-}
-
-.splitter::after {
-  content: '';
-  display: block;
-  margin: 2px auto;
-  width: 3rem;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--border-strong);
 }
 
 /* 文件选择对话框（票 22：外壳自己的，路径经 select_path 存进核心）。 */

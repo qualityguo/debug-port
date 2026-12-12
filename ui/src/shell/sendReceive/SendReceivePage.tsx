@@ -15,6 +15,7 @@ import type { Settings } from '../../generated/Settings'
 import type { Window } from '../../generated/Window'
 import type { CoreConnection } from '../../protocol/connection'
 import { FileDialog } from '../FileDialog'
+import { IntentStatus, type IntentEntry } from '../intentStatus'
 import { usePageShell } from '../usePageShell'
 import type { NoticeTone } from '../notice'
 import {
@@ -31,6 +32,7 @@ import {
 } from '../serialOptions'
 import {
   clampSplitter,
+  DEFAULT_WRAP,
   escapeForCore,
   intervalOr,
   parsePort,
@@ -42,12 +44,14 @@ import {
   splitterFromSettings,
   splitterToSettings,
   trimDisplay,
+  wrapOptionForReady,
   createSettingsSaver,
   type SendBoxEcho,
   type SerialConnectForm,
   type SettingsSaver,
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
+import { EncodingSelect } from './EncodingSelect'
 import { usabilityOf, type ConnType as UsabilityConnType } from '../usability'
 
 /** 连接三态的文案（照核心 PageInfo.state 的三个值）。 */
@@ -109,6 +113,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // 页面只消费判定结果挂 disabled，不在组件里手写条件。
   const usability = usabilityOf(page.state, asUsabilityConnType(connType))
   const [device, setDevice] = useState('')
+  /** 设备候选自绘下拉（ui-polish3 票 04）开着没有：聚焦/点击弹，点别处/Esc 收。 */
+  const [suggestOpen, setSuggestOpen] = useState(false)
+  // 键盘导航的高亮位（ui-polish3 code-review）：随弹层开合重置到第一条。
+  const [suggestIndex, setSuggestIndex] = useState(0)
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
@@ -127,7 +135,15 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [receiveText, setReceiveText] = useState('')
   const [hex, setHex] = useState(false)
   const [logMode, setLogMode] = useState(true)
-  const [wrap, setWrap] = useState(false)
+  // 自动换行默认勾选（票 sr-relayout/03，照预览定稿；核心 wrap 键语义原样，
+  // 默认值由界面初始 state 落）。
+  const [wrap, setWrap] = useState(DEFAULT_WRAP)
+  // ready 同步用的现读窗口（review 修复）：勾选随人操作翻新，ready 落核心的
+  // 一直是此刻界面的值——ready 闭包只随连接生命周期重建，可能落后于最新勾选。
+  const wrapRef = useRef(DEFAULT_WRAP)
+  // 自动换行间隔（review 修复钉单位）：值始终是「毫秒的字符串形」——输入框
+  // 中转、落核心的键是 wrap_interval_ms、设置快照 input.wrap_interval 与启动
+  // 回读全是毫秒数字的字符串，不再只靠 tooltip 背书。
   const [wrapInterval, setWrapInterval] = useState('200')
   const [paused, setPaused] = useState(false)
   const [locked, setLocked] = useState(false)
@@ -186,6 +202,16 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // 重指 watchPage（流帧照旧认领下来防堆积，偏移连续）。显示日志不必重播种——
   // 换位窗口里被页号过滤掉的增量会以 seq 缺口现形，对账路（log 快照重来）自己
   // 接上，logFeed.test.ts 钉住这条。
+  // 意图状态行（票 sr-relayout/01）：终端页的机制照搬——ai_input 带意图才动，
+  // 聚合逻辑在 IntentStatus（纯逻辑可 vitest）；这里存快照供渲染，点开看近期
+  // 带意图的命令。收发页的事件路同一条（usePageShell 的 onPageEvent 按帧页号
+  // 认领，页内按 event 分流），与 page_log 的日志接续互不干扰。
+  const intent = useRef(new IntentStatus())
+  const [intentView, setIntentView] = useState<{
+    active: string | null
+    entries: readonly IntentEntry[]
+  }>({ active: null, entries: [] })
+  const [intentOpen, setIntentOpen] = useState(false)
   const connectionRef = useRef<CoreConnection | null>(null)
   // ---- 接收区追加的批量 flush（ui-polish2/06）：page_log 一帧一拼 2MB 字符串
   // 在高吞吐下是每秒几十次的大复制——增量先攒进缓冲，按 rAF 一帧一 flush，
@@ -244,6 +270,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     // page_log 事件已由骨架按帧页号认领（别的页的不认，页号跟着换位重指翻新）；
     // 序号有缺口就对账重来。
     onPageEvent: (event) => {
+      if (event.event === 'ai_input') {
+        // 意图行（票 sr-relayout/01）：带意图才动状态行，缺的保持上一条；
+        // ai_input 事件已由骨架按帧页号认领（别的页的不认）。
+        intent.current.follow(event)
+        setIntentView({ active: intent.current.active, entries: intent.current.entries })
+        return
+      }
       if (event.event !== 'page_log') {
         return
       }
@@ -257,6 +290,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
     },
     ready: () => {
+      // 自动换行（票 sr-relayout/03；review 修复）：ready 这拍以界面当前 state
+      // 同步核心（wrapOptionForReady，wrapRef 现读）。原先无条件落 wrap:true，
+      // 用户取消勾选后重连会被强改回勾选——违反 spec story 19「重布局不改变
+      // 任何接口语义」；现在首启落默认勾选、取消后重连不被重置。
+      void updateOptions({ wrap: wrapOptionForReady(wrapRef.current) })
       void resync()
       // 节流器里攒着的发送框同步别再往已关的连接上打。
       return () => {
@@ -839,6 +877,20 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     }
   }, [menu])
 
+  // ---- 意图历史浮层（ui-polish3）：点开合、Esc 兜底收掉（终端页同款） ----
+  useEffect(() => {
+    if (!intentOpen) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIntentOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [intentOpen])
+
   // ---- 记录类型弹窗：Esc 收起（ui-polish2/02） ----
   useEffect(() => {
     if (!kindDialog) {
@@ -853,40 +905,81 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     return () => document.removeEventListener('keydown', onKey)
   }, [kindDialog])
 
-  // ---- 右键菜单的三件事（清空、全选、切换字符集），接收区/发送区各一套 ----
+  // ---- 设备候选自绘下拉（ui-polish3 票 04）：点别处、Esc 收起（右键菜单同款） ----
+  useEffect(() => {
+    if (!suggestOpen) {
+      return
+    }
+    const close = () => setSuggestOpen(false)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close()
+      }
+    }
+    document.addEventListener('click', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [suggestOpen])
+
+  /** 点/聚焦设备框：拦截冒泡（不然这次点击冒到 document 的「点别处收起」上，
+   *  弹了又被收掉），置灰不弹（usabilityOf 的判定，票 ui-availability/02），
+   *  弹之前顺手扫一遍串口（点开下拉时扫描的既有语义）。 */
+  const openSuggest = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation()
+    if (!usability.serialParams) {
+      return
+    }
+    void scanSerial()
+    setSuggestIndex(0)
+    setSuggestOpen(true)
+  }
+  const pickDevice = (port: string) => {
+    setDevice(port)
+    setSuggestOpen(false)
+  }
+  // 候选下拉的最小键盘通路（ui-polish3 code-review）：方向键上下挪高亮、
+  // Enter 选中回填；Esc 的收起在上方 document 级 effect 里，这里不重复挂。
+  const onDeviceKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!suggestOpen || !usability.serialParams) {
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setSuggestIndex((index) => Math.min(index + 1, serialPorts.length - 1))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setSuggestIndex((index) => Math.max(index - 1, 0))
+    } else if (event.key === 'Enter' && !event.ctrlKey) {
+      // Ctrl+Enter 是本页的发送快捷键，不抢；普通 Enter 才是选中。
+      event.preventDefault()
+      const info = serialPorts[suggestIndex]
+      if (info !== undefined) {
+        pickDevice(info.port)
+      }
+    }
+  }
+
+  // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
+  //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役） ----
   const clearReceive = useCallback(() => {
     setReceiveText('')
     // 清空有反馈（ui-polish2/02）：缓冲最长 2MB，用户得知道清空生效了。
     notify('已清空接收缓冲', undefined, 'ok')
   }, [notify])
   const selectAllReceive = useCallback(() => receiveRef.current?.select(), [])
-  const flipRxCharset = useCallback(() => {
-    setRxCharset((prev) => {
-      const next = prev === 'gbk' ? 'utf-8' : 'gbk'
-      void updateOptions({ rx_charset: next })
-      return next
-    })
-  }, [updateOptions])
   const clearSend = useCallback(() => {
     syncSendBox('')
   }, [syncSendBox])
   const selectAllSend = useCallback(() => sendRef.current?.select(), [])
-  const flipTxCharset = useCallback(() => {
-    setTxCharset((prev) => {
-      const next = prev === 'gbk' ? 'utf-8' : 'gbk'
-      void updateOptions({ tx_charset: next })
-      return next
-    })
-  }, [updateOptions])
-
-  const charsetLabel = (value: string) => (value === 'gbk' ? 'GBK' : 'UTF8')
 
   const renderMenu = () => {
     if (menu === null) {
       return null
     }
     const isRx = menu.target === 'rx'
-    const charset = charsetLabel(isRx ? rxCharset : txCharset)
     return (
       <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
         <button
@@ -917,20 +1010,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         >
           全选
         </button>
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            if (isRx) {
-              flipRxCharset()
-            } else {
-              flipTxCharset()
-            }
-            setMenu(null)
-          }}
-        >
-          切换字符集（当前 {charset}）
-        </button>
       </div>
     )
   }
@@ -947,150 +1026,177 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         }
       }}
     >
-      {/* ---- 连接区 ---- */}
-      <section className="conn-area" aria-label="连接区">
-        <div className="conn-row">
-          <label>
-            类型{' '}
-            <select
-              className="conn-type"
-              value={connType}
-              disabled={!usability.params}
-              onChange={(event) => setConnType(asConnType(event.target.value))}
-            >
-              {(Object.keys(CONN_TYPE_TEXT) as ConnType[]).map((value) => (
-                <option key={value} value={value}>
-                  {CONN_TYPE_TEXT[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <span className={`conn-state state-pill state-pill-${page.state}`}>
-            {STATE_TEXT[page.state] ?? page.state}
-            {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
-              <span className="conn-reason">：{page.reason}</span>
-            )}
-          </span>
-          <button className="conn-toggle btn-primary" onClick={() => void toggleConnection()}>
-            {connected || page.state === 'connecting' ? '关闭连接' : '打开连接'}
-          </button>
-        </div>
+      {/* ---- 左连接栏（票 sr-relayout/01 骨架，本票 sr-relayout/02 细化）：
+          「连接」一组竖排表单——类型、设备/五参数（或网络地址/端口）每个字段
+          标签在上、控件在下；状态药丸与「打开/关闭」收进 footer 钉在分组底部
+          （不随参数行数漂移，组高按串口模式锁定）。e2e 的缝（.conn-type、
+          .conn-device、.conn-state、.conn-toggle、data-conn-form）原样保留。 ---- */}
+      <aside className="sr-side">
+        <section className="sr-conn" aria-label="连接区">
+        <div className="sr-group-title">连接</div>
+        <label className="conn-field">
+          <span className="conn-field-label">类型</span>
+          <select
+            className="conn-type"
+            value={connType}
+            disabled={!usability.params}
+            onChange={(event) => setConnType(asConnType(event.target.value))}
+          >
+            {(Object.keys(CONN_TYPE_TEXT) as ConnType[]).map((value) => (
+              <option key={value} value={value}>
+                {CONN_TYPE_TEXT[value]}
+              </option>
+            ))}
+          </select>
+        </label>
 
         {connType === 'serial' && (
-          <div className="conn-row" data-conn-form="serial">
-            <label>
-              设备{' '}
-              <input
-                className="conn-device"
-                list="serial-port-list"
-                name="serial-device"
-                autoComplete="off"
-                value={device}
-                disabled={!usability.serialParams}
-                placeholder="扫描列表里选，或直接填设备路径"
-                onChange={(event) => setDevice(event.target.value)}
-                onFocus={() => void scanSerial()}
-                onClick={() => void scanSerial()}
-              />
-              <datalist id="serial-port-list">
-                {serialPorts.map((info) => (
-                  <option key={info.port} value={info.port}>
-                    {info.description ?? ''}
-                  </option>
-                ))}
-              </datalist>
+          <div className="conn-form" data-conn-form="serial">
+            <label className="conn-field">
+              <span className="conn-field-label">设备</span>
+              <span className="conn-device-wrap">
+                <input
+                  className="conn-device"
+                  name="serial-device"
+                  autoComplete="off"
+                  value={device}
+                  disabled={!usability.serialParams}
+                  placeholder="扫描列表里选，或直接填设备路径"
+                  onChange={(event) => setDevice(event.target.value)}
+                  onFocus={openSuggest}
+                  onClick={openSuggest}
+                  onKeyDown={onDeviceKeyDown}
+                  aria-activedescendant={
+                    suggestOpen && serialPorts.length > 0
+                      ? `device-suggest-opt-${suggestIndex}`
+                      : undefined
+                  }
+                />
+                {/* 设备候选自绘下拉（ui-polish3 票 04）：候选/回填/空态/键盘/
+                    置灰不弹的语义原样，只是搬进竖排连接栏（弹层锚在
+                    conn-device-wrap 上，照旧绝对定位）。 */}
+                {suggestOpen && usability.serialParams && (
+                  <ul className="device-suggest" role="listbox" aria-label="串口设备候选">
+                    {serialPorts.length === 0 ? (
+                      // 空态（ui-polish3 code-review）：扫描结果为空也弹，一行
+                      // 不可选的提示，不是无声地什么都不出。
+                      <li className="device-suggest-empty">未检测到串口设备</li>
+                    ) : (
+                      serialPorts.map((info, index) => (
+                        <li key={info.port}>
+                          <button
+                            type="button"
+                            role="option"
+                            id={`device-suggest-opt-${index}`}
+                            aria-selected={device === info.port}
+                            className={
+                              index === suggestIndex
+                                ? 'device-suggest-item device-suggest-active'
+                                : 'device-suggest-item'
+                            }
+                            onClick={() => pickDevice(info.port)}
+                          >
+                            <span className="device-suggest-port">{info.port}</span>
+                            {info.description !== null && info.description !== '' && (
+                              <span className="device-suggest-desc">{info.description}</span>
+                            )}
+                          </button>
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                )}
+              </span>
             </label>
             {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。
                 默认 115200 8N1 无流控（旧版界面的默认值）。波特率与终端页
                 同源（BAUD_RATES，票 03）——自由文本的界外值不再支持
                 （spec 决定 3 的有意收窄），选项表本就全合法。 */}
-            <span className="conn-serial-params">
-              <label>
-                波特率{' '}
-                <select
-                  className="serial-baud"
-                  value={serialParams.baud}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
-                  }
-                >
-                  {BAUD_RATES.map((rate) => (
-                    <option key={rate}>{rate}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                数据位{' '}
-                <select
-                  className="serial-data-bits"
-                  value={serialParams.dataBits}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
-                  }
-                >
-                  {DATA_BITS.map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                停止位{' '}
-                <select
-                  className="serial-stop-bits"
-                  value={serialParams.stopBits}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
-                  }
-                >
-                  {STOP_BITS.map((value) => (
-                    <option key={value}>{value}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                校验{' '}
-                <select
-                  className="serial-parity"
-                  value={serialParams.parity}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
-                  }
-                >
-                  {PARITY.map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                流控{' '}
-                <select
-                  className="serial-flow-control"
-                  value={serialParams.flowControl}
-                  disabled={!usability.serialParams}
-                  onChange={(event) =>
-                    setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
-                  }
-                >
-                  {FLOW_CONTROL.map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </span>
+            <label className="conn-field">
+              <span className="conn-field-label">波特率</span>
+              <select
+                className="serial-baud"
+                value={serialParams.baud}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
+                }
+              >
+                {BAUD_RATES.map((rate) => (
+                  <option key={rate}>{rate}</option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">数据位</span>
+              <select
+                className="serial-data-bits"
+                value={serialParams.dataBits}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
+                }
+              >
+                {DATA_BITS.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">停止位</span>
+              <select
+                className="serial-stop-bits"
+                value={serialParams.stopBits}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
+                }
+              >
+                {STOP_BITS.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">校验</span>
+              <select
+                className="serial-parity"
+                value={serialParams.parity}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
+                }
+              >
+                {PARITY.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="conn-field">
+              <span className="conn-field-label">流控</span>
+              <select
+                className="serial-flow-control"
+                value={serialParams.flowControl}
+                disabled={!usability.serialParams}
+                onChange={(event) =>
+                  setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
+                }
+              >
+                {FLOW_CONTROL.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         )}
         {connType === 'tcp-client' && (
-          <div className="conn-row" data-conn-form="tcp-client">
-            <label>
-              远程主机{' '}
+          <div className="conn-form" data-conn-form="tcp-client">
+            <label className="conn-field">
+              <span className="conn-field-label">远程主机</span>
               <input
                 className="conn-host"
                 list="remote-host-list"
@@ -1106,8 +1212,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </datalist>
             </label>
-            <label>
-              端口{' '}
+            <label className="conn-field">
+              <span className="conn-field-label">端口</span>
               <input
                 className="conn-port"
                 name="tcp-remote-port"
@@ -1120,9 +1226,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           </div>
         )}
         {connType === 'tcp-server' && (
-          <div className="conn-row" data-conn-form="tcp-server">
-            <label>
-              本机地址{' '}
+          <div className="conn-form" data-conn-form="tcp-server">
+            <label className="conn-field">
+              <span className="conn-field-label">本机地址</span>
               <select
                 className="conn-listen"
                 value={listenAddr}
@@ -1136,8 +1242,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label>
-              端口{' '}
+            <label className="conn-field">
+              <span className="conn-field-label">端口</span>
               <input
                 className="conn-port"
                 name="tcp-listen-port"
@@ -1147,69 +1253,132 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 onChange={(event) => setPort(event.target.value)}
               />
             </label>
-            {/* 客户端栏：列表随轮询的 PageInfo.clients 来，选一个或「全部」断开。 */}
-            <span className="client-bar">
-              客户端{' '}
-              <select
-                className="client-select"
-                value={selectedClient}
-                onChange={(event) => setSelectedClient(event.target.value)}
-              >
-                <option value="__all__">全部</option>
-                {page.clients.map((peer) => (
-                  <option key={peer} value={peer}>
-                    {peer}
-                  </option>
-                ))}
-              </select>
-              <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
-                断开
-              </button>
-            </span>
           </div>
         )}
-        {connType === 'udp' && (
-          <div className="conn-row" data-conn-form="udp">
-            <label>
-              远程主机（IP:端口）{' '}
-              <input
-                className="conn-udp-remote"
-                list="udp-remote-list"
-                name="udp-remote"
-                autoComplete="off"
-                value={udpRemote}
-                disabled={!usability.remoteHost}
-                onChange={(event) => setUdpRemote(event.target.value)}
-              />
-              <datalist id="udp-remote-list">
-                {udpHistory.map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
-            </label>
-          </div>
-        )}
-      </section>
+        {/* UDP 的远程主机栏已挂数据发送顶行最右（票 sr-relayout/03），左栏
+            在 UDP 模式下没有参数行——连接目标与发送框同窗格。 */}
+        {/* 状态药丸与「打开/关闭」钉底（qt 原型的 footer 做法，票 02）：排在
+            整个表单之后、margin-top:auto 推到分组底部，参数行数变化不挪它。 */}
+        <div className="sr-conn-footer">
+          <span className={`conn-state state-pill state-pill-${page.state}`}>
+            {STATE_TEXT[page.state] ?? page.state}
+            {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
+              <span className="conn-reason">：{page.reason}</span>
+            )}
+          </span>
+          <button className="conn-toggle btn-primary" onClick={() => void toggleConnection()}>
+            {connected || page.state === 'connecting' ? '关闭连接' : '打开连接'}
+          </button>
+        </div>
+        </section>
+      </aside>
 
-      {/* ---- 接收区（分隔条调过就按记下的高度钉住，没调过吃掉剩下的空间） ---- */}
-      <section
-        ref={receiveAreaRef}
-        className="receive-area"
-        aria-label="接收区"
-        style={recvHeight !== null ? { flex: 'none', height: recvHeight } : undefined}
-      >
-        <div className="options-row">
+      {/* ---- 右收发面板（票 sr-relayout/01）：AI 意图行 →「数据日志」卡 →
+          分隔条 →「数据发送」卡，纵向三段；三段不带边框线，靠底色与间距
+          分层。意图行复用终端页机制与类名，「记录」挂行右端（无意图时
+          不画意图按钮、「记录」常驻，票 ui-polish3/01 的同行语义）。 ---- */}
+      <div className="sr-panes">
+        <div className="ai-intent">
+          {intentView.active !== null && (
+            <button
+              className="ai-intent-line"
+              title="AI 申报的当前意图，点开看近期带意图的命令"
+              aria-expanded={intentOpen}
+              onClick={() => setIntentOpen((open) => !open)}
+            >
+              🤖 正在做：{intentView.active}
+            </button>
+          )}
+          {intentView.active !== null && intentOpen && intentView.entries.length > 0 && (
+            <ul className="ai-intent-history" role="list">
+              {intentView.entries.map((entry, index) => (
+                <li key={index}>
+                  <span className="ai-intent-what">{entry.intent}</span>
+                  <code>{entry.text}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          {/* 「记录」接口语义零改动：仍走 record / select_path，类型选择与
+              文件对话框照旧；勾选框沿用 opt-record 类（record.spec 的缝）。 */}
+          <label className="term-record" title="把收发的数据整理保存到文件">
+            <input
+              type="checkbox"
+              className="opt-record"
+              checked={recordOn}
+              disabled={!usability.actions}
+              onChange={(event) => toggleRecord(event.target.checked)}
+            />
+            记录
+          </label>
+        </div>
+
+        {/* ---- 数据日志卡（分隔条调过就按记下的高度钉住，没调过吃掉剩下的
+            空间）：分隔条拖的对象从「接收区」换成这张卡，量的语义不变（票
+            23 的 window/splitter 记忆照旧全局共用）。 ---- */}
+        <section
+          ref={receiveAreaRef}
+          className="receive-area"
+          aria-label="数据日志"
+          style={recvHeight !== null ? { flex: 'none', height: recvHeight } : undefined}
+        >
+        <div className="options-row sr-card-head">
+          {/* 标题紧挨编码与字符集两下拉（票 sr-relayout/03，照预览定稿）：
+              编码从 HEX 勾选框改成下拉（ASCII/HEX 二选一语义不变，仍落
+              update_options 的 hex 键）。 */}
+          <span className="sr-card-title">数据日志</span>
+          <label>
+            编码{' '}
+            <EncodingSelect
+              className="rx-encoding"
+              hex={hex}
+              onEncoding={(on) => {
+                setHex(on)
+                void updateOptions({ hex: on })
+              }}
+            />
+          </label>
+          <label>
+            字符集{' '}
+            <select
+              className="rx-charset"
+              value={rxCharset}
+              onChange={(event) => {
+                setRxCharset(event.target.value)
+                void updateOptions({ rx_charset: event.target.value })
+              }}
+            >
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          {/* 接收设置打散在本行（票 sr-relayout/03）：自动换行（默认勾选）+
+              间隔框（只留数字框，不带 ms）→ 日志模式 → 暂停显示 → 锁定。
+              「记录」只在意图行，这里不再重复。 */}
           <label>
             <input
               type="checkbox"
-              className="opt-hex"
-              checked={hex}
+              className="opt-wrap"
+              checked={wrap}
               onChange={(event) => {
-                setHex(event.target.checked)
-                void updateOptions({ hex: event.target.checked })
+                const on = event.target.checked
+                setWrap(on)
+                wrapRef.current = on
+                void updateOptions({ wrap: on })
               }}
             />
-            HEX
+            自动换行
+          </label>
+          <label>
+            间隔{' '}
+            <input
+              className="opt-wrap-interval"
+              value={wrapInterval}
+              inputMode="numeric"
+              title="自动换行间隔（毫秒）"
+              onChange={(event) => setWrapInterval(event.target.value)}
+              onBlur={() => settleInterval('wrap')}
+            />
           </label>
           <label>
             <input
@@ -1222,39 +1391,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               }}
             />
             日志模式
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-wrap"
-              checked={wrap}
-              onChange={(event) => {
-                setWrap(event.target.checked)
-                void updateOptions({ wrap: event.target.checked })
-              }}
-            />
-            自动换行
-          </label>
-          <label>
-            间隔{' '}
-            <input
-              className="opt-wrap-interval"
-              value={wrapInterval}
-              inputMode="numeric"
-              onChange={(event) => setWrapInterval(event.target.value)}
-              onBlur={() => settleInterval('wrap')}
-            />
-            毫秒
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-record"
-              checked={recordOn}
-              disabled={!usability.actions}
-              onChange={(event) => toggleRecord(event.target.checked)}
-            />
-            记录
           </label>
           <label>
             <input
@@ -1276,20 +1412,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               onChange={(event) => setLocked(event.target.checked)}
             />
             锁定
-          </label>
-          <label>
-            字符集{' '}
-            <select
-              className="rx-charset"
-              value={rxCharset}
-              onChange={(event) => {
-                setRxCharset(event.target.value)
-                void updateOptions({ rx_charset: event.target.value })
-              }}
-            >
-              <option value="gbk">GBK</option>
-              <option value="utf-8">UTF8</option>
-            </select>
           </label>
           <span className="counters">
             接收 <span className="rx-count">{page.rx_count}</span> 字节 · 发送{' '}
@@ -1317,7 +1439,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         />
       </section>
 
-      {/* ---- 分隔条（票 23）：拖动调接收区的高度，松手记进设置全局共用 ---- */}
+      {/* ---- 分隔条（票 23）：拖动调数据日志卡的高度，松手记进设置全局共用
+          （4px 窄缝 hover 显形，票 sr-relayout/01）。 ---- */}
       <div
         className={`splitter${dragging ? ' splitter-dragging' : ''}`}
         role="separator"
@@ -1328,57 +1451,58 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         onPointerUp={onSplitterUp}
       />
 
-      {/* ---- 发送区（接收区钉住高度时，剩下的空间归它） ---- */}
+      {/* ---- 数据发送卡（数据日志卡钉住高度时，剩下的空间归它） ---- */}
       <section
         ref={sendAreaRef}
         className="send-area"
-        aria-label="发送区"
+        aria-label="数据发送"
         style={recvHeight !== null ? { flex: 1, minHeight: 0 } : undefined}
       >
-        <div className="options-row">
-          {/* 从属分组（ui-polish2/03）：ASCII/HEX 与解析转义一组，循环发送与
-              周期一组——换行后从属关系不断。 */}
-          <span className="opt-group">
-            <label>
-              <input
-                type="radio"
-                name={`send-mode-${page.key}`}
-                className="opt-send-ascii"
-                checked={!sendHex}
-                onChange={() => {
-                  setSendHex(false)
-                  void updateOptions({ send_hex: false })
-                }}
-              />
-              ASCII
-            </label>
-            <label>
-              <input
-                type="radio"
-                name={`send-mode-${page.key}`}
-                className="opt-send-hex"
-                checked={sendHex}
-                onChange={() => {
-                  setSendHex(true)
-                  void updateOptions({ send_hex: true })
-                }}
-              />
-              HEX
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                className="opt-send-escape"
-                checked={sendEscape}
-                disabled={!usability.actions}
-                onChange={(event) => {
-                  setSendEscape(event.target.checked)
-                  void updateOptions({ send_escape: event.target.checked })
-                }}
-              />
-              解析转义
-            </label>
-          </span>
+        <div className="options-row sr-card-head">
+          {/* 标题紧挨编码/字符集下拉（票 sr-relayout/03）：发送编码从 ASCII/HEX
+              单选改成下拉（二选一语义不变，仍落 send_hex 键）。 */}
+          <span className="sr-card-title">数据发送</span>
+          <label>
+            编码{' '}
+            <EncodingSelect
+              className="tx-encoding"
+              hex={sendHex}
+              onEncoding={(on) => {
+                setSendHex(on)
+                void updateOptions({ send_hex: on })
+              }}
+            />
+          </label>
+          <label>
+            字符集{' '}
+            <select
+              className="tx-charset"
+              value={txCharset}
+              onChange={(event) => {
+                setTxCharset(event.target.value)
+                void updateOptions({ tx_charset: event.target.value })
+              }}
+            >
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          {/* 发送设置打散在本行（票 sr-relayout/03）：解析转义、文件数据源、
+              自动回车、自动校验、循环发送+周期（组间只用间距，不画竖线；
+              周期框只留数字框）。 */}
+          <label>
+            <input
+              type="checkbox"
+              className="opt-send-escape"
+              checked={sendEscape}
+              disabled={!usability.actions}
+              onChange={(event) => {
+                setSendEscape(event.target.checked)
+                void updateOptions({ send_escape: event.target.checked })
+              }}
+            />
+            解析转义
+          </label>
           <label>
             <input
               type="checkbox"
@@ -1439,26 +1563,12 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 value={autosendInterval}
                 inputMode="numeric"
                 disabled={!usability.actions}
+                title="循环发送周期（毫秒）"
                 onChange={(event) => setAutosendInterval(event.target.value)}
                 onBlur={() => settleInterval('loop')}
               />
-              毫秒
             </label>
           </span>
-          <label>
-            字符集{' '}
-            <select
-              className="tx-charset"
-              value={txCharset}
-              onChange={(event) => {
-                setTxCharset(event.target.value)
-                void updateOptions({ tx_charset: event.target.value })
-              }}
-            >
-              <option value="gbk">GBK</option>
-              <option value="utf-8">UTF8</option>
-            </select>
-          </label>
           <button
             className="send-button btn-secondary"
             disabled={!usability.actions}
@@ -1466,6 +1576,49 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           >
             发送
           </button>
+          {/* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 的客户端
+              栏、UDP 的远程主机栏挂行最右（margin-left: auto 钉右端）。 */}
+          {connType === 'tcp-server' && (
+            <span className="client-bar">
+              客户端{' '}
+              <select
+                className="client-select"
+                value={selectedClient}
+                onChange={(event) => setSelectedClient(event.target.value)}
+              >
+                <option value="__all__">全部</option>
+                {page.clients.map((peer) => (
+                  <option key={peer} value={peer}>
+                    {peer}
+                  </option>
+                ))}
+              </select>
+              <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
+                断开
+              </button>
+            </span>
+          )}
+          {connType === 'udp' && (
+            <span className="sr-target">
+              远程主机{' '}
+              <span className="conn-device-wrap">
+                <input
+                  className="conn-udp-remote"
+                  list="udp-remote-list"
+                  name="udp-remote"
+                  autoComplete="off"
+                  value={udpRemote}
+                  disabled={!usability.remoteHost}
+                  onChange={(event) => setUdpRemote(event.target.value)}
+                />
+                <datalist id="udp-remote-list">
+                  {udpHistory.map((item) => (
+                    <option key={item} value={item} />
+                  ))}
+                </datalist>
+              </span>
+            </span>
+          )}
         </div>
         <textarea
           ref={sendRef}
@@ -1480,6 +1633,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           }}
         />
       </section>
+      </div>
       {renderMenu()}
       {kindDialog && (
         <div className="dialog-overlay">

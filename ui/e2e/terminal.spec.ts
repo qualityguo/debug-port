@@ -47,6 +47,67 @@ async function grantClipboard(page: Page): Promise<void> {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
 }
 
+/** AI 外壳的一嘴（intent.spec.ts 同款）：Node 侧开一条不带 Origin 的 WebSocket
+ *  就是 AI，调一个本地接口方法，等带着 id 的回答；连接刚好失败返回 not-ok，
+ *  交给 expect.poll 去重试。二进制流帧不是 JSON，跳过。 */
+function aiCall(
+  url: string,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<{ ok: boolean; error: string | null }> {
+  const host = new URL(url).host
+  const token = url.split('#')[1] ?? ''
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
+    ws.onmessage = (event) => {
+      if (typeof event.data !== 'string') return
+      const message = JSON.parse(event.data) as {
+        id?: number
+        ok?: boolean
+        error?: string | null
+      }
+      if (message.id === 1) {
+        resolve({ ok: message.ok === true, error: message.error ?? null })
+        ws.close()
+      }
+    }
+    ws.onerror = () => resolve({ ok: false, error: '接口连不上' })
+  })
+}
+
+/** 带 intent 的 send（审批门必问，后台 ws 轮询逐条放行——intent.spec.ts 同款）。 */
+const send = (url: string, intent: string) =>
+  aiCall(url, 'send', { page: 'gui:0', text: 'ls', hex: null, append_newline: true, intent })
+
+function autoApprove(url: string) {
+  const host = new URL(url).host
+  const token = url.split('#')[1] ?? ''
+  const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
+  let nextId = 1
+  const call = (method: string, params: Record<string, unknown>) =>
+    ws.send(JSON.stringify({ id: nextId++, method, params }))
+  ws.onopen = () => {
+    const timer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        clearInterval(timer)
+        return
+      }
+      call('list_pending_approvals', {})
+    }, 100)
+  }
+  ws.onmessage = (event) => {
+    if (typeof event.data !== 'string') return
+    const message = JSON.parse(event.data) as {
+      result?: { requests?: Array<{ request: number }> }
+    }
+    for (const each of message.result?.requests ?? []) {
+      call('resolve_approval', { request: each.request, choice: 'allow-once' })
+    }
+  }
+  return { close: () => ws.close() }
+}
+
 test.describe('终端页：连接表单双模式', () => {
   test.use({ startup: { kind: 'serial' } })
 
@@ -443,5 +504,35 @@ test.describe('可用性置灰（票 ui-availability/03）', () => {
     await expect(page.locator('.term-mode')).toHaveCount(0)
     await expect(page.locator('.term-summary')).toBeVisible()
     await expect(page.locator('.term-record-toggle')).toBeEnabled()
+  })
+})
+
+test.describe('记录行并入意图行（票 ui-polish3/01）', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('「记录」常驻在意图行那一行：无意图也可见、独立的 term-bar 行已撤', async ({ shell }) => {
+    const { page } = shell
+    await waitOpen(shell)
+    // 常驻渲染：AI 没申报意图时这一行也在，「记录」直接可见（位置不再随意图
+    // 跳来跳去）；原来只放「记录」的 term-bar 行已经不存在。
+    await expect(page.locator('.term-main .ai-intent')).toBeVisible()
+    await expect(page.locator('.term-main .ai-intent .term-record-toggle')).toBeVisible()
+    await expect(page.locator('.term-bar')).toHaveCount(0)
+  })
+
+  test('AI 申报意图时「🤖 正在做」与「记录」同容器', async ({ shell }) => {
+    const { page } = shell
+    await waitOpen(shell)
+    // AI 申报意图照 intent.spec.ts 的路数：没有 Origin 头的 WebSocket 是 AI，
+    // 审批门用后台 ws 轮询逐条放行，send 才落到调试机。
+    const auto = autoApprove(shell.url)
+    await expect
+      .poll(() => send(shell.url, '演示意图：查看内核日志'), { timeout: 20_000 })
+      .toEqual({ ok: true, error: null })
+    auto.close()
+    // 意图行出现，且「记录」勾选框就挂在同一个 .ai-intent 容器里。
+    const row = page.locator('.term-main .ai-intent', { has: page.locator('.ai-intent-line') })
+    await expect(row.locator('.ai-intent-line')).toContainText('演示意图：查看内核日志')
+    await expect(row.locator('.term-record-toggle')).toBeVisible()
   })
 })

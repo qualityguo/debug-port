@@ -99,4 +99,23 @@ test.describe('标签栏「AI 写」toggle', () => {
     expect(exitBox).not.toBeNull()
     expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(exitBox!.x)
   })
+
+  test('样式档位（票 ui-polish3/02）：允许挂主色按钮档，已屏蔽再挂警示色档', async ({
+    shell,
+  }) => {
+    const toggle = shell.page.locator('.tabbar .ai-toggle')
+    await expect(shell.page.locator('.status')).toHaveText('已连接')
+    // 允许一档：主色按钮（btn-primary，「打开连接」同款），没有警示色档。
+    await expect(toggle).toHaveText('AI 写：允许')
+    await expect(toggle).toHaveClass(/btn-primary/)
+    await expect(toggle).not.toHaveClass(/ai-toggle-blocked/)
+
+    // 已屏蔽一档：仍是主色按钮档打底，另挂 ai-toggle-blocked 换警示色实底。
+    await toggle.click()
+    await expect(toggle).toHaveText('AI 写：已屏蔽')
+    await expect(toggle).toHaveClass(/btn-primary/)
+    await expect(toggle).toHaveClass(/ai-toggle-blocked/)
+    await toggle.click()
+    await expect(toggle).not.toHaveClass(/ai-toggle-blocked/)
+  })
 })

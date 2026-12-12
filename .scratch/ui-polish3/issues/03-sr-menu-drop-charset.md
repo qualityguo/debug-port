@@ -1,6 +1,6 @@
 # 03 收发页：右键菜单删「切换字符集」
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Spec: `../spec.md`（决定 3）。
 
@@ -15,3 +15,7 @@ Spec: `../spec.md`（决定 3）。
 
 - 收发页 e2e 补断言：右键菜单不含「切换字符集」，清空/全选仍生效。
 - 选项行下拉切换字符集的既有用例原样通过。
+
+## Comments
+
+- 已完成并合入集成分支 ui-polish3（review 修复 fb7598a），票关闭。

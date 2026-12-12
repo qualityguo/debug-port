@@ -807,11 +807,13 @@ export function TerminalPage({ page, token, active, notify }: Props) {
         </section>
       </aside>
       <div className="term-main">
-        {/* 意图状态行（票 ai-operation-modes/02）：AI 申报了意图才显示，无意图
-            不渲染不留空行；下一条意图来了替换。点开在下方浮出近期带意图标记的
-            命令——浮层绝对定位盖在终端上，不推走工具条与屏幕（ui-polish3）。 */}
-        {intentView.active !== null && (
-          <div className="ai-intent">
+        {/* 状态行（票 ui-polish3/01，原意图行 ai-operation-modes/02）：常驻渲染——
+            「记录」勾选框并入这一行，撤掉原来只放「记录」的 term-bar 行，终端
+            多出一行高度；AI 申报了意图才画「🤖 正在做：…」按钮，与「记录」同
+            容器。点开在下方浮出近期带意图标记的命令——浮层绝对定位盖在终端上，
+            不推走这一行与屏幕（ui-polish3）。 */}
+        <div className="ai-intent">
+          {intentView.active !== null && (
             <button
               className="ai-intent-line"
               title="AI 申报的当前意图，点开看近期带意图的命令"
@@ -820,19 +822,19 @@ export function TerminalPage({ page, token, active, notify }: Props) {
             >
               🤖 正在做：{intentView.active}
             </button>
-            {intentOpen && intentView.entries.length > 0 && (
-              <ul className="ai-intent-history" role="list">
-                {intentView.entries.map((entry, index) => (
-                  <li key={index}>
-                    <span className="ai-intent-what">{entry.intent}</span>
-                    <code>{entry.text}</code>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-        <div className="term-bar">
+          )}
+          {intentView.active !== null && intentOpen && intentView.entries.length > 0 && (
+            <ul className="ai-intent-history" role="list">
+              {intentView.entries.map((entry, index) => (
+                <li key={index}>
+                  <span className="ai-intent-what">{entry.intent}</span>
+                  <code>{entry.text}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          {/* 「记录」接口语义零改动（票 ui-polish3/01）：仍走 record /
+              select_path，类型选择与文件对话框照旧。 */}
           <label className="term-record" title="把终端收到的输出整理成可读文本保存到文件（自动去除 ANSI 颜色/控制序列）">
             <input
               type="checkbox"
