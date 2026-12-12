@@ -1,7 +1,7 @@
 # 票 02：连接组照终端页重做（行式表单 + 锁高 + 原生设备下拉）
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 01
 
 ## 内容
@@ -61,3 +61,7 @@ Blocked by: 01
 - 200px 栏里「端口  描述」长选项文案的截断表现（伪终端路径较短，真 USB 设备描述长时靠原生省略）。
 
 **合并落点**：`git merge sr-side-groups` 已在本分支执行（见下一条 Comment）；分支顶端为票 02 实现 + Comments，`Status` 留 `claimed` 待验收。
+
+### 2026-12-12（合并落点）
+
+`ticket-02`（b7a5465）以 `--no-ff` 合入集成分支 `sr-side-groups`，合并提交 f79cc61；回归 `just ui-typecheck ui-test` 全绿（28 文件 236 用例，含 themeCss.test.ts）。
