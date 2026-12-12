@@ -178,3 +178,17 @@ describe('收发页连接栏（票 sr-side-groups/02）', () => {
     expect(readSrc('App.css')).toMatch(/\.term-row > select,\s*\.term-row > input\s*\{[^}]*flex\s*:\s*1/)
   })
 })
+
+describe('收发页左栏滚动条（2026-12 直接指示：竖横滚动条都不要）', () => {
+  // 机器缝同一条先例：CSS 文本钉不变量。滚动条不显示也不占宽——右边那条
+  // 竖滚动条平时挤掉一截内容宽；矮窗仍可滚轮滚（overflow-y 保留 auto），
+  // 横向直接不出滚动条。
+  it('滚动条藏掉不占宽，纵向滚轮照常、横向不滚', () => {
+    const body = ruleBody('App.css', '.sr-side')
+    expect(body).toMatch(/scrollbar-width\s*:\s*none/)
+    expect(body).toMatch(/overflow-y\s*:\s*auto/)
+    expect(body).toMatch(/overflow-x\s*:\s*hidden/)
+    // 旧 Chromium 的兜底也在：::-webkit-scrollbar 彻底不画。
+    expect(readSrc('App.css')).toMatch(/\.sr-side::-webkit-scrollbar\s*\{[^}]*display\s*:\s*none/)
+  })
+})
