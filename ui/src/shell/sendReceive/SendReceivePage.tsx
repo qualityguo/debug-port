@@ -1509,7 +1509,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             接收 <span className="rx-count">{page.rx_count}</span> 字节 · 发送{' '}
             <span className="tx-count">{page.tx_count}</span> 字节
             <button
-              className="clear-counters btn-ghost"
+              className="clear-counters btn-secondary"
               disabled={!usability.actions}
               onClick={async () => {
                 await call('clear_counters', { page: page.id })
@@ -1647,7 +1647,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             }}
           />
           <button
-            className="send-button btn-secondary"
+            className="send-button btn-primary"
             disabled={!usability.actions}
             onClick={() => void doSend()}
           >

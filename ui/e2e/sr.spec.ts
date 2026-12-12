@@ -1139,6 +1139,39 @@ test.describe('连接组锁高（票 sr-side-groups/02；2026-12 直接指示 fo
     expect(closed.rx, '断开回配置态下方两组漂了').toBeCloseTo(base.rx, 0)
     expect(closed.toggle, '断开回配置态主按钮没复原').toBeCloseTo(base.toggle, 0)
   })
+
+  test('数据发送顶行：行内控件同高、切类型行高不变（「断开」按钮不再把行撑高）', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 机器断言钉两条不变量（e2e 的缝：.send-area .options-row、.tx-encoding、
+    // .client-disconnect）：顶行高度不随连接类型变（此前 tcp-server 的
+    // 「断开」按钮自带 btn-secondary 的衬垫，行 30px，切别的类型又缩回
+    // 22.6px，整行随类型跳）、tcp-server 模式里「断开」按钮与编码下拉
+    // 同高同位。观感归人工核对。
+    const headHeight = async () => {
+      const head = await page.locator('.send-area .options-row').boundingBox()
+      expect(head, '数据发送顶行量不到高度').not.toBeNull()
+      return head!.height
+    }
+
+    await expect(page.locator('[data-conn-form="serial"]')).toBeVisible()
+    const base = await headHeight()
+
+    for (const kind of ['tcp-client', 'tcp-server', 'udp']) {
+      await page.locator('.conn-type').selectOption(kind)
+      const now = await headHeight()
+      expect(now, `切到 ${kind} 顶行高度变了`).toBeCloseTo(base, 0)
+      if (kind === 'tcp-server') {
+        const encoding = await page.locator('.tx-encoding').boundingBox()
+        const disconnect = await page.locator('.client-disconnect').boundingBox()
+        expect(encoding, '编码下拉量不到').not.toBeNull()
+        expect(disconnect, '「断开」按钮量不到').not.toBeNull()
+        expect(disconnect!.height, '「断开」按钮与编码下拉不同高').toBeCloseTo(encoding!.height, 0)
+        expect(disconnect!.y, '「断开」按钮与编码下拉没对齐').toBeCloseTo(encoding!.y, 0)
+      }
+    }
+  })
 })
 
 test.describe('人机共享屏幕（票 17 留给 M4 的一条）', () => {

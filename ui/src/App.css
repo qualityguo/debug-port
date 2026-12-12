@@ -74,6 +74,9 @@
   --warn: #9a6700;
   /* 警示色实底上的文字色（票 ui-polish3/02：AI 写总闸「已屏蔽」档换警示实底）。 */
   --warn-text: #ffffff;
+  /* 危险色实底上的文字色（TCP Server「断开」的悬停实底）：浅色白字压得住，
+     深色的危险色是亮鲑红，白字压不住、换深字（照 --warn-text 的深浅分工）。 */
+  --danger-text: #ffffff;
   --info: #0969da;
   /* AI 输入回显的整段前景色（票 03）：青色，深浅两套各一档。浅色这档深一点，
      黑底终端上仍分得清层次。 */
@@ -143,6 +146,9 @@
   --warn: #dcdcaa;
   /* 警示色实底上的文字色（票 ui-polish3/02：深色 --warn 是浅黄，字用深底色）。 */
   --warn-text: #1e1e1e;
+  /* 危险色实底上的文字色（TCP Server「断开」的悬停实底）：深色 --danger 是
+     亮鲑红，白字压不住、换深底色（与 --warn-text 同一分工）。 */
+  --danger-text: #1e1e1e;
   --info: #9cdcfe;
   --ai-echo: #22d3ee;
   --disabled: #565b64;
@@ -1350,9 +1356,12 @@
 
 /* UDP 远程主机的输入壳（挂数据发送顶行，票 sr-relayout/03 的位置不动）：
    历史上与串口设备框共用类名；设备框的自绘候选退役（票 sr-side-groups/02）
-   后，它只剩 datalist 输入的行内排版壳，不再承担弹层锚定。 */
+   后，它只剩 datalist 输入的行内排版壳，不再承担弹层锚定。inline-flex
+   竖直居中：块级行盒会把顶行撑高零点几像素（顶行同高规则见
+   .send-area .options-row 一段）。 */
 .conn-device-wrap {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
 }
 
 .conn-udp-remote {
@@ -1404,6 +1413,58 @@
 .send-area .client-bar,
 .send-area .sr-target {
   margin-left: auto;
+}
+
+/* 收发两卡顶行的行内控件同高、行高不随连接类型变（tcp-server 的「断开」
+   按钮此前自带 btn-secondary 的 0.25rem 上下衬垫，比同行下拉高 8px——
+   行被撑到 30px，切到别的类型又缩回 22.6px，整行高度随类型跳；「清零」
+   从弱档换次按钮档后是同一坑）：下拉/输入/按钮统一钉同一盒高（1.4rem，
+   与原生下拉实量 22.19px 同档），box-sizing 照 sr-opt-grid 数字框的先例
+   （原生 input 是 content-box）；按钮只去上下衬垫、行高 1.2，文字仍由
+   按钮自身垂直居中，宽度观感不变。两卡顶行共用一条，行高也彼此一致。 */
+.sr-card-head select,
+.sr-card-head input,
+.sr-card-head .btn-secondary {
+  height: 1.4rem;
+  box-sizing: border-box;
+}
+
+.sr-card-head .btn-secondary {
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1.2;
+}
+
+/* 标签、模式栏与计数段自己也竖直居中（inline-flex）：基线排版里按钮的
+   字形下延比下拉深，盒高钉齐后行仍会被撑高零点几像素——flex 后四类模式、
+   两张卡的行高完全一致；字面空格的缝换成 0.3rem gap（宽度几乎不变）。 */
+.sr-card-head label,
+.sr-card-head .client-bar,
+.sr-card-head .sr-target,
+.sr-card-head .counters {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* TCP Server 的「断开」（断客户端是破坏性操作）：次按钮形态的警示色档——
+   描边与字走 --danger，悬停吃警示实底（confirm-danger 的描边档、
+   ai-toggle-blocked 的实底档两个先例合璧），与「发送」的主色实底分开：
+   常用操作吃主色、破坏性操作吃警示色，不读字也分得清轻重。盒高仍归上面的
+   顶行同高规则管（btn-secondary 类保留）。 */
+.send-area .client-disconnect {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.send-area .client-disconnect:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+
+.send-area .client-disconnect:disabled {
+  border-color: var(--border);
 }
 
 /* 发送区的从属分组（ui-polish2/03）：强相关控件缩间距成组（组内 0.35），
