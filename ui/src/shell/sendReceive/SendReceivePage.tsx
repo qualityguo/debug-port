@@ -853,40 +853,24 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     return () => document.removeEventListener('keydown', onKey)
   }, [kindDialog])
 
-  // ---- 右键菜单的三件事（清空、全选、切换字符集），接收区/发送区各一套 ----
+  // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
+  //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役） ----
   const clearReceive = useCallback(() => {
     setReceiveText('')
     // 清空有反馈（ui-polish2/02）：缓冲最长 2MB，用户得知道清空生效了。
     notify('已清空接收缓冲', undefined, 'ok')
   }, [notify])
   const selectAllReceive = useCallback(() => receiveRef.current?.select(), [])
-  const flipRxCharset = useCallback(() => {
-    setRxCharset((prev) => {
-      const next = prev === 'gbk' ? 'utf-8' : 'gbk'
-      void updateOptions({ rx_charset: next })
-      return next
-    })
-  }, [updateOptions])
   const clearSend = useCallback(() => {
     syncSendBox('')
   }, [syncSendBox])
   const selectAllSend = useCallback(() => sendRef.current?.select(), [])
-  const flipTxCharset = useCallback(() => {
-    setTxCharset((prev) => {
-      const next = prev === 'gbk' ? 'utf-8' : 'gbk'
-      void updateOptions({ tx_charset: next })
-      return next
-    })
-  }, [updateOptions])
-
-  const charsetLabel = (value: string) => (value === 'gbk' ? 'GBK' : 'UTF8')
 
   const renderMenu = () => {
     if (menu === null) {
       return null
     }
     const isRx = menu.target === 'rx'
-    const charset = charsetLabel(isRx ? rxCharset : txCharset)
     return (
       <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
         <button
@@ -916,20 +900,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           }}
         >
           全选
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            if (isRx) {
-              flipRxCharset()
-            } else {
-              flipTxCharset()
-            }
-            setMenu(null)
-          }}
-        >
-          切换字符集（当前 {charset}）
         </button>
       </div>
     )

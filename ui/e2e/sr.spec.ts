@@ -661,7 +661,11 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
 test.describe('右键菜单', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('右键菜单：接收区/发送区（清空、全选、切换字符集）', async ({ shell }) => {
+  // 票 ui-polish3（issues/03）：右键菜单收窄——「切换字符集」随选项行的下拉
+  // 一句话一个入口，菜单只剩「清空」「全选」，两项都仍生效。
+  test('右键菜单：接收区/发送区只剩清空、全选（没有切换字符集），各项仍生效', async ({
+    shell,
+  }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 板子')
@@ -669,7 +673,7 @@ test.describe('右键菜单', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
 
-    // 接收区：菜单三项齐全，清空真的清（界面这一份；核心的日志归 AI 的 screen）。
+    // 接收区：菜单只有两项，清空真的清（界面这一份；核心的日志归 AI 的 screen）。
     await page.locator('.send-text').fill('menu-line')
     await page.locator('.send-button').click()
     await expect
@@ -679,20 +683,25 @@ test.describe('右键菜单', () => {
     await expect(page.locator('.context-menu')).toBeVisible()
     await expect(page.locator('.context-menu')).toContainText('清空')
     await expect(page.locator('.context-menu')).toContainText('全选')
-    await expect(page.locator('.context-menu')).toContainText('切换字符集')
+    await expect(page.locator('.context-menu')).not.toContainText('切换字符集')
+    // 全选仍生效：选区罩住全部内容。
+    await page.locator('.context-menu button', { hasText: '全选' }).click()
+    expect(
+      await page.locator('.receive-text').evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]),
+    ).toEqual([0, (await page.locator('.receive-text').inputValue()).length])
+    // 清空仍生效。
+    await page.locator('.receive-text').click({ button: 'right' })
     await page.locator('.context-menu button', { hasText: '清空' }).click()
     await expect(page.locator('.receive-text')).toHaveValue('')
 
-    // 接收区切换字符集：GBK 翻到 UTF8。
-    await page.locator('.receive-text').click({ button: 'right' })
-    await page.locator('.context-menu button', { hasText: '切换字符集' }).click()
-    await expect(page.locator('.rx-charset')).toHaveValue('utf-8')
-
-    // 发送区：清空把框清掉（并同步核心），切换字符集翻发送侧。
+    // 发送区：同样只剩两项，清空把框清掉（并同步核心）。
     await page.locator('.send-text').fill('send-menu')
     await page.locator('.send-text').click({ button: 'right' })
-    await page.locator('.context-menu button', { hasText: '切换字符集' }).click()
-    await expect(page.locator('.tx-charset')).toHaveValue('utf-8')
+    await expect(page.locator('.context-menu')).not.toContainText('切换字符集')
+    await page.locator('.context-menu button', { hasText: '全选' }).click()
+    expect(
+      await page.locator('.send-text').evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]),
+    ).toEqual([0, 'send-menu'.length])
     await page.locator('.send-text').click({ button: 'right' })
     await page.locator('.context-menu button', { hasText: '清空' }).click()
     await expect(page.locator('.send-text')).toHaveValue('')

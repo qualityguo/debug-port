@@ -1295,7 +1295,8 @@
   background: var(--hover);
 }
 
-/* 右键菜单（接收区/发送区共用：清空、全选、切换字符集）。 */
+/* 右键菜单（接收区/发送区共用：清空、全选——ui-polish3 票 03 起菜单收窄成
+   两项，字符集切换只走选项行的下拉）。 */
 .context-menu {
   position: fixed;
   z-index: 10;
