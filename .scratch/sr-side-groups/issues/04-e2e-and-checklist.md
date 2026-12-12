@@ -1,7 +1,7 @@
 # 票 04：e2e 收尾与人工核对清单
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 01, 02, 03
 
 ## 内容
