@@ -1,7 +1,7 @@
 # 票 03：连接态折叠成摘要（照终端页）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 02
 
 ## 内容
