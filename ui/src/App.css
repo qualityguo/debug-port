@@ -672,10 +672,13 @@
 }
 
 .term-conn {
+  /* 连接栏紧凑一档（2026-12 直接指示：文本与输入框收紧）：字号收半档——
+     0.8rem，介于正文 0.85 与次要档 0.75 之间（同日反馈比次要档再大一点、
+     仍小于原字号），行距与行内间距各收一档。收发页连接组同一份口径。 */
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 0.85rem;
+  gap: 4px;
+  font-size: 0.8rem;
 }
 
 .term-group-title {
@@ -687,7 +690,7 @@
 .term-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .term-row > span {
@@ -708,8 +711,8 @@
 .term-summary {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 0.85rem;
+  gap: 4px;
+  font-size: 0.8rem;
 }
 
 .term-summary-target {
@@ -720,7 +723,9 @@
 }
 
 /* 连接参数控件的观感（终端页与收发页连接组同一份皮肤，票 sr-side-groups/02
-   起收发页连接组照终端页做到一样）：原生控件、主题描边底色。 */
+   起收发页连接组照终端页做到一样）：原生控件、主题描边底色。字号收半档
+   （0.8rem，介于正文与次要档之间，2026-12 直接指示连接栏文本与输入框收紧）、
+   衬垫收一档。 */
 .term-page select,
 .term-page input,
 .sr-conn select,
@@ -730,8 +735,8 @@
   border-radius: 4px;
   background: var(--bg-input);
   color: var(--text);
-  font-size: 0.85rem;
-  padding: 0.15rem 0.3rem;
+  font-size: 0.8rem;
+  padding: 0.1rem 0.25rem;
 }
 
 /* 参数控件的统一悬停/聚焦态（票 ui-polish/04）：悬停描边加重一档，
@@ -1154,16 +1159,17 @@
    aside 三组竖排——连接（票 sr-side-groups/02 重做成行式）、接收设置、
    发送设置；放不下时仍能滚轮滚，但滚动条不显示也不占宽（2026-12 直接指示：
    竖横滚动条都不要，右边那条竖滚动条平时挤掉一截内容宽，省出来给三栏）。
-   连接分组的最小高度
-   （--sr-conn-min-h，票 sr-side-groups/02 按行式表单重估成 19rem，e2e 实量
-   串口配置态内容 293px）：按串口模式（行数最多）锁最小高度——切到网络模式
-   行数变少、连接与断开，组高都不变，下方两组与右侧布局
-   不抖（footer 随表单进流、空隙留在组底，2026-12 直接指示撤钉底）。设置组两列网格的左列宽
+   连接分组的最小高度（--sr-conn-min-h）：按串口模式（行数最多）锁最小高度
+   ——切到网络模式行数变少、连接与断开，组高都不变，下方两组与右侧布局不抖
+   （footer 随表单进流、空隙留在组底，2026-12 直接指示撤钉底）。票
+   sr-side-groups/02 按行式表单重估成 19rem（实量 293px）；2026-12 直接指示
+   连接栏文本与输入框紧凑一档（字号定稿 0.8rem）后按同法重估成 17.25rem
+   （预览实量串口配置态内容 265px，留约 11px 字体度量余量）。设置组两列网格的左列宽
    （--sr-opt-col1）也挂在这里：两组共用一份、右列对齐（Qt 参照版
    columnMinimumWidth 的先例）。变量挂在 .sr-side（不进 :root 主题变量组——
    主题覆盖测试要求浅色变量都有深色对，布局量不属主题）。 */
 .sr-side {
-  --sr-conn-min-h: 19rem;
+  --sr-conn-min-h: 17.25rem;
   --sr-opt-col1: 5.5rem;
   width: 200px;
   flex: none;
@@ -1176,7 +1182,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.4rem;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1193,9 +1199,9 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 0.85rem;
-  /* 组高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 19rem）：
+  gap: 4px;
+  font-size: 0.8rem;
+  /* 组高按串口模式（行数最多）锁最小高度（--sr-conn-min-h）：
      footer 随表单进流（终端页位置）后，这把锁只为下方两组——切类型、
      连接与断开组高都不变，接收/发送设置的位置不抖（依旧向下对齐）。 */
   min-height: var(--sr-conn-min-h);
@@ -1217,14 +1223,14 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.3rem;
 }
 
 .sr-opt-grid {
   display: grid;
   grid-template-columns: var(--sr-opt-col1) minmax(0, 1fr);
   column-gap: 0.4rem;
-  row-gap: 0.35rem;
+  row-gap: 0.25rem;
   align-items: center;
 }
 
@@ -1268,7 +1274,7 @@
 .conn-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 /* 状态药丸与「打开/修改（先断开）」跟随表单（终端页 .term-conn 的位置，
