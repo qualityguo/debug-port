@@ -133,7 +133,9 @@ test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，
 
         // 窗格和输入行一致：顶行 + 发送框行（发送框与发送按钮同行，票
         // sr-side-groups/01）+ 间距 + 卡片衬垫 ≈ 发送区总高（看得见的对齐；
-        // 卡片衬垫是票 sr-relayout/01 起的分层底）。
+        // 卡片衬垫是票 sr-relayout/01 起的分层底）。等式按 border-box 算：
+        // §4.5 卡描边 +2（上下各 1px 在 areaBox 里、不在 padding 里）、
+        // 卡头下距 +2（.sr-card-head margin-bottom），两项都要补进左侧。
         const disagreement = await page.evaluate(() => {
           const slot = '.page-slot:not([hidden])'
           const area = document.querySelector(`${slot} .send-area`)
@@ -147,7 +149,10 @@ test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，
           const gap = parseFloat(style.rowGap)
           const pad =
             parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
-          return Math.abs(headBox.height + gap + rowBox.height + pad - areaBox.height)
+          // §4.5 卡描边 +2、卡头下距 +2（.sr-card-head margin-bottom: 2px）。
+          return Math.abs(
+            headBox.height + gap + rowBox.height + pad + 2 + 2 - areaBox.height,
+          )
         })
         expect(disagreement).toBeLessThan(2)
       } finally {

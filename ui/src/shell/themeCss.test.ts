@@ -171,9 +171,11 @@ describe('收发页连接栏（票 sr-side-groups/02）', () => {
     expect(ruleBody('App.css', '.sr-conn')).toMatch(/min-height\s*:\s*var\(--sr-conn-min-h\)/)
     // 变量本体在场、值不丢（票 sr-side-groups/02 按行式表单重估成 19rem
     // （实量 293px）；2026-12 直接指示连接栏紧凑一档（字号定稿 0.8rem）后
-    // 按同法重估成 17.25rem，预览实量串口配置态内容 265px）；变量挂在
+    // 按同法重估成 17.25rem，预览实量串口配置态内容 265px；§4.4 24px 控件
+    // 使串口态内容 265→282px，锁高按目的重估：保切类型组位置不跳，
+    // 2026-12 改判成 17.75rem）；变量挂在
     // .sr-side 上——不进 :root 主题变量组，见 App.css 注释。
-    expect(ruleBody('App.css', '.sr-side')).toMatch(/--sr-conn-min-h\s*:\s*17\.25rem/)
+    expect(ruleBody('App.css', '.sr-side')).toMatch(/--sr-conn-min-h\s*:\s*17\.75rem/)
   })
 
   it('参数表单行式（标签在左 3.2em、控件占满余宽，终端页 term-row 同构）', () => {
