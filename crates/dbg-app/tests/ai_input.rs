@@ -5,7 +5,7 @@
 //! 调试机那一头是接缝 4 的伪终端对：核心真把字节写出去，事件才算落页。
 
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use dbg_app::client::LocalClient;
 use dbg_app::{
@@ -136,18 +136,10 @@ async fn next_ai_input(observer: &LocalClient) -> CoreEvent {
     .expect("等不到 ai_input 事件")
 }
 
-/// 一条测试自己的临时目录：不碰真实的用户文件，测试之间也不抢路径。
+/// 一条测试自己的临时目录：不碰真实的用户文件，测试之间也不抢路径
+/// （唯一性由共享帮手的原子计数器保证）。
 fn temp_dir(prefix: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "debug-port-aiv06-{prefix}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    dbg_app::testutil::instance_dir(&format!("aiv06-{prefix}"))
 }
 
 /// 轮询文件内容直到 `predicate` 成立。写盘是实时追加的，条件一直不成立就是行为坏了。

@@ -4,7 +4,7 @@
 //! 板子那一头用接缝 4 的假板子（回环 TCP、伪终端对）充当。
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use dbg_app::client::LocalClient;
 use dbg_app::{Options, serve, testutil::instance_dir};
@@ -16,18 +16,10 @@ use tokio::net::TcpStream;
 
 const WAIT: Duration = Duration::from_secs(5);
 
-/// 一条测试自己的临时目录：不碰真实的用户文件，测试之间也不抢路径。
+/// 一条测试自己的临时目录：不碰真实的用户文件，测试之间也不抢路径
+/// （唯一性由共享帮手的原子计数器保证）。
 fn temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "debug-port-t15-{prefix}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    dbg_app::testutil::instance_dir(&format!("t15-{prefix}"))
 }
 
 async fn start_with(pages: Vec<Spec>) -> dbg_app::Instance {

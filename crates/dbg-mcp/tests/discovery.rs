@@ -12,18 +12,9 @@ use serde_json::{Value, json};
 
 use dbg_mcp::DebugPortMcp;
 
-/// 发现文件的目录，每条测试自己的。
+/// 发现文件的目录，每条测试自己的（唯一性由共享帮手的原子计数器保证）。
 fn instance_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "debug-port-mcp-discovery-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    dbg_app::testutil::instance_dir("mcp-discovery")
 }
 
 /// 起一个实例：给不给页面决定它有几条页面（数量分得清谁是谁）。

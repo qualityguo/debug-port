@@ -13,18 +13,9 @@ use rmcp::model::CallToolRequestParams;
 use rmcp::service::{RoleClient, RunningService};
 use serde_json::{Value, json};
 
-/// 发现文件的目录，每条测试自己的。
+/// 发现文件的目录，每条测试自己的（唯一性由共享帮手的原子计数器保证）。
 fn instance_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "debug-port-mcp-wait-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    dbg_app::testutil::instance_dir("mcp-wait")
 }
 
 async fn start_an_instance_in(dir: &std::path::Path) -> (dbg_app::Instance, SshTestServer) {
