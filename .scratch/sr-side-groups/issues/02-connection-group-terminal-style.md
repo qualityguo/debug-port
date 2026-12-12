@@ -1,7 +1,7 @@
 # 票 02：连接组照终端页重做（行式表单 + 锁高 + 原生设备下拉）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 01
 
 ## 内容
