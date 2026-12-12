@@ -72,6 +72,8 @@
   --ok: #1a7f37;
   --danger: #d1242f;
   --warn: #9a6700;
+  /* 警示色实底上的文字色（票 ui-polish3/02：AI 写总闸「已屏蔽」档换警示实底）。 */
+  --warn-text: #ffffff;
   --info: #0969da;
   /* AI 输入回显的整段前景色（票 03）：青色，深浅两套各一档。浅色这档深一点，
      黑底终端上仍分得清层次。 */
@@ -139,6 +141,8 @@
   --ok: #6a9955;
   --danger: #f48771;
   --warn: #dcdcaa;
+  /* 警示色实底上的文字色（票 ui-polish3/02：深色 --warn 是浅黄，字用深底色）。 */
+  --warn-text: #1e1e1e;
   --info: #9cdcfe;
   --ai-echo: #22d3ee;
   --disabled: #565b64;
@@ -1088,9 +1092,8 @@
 }
 
 /* 「AI 写」toggle（票 ai-input-visibility/05，全局开关在外壳层）与退出入口：
-   弱按钮款（.btn-ghost），toggle 的靠右对齐单独增量，屏蔽态用警示色描边加
-   警示字色再增量，一眼可辨。 */
-.ai-toggle,
+   toggle 样式档位（票 ui-polish3/02）挂主色按钮档（.btn-primary），这里只留
+   标签栏里的紧凑增量；exit 仍是弱按钮款外加同款描边。 */
 .exit {
   margin: 0;
   border: 1px solid var(--border);
@@ -1101,8 +1104,11 @@
 
 .ai-toggle {
   /* 总闸在标签栏（approval-dialog-polish）：紧挨「退出」左边，右边距归
-     .tabbar .exit 的推最右，这里不再自己 margin-left:auto。 */
+     .tabbar .exit 的推最右，这里不再自己 margin-left:auto。字号与衬垫收一档，
+     总闸的份量靠主色实底撑，不占地方。 */
   align-self: center;
+  font-size: var(--font-size-secondary);
+  padding: 0.15rem 0.7rem;
 }
 
 /* 退出入口（ui-polish3 人工核对反馈）：在标签栏右端，与页签、加号一行——
@@ -1113,9 +1119,14 @@
   margin-right: 0.2rem;
 }
 
-.ai-toggle-blocked {
+/* 「已屏蔽」档（票 ui-polish3/02）：警示色实底——安全总闸挡上时不读文字也能
+   一眼看出；色走主题变量，深浅两套各一份。 */
+.ai-toggle-blocked,
+.ai-toggle-blocked:hover,
+.ai-toggle-blocked:active {
+  background: var(--warn);
   border-color: var(--warn);
-  color: var(--warn);
+  color: var(--warn-text);
 }
 
 /* 收发页（票 20）：连接区、接收区、发送区竖排。 */

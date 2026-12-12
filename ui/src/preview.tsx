@@ -42,7 +42,7 @@ const Tabbar = ({
       </div>
     </div>
     {/* 总闸挨着退出（approval-dialog-polish）：两个全局开关归一处。 */}
-    <button className="ai-toggle btn-ghost">AI 写：允许</button>
+    <button className="ai-toggle btn-primary">AI 写：允许</button>
     <button className="exit btn-ghost" title="退出 debug-port（会关闭所有页面和连接）">
       退出
     </button>
