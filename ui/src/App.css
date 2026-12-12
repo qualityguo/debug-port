@@ -1211,12 +1211,24 @@
   padding: 0.2rem 0.5rem;
   cursor: pointer;
   white-space: nowrap;
+  /* button 不吃继承的字体（浏览器默认 13.33px），显式接住弹层的次要字号——
+     ui-polish3 code-review 的字号断言钉的就是这条。 */
+  font: inherit;
 }
 
 .device-suggest-item:hover,
-.device-suggest-item:focus-visible {
+.device-suggest-item:focus-visible,
+/* 键盘导航的高亮档（ui-polish3 code-review）：与悬停同一档底色。 */
+.device-suggest-item.device-suggest-active {
   outline: none;
   background: var(--hover);
+}
+
+/* 空态行（ui-polish3 code-review）：不可选，退到次要字色。 */
+.device-suggest-empty {
+  padding: 0.2rem 0.5rem;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 /* 描述段退一档（次要字色）；路径段继承候选行的本色。 */

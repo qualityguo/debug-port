@@ -812,9 +812,20 @@ test.describe('串口设备候选自绘下拉（票 ui-polish3 issues/04）', ()
     await expect(items.first()).toContainText('/dev/ttyFAKE0')
     await expect(items.first()).toContainText('假串口零号')
     await expect(items.nth(1)).toContainText(board.path)
-    // 深浅主题下配色走 CSS 变量：断言主题类挂载在候选行上
-    // （颜色本身机器验不值，人工核对见 docs/人工核对清单.md 的惯例）。
-    await expect(items.nth(0)).toHaveClass(/device-suggest-item/)
+    // 深浅主题下配色走 CSS 变量（ui-polish3 code-review：原来对着类名断言自己
+    // 是恒真的，钉不住主题机制）：改成验候选行字号真的吃到 --font-size-secondary——
+    // 拿同一个变量现算出的像素值来比对（颜色本身机器验不值，人工核对见
+    // docs/人工核对清单.md 的惯例）。
+    const rowFontPx = await items.nth(0).evaluate((el: HTMLElement) => getComputedStyle(el).fontSize)
+    const secondaryPx = await page.evaluate(() => {
+      const probe = document.createElement('span')
+      probe.style.fontSize = 'var(--font-size-secondary)'
+      document.body.append(probe)
+      const px = getComputedStyle(probe).fontSize
+      probe.remove()
+      return px
+    })
+    expect(rowFontPx).toBe(secondaryPx)
     await expect(suggest.locator('.device-suggest-desc')).toHaveCount(1)
 
     // 点击候选行回填输入框，弹层收起。
@@ -840,6 +851,97 @@ test.describe('串口设备候选自绘下拉（票 ui-polish3 issues/04）', ()
     await expect(page.locator('.conn-device')).toBeDisabled()
     await page.locator('.conn-device').click({ force: true })
     await expect(suggest).not.toBeVisible()
+  })
+
+  // ui-polish3 code-review：候选下拉挂了 role="listbox"/"option" 却没有键盘
+  // 通路，语义超前于实现——补最小键盘导航后用这条钉住。
+  test('键盘导航：方向键上下移动高亮候选、Enter 选中回填输入框并收起（Esc 收起由前一条钉）', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    // 假串口清单同前一条：两条候选好验上下移动。
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      const ports = [
+        { port: '/dev/ttyFAKE0', description: '假串口零号' },
+        { port: board.path, description: null },
+      ]
+      ws.onMessage((message) => {
+        const text = typeof message === 'string' ? message : message.toString()
+        const req = JSON.parse(text) as { id: number; method: string }
+        if (req.method === 'list_serial_ports') {
+          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports }, error: null }))
+          return
+        }
+        server.send(text)
+      })
+      server.onMessage((message) => {
+        ws.send(typeof message === 'string' ? message : message.toString())
+      })
+    })
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    const suggest = page.locator('.device-suggest')
+    const items = suggest.locator('.device-suggest-item')
+
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await expect(items).toHaveCount(2)
+
+    // 初始高亮落在第一条；方向键下挪到第二条（到底停在末条）。
+    await expect(items.nth(0)).toHaveClass(/device-suggest-active/)
+    await page.keyboard.press('ArrowDown')
+    await expect(items.nth(1)).toHaveClass(/device-suggest-active/)
+    await expect(items.nth(0)).not.toHaveClass(/device-suggest-active/)
+    await page.keyboard.press('ArrowDown')
+    await expect(items.nth(1)).toHaveClass(/device-suggest-active/)
+    // 方向键上：挪回第一条。
+    await page.keyboard.press('ArrowUp')
+    await expect(items.nth(0)).toHaveClass(/device-suggest-active/)
+
+    // Enter 选中：回填输入框、弹层收起。
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.conn-device')).toHaveValue('/dev/ttyFAKE0')
+    await expect(suggest).not.toBeVisible()
+  })
+})
+
+test.describe('串口候选空态（票 ui-polish3 code-review）', () => {
+  test.use({ startup: { kind: 'send-receive' } })
+
+  test('扫描结果为空时聚焦设备框：弹「未检测到串口设备」的空态行，没有可点选的候选', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    // 扫描回空清单（接缝同前：只换 list_serial_ports 的回答）。
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      ws.onMessage((message) => {
+        const text = typeof message === 'string' ? message : message.toString()
+        const req = JSON.parse(text) as { id: number; method: string }
+        if (req.method === 'list_serial_ports') {
+          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports: [] }, error: null }))
+          return
+        }
+        server.send(text)
+      })
+      server.onMessage((message) => {
+        ws.send(typeof message === 'string' ? message : message.toString())
+      })
+    })
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 聚焦设备框：弹层照弹，里面是空态行，没有可选的候选项。
+    const suggest = page.locator('.device-suggest')
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await expect(suggest).toContainText('未检测到串口设备')
+    await expect(suggest.locator('.device-suggest-item')).toHaveCount(0)
   })
 })
 
