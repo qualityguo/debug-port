@@ -131,7 +131,8 @@ test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，
         const after = await sendTextHeight(page)
         expect(after).toBeGreaterThan(before)
 
-        // 窗格和输入域一致：textarea + 设置行 + 间距 ≈ 发送区总高（看得见的对齐）。
+        // 窗格和输入域一致：textarea + 设置行 + 间距 + 卡片衬垫 ≈ 发送区总高
+        // （看得见的对齐；卡片衬垫是票 sr-relayout/01 起的分层底）。
         const disagreement = await page.evaluate(() => {
           const slot = '.page-slot:not([hidden])'
           const area = document.querySelector(`${slot} .send-area`)
@@ -141,8 +142,11 @@ test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，
           const areaBox = area.getBoundingClientRect()
           const textBox = text.getBoundingClientRect()
           const rowBox = row.getBoundingClientRect()
-          const gap = parseFloat(getComputedStyle(area).rowGap)
-          return Math.abs(rowBox.height + gap + textBox.height - areaBox.height)
+          const style = getComputedStyle(area)
+          const gap = parseFloat(style.rowGap)
+          const pad =
+            parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+          return Math.abs(rowBox.height + gap + textBox.height + pad - areaBox.height)
         })
         expect(disagreement).toBeLessThan(2)
       } finally {

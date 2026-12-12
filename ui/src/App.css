@@ -1129,30 +1129,67 @@
   color: var(--warn-text);
 }
 
-/* 收发页（票 20）：连接区、接收区、发送区竖排。 */
+/* 收发页（票 20，骨架重排 sr-relayout/01）：左连接栏 aside + 右三段面板
+   （意图行 → 数据日志卡 → 分隔条 → 数据发送卡）。 */
 .send-receive {
   flex: 1;
   min-height: 0;
   display: flex;
-  flex-direction: column;
-  padding: 0.4rem 0.8rem;
-  gap: 0.4rem;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem 0.75rem;
   font-size: 0.85rem;
 }
 
-/* 连接区：类型、三态、开关一行，下面是所选类型的表单行。配角退后
-   （ui-polish2/03）：去边框去底色，收成紧凑行，把空间留给收发数据。 */
-.conn-area {
-  padding: 0.2rem 0.2rem 0.3rem;
+/* 左连接栏（票 sr-relayout/01）：200px（与终端页侧栏同档），卡片式描边。
+   本票只搭骨架——连接控件原样搬进栏内（conn-row 在窄栏里换行），竖排表单
+   与钉底的细化归票 02。 */
+.sr-side {
+  width: 200px;
+  flex: none;
+  overflow-y: auto;
+  min-height: 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+}
+
+.sr-conn {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  font-size: 0.85rem;
 }
 
+/* 右收发面板（票 sr-relayout/01）：纵向三段，三段不带边框线，靠底色与间距
+   分层（qt 原型的 qt-panes 观感）。 */
+.sr-panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+/* 意图行（票 sr-relayout/01）：终端页的机制与类名照搬；这里撤掉终端页那条
+   分割线（三段不带边框线），「记录」挂行右端，浮层照旧绝对定位盖在面板上。 */
+.send-receive .ai-intent {
+  border-bottom: none;
+  margin-bottom: 0;
+  flex: none;
+}
+
+.send-receive .term-record {
+  margin-left: auto;
+}
+
+/* 连接区的行：窄栏里控件换行排（票 02 再细化成竖排表单）。 */
 .conn-row {
   display: flex;
   align-items: center;
-  gap: 0.8rem;
+  gap: 0.5rem;
   flex-wrap: wrap;
 }
 
@@ -1254,13 +1291,17 @@
   color: var(--text-muted);
 }
 
-/* 接收区：设置一行 + 只读文本域。 */
+/* 数据日志卡（票 sr-relayout/01，原接收区）：设置一行 + 只读文本域。
+   卡片不带边框线，靠面板底色与右面板的间距分层。 */
 .receive-area {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  background: var(--bg-panel);
+  border-radius: 6px;
+  padding: 0.5rem;
 }
 
 .options-row {
@@ -1311,11 +1352,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 发送区：设置一行 + 输入域。 */
+/* 数据发送卡（票 sr-relayout/01，原发送区）：设置一行 + 输入域，同数据日志
+   卡的分层观感。 */
 .send-area {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+  background: var(--bg-panel);
+  border-radius: 6px;
+  padding: 0.5rem;
 }
 
 .send-text {
@@ -1392,14 +1437,15 @@
   background: var(--hover);
 }
 
-/* 分隔条（票 23）：接收区/发送区之间的把手，拖完的位置记进设置（window.splitter），
-   所有收发页共用最后调的那一次。 */
+/* 分隔条（票 23）：数据日志卡与数据发送卡之间的把手，拖完的位置记进设置
+   （window/splitter），所有收发页共用最后调的那一次。票 sr-relayout/01 起
+   收成 4px 窄缝，hover 才显形（qt 原型的观感）。 */
 .splitter {
   flex: none;
-  height: 6px;
-  margin: 0 -0.4rem;
+  height: 4px;
+  margin: 0 -0.25rem;
   cursor: row-resize;
-  border-radius: 3px;
+  border-radius: 2px;
   touch-action: none;
   user-select: none;
 }
@@ -1407,16 +1453,6 @@
 .splitter:hover,
 .splitter-dragging {
   background: var(--hover);
-}
-
-.splitter::after {
-  content: '';
-  display: block;
-  margin: 2px auto;
-  width: 3rem;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--border-strong);
 }
 
 /* 文件选择对话框（票 22：外壳自己的，路径经 select_path 存进核心）。 */
