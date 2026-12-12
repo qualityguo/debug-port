@@ -102,7 +102,7 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
 const orderOf = (html: string, marks: string[]): number[] =>
   marks.map((mark) => html.indexOf(mark))
 
-describe('收发页连接栏（票 sr-relayout/02：竖排表单、状态/按钮钉底）', () => {
+describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设备下拉、状态/按钮钉底）', () => {
   /** 「连接」一组的整段：从连接分组开头到 aside 收尾。 */
   const connGroup = (html: string): string => {
     const start = html.indexOf('<section class="sr-conn"')
@@ -110,28 +110,44 @@ describe('收发页连接栏（票 sr-relayout/02：竖排表单、状态/按钮
     return html.slice(start, html.indexOf('</section>', start))
   }
 
-  it('「连接」标题 + 类型行 + 串口竖排表单（每个字段标签在上、控件在下）', () => {
+  it('「连接」标题 + 类型行 + 串口表单（每个字段一行式：标签 span 在左、控件在后），标签文字与终端页一致', () => {
     const html = renderPage()
     const group = connGroup(html)
-    // 分组标题「连接」（qt 原型的 qt-group-title 语义）。
+    // 分组标题「连接」（终端页 term-group-title 的语义）。
     expect(group, '分组标题缺了').toContain('>连接</div>')
-    // 类型行仍是 .conn-type（e2e 的缝），且在竖排字段 label 里（标签在上）。
-    expect(group).toContain('class="conn-field"')
+    // 类型行仍是 .conn-type（e2e 的缝）。
     expect(group).toContain('class="conn-type"')
-    // 串口表单：设备 + 五参数各占一个竖排字段；设备框仍在 conn-device-wrap
-    // 里（自绘下拉的绝对定位锚点，ui-polish3/04 的缝不动）。
+    // 串口表单：设备 + 五参数各占一行；行式（sr-row，终端页 term-row 同构），
+    // 标签在左（span）、控件在后。标签文字照终端页：校验位（不是校验）。
     const formStart = group.indexOf('data-conn-form="serial"')
     expect(formStart, '串口表单缺了').toBeGreaterThan(0)
     const form = group.slice(formStart, group.indexOf('</div>', formStart))
     for (const cls of ['conn-device', 'serial-baud', 'serial-data-bits', 'serial-stop-bits', 'serial-parity', 'serial-flow-control']) {
       expect(form, cls).toContain(`class="${cls}"`)
     }
-    expect(form).toContain('class="conn-device-wrap"')
-    // 竖排：串口表单里每个控件都包在 conn-field（display:flex column）里。
     for (const cls of ['conn-device', 'serial-baud']) {
-      const fieldStart = form.lastIndexOf('class="conn-field"', form.indexOf(`class="${cls}"`))
-      expect(fieldStart, `${cls} 不在竖排字段里`).toBeGreaterThan(0)
+      const rowStart = form.lastIndexOf('class="sr-row"', form.indexOf(`class="${cls}"`))
+      expect(rowStart, `${cls} 不在行式行里`).toBeGreaterThan(0)
     }
+    expect(form).toContain('<span>校验位</span>')
+    // 竖排字段（conn-field/conn-field-label）被行式替代，不许残留。
+    expect(form).not.toContain('conn-field')
+  })
+
+  it('设备是终端页同款原生下拉：首帧扫描未回时空态选项「(未检测到串口设备)」，自绘候选层退场', () => {
+    const html = renderPage()
+    const group = connGroup(html)
+    // 自绘候选（ui-polish3 票 04）在收发页退役：弹层与锚点都不许在。
+    expect(group).not.toContain('device-suggest')
+    expect(group).not.toContain('conn-device-wrap')
+    // conn-device 现在是 select（e2e 的缝同名换了控制形态）。
+    const tag = controlTag(html, 'conn-device')
+    expect(tag.startsWith('<select')).toBe(true)
+    // 首帧 serialPorts 还是空的：空态选项在场（终端页同款文案）。
+    const at = html.indexOf('class="conn-device"')
+    const select = html.slice(html.lastIndexOf('<select', at), html.indexOf('</select>', at))
+    const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+    expect(options).toEqual(['(未检测到串口设备)'])
   })
 
   it('状态药丸与打开/关闭按钮在 footer 里、排在整个表单之后（钉底）', () => {
@@ -152,7 +168,7 @@ describe('收发页连接栏（票 sr-relayout/02：竖排表单、状态/按钮
     expect(footer).toContain('打开连接')
   })
 
-  it('切到网络模式：参数面板换成对应字段的竖排表单，footer 仍在', () => {
+  it('切到网络模式：参数面板换成对应字段的行式表单，footer 仍在', () => {
     const html = renderPage({ conn_type: 'tcp-client' })
     const group = connGroup(html)
     expect(group).toContain('data-conn-form="tcp-client"')

@@ -719,8 +719,12 @@
   overflow-wrap: anywhere;
 }
 
+/* 连接参数控件的观感（终端页与收发页连接组同一份皮肤，票 sr-side-groups/02
+   起收发页连接组照终端页做到一样）：原生控件、主题描边底色。 */
 .term-page select,
-.term-page input {
+.term-page input,
+.sr-conn select,
+.sr-conn input {
   appearance: auto;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -733,12 +737,16 @@
 /* 参数控件的统一悬停/聚焦态（票 ui-polish/04）：悬停描边加重一档，
    聚焦用强调色一圈，键盘或鼠标进来都看得见焦点在哪。 */
 .term-page select:hover,
-.term-page input:hover {
+.term-page input:hover,
+.sr-conn select:hover,
+.sr-conn input:hover {
   border-color: var(--border-strong);
 }
 
 .term-page select:focus-visible,
-.term-page input:focus-visible {
+.term-page input:focus-visible,
+.sr-conn select:focus-visible,
+.sr-conn input:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
@@ -1141,15 +1149,17 @@
 }
 
 /* 左栏（票 sr-side-groups/01）：200px（与终端页侧栏同档），卡片式描边；
-   aside 三组竖排——连接（sr-relayout/02 的现状，重做归票 02）、接收设置、
+   aside 三组竖排——连接（票 sr-side-groups/02 重做成行式）、接收设置、
    发送设置；放不下时整栏滚动（终端页 .term-side 同款）。连接分组的最小高度
-   （review 修复提成变量，值 22rem）：按串口模式（行数最多）锁最小高度——切到
-   网络模式行数变少，组高不变，footer 依旧钉底，右侧布局不抖。设置组两列网格
-   的左列宽（--sr-opt-col1）也挂在这里：两组共用一份、右列对齐（Qt 参照版
+   （--sr-conn-min-h，票 sr-side-groups/02 按行式表单重估成 19rem，e2e 实量
+   串口配置态内容 293px）：按串口模式（行数最多）锁最小高度——切到网络模式
+   行数变少、连接与断开，组高都不变，footer 依旧钉底，下方两组与右侧布局
+   不抖。设置组两列网格的左列宽
+   （--sr-opt-col1）也挂在这里：两组共用一份、右列对齐（Qt 参照版
    columnMinimumWidth 的先例）。变量挂在 .sr-side（不进 :root 主题变量组——
    主题覆盖测试要求浅色变量都有深色对，布局量不属主题）。 */
 .sr-side {
-  --sr-conn-min-h: 22rem;
+  --sr-conn-min-h: 19rem;
   --sr-opt-col1: 5.5rem;
   width: 200px;
   flex: none;
@@ -1169,19 +1179,20 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 6px;
   font-size: 0.85rem;
-  /* 栏高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 22rem）：
-     切到网络模式行数变少，组高不变，footer 依旧钉底，右侧布局不抖
-     （qt 原型 .qt-conn-group 的做法）。 */
+  /* 组高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 18rem）：
+     切类型、连接与断开组高都不变，footer 依旧钉底，下方两组与右侧布局
+     不抖（qt 原型 .qt-conn-group 的做法）。 */
   min-height: var(--sr-conn-min-h);
 }
 
-/* 「连接」分组标题（qt 原型的 qt-group-title 观感）；接收设置/发送设置两组
-   （票 sr-side-groups/01）同款标题。 */
+/* 「连接」分组标题（样式对齐终端页 .term-group-title）；接收设置/发送设置
+   两组（票 sr-side-groups/01）同款标题。 */
 .sr-group-title {
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-muted);
+  font-size: var(--font-size-group);
 }
 
 /* 左栏设置组（票 sr-side-groups/01）：接收设置、发送设置两组竖排在连接组
@@ -1224,7 +1235,7 @@
 }
 
 /* 自动校验保留下拉（spec story 15：不因搬家退化成一个开关）：右列里标签在
-   上、下拉在下（conn-field 同款行式），下拉吃满列宽。 */
+   上、下拉在下，下拉吃满列宽。 */
 .sr-opt-grid .sr-opt-select {
   flex-direction: column;
   align-items: stretch;
@@ -1236,37 +1247,37 @@
   min-width: 0;
 }
 
-/* 竖排表单（票 sr-relayout/02）：一组参数字段纵向排布，每个字段标签在上、
-   控件在下（qt 原型的表单观感，栏宽 200px 里控件占满整行）。 */
+/* 连接组的表单（票 sr-side-groups/02 行式重做）：各字段一行——标签在左
+   （3.2em）、控件占满余宽（终端页 .term-row 同构）；conn-form 只是把这些行
+   纵向摞起来。 */
 .conn-form {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 6px;
 }
 
-.conn-field {
+.sr-row {
   display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  min-width: 0;
+  align-items: center;
+  gap: 6px;
 }
 
-/* 连接栏里的控件占满栏宽（覆盖旧的固定宽度——18rem 设备框在 200px 栏里放不下）。 */
-.sr-conn .conn-type,
-.sr-conn input,
-.sr-conn select {
-  width: 100%;
+.sr-row > span {
+  flex: none;
+  width: 3.2em;
+  color: var(--text-muted);
+}
+
+.sr-row > select,
+.sr-row > input {
+  flex: 1;
   min-width: 0;
   box-sizing: border-box;
 }
 
-/* 状态药丸与「打开/关闭」钉底（qt 原型的 qt-conn-footer 做法）：弹性空行
-   把它们推到分组底部，不随参数行数漂移。z-index 压过候选弹层：候选列表
-   再长也不挡住「打开/关闭」（fill 之后焦点在设备框、弹层开着，点按钮必须
-   一步到位——e2e connectSerial 的通路）。 */
+/* 状态药丸与「打开/关闭」钉底（qt 原型的 footer 做法）：弹性空行把它们推到
+   分组底部，参数行数变化不挪它（候选弹层退役后不再需要压层的 z-index）。 */
 .sr-conn-footer {
-  position: relative;
-  z-index: 11;
   margin-top: auto;
   display: flex;
   flex-direction: column;
@@ -1317,8 +1328,8 @@
   margin-left: auto;
 }
 
-/* 连接区的行：旧版布局的横向行（现在只剩 preview 静态页还在用；收发页的
-   竖排表单在 .sr-conn/.conn-form/.conn-field 一组里）。 */
+/* 连接区的行：旧版布局的横向行（现在只剩 preview 静态页还在用；收发页
+   连接组的行式表单在 .sr-conn/.conn-form/.sr-row 一组里，票 sr-side-groups/02）。 */
 .conn-row {
   display: flex;
   align-items: center;
@@ -1341,81 +1352,11 @@
   padding: 0.1rem 0.3rem;
 }
 
+/* UDP 远程主机的输入壳（挂数据发送顶行，票 sr-relayout/03 的位置不动）：
+   历史上与串口设备框共用类名；设备框的自绘候选退役（票 sr-side-groups/02）
+   后，它只剩 datalist 输入的行内排版壳，不再承担弹层锚定。 */
 .conn-device-wrap {
-  position: relative;
   display: inline-block;
-}
-
-.conn-device {
-  width: 18rem;
-}
-
-/* 设备候选自绘下拉（ui-polish3 票 04）：换掉原生 datalist 的弹层——字体用
-   外壳次要字号，配色全走主题变量（颜色好不好看归人工核对清单）。列表限高
-   滚动：钉底 footer 的 z-index 在它之上（见上），限高保证候选行再多也不被
-   footer 盖出难看的截断。 */
-.device-suggest {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  z-index: 10;
-  min-width: 100%;
-  max-height: 16rem;
-  overflow-y: auto;
-  margin: 0.15rem 0 0;
-  padding: 0.15rem;
-  list-style: none;
-  background: var(--bg-menu);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  box-shadow: var(--shadow);
-  font-size: var(--font-size-secondary);
-}
-
-.device-suggest-item {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  width: 100%;
-  appearance: none;
-  border: none;
-  background: none;
-  color: var(--text);
-  text-align: left;
-  padding: 0.2rem 0.5rem;
-  cursor: pointer;
-  white-space: nowrap;
-  /* button 不吃继承的字体（浏览器默认 13.33px），显式接住弹层的次要字号——
-     ui-polish3 code-review 的字号断言钉的就是这条。 */
-  font: inherit;
-}
-
-.device-suggest-item:hover,
-.device-suggest-item:focus-visible,
-/* 键盘导航的高亮档（ui-polish3 code-review）：与悬停同一档底色。 */
-.device-suggest-item.device-suggest-active {
-  outline: none;
-  background: var(--hover);
-}
-
-/* 空态行（ui-polish3 code-review）：不可选，退到次要字色。 */
-.device-suggest-empty {
-  padding: 0.2rem 0.5rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-/* 描述段退一档（次要字色）；路径段继承候选行的本色。 */
-.device-suggest-desc {
-  color: var(--text-muted);
-}
-
-.conn-host {
-  width: 12rem;
-}
-
-.conn-port {
-  width: 5rem;
 }
 
 .conn-udp-remote {

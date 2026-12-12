@@ -69,9 +69,11 @@ function autoApprove(url: string) {
   }
 }
 
-/** 把设备路径填进串口设备框并点「打开连接」（限定可见页面槽）。 */
+/** 在原生设备下拉里选板子并点「打开连接」（限定可见页面槽）。原生下拉只能选
+ *  清单里有的路径（PTY 板子由夹具的路由补进扫描回答，见 harness.ts）。 */
 async function connectSerial(page: Page, device: string) {
-  await vis(page, '.conn-device').fill(device)
+  await vis(page, `.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
+  await vis(page, '.conn-device').selectOption(device)
   await vis(page, '.conn-toggle').click()
 }
 
@@ -177,16 +179,18 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
   })
 })
 
-test.describe('串口扫描：启动时和点开下拉框时都发 transport_list', () => {
+test.describe('串口扫描：启动时先扫一遍，随后定时轮询喂原生下拉', () => {
   test.use({ startup: { kind: 'send-receive' } })
 
-  test('串口扫描：启动时和点开下拉框时 list_serial_ports（数量变化提示归 vitest，本机枚举不出动态串口）', async ({
+  test('串口扫描：启动时 list_serial_ports、SERIAL_SCAN_MS 节奏定时轮询（数量变化提示归 vitest，本机枚举不出动态串口）', async ({
     shell,
   }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 盯着外壳的 WebSocket，数 list_serial_ports 请求：重载后有「启动时」那一次。
+    // 盯着外壳的 WebSocket，数 list_serial_ports 请求：重载后有「启动时」那一次，
+    // 两秒一个周期的轮询跟上。「点开下拉才扫」随自绘候选下拉退役
+    // （票 sr-side-groups/02）——原生下拉靠常驻轮询保持清单新鲜。
     const scans: string[] = []
     page.on('websocket', (ws) => {
       ws.on('framesent', (frame) => {
@@ -198,11 +202,11 @@ test.describe('串口扫描：启动时和点开下拉框时都发 transport_lis
     await page.reload()
     await expect(page.locator('.status')).toHaveText('已连接')
     await expect.poll(() => scans.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
-
-    // 点开下拉框（聚焦设备框）再扫一次。
-    const before = scans.length
-    await page.locator('.conn-device').click()
-    await expect.poll(() => scans.length).toBeGreaterThan(before)
+    // 轮询节奏：起步的扫描之外，一个多周期（2s）里至少再来两遍。
+    const afterStart = scans.length
+    await expect
+      .poll(() => scans.length, { timeout: 6_000 })
+      .toBeGreaterThanOrEqual(afterStart + 2)
   })
 })
 
@@ -983,156 +987,14 @@ test.describe('各项记忆', () => {
   })
 })
 
-test.describe('串口设备候选自绘下拉（票 ui-polish3 issues/04）', () => {
-  test.use({ startup: { kind: 'send-receive-pty' } })
-
-  test('候选行渲染（路径+描述）、点击回填输入框、Esc/点别处收起、置灰时候选不弹', async ({
-    shell,
-  }) => {
-    const { page, board } = shell
-    if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
-    }
-    // 假串口清单（接缝在 WebSocket）：list_serial_ports 的回答换成编的清单——
-    // 一条带描述的假设备 + 真 PTY 路径（置灰段还要拿它真连上）。其余请求原样放行。
-    await page.routeWebSocket(/\/ws/, (ws) => {
-      const server = ws.connectToServer()
-      const ports = [
-        { port: '/dev/ttyFAKE0', description: '假串口零号' },
-        { port: board.path, description: null },
-      ]
-      ws.onMessage((message) => {
-        const text = typeof message === 'string' ? message : message.toString()
-        const req = JSON.parse(text) as { id: number; method: string }
-        if (req.method === 'list_serial_ports') {
-          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports }, error: null }))
-          return
-        }
-        server.send(text)
-      })
-      server.onMessage((message) => {
-        ws.send(typeof message === 'string' ? message : message.toString())
-      })
-    })
-    await page.reload()
-    await expect(page.locator('.status')).toHaveText('已连接')
-
-    const suggest = page.locator('.device-suggest')
-    const items = suggest.locator('.device-suggest-item')
-
-    // 聚焦设备框弹候选：候选行渲染路径与描述两段（描述缺席的行只有路径）。
-    await page.locator('.conn-device').click()
-    await expect(suggest).toBeVisible()
-    await expect(items).toHaveCount(2)
-    await expect(items.first()).toContainText('/dev/ttyFAKE0')
-    await expect(items.first()).toContainText('假串口零号')
-    await expect(items.nth(1)).toContainText(board.path)
-    // 深浅主题下配色走 CSS 变量（ui-polish3 code-review：原来对着类名断言自己
-    // 是恒真的，钉不住主题机制）：改成验候选行字号真的吃到 --font-size-secondary——
-    // 拿同一个变量现算出的像素值来比对（颜色本身机器验不值，人工核对见
-    // docs/人工核对清单.md 的惯例）。
-    const rowFontPx = await items.nth(0).evaluate((el: HTMLElement) => getComputedStyle(el).fontSize)
-    const secondaryPx = await page.evaluate(() => {
-      const probe = document.createElement('span')
-      probe.style.fontSize = 'var(--font-size-secondary)'
-      document.body.append(probe)
-      const px = getComputedStyle(probe).fontSize
-      probe.remove()
-      return px
-    })
-    expect(rowFontPx).toBe(secondaryPx)
-    await expect(suggest.locator('.device-suggest-desc')).toHaveCount(1)
-
-    // 点击候选行回填输入框，弹层收起。
-    await items.nth(1).click()
-    await expect(page.locator('.conn-device')).toHaveValue(board.path)
-    await expect(suggest).not.toBeVisible()
-
-    // Esc 收起。
-    await page.locator('.conn-device').click()
-    await expect(suggest).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(suggest).not.toBeVisible()
-
-    // 点别处收起。
-    await page.locator('.conn-device').click()
-    await expect(suggest).toBeVisible()
-    await page.locator('.conn-type').click()
-    await expect(suggest).not.toBeVisible()
-
-    // 可用性不松：连上后设备框置灰，点了也不弹候选。
-    await page.locator('.conn-toggle').click()
-    await expect(page.locator('.conn-state')).toContainText('已打开')
-    await expect(page.locator('.conn-device')).toBeDisabled()
-    await page.locator('.conn-device').click({ force: true })
-    await expect(suggest).not.toBeVisible()
-  })
-
-  // ui-polish3 code-review：候选下拉挂了 role="listbox"/"option" 却没有键盘
-  // 通路，语义超前于实现——补最小键盘导航后用这条钉住。
-  test('键盘导航：方向键上下移动高亮候选、Enter 选中回填输入框并收起（Esc 收起由前一条钉）', async ({
-    shell,
-  }) => {
-    const { page, board } = shell
-    if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
-    }
-    // 假串口清单同前一条：两条候选好验上下移动。
-    await page.routeWebSocket(/\/ws/, (ws) => {
-      const server = ws.connectToServer()
-      const ports = [
-        { port: '/dev/ttyFAKE0', description: '假串口零号' },
-        { port: board.path, description: null },
-      ]
-      ws.onMessage((message) => {
-        const text = typeof message === 'string' ? message : message.toString()
-        const req = JSON.parse(text) as { id: number; method: string }
-        if (req.method === 'list_serial_ports') {
-          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports }, error: null }))
-          return
-        }
-        server.send(text)
-      })
-      server.onMessage((message) => {
-        ws.send(typeof message === 'string' ? message : message.toString())
-      })
-    })
-    await page.reload()
-    await expect(page.locator('.status')).toHaveText('已连接')
-
-    const suggest = page.locator('.device-suggest')
-    const items = suggest.locator('.device-suggest-item')
-
-    await page.locator('.conn-device').click()
-    await expect(suggest).toBeVisible()
-    await expect(items).toHaveCount(2)
-
-    // 初始高亮落在第一条；方向键下挪到第二条（到底停在末条）。
-    await expect(items.nth(0)).toHaveClass(/device-suggest-active/)
-    await page.keyboard.press('ArrowDown')
-    await expect(items.nth(1)).toHaveClass(/device-suggest-active/)
-    await expect(items.nth(0)).not.toHaveClass(/device-suggest-active/)
-    await page.keyboard.press('ArrowDown')
-    await expect(items.nth(1)).toHaveClass(/device-suggest-active/)
-    // 方向键上：挪回第一条。
-    await page.keyboard.press('ArrowUp')
-    await expect(items.nth(0)).toHaveClass(/device-suggest-active/)
-
-    // Enter 选中：回填输入框、弹层收起。
-    await page.keyboard.press('Enter')
-    await expect(page.locator('.conn-device')).toHaveValue('/dev/ttyFAKE0')
-    await expect(suggest).not.toBeVisible()
-  })
-})
-
-test.describe('串口候选空态（票 ui-polish3 code-review）', () => {
+test.describe('串口设备下拉的空态（票 sr-side-groups/02）', () => {
   test.use({ startup: { kind: 'send-receive' } })
 
-  test('扫描结果为空时聚焦设备框：弹「未检测到串口设备」的空态行，没有可点选的候选', async ({
+  test('扫描结果为空：设备下拉显示「(未检测到串口设备)」的空态选项，没有可选的设备', async ({
     shell,
   }) => {
     const { page } = shell
-    // 扫描回空清单（接缝同前：只换 list_serial_ports 的回答）。
+    // 扫描回空清单（接缝在 WebSocket：只换 list_serial_ports 的回答，其余原样放行）。
     await page.routeWebSocket(/\/ws/, (ws) => {
       const server = ws.connectToServer()
       ws.onMessage((message) => {
@@ -1151,12 +1013,56 @@ test.describe('串口候选空态（票 ui-polish3 code-review）', () => {
     await page.reload()
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 聚焦设备框：弹层照弹，里面是空态行，没有可选的候选项。
-    const suggest = page.locator('.device-suggest')
-    await page.locator('.conn-device').click()
-    await expect(suggest).toBeVisible()
-    await expect(suggest).toContainText('未检测到串口设备')
-    await expect(suggest.locator('.device-suggest-item')).toHaveCount(0)
+    // 空态由原生下拉的占位选项交代（终端页同款文案）：没有别的设备可选，
+    // 下拉的值就落在这个空态选项上。
+    await expect(page.locator('.conn-device option')).toHaveText(['(未检测到串口设备)'])
+    await expect(page.locator('.conn-device')).toHaveValue('')
+  })
+})
+
+test.describe('连接组锁高（票 sr-side-groups/02）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('切类型、连接与断开：连接组高度不变，状态药丸与主按钮钉组底不漂', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 串口配置态是行数最多的：以它为基准量组高。锁高的机器断言只钉「高度与
+    // 钉底按钮的组内偏移」两条不变量（e2e 的缝：.sr-conn 与 .conn-toggle）；
+    // 观感（行式对齐、松紧）归人工核对。
+    const groupBox = () => page.locator('.sr-conn').boundingBox()
+    const toggleOffset = async () => {
+      const group = await groupBox()
+      const toggle = await page.locator('.conn-toggle').boundingBox()
+      // 钉底按钮顶边距组顶的偏移：整栏滚动时两者一起滚，相对量才是稳定的。
+      expect(group, '连接组量不到高度').not.toBeNull()
+      expect(toggle, '主按钮量不到位置').not.toBeNull()
+      return { height: group!.height, offset: toggle!.y - group!.y }
+    }
+
+    await expect(page.locator('[data-conn-form="serial"]')).toBeVisible()
+    const base = await toggleOffset()
+
+    // 切类型：组高与钉底按钮的组内位置都不动。
+    for (const kind of ['tcp-client', 'tcp-server', 'udp', 'serial']) {
+      await page.locator('.conn-type').selectOption(kind)
+      const now = await toggleOffset()
+      expect(now.height, `切到 ${kind} 组高变了`).toBeCloseTo(base.height, 0)
+      expect(now.offset, `切到 ${kind} 钉底按钮漂了`).toBeCloseTo(base.offset, 0)
+    }
+
+    // 连接（串口打开即建立）与断开：同样不动。
+    await connectSerial(page, board.path)
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+    expect((await toggleOffset()).height).toBeCloseTo(base.height, 0)
+    expect((await toggleOffset()).offset).toBeCloseTo(base.offset, 0)
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已关闭')
+    expect((await toggleOffset()).height).toBeCloseTo(base.height, 0)
+    expect((await toggleOffset()).offset).toBeCloseTo(base.offset, 0)
   })
 })
 

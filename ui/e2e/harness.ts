@@ -199,6 +199,11 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
         startup,
         env: { HOME: home },
       })
+      if (served.board !== undefined) {
+        // PTY 板子要先让扫描看得见再开页面：设备的原生下拉（终端页与收发页
+        // 同款）只能选清单里有的路径，routeWebSocket 要赶在页面建连接之前装。
+        await routeSerialScanWithBoard(page, served.board.path)
+      }
       await page.goto(served.url)
       await use({
         page,
@@ -346,13 +351,44 @@ export async function startFakeBoard(
   throw new Error(`假板子 10 秒内没报出地址：${printed}`)
 }
 
+/** 让扫描清单含 PTY 板子：serialport 在本机的回退扫描（/sys/class/tty，无
+ *  libudev）够不到 openpty 的从端，设备的原生下拉没有这条就选不了。装一条
+ *  WebSocket 路由（要赶在页面建连接之前），把 list_serial_ports 的回答补上
+ *  板子路径，其余消息双向原样转发——PTY 板子在这里充当「扫得见的串口设备」。 */
+async function routeSerialScanWithBoard(page: Page, boardPath: string): Promise<void> {
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((message) => {
+      server.send(typeof message === 'string' ? message : message.toString())
+    })
+    server.onMessage((message) => {
+      const text = typeof message === 'string' ? message : message.toString()
+      try {
+        const answer = JSON.parse(text) as {
+          result?: { ports?: Array<{ port: string; description: string | null }> }
+        }
+        const ports = answer.result?.ports
+        if (ports === undefined) {
+          ws.send(text)
+          return
+        }
+        if (!ports.some((info) => info.port === boardPath)) {
+          ports.push({ port: boardPath, description: null })
+        }
+        ws.send(JSON.stringify(answer))
+      } catch {
+        ws.send(text)
+      }
+    })
+  })
+}
+
 /** 从实例发现文件读地址和令牌（票 18：不靠进程打印的那行）。 */
 async function readDiscovery(
   instanceDir: string,
   core: ChildProcess,
   stderrTail: string,
-): Promise<{ addr: string; token: string }> {
-  const path = join(instanceDir, 'instance.json')
+): Promise<{ addr: string; token: string }> {  const path = join(instanceDir, 'instance.json')
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
     if (core.exitCode !== null || core.signalCode !== null) {
