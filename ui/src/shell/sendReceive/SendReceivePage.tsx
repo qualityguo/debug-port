@@ -15,6 +15,7 @@ import type { Settings } from '../../generated/Settings'
 import type { Window } from '../../generated/Window'
 import type { CoreConnection } from '../../protocol/connection'
 import { FileDialog } from '../FileDialog'
+import { IntentStatus, type IntentEntry } from '../intentStatus'
 import { usePageShell } from '../usePageShell'
 import type { NoticeTone } from '../notice'
 import {
@@ -190,6 +191,16 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // 重指 watchPage（流帧照旧认领下来防堆积，偏移连续）。显示日志不必重播种——
   // 换位窗口里被页号过滤掉的增量会以 seq 缺口现形，对账路（log 快照重来）自己
   // 接上，logFeed.test.ts 钉住这条。
+  // 意图状态行（票 sr-relayout/01）：终端页的机制照搬——ai_input 带意图才动，
+  // 聚合逻辑在 IntentStatus（纯逻辑可 vitest）；这里存快照供渲染，点开看近期
+  // 带意图的命令。收发页的事件路同一条（usePageShell 的 onPageEvent 按帧页号
+  // 认领，页内按 event 分流），与 page_log 的日志接续互不干扰。
+  const intent = useRef(new IntentStatus())
+  const [intentView, setIntentView] = useState<{
+    active: string | null
+    entries: readonly IntentEntry[]
+  }>({ active: null, entries: [] })
+  const [intentOpen, setIntentOpen] = useState(false)
   const connectionRef = useRef<CoreConnection | null>(null)
   // ---- 接收区追加的批量 flush（ui-polish2/06）：page_log 一帧一拼 2MB 字符串
   // 在高吞吐下是每秒几十次的大复制——增量先攒进缓冲，按 rAF 一帧一 flush，
@@ -248,6 +259,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     // page_log 事件已由骨架按帧页号认领（别的页的不认，页号跟着换位重指翻新）；
     // 序号有缺口就对账重来。
     onPageEvent: (event) => {
+      if (event.event === 'ai_input') {
+        // 意图行（票 sr-relayout/01）：带意图才动状态行，缺的保持上一条；
+        // ai_input 事件已由骨架按帧页号认领（别的页的不认）。
+        intent.current.follow(event)
+        setIntentView({ active: intent.current.active, entries: intent.current.entries })
+        return
+      }
       if (event.event !== 'page_log') {
         return
       }
@@ -843,6 +861,20 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     }
   }, [menu])
 
+  // ---- 意图历史浮层（ui-polish3）：点开合、Esc 兜底收掉（终端页同款） ----
+  useEffect(() => {
+    if (!intentOpen) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIntentOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [intentOpen])
+
   // ---- 记录类型弹窗：Esc 收起（ui-polish2/02） ----
   useEffect(() => {
     if (!kindDialog) {
@@ -978,8 +1010,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         }
       }}
     >
-      {/* ---- 连接区 ---- */}
-      <section className="conn-area" aria-label="连接区">
+      {/* ---- 左连接栏（票 sr-relayout/01）：200px 卡片式描边，观感对齐终端页
+          侧栏。本票只搭骨架，连接控件原样搬进栏内（竖排细化归票 02）。 ---- */}
+      <aside className="sr-side">
+        <section className="sr-conn" aria-label="连接区">
         <div className="conn-row">
           <label>
             类型{' '}
@@ -1255,15 +1289,58 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             </label>
           </div>
         )}
-      </section>
+        </section>
+      </aside>
 
-      {/* ---- 接收区（分隔条调过就按记下的高度钉住，没调过吃掉剩下的空间） ---- */}
-      <section
-        ref={receiveAreaRef}
-        className="receive-area"
-        aria-label="接收区"
-        style={recvHeight !== null ? { flex: 'none', height: recvHeight } : undefined}
-      >
+      {/* ---- 右收发面板（票 sr-relayout/01）：AI 意图行 →「数据日志」卡 →
+          分隔条 →「数据发送」卡，纵向三段；三段不带边框线，靠底色与间距
+          分层。意图行复用终端页机制与类名，「记录」挂行右端（无意图时
+          不画意图按钮、「记录」常驻，票 ui-polish3/01 的同行语义）。 ---- */}
+      <div className="sr-panes">
+        <div className="ai-intent">
+          {intentView.active !== null && (
+            <button
+              className="ai-intent-line"
+              title="AI 申报的当前意图，点开看近期带意图的命令"
+              aria-expanded={intentOpen}
+              onClick={() => setIntentOpen((open) => !open)}
+            >
+              🤖 正在做：{intentView.active}
+            </button>
+          )}
+          {intentView.active !== null && intentOpen && intentView.entries.length > 0 && (
+            <ul className="ai-intent-history" role="list">
+              {intentView.entries.map((entry, index) => (
+                <li key={index}>
+                  <span className="ai-intent-what">{entry.intent}</span>
+                  <code>{entry.text}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          {/* 「记录」接口语义零改动：仍走 record / select_path，类型选择与
+              文件对话框照旧；勾选框沿用 opt-record 类（record.spec 的缝）。 */}
+          <label className="term-record" title="把收发的数据整理保存到文件">
+            <input
+              type="checkbox"
+              className="opt-record"
+              checked={recordOn}
+              disabled={!usability.actions}
+              onChange={(event) => toggleRecord(event.target.checked)}
+            />
+            记录
+          </label>
+        </div>
+
+        {/* ---- 数据日志卡（分隔条调过就按记下的高度钉住，没调过吃掉剩下的
+            空间）：分隔条拖的对象从「接收区」换成这张卡，量的语义不变（票
+            23 的 window/splitter 记忆照旧全局共用）。 ---- */}
+        <section
+          ref={receiveAreaRef}
+          className="receive-area"
+          aria-label="数据日志"
+          style={recvHeight !== null ? { flex: 'none', height: recvHeight } : undefined}
+        >
         <div className="options-row">
           <label>
             <input
@@ -1311,16 +1388,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               onBlur={() => settleInterval('wrap')}
             />
             毫秒
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-record"
-              checked={recordOn}
-              disabled={!usability.actions}
-              onChange={(event) => toggleRecord(event.target.checked)}
-            />
-            记录
           </label>
           <label>
             <input
@@ -1383,7 +1450,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         />
       </section>
 
-      {/* ---- 分隔条（票 23）：拖动调接收区的高度，松手记进设置全局共用 ---- */}
+      {/* ---- 分隔条（票 23）：拖动调数据日志卡的高度，松手记进设置全局共用
+          （4px 窄缝 hover 显形，票 sr-relayout/01）。 ---- */}
       <div
         className={`splitter${dragging ? ' splitter-dragging' : ''}`}
         role="separator"
@@ -1394,11 +1462,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         onPointerUp={onSplitterUp}
       />
 
-      {/* ---- 发送区（接收区钉住高度时，剩下的空间归它） ---- */}
+      {/* ---- 数据发送卡（数据日志卡钉住高度时，剩下的空间归它） ---- */}
       <section
         ref={sendAreaRef}
         className="send-area"
-        aria-label="发送区"
+        aria-label="数据发送"
         style={recvHeight !== null ? { flex: 1, minHeight: 0 } : undefined}
       >
         <div className="options-row">
@@ -1546,6 +1614,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           }}
         />
       </section>
+      </div>
       {renderMenu()}
       {kindDialog && (
         <div className="dialog-overlay">
