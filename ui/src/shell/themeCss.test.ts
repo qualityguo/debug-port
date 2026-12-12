@@ -153,10 +153,14 @@ describe('等宽栈单一来源（ui-polish2/01：--font-mono 变量，四处引
 })
 
 describe('收发页连接栏（票 sr-side-groups/02）', () => {
-  // 机器缝同一条先例：行式、钉底、锁高这三条是票面点名的布局不变量，
+  // 机器缝同一条先例：行式、随表单、锁高这三条是布局不变量，
   // 用 CSS 文本钉住；观感本身归人工核对。
-  it('状态药丸与「打开/关闭」钉底（margin-top:auto 的弹性空行做法）', () => {
-    expect(ruleBody('App.css', '.sr-conn-footer')).toMatch(/margin-top\s*:\s*auto/)
+  it('状态药丸与「打开/修改（先断开）」随表单进流（终端页同位置，2026-12 直接指示撤钉底）', () => {
+    const body = ruleBody('App.css', '.sr-conn-footer')
+    // 不再用 margin-top:auto 的弹性空行钉组底——footer 跟着表单/摘要走；
+    expect(body).not.toMatch(/margin-top\s*:\s*auto/)
+    // 药丸不再居中（终端页 .term-state 同款左对齐），居中规则已删。
+    expect(readSrc('App.css')).not.toContain('.sr-conn-footer .conn-state')
   })
 
   it('连接分组高度按串口模式锁最小高度（min-height 走 --sr-conn-min-h 变量，切类型/连接断开组高不变）', () => {

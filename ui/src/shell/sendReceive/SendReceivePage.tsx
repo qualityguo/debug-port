@@ -1197,9 +1197,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             在 UDP 模式下没有参数行——连接目标与发送框同窗格。 */}
           </>
         )}
-        {/* 状态药丸与「打开/修改（先断开）」钉底（qt 原型的 footer 做法，票 02）：
-            排在整个表单之后、margin-top:auto 推到分组底部，参数行数变化不挪它，
-            折叠态（票 03）也在同一位置。 */}
+        {/* 状态药丸与「打开/修改（先断开）」随表单（终端页 .term-conn 的位置，
+            2026-12 直接指示撤钉底）：排在整个表单/摘要之后顺序进流，参数行数
+            变化时跟着走；组高仍由 .sr-conn 的 min-height 锁住，下方两组不动。 */}
         <div className="sr-conn-footer">
           <span className={`conn-state state-pill state-pill-${page.state}`}>
             {STATE_TEXT[page.state] ?? page.state}
@@ -1222,7 +1222,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
         {/* ---- 接收设置组（票 sr-side-groups/01）：从数据日志顶行搬进左栏，
             两列网格照 Qt 参照版 _build_receive_options_group 的摆法——自动换行+
-            间隔框一对同行（只留数字框，单位在 title tooltip），日志模式一行
+            间隔框一对同行（「间隔」文本已去、只留数字框，单位在 title tooltip），
+            日志模式一行
             （Qt 参照里同行是「记录」，本工程「记录」在意图行），暂停显示+锁定
             一行。控件 class 钩子原样（e2e 的缝跟着控件走），置灰判定不变。 ---- */}
         <section className="sr-opt-group sr-opt-receive" aria-label="接收设置">
@@ -1243,7 +1244,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               自动换行
             </label>
             <label>
-              间隔{' '}
               <input
                 className="opt-wrap-interval"
                 value={wrapInterval}
@@ -1294,9 +1294,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
         {/* ---- 发送设置组（票 sr-side-groups/01）：从数据发送顶行搬进左栏，
             两列网格照 Qt 参照版 _build_send_options_group 的摆法——解析转义+
-            文件数据源、自动回车+自动校验（保留下拉）、循环发送+周期框三对同行。
-            控件 class 钩子原样；循环发送与周期的从属分组（.opt-group）随拆格
-            退场，成对关系由同行相邻交代。 ---- */}
+            文件数据、自动回车+自动校验、循环发送+周期框三对同行。「自动校验」
+            与「周期」文本已去（2026-12 直接指示）：下拉/数字框直接占位，语义
+            挪进 title，五个选项原样。控件 class 钩子原样；循环发送与周期的从属分组
+            （.opt-group）随拆格退场，成对关系由同行相邻交代。 ---- */}
         <section className="sr-opt-group sr-opt-send" aria-label="发送设置">
           <div className="sr-group-title">发送设置</div>
           <div className="sr-opt-grid">
@@ -1321,7 +1322,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 disabled={!usability.actions}
                 onChange={(event) => toggleSendFile(event.target.checked)}
               />
-              文件数据源
+              文件数据
             </label>
             <label>
               <input
@@ -1337,9 +1338,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               自动回车
             </label>
             <label className="sr-opt-select">
-              自动校验
               <select
                 className="opt-checksum"
+                title="自动校验"
                 value={checksum}
                 disabled={!usability.actions}
                 onChange={(event) => {
@@ -1366,7 +1367,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               循环发送
             </label>
             <label>
-              周期{' '}
               <input
                 className="opt-autosend-interval"
                 value={autosendInterval}

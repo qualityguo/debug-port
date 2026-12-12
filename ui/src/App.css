@@ -1153,8 +1153,8 @@
    发送设置；放不下时整栏滚动（终端页 .term-side 同款）。连接分组的最小高度
    （--sr-conn-min-h，票 sr-side-groups/02 按行式表单重估成 19rem，e2e 实量
    串口配置态内容 293px）：按串口模式（行数最多）锁最小高度——切到网络模式
-   行数变少、连接与断开，组高都不变，footer 依旧钉底，下方两组与右侧布局
-   不抖。设置组两列网格的左列宽
+   行数变少、连接与断开，组高都不变，下方两组与右侧布局
+   不抖（footer 随表单进流、空隙留在组底，2026-12 直接指示撤钉底）。设置组两列网格的左列宽
    （--sr-opt-col1）也挂在这里：两组共用一份、右列对齐（Qt 参照版
    columnMinimumWidth 的先例）。变量挂在 .sr-side（不进 :root 主题变量组——
    主题覆盖测试要求浅色变量都有深色对，布局量不属主题）。 */
@@ -1182,8 +1182,8 @@
   gap: 6px;
   font-size: 0.85rem;
   /* 组高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 19rem）：
-     切类型、连接与断开组高都不变，footer 依旧钉底，下方两组与右侧布局
-     不抖（qt 原型 .qt-conn-group 的做法）。 */
+     footer 随表单进流（终端页位置）后，这把锁只为下方两组——切类型、
+     连接与断开组高都不变，接收/发送设置的位置不抖（依旧向下对齐）。 */
   min-height: var(--sr-conn-min-h);
 }
 
@@ -1234,8 +1234,8 @@
   box-sizing: border-box;
 }
 
-/* 自动校验保留下拉（spec story 15：不因搬家退化成一个开关）：右列里标签在
-   上、下拉在下，下拉吃满列宽。 */
+/* 自动校验保留下拉（spec story 15：不因搬家退化成一个开关）；「自动校验」
+   文本已去（2026-12 直接指示），下拉直接占右列、吃满列宽，语义在 title。 */
 .sr-opt-grid .sr-opt-select {
   flex-direction: column;
   align-items: stretch;
@@ -1257,17 +1257,14 @@
   gap: 6px;
 }
 
-/* 状态药丸与「打开/关闭」钉底（qt 原型的 footer 做法）：弹性空行把它们推到
-   分组底部，参数行数变化不挪它（候选弹层退役后不再需要压层的 z-index）。 */
+/* 状态药丸与「打开/修改（先断开）」跟随表单（终端页 .term-conn 的位置，
+   2026-12 直接指示撤钉底）：footer 排在表单/摘要之后顺序进流，不再吃
+   margin-top:auto 的弹性空行；组高仍由 .sr-conn 的 min-height 锁住，空隙
+   留在组底，下方两组的位置照旧不动（依旧向下对齐）。 */
 .sr-conn-footer {
-  margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-}
-
-.sr-conn-footer .conn-state {
-  justify-content: center;
 }
 
 .sr-conn-footer .conn-toggle {

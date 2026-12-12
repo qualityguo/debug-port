@@ -121,7 +121,7 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
 const orderOf = (html: string, marks: string[]): number[] =>
   marks.map((mark) => html.indexOf(mark))
 
-describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设备下拉、状态/按钮钉底）', () => {
+describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设备下拉、状态/按钮随表单）', () => {
   /** 「连接」一组的整段：从连接分组开头到 aside 收尾。 */
   const connGroup = (html: string): string => {
     const start = html.indexOf('<section class="sr-conn"')
@@ -169,7 +169,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
     expect(options).toEqual(['(未检测到串口设备)'])
   })
 
-  it('状态药丸与打开/关闭按钮在 footer 里、排在整个表单之后（钉底）', () => {
+  it('状态药丸与打开/关闭按钮在 footer 里、排在整个表单之后（随表单，终端页位置）', () => {
     const html = renderPage()
     const group = connGroup(html)
     // footer 在分组里，内部顺序：药丸（conn-state）→ 按钮（conn-toggle）。
@@ -180,7 +180,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
     const toggleAt = footer.indexOf('class="conn-toggle')
     expect(pillAt).toBeGreaterThan(0)
     expect(toggleAt).toBeGreaterThan(pillAt)
-    // footer 排在表单之后（钉底的前提是它在文档序里最后）。
+    // footer 排在表单之后（随表单进流的前提是它在文档序里最后）。
     expect(footerStart).toBeGreaterThan(group.indexOf('data-conn-form="serial"'))
     // 药丸文案与按钮文案照旧（e2e sr.spec 的断言依赖）。
     expect(footer).toContain('已关闭')
@@ -196,7 +196,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
     expect(group).toContain('class="conn-port"')
     expect(group).toContain('class="sr-conn-footer"')
     // UDP 的远程主机栏挂数据发送顶行最右（票 sr-relayout/03 打散），左栏在
-    // UDP 模式下没有参数行；footer（钉底）照旧。
+    // UDP 模式下没有参数行；footer（随表单，终端页位置）照旧。
     const udp = connGroup(renderPage({ conn_type: 'udp' }))
     expect(udp).not.toContain('class="conn-udp-remote"')
     expect(udp).toContain('class="sr-conn-footer"')
@@ -284,7 +284,7 @@ describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏
     expect(aside).toContain('>发送设置</div>')
   })
 
-  it('接收设置组：自动换行+间隔一对、日志模式、暂停显示+锁定（文档序=两列网格的摆法）', () => {
+  it('接收设置组：自动换行+间隔框一对（无「间隔」文本）、日志模式、暂停显示+锁定（文档序=两列网格的摆法）', () => {
     const html = renderPage()
     const aside = asideHtml(html)
     const start = aside.indexOf('class="sr-opt-group sr-opt-receive"')
@@ -303,11 +303,14 @@ describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏
       expect(at, `${mark} 不在接收设置组`).toBeGreaterThan(last)
       last = at
     }
+    // 「间隔」文本已去（2026-12 直接指示）：右列只留数字框，单位在 title
+    // tooltip（title 里的「间隔」不算可见文本，故按文本节点起缘 >间隔 判）。
+    expect(group).not.toContain('>间隔')
     // 「记录」不在设置组：它只在意图行（票 sr-relayout/01 起的既有语义）。
     expect(group).not.toContain('class="opt-record"')
   })
 
-  it('发送设置组：解析转义+文件数据源、自动回车+自动校验（保留下拉）、循环发送+周期（文档序=两列网格的摆法）', () => {
+  it('发送设置组：解析转义+文件数据、自动回车+自动校验下拉（无「自动校验」文本）、循环发送+周期框（无「周期」文本）（文档序=两列网格的摆法）', () => {
     const html = renderPage()
     const aside = asideHtml(html)
     const start = aside.indexOf('class="sr-opt-group sr-opt-send"')
@@ -331,6 +334,15 @@ describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏
     const select = group.slice(group.lastIndexOf('<select', at), group.indexOf('</select>', at))
     const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
     expect(options).toEqual(['不校验', '累加和', '异或', 'CRC16', '自定义'])
+    // 「自动校验」文本已去（2026-12 直接指示）：直接是下拉选项框，语义挪进
+    // title（title 属性里的「自动校验」不是可见文本，故按文本节点起缘判）。
+    expect(group).not.toContain('>自动校验')
+    // 「文件数据源」改「文件数据」（2026-12 直接指示）：旧五字文案不许残留。
+    expect(group).toContain('文件数据</label>')
+    expect(group).not.toContain('文件数据源')
+    // 「周期」文本已去（2026-12 直接指示）：右列只留数字框，单位在 title
+    // tooltip（title 里的「周期」不算可见文本，故按文本节点起缘 >周期 判）。
+    expect(group).not.toContain('>周期')
   })
 
   it('置灰规则跟着控件走（usabilityOf 判定原样套到新位置）：断开时发送设置的操作类控件 disabled，接收设置恒可用', () => {

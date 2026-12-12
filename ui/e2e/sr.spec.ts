@@ -544,8 +544,8 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       expect(after, `${sel} 应在组标题之后`).toBe(true)
     }
 
-    // 发送设置组（左栏）：解析转义+文件数据源、自动回车+自动校验（保留下拉）、
-    // 循环发送+周期。
+    // 发送设置组（左栏）：解析转义+文件数据、自动回车+自动校验（保留下拉，
+    // 无标签文本）、循环发送+周期框（无标签文本）。
     const txGroup = page.locator('.sr-opt-send')
     await expect(txGroup.locator('.sr-group-title')).toHaveText('发送设置')
     for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval']) {
@@ -1035,52 +1035,71 @@ test.describe('串口设备下拉的空态（票 sr-side-groups/02）', () => {
   })
 })
 
-test.describe('连接组锁高（票 sr-side-groups/02）', () => {
+test.describe('连接组锁高（票 sr-side-groups/02；2026-12 直接指示 footer 随表单）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('切类型、连接与断开：连接组高度不变，状态药丸与主按钮钉组底不漂', async ({ shell }) => {
+  test('切类型、连接与断开：组高不变、下方两组不动；主按钮随表单（终端页位置）不再钉组底', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 串口配置态是行数最多的：以它为基准量组高。锁高的机器断言只钉「高度与
-    // 钉底按钮的组内偏移」两条不变量（e2e 的缝：.sr-conn 与 .conn-toggle）；
-    // 观感（行式对齐、松紧）归人工核对。
+    // 串口配置态是行数最多的：以它为基准量组高。机器断言钉三条不变量
+    // （e2e 的缝：.sr-conn、.conn-toggle、.sr-opt-receive）：组高、下方
+    // 「接收设置」组的位置（依旧向下对齐）、主按钮距组顶的偏移——偏移随
+    // 表单行数变化（随表单进流，终端页位置；不再钉底）。整栏滚动时都取
+    // 组内相对量，滚动不扰断言。观感归人工核对。
     const groupBox = () => page.locator('.sr-conn').boundingBox()
-    const toggleOffset = async () => {
+    const measure = async () => {
       const group = await groupBox()
       const toggle = await page.locator('.conn-toggle').boundingBox()
-      // 钉底按钮顶边距组顶的偏移：整栏滚动时两者一起滚，相对量才是稳定的。
+      const rx = await page.locator('.sr-opt-receive').boundingBox()
       expect(group, '连接组量不到高度').not.toBeNull()
       expect(toggle, '主按钮量不到位置').not.toBeNull()
-      return { height: group!.height, offset: toggle!.y - group!.y }
+      expect(rx, '接收设置组量不到位置').not.toBeNull()
+      return {
+        height: group!.height,
+        toggle: toggle!.y - group!.y,
+        rx: rx!.y - group!.y,
+      }
     }
 
     await expect(page.locator('[data-conn-form="serial"]')).toBeVisible()
-    const base = await toggleOffset()
+    const base = await measure()
 
-    // 切类型：组高与钉底按钮的组内位置都不动。
-    for (const kind of ['tcp-client', 'tcp-server', 'udp', 'serial']) {
+    // 切类型：组高与下方两组的位置都不动；主按钮跟随表单——行数比串口少的
+    // 模式里按钮上移（终端页位置的语义），切回串口复原。
+    for (const kind of ['tcp-client', 'tcp-server', 'udp']) {
       await page.locator('.conn-type').selectOption(kind)
-      const now = await toggleOffset()
+      const now = await measure()
       expect(now.height, `切到 ${kind} 组高变了`).toBeCloseTo(base.height, 0)
-      expect(now.offset, `切到 ${kind} 钉底按钮漂了`).toBeCloseTo(base.offset, 0)
+      expect(now.rx, `切到 ${kind} 下方两组漂了`).toBeCloseTo(base.rx, 0)
+      expect(now.toggle, `切到 ${kind} 主按钮没随表单上移`).toBeLessThan(base.toggle)
     }
+    await page.locator('.conn-type').selectOption('serial')
+    const back = await measure()
+    expect(back.height, '切回串口组高变了').toBeCloseTo(base.height, 0)
+    expect(back.rx, '切回串口下方两组漂了').toBeCloseTo(base.rx, 0)
+    expect(back.toggle, '切回串口主按钮没复原').toBeCloseTo(base.toggle, 0)
 
-    // 连接（串口打开即建立）与断开：同样不动。打开后是摘要态（票 sr-side-groups/03）：
-    // 折叠不改组高——摘要态与配置态同高，钉底按钮不漂，下方两组纹丝不动。
+    // 连接（串口打开即建立）与断开：组高与下方两组照旧不动。打开后是摘要态
+    // （票 sr-side-groups/03）：摘要比串口表单短，主按钮跟着摘要上移（终端页
+    // 同位置）；断开回配置态复原。
     await connectSerial(page, board.path)
     await expect(page.locator('.conn-state')).toContainText('已打开')
     await expect(page.locator('.term-summary')).toBeVisible()
-    expect((await toggleOffset()).height).toBeCloseTo(base.height, 0)
-    expect((await toggleOffset()).offset).toBeCloseTo(base.offset, 0)
+    const open = await measure()
+    expect(open.height, '摘要态组高变了').toBeCloseTo(base.height, 0)
+    expect(open.rx, '摘要态下方两组漂了').toBeCloseTo(base.rx, 0)
+    expect(open.toggle, '摘要态主按钮没随摘要上移').toBeLessThan(base.toggle)
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.conn-state')).toContainText('已关闭')
     await expect(page.locator('.term-summary')).toHaveCount(0)
-    expect((await toggleOffset()).height).toBeCloseTo(base.height, 0)
-    expect((await toggleOffset()).offset).toBeCloseTo(base.offset, 0)
+    const closed = await measure()
+    expect(closed.height, '断开回配置态组高变了').toBeCloseTo(base.height, 0)
+    expect(closed.rx, '断开回配置态下方两组漂了').toBeCloseTo(base.rx, 0)
+    expect(closed.toggle, '断开回配置态主按钮没复原').toBeCloseTo(base.toggle, 0)
   })
 })
 
