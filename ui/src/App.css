@@ -1181,7 +1181,7 @@
   flex-direction: column;
   gap: 6px;
   font-size: 0.85rem;
-  /* 组高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 18rem）：
+  /* 组高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 19rem）：
      切类型、连接与断开组高都不变，footer 依旧钉底，下方两组与右侧布局
      不抖（qt 原型 .qt-conn-group 的做法）。 */
   min-height: var(--sr-conn-min-h);
