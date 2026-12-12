@@ -109,6 +109,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // 页面只消费判定结果挂 disabled，不在组件里手写条件。
   const usability = usabilityOf(page.state, asUsabilityConnType(connType))
   const [device, setDevice] = useState('')
+  /** 设备候选自绘下拉（ui-polish3 票 04）开着没有：聚焦/点击弹，点别处/Esc 收。 */
+  const [suggestOpen, setSuggestOpen] = useState(false)
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
@@ -853,6 +855,41 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     return () => document.removeEventListener('keydown', onKey)
   }, [kindDialog])
 
+  // ---- 设备候选自绘下拉（ui-polish3 票 04）：点别处、Esc 收起（右键菜单同款） ----
+  useEffect(() => {
+    if (!suggestOpen) {
+      return
+    }
+    const close = () => setSuggestOpen(false)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close()
+      }
+    }
+    document.addEventListener('click', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [suggestOpen])
+
+  /** 点/聚焦设备框：拦截冒泡（不然这次点击冒到 document 的「点别处收起」上，
+   *  弹了又被收掉），置灰不弹（usabilityOf 的判定，票 ui-availability/02），
+   *  弹之前顺手扫一遍串口（点开下拉时扫描的既有语义）。 */
+  const openSuggest = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation()
+    if (!usability.serialParams) {
+      return
+    }
+    void scanSerial()
+    setSuggestOpen(true)
+  }
+  const pickDevice = (port: string) => {
+    setDevice(port)
+    setSuggestOpen(false)
+  }
+
   // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
   //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役） ----
   const clearReceive = useCallback(() => {
@@ -950,25 +987,43 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           <div className="conn-row" data-conn-form="serial">
             <label>
               设备{' '}
-              <input
-                className="conn-device"
-                list="serial-port-list"
-                name="serial-device"
-                autoComplete="off"
-                value={device}
-                disabled={!usability.serialParams}
-                placeholder="扫描列表里选，或直接填设备路径"
-                onChange={(event) => setDevice(event.target.value)}
-                onFocus={() => void scanSerial()}
-                onClick={() => void scanSerial()}
-              />
-              <datalist id="serial-port-list">
-                {serialPorts.map((info) => (
-                  <option key={info.port} value={info.port}>
-                    {info.description ?? ''}
-                  </option>
-                ))}
-              </datalist>
+              <span className="conn-device-wrap">
+                <input
+                  className="conn-device"
+                  name="serial-device"
+                  autoComplete="off"
+                  value={device}
+                  disabled={!usability.serialParams}
+                  placeholder="扫描列表里选，或直接填设备路径"
+                  onChange={(event) => setDevice(event.target.value)}
+                  onFocus={openSuggest}
+                  onClick={openSuggest}
+                />
+                {/* 设备候选自绘下拉（ui-polish3 票 04）：datalist 退役——原生弹层
+                    不受外壳 CSS 控制，字体与外壳紧凑风格不搭。数据源仍是既有的
+                    串口扫描轮询，只换皮：聚焦/点击弹、点候选回填、点别处/Esc 收；
+                    字体走次要字号、配色走主题变量。 */}
+                {suggestOpen && usability.serialParams && serialPorts.length > 0 && (
+                  <ul className="device-suggest" role="listbox" aria-label="串口设备候选">
+                    {serialPorts.map((info) => (
+                      <li key={info.port}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={device === info.port}
+                          className="device-suggest-item"
+                          onClick={() => pickDevice(info.port)}
+                        >
+                          <span className="device-suggest-port">{info.port}</span>
+                          {info.description !== null && info.description !== '' && (
+                            <span className="device-suggest-desc">{info.description}</span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </span>
             </label>
             {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。
                 默认 115200 8N1 无流控（旧版界面的默认值）。波特率与终端页

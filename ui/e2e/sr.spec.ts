@@ -768,6 +768,81 @@ test.describe('各项记忆', () => {
   })
 })
 
+test.describe('串口设备候选自绘下拉（票 ui-polish3 issues/04）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('候选行渲染（路径+描述）、点击回填输入框、Esc/点别处收起、置灰时候选不弹', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    // 假串口清单（接缝在 WebSocket）：list_serial_ports 的回答换成编的清单——
+    // 一条带描述的假设备 + 真 PTY 路径（置灰段还要拿它真连上）。其余请求原样放行。
+    await page.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      const ports = [
+        { port: '/dev/ttyFAKE0', description: '假串口零号' },
+        { port: board.path, description: null },
+      ]
+      ws.onMessage((message) => {
+        const text = typeof message === 'string' ? message : message.toString()
+        const req = JSON.parse(text) as { id: number; method: string }
+        if (req.method === 'list_serial_ports') {
+          ws.send(JSON.stringify({ id: req.id, ok: true, result: { ports }, error: null }))
+          return
+        }
+        server.send(text)
+      })
+      server.onMessage((message) => {
+        ws.send(typeof message === 'string' ? message : message.toString())
+      })
+    })
+    await page.reload()
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    const suggest = page.locator('.device-suggest')
+    const items = suggest.locator('.device-suggest-item')
+
+    // 聚焦设备框弹候选：候选行渲染路径与描述两段（描述缺席的行只有路径）。
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await expect(items).toHaveCount(2)
+    await expect(items.first()).toContainText('/dev/ttyFAKE0')
+    await expect(items.first()).toContainText('假串口零号')
+    await expect(items.nth(1)).toContainText(board.path)
+    // 深浅主题下配色走 CSS 变量：断言主题类挂载在候选行上
+    // （颜色本身机器验不值，人工核对见 docs/人工核对清单.md 的惯例）。
+    await expect(items.nth(0)).toHaveClass(/device-suggest-item/)
+    await expect(suggest.locator('.device-suggest-desc')).toHaveCount(1)
+
+    // 点击候选行回填输入框，弹层收起。
+    await items.nth(1).click()
+    await expect(page.locator('.conn-device')).toHaveValue(board.path)
+    await expect(suggest).not.toBeVisible()
+
+    // Esc 收起。
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(suggest).not.toBeVisible()
+
+    // 点别处收起。
+    await page.locator('.conn-device').click()
+    await expect(suggest).toBeVisible()
+    await page.locator('.conn-type').click()
+    await expect(suggest).not.toBeVisible()
+
+    // 可用性不松：连上后设备框置灰，点了也不弹候选。
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已打开')
+    await expect(page.locator('.conn-device')).toBeDisabled()
+    await page.locator('.conn-device').click({ force: true })
+    await expect(suggest).not.toBeVisible()
+  })
+})
+
 test.describe('人机共享屏幕（票 17 留给 M4 的一条）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
