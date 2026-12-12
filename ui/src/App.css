@@ -1141,8 +1141,14 @@
 }
 
 /* 左连接栏（票 sr-relayout/01 骨架、02 细化）：200px（与终端页侧栏同档），
-   卡片式描边。竖排表单、状态药丸与「打开/关闭」钉底都在 .sr-conn 一组里。 */
+   卡片式描边。竖排表单、状态药丸与「打开/关闭」钉底都在 .sr-conn 一组里。
+   连接分组的最小高度（review 修复提成变量，值 22rem）：按串口模式（行数最多）
+   锁最小高度——切到网络模式行数变少，组高不变，footer 依旧钉底，右侧布局
+   不抖。变量挂在 .sr-side（.sr-conn 的容器，继承得到），不进 :root 主题变量
+   组——主题覆盖测试要求浅色变量都有深色对，布局量不属主题。 */
 .sr-side {
+  --sr-conn-min-h: 22rem;
+  width: 200px;
   width: 200px;
   flex: none;
   overflow-y: auto;
@@ -1159,9 +1165,10 @@
   flex-direction: column;
   gap: 0.5rem;
   font-size: 0.85rem;
-  /* 栏高按串口模式（行数最多）锁定：切到网络模式行数变少，组高不变，
-     footer 依旧钉底，右侧布局不抖（qt 原型 .qt-conn-group 的做法）。 */
-  min-height: 22rem;
+  /* 栏高按串口模式（行数最多）锁最小高度（--sr-conn-min-h，值 22rem）：
+     切到网络模式行数变少，组高不变，footer 依旧钉底，右侧布局不抖
+     （qt 原型 .qt-conn-group 的做法）。 */
+  min-height: var(--sr-conn-min-h);
 }
 
 /* 「连接」分组标题（qt 原型的 qt-group-title 观感）。 */

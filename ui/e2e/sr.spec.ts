@@ -16,7 +16,7 @@
 // 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。
 
 import net from 'node:net'
-import { expect, type Page } from '@playwright/test'
+import { expect, type ElementHandle, type Page } from '@playwright/test'
 import { test } from './harness'
 
 /** AI 外壳的一嘴（intent.spec 同款）：Node 侧开一条不带 Origin 的 WebSocket，
@@ -440,6 +440,30 @@ test.describe('卡片顶行（票 sr-relayout/03）', () => {
 
 test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('新结构在场：aside 连接栏 → 意图行 → 数据日志卡 → 分隔条 → 数据发送卡（review 补的次序断言）', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 次序用 DOM 文档位置断言（不钉像素）：左栏 aside 在最前，右面板里
+    // 意图行 → 数据日志卡 → 分隔条 → 数据发送卡依次排开。
+    const sels = ['aside.sr-side', '.sr-panes .ai-intent', '.receive-area', '.splitter', '.send-area']
+    const handles: Array<ElementHandle<SVGElement | HTMLElement>> = []
+    for (const sel of sels) {
+      const el = await page.locator(sel).first().elementHandle()
+      expect(el, `${sel} 缺了`).not.toBeNull()
+      handles.push(el!)
+    }
+    for (let i = 1; i < handles.length; i++) {
+      const after = await page.evaluate(
+        ([a, b]) => (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        [handles[i - 1], handles[i]],
+      )
+      expect(after, `${sels[i]} 应在 ${sels[i - 1]} 之后`).toBe(true)
+    }
+  })
 
   test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时不画意图按钮、「记录」常驻', async ({
     shell,
