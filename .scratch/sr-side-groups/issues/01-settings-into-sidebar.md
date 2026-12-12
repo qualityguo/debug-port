@@ -1,7 +1,7 @@
 # 票 01：接收/发送设置搬进左栏（三组骨架 + 发送框行按钮 + 顶行瘦身）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by:
 
 ## 内容
