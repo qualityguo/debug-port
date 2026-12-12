@@ -151,3 +151,20 @@ describe('等宽栈单一来源（ui-polish2/01：--font-mono 变量，四处引
     expect(readSrc('App.css')).not.toContain('Courier New')
   })
 })
+
+describe('收发页连接栏（票 sr-relayout/02）', () => {
+  // 机器缝同一条先例：竖排、钉底、栏高锁定这三条是票面点名的布局不变量，
+  // 用 CSS 文本钉住；观感本身归人工核对。
+  it('状态药丸与「打开/关闭」钉底（margin-top:auto 的弹性空行做法）', () => {
+    expect(ruleBody('App.css', '.sr-conn-footer')).toMatch(/margin-top\s*:\s*auto/)
+  })
+
+  it('连接分组栏高按串口模式锁定（min-height，切网络模式右侧不抖）', () => {
+    expect(ruleBody('App.css', '.sr-conn')).toMatch(/min-height\s*:/)
+  })
+
+  it('参数表单竖排（字段纵向排、标签在上控件在下）', () => {
+    expect(ruleBody('App.css', '.conn-form')).toMatch(/flex-direction\s*:\s*column/)
+    expect(ruleBody('App.css', '.conn-field')).toMatch(/flex-direction\s*:\s*column/)
+  })
+})
