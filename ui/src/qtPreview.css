@@ -1,0 +1,313 @@
+/* 收发页 Qt 布局原型（qt-preview.html，dev-only，不进构建产物）。
+   参考 /home/ghq/qt/debug-assistant 的收发页布局：左侧 230px 固定设置栏
+   （连接 / 接收设置 / 发送设置三个分组，状态药丸与「打开」按钮钉在底部），
+   右侧「数据日志」「数据发送」两张卡片，中间可拖分隔条；发送按钮竖贴发送框
+   右侧，收发计数与清零在发送卡片右下角；UDP 远程主机 / TCP Server 客户端栏
+   与「数据发送」标题同一行靠右。配色全部走外壳主题变量，深浅色跟随。 */
+
+.qt-page {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem 0.75rem;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-body);
+}
+
+.qt-page .qt-side {
+  flex: none;
+  /* 宽度对齐终端页侧栏（.term-side 的 200px，ui-polish3 人工核对反馈那档） */
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.qt-group {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.qt-group > .qt-group-title {
+  font-size: var(--font-size-group);
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* 连接分组锁最小高度（按串口模式的行数）：切网络模式时下面的分组不位移。 */
+.qt-conn-group {
+  min-height: 16rem;
+}
+
+.qt-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.qt-grid > label,
+.qt-grid > span {
+  min-width: 0;
+}
+
+.qt-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.qt-row-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 0.5rem;
+}
+
+.qt-page input[type='text'],
+.qt-page input:not([type]),
+.qt-page select {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.1rem 0.3rem;
+  width: 100%;
+  min-width: 0;
+  font-size: var(--font-size-body);
+}
+
+.qt-hint {
+  color: var(--text-muted);
+  font-size: var(--font-size-secondary);
+}
+
+/* 状态药丸与「打开」钉在连接分组底部（Qt 版的弹性空行做法）。 */
+.qt-conn-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.qt-pill {
+  align-self: stretch;
+  text-align: center;
+  border-radius: 999px;
+  padding: 0.1rem 0.6rem;
+  font-size: var(--font-size-secondary);
+  border: 1px solid var(--border);
+}
+.qt-pill-open {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+.qt-pill-closed {
+  color: var(--text-muted);
+}
+
+.qt-primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 0.25rem 0.75rem;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.qt-primary:hover {
+  background: var(--accent-hover);
+}
+/* 打开后变关闭操作：红色档（Qt 版 DANGER_BTN 的语义）。 */
+.qt-primary.qt-opened {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+/* ---- 右侧收发面板 ---- */
+.qt-panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.qt-card {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  min-height: 0;
+}
+.qt-card-receive {
+  flex: 7;
+}
+.qt-card-send {
+  flex: 2;
+}
+
+.qt-card-title {
+  font-size: var(--font-size-group);
+  font-weight: 600;
+}
+
+.qt-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+/* 标题紧挨的两个下拉（编码/字符集）：带汉字说明，窄一点，不抢右边目标栏。 */
+.qt-inline-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  font-size: var(--font-size-body);
+}
+.qt-inline-select select {
+  width: auto;
+  min-width: 5.5rem;
+}
+.qt-card-head .qt-target {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.qt-card-head .qt-target select,
+.qt-card-head .qt-target input {
+  width: 14rem;
+}
+.qt-small-btn {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.1rem 0.6rem;
+  cursor: pointer;
+  font-size: var(--font-size-secondary);
+}
+.qt-small-btn:hover {
+  background: var(--hover);
+}
+
+.qt-receive-text {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  background: var(--bg-code);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.3rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-body);
+}
+
+.qt-send-row {
+  display: flex;
+  gap: 0.5rem;
+  flex: 1;
+  min-height: 0;
+}
+.qt-send-text {
+  flex: 1;
+  resize: none;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.3rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-body);
+}
+/* 发送按钮竖贴发送框右侧，高度跟随发送框（Qt 版的做法）。 */
+.qt-send-btn {
+  flex: none;
+  writing-mode: horizontal-tb;
+  width: 6rem;
+  align-self: stretch;
+}
+
+/* AI 意图行：行内右端带「记录」勾选（票 ui-polish3/01 的同行语义）。
+   预览里行本身不带边框，靠与下方卡片的间距分层。 */
+.qt-intent-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex: none;
+}
+.qt-intent-row .ai-intent-line {
+  flex: none;
+}
+.qt-intent-row .qt-record {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+/* 右侧卡片收边框：三段（意图行/数据日志/数据发送）只靠底色与间距分层，
+   不再一段一条线。 */
+.qt-card {
+  border: none;
+}
+
+/* 分隔条更低调：视觉上只是一条窄缝，hover 才显形。 */
+.qt-splitter {
+  height: 4px;
+  margin: 0 -0.25rem;
+  cursor: row-resize;
+  border-radius: 2px;
+}
+.qt-splitter:hover {
+  background: var(--hover);
+}
+
+.qt-counters {
+  margin-top: auto;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text-muted);
+  font-size: var(--font-size-secondary);
+}
+
+/* ---- 顶部原型控制条：连接方式切换 + 主题切换 ---- */
+.qt-toolbar {
+  position: fixed;
+  top: 0.4rem;
+  right: 0.6rem;
+  z-index: 40;
+  display: flex;
+  gap: 0.4rem;
+}
+.qt-toolbar button {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.15rem 0.6rem;
+  cursor: pointer;
+  font-size: var(--font-size-secondary);
+}
+.qt-toolbar button.qt-current {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
