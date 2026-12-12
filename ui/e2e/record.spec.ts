@@ -430,7 +430,7 @@ test.describe('刷新后的勾选框如实', () => {
     await connectSerial(page, board.path)
 
     await withFiles({ 'payload.bin': Buffer.from([0xde, 0xad]) }, async (dir) => {
-      await vis(page, '.opt-hex').check()
+      await vis(page, '.rx-encoding').selectOption('hex')
       await vis(page, '.opt-send-file').click()
       const dialog = vis(page, '.file-dialog')
       await dialog.locator('.file-dialog-name').fill(join(dir, 'payload.bin'))
@@ -491,7 +491,7 @@ test.describe('发送文件数据源', () => {
       { 'payload.bin': Buffer.from([0x00, 0x11, 0xff]), 'empty.bin': '' },
       async (dir) => {
         // HEX 显示开着，文件的原始字节（含 00 和 FF）在接收区看得见。
-        await vis(page, '.opt-hex').check()
+        await vis(page, '.rx-encoding').selectOption('hex')
         await vis(page, '.opt-send-file').click()
         const dialog = vis(page, '.file-dialog')
         await expect(dialog).toBeVisible()

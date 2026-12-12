@@ -132,7 +132,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [receiveText, setReceiveText] = useState('')
   const [hex, setHex] = useState(false)
   const [logMode, setLogMode] = useState(true)
-  const [wrap, setWrap] = useState(false)
+  // 自动换行默认勾选（票 sr-relayout/03，照预览定稿；核心 wrap 键语义原样，
+  // 默认值由界面初始 state 落）。
+  const [wrap, setWrap] = useState(true)
   const [wrapInterval, setWrapInterval] = useState('200')
   const [paused, setPaused] = useState(false)
   const [locked, setLocked] = useState(false)
@@ -279,6 +281,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
     },
     ready: () => {
+      // 自动换行默认勾选落核心（票 sr-relayout/03）：wrap 的 update_options
+      // 键原样，界面初始 state 落——连接建好这拍同步一次。
+      void updateOptions({ wrap: true })
       void resync()
       // 节流器里攒着的发送框同步别再往已关的连接上打。
       return () => {
@@ -1247,48 +1252,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 onChange={(event) => setPort(event.target.value)}
               />
             </label>
-            {/* 客户端栏：列表随轮询的 PageInfo.clients 来，选一个或「全部」断开。 */}
-            <span className="client-bar">
-              客户端{' '}
-              <select
-                className="client-select"
-                value={selectedClient}
-                onChange={(event) => setSelectedClient(event.target.value)}
-              >
-                <option value="__all__">全部</option>
-                {page.clients.map((peer) => (
-                  <option key={peer} value={peer}>
-                    {peer}
-                  </option>
-                ))}
-              </select>
-              <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
-                断开
-              </button>
-            </span>
           </div>
         )}
-        {connType === 'udp' && (
-          <div className="conn-row" data-conn-form="udp">
-            <label>
-              远程主机（IP:端口）{' '}
-              <input
-                className="conn-udp-remote"
-                list="udp-remote-list"
-                name="udp-remote"
-                autoComplete="off"
-                value={udpRemote}
-                disabled={!usability.remoteHost}
-                onChange={(event) => setUdpRemote(event.target.value)}
-              />
-              <datalist id="udp-remote-list">
-                {udpHistory.map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
-            </label>
-          </div>
-        )}
+        {/* UDP 的远程主机栏已挂数据发送顶行最右（票 sr-relayout/03），左栏
+            在 UDP 模式下没有参数行——连接目标与发送框同窗格。 */}
         </section>
       </aside>
 
@@ -1341,31 +1308,43 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           aria-label="数据日志"
           style={recvHeight !== null ? { flex: 'none', height: recvHeight } : undefined}
         >
-        <div className="options-row">
+        <div className="options-row sr-card-head">
+          {/* 标题紧挨编码与字符集两下拉（票 sr-relayout/03，照预览定稿）：
+              编码从 HEX 勾选框改成下拉（ASCII/HEX 二选一语义不变，仍落
+              update_options 的 hex 键）。 */}
+          <span className="sr-card-title">数据日志</span>
           <label>
-            <input
-              type="checkbox"
-              className="opt-hex"
-              checked={hex}
+            编码{' '}
+            <select
+              className="rx-encoding"
+              value={hex ? 'hex' : 'ascii'}
               onChange={(event) => {
-                setHex(event.target.checked)
-                void updateOptions({ hex: event.target.checked })
+                const on = event.target.value === 'hex'
+                setHex(on)
+                void updateOptions({ hex: on })
               }}
-            />
-            HEX
+            >
+              <option value="ascii">ASCII</option>
+              <option value="hex">HEX</option>
+            </select>
           </label>
           <label>
-            <input
-              type="checkbox"
-              className="opt-log-mode"
-              checked={logMode}
+            字符集{' '}
+            <select
+              className="rx-charset"
+              value={rxCharset}
               onChange={(event) => {
-                setLogMode(event.target.checked)
-                void updateOptions({ log_mode: event.target.checked })
+                setRxCharset(event.target.value)
+                void updateOptions({ rx_charset: event.target.value })
               }}
-            />
-            日志模式
+            >
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
           </label>
+          {/* 接收设置打散在本行（票 sr-relayout/03）：自动换行（默认勾选）+
+              间隔框（只留数字框，不带 ms）→ 日志模式 → 暂停显示 → 锁定。
+              「记录」只在意图行，这里不再重复。 */}
           <label>
             <input
               type="checkbox"
@@ -1384,10 +1363,22 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               className="opt-wrap-interval"
               value={wrapInterval}
               inputMode="numeric"
+              title="自动换行间隔（毫秒）"
               onChange={(event) => setWrapInterval(event.target.value)}
               onBlur={() => settleInterval('wrap')}
             />
-            毫秒
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              className="opt-log-mode"
+              checked={logMode}
+              onChange={(event) => {
+                setLogMode(event.target.checked)
+                void updateOptions({ log_mode: event.target.checked })
+              }}
+            />
+            日志模式
           </label>
           <label>
             <input
@@ -1409,20 +1400,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               onChange={(event) => setLocked(event.target.checked)}
             />
             锁定
-          </label>
-          <label>
-            字符集{' '}
-            <select
-              className="rx-charset"
-              value={rxCharset}
-              onChange={(event) => {
-                setRxCharset(event.target.value)
-                void updateOptions({ rx_charset: event.target.value })
-              }}
-            >
-              <option value="gbk">GBK</option>
-              <option value="utf-8">UTF8</option>
-            </select>
           </label>
           <span className="counters">
             接收 <span className="rx-count">{page.rx_count}</span> 字节 · 发送{' '}
@@ -1469,50 +1446,55 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         aria-label="数据发送"
         style={recvHeight !== null ? { flex: 1, minHeight: 0 } : undefined}
       >
-        <div className="options-row">
-          {/* 从属分组（ui-polish2/03）：ASCII/HEX 与解析转义一组，循环发送与
-              周期一组——换行后从属关系不断。 */}
-          <span className="opt-group">
-            <label>
-              <input
-                type="radio"
-                name={`send-mode-${page.key}`}
-                className="opt-send-ascii"
-                checked={!sendHex}
-                onChange={() => {
-                  setSendHex(false)
-                  void updateOptions({ send_hex: false })
-                }}
-              />
-              ASCII
-            </label>
-            <label>
-              <input
-                type="radio"
-                name={`send-mode-${page.key}`}
-                className="opt-send-hex"
-                checked={sendHex}
-                onChange={() => {
-                  setSendHex(true)
-                  void updateOptions({ send_hex: true })
-                }}
-              />
-              HEX
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                className="opt-send-escape"
-                checked={sendEscape}
-                disabled={!usability.actions}
-                onChange={(event) => {
-                  setSendEscape(event.target.checked)
-                  void updateOptions({ send_escape: event.target.checked })
-                }}
-              />
-              解析转义
-            </label>
-          </span>
+        <div className="options-row sr-card-head">
+          {/* 标题紧挨编码/字符集下拉（票 sr-relayout/03）：发送编码从 ASCII/HEX
+              单选改成下拉（二选一语义不变，仍落 send_hex 键）。 */}
+          <span className="sr-card-title">数据发送</span>
+          <label>
+            编码{' '}
+            <select
+              className="tx-encoding"
+              value={sendHex ? 'hex' : 'ascii'}
+              onChange={(event) => {
+                const on = event.target.value === 'hex'
+                setSendHex(on)
+                void updateOptions({ send_hex: on })
+              }}
+            >
+              <option value="ascii">ASCII</option>
+              <option value="hex">HEX</option>
+            </select>
+          </label>
+          <label>
+            字符集{' '}
+            <select
+              className="tx-charset"
+              value={txCharset}
+              onChange={(event) => {
+                setTxCharset(event.target.value)
+                void updateOptions({ tx_charset: event.target.value })
+              }}
+            >
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          {/* 发送设置打散在本行（票 sr-relayout/03）：解析转义、文件数据源、
+              自动回车、自动校验、循环发送+周期（组间只用间距，不画竖线；
+              周期框只留数字框）。 */}
+          <label>
+            <input
+              type="checkbox"
+              className="opt-send-escape"
+              checked={sendEscape}
+              disabled={!usability.actions}
+              onChange={(event) => {
+                setSendEscape(event.target.checked)
+                void updateOptions({ send_escape: event.target.checked })
+              }}
+            />
+            解析转义
+          </label>
           <label>
             <input
               type="checkbox"
@@ -1573,26 +1555,12 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 value={autosendInterval}
                 inputMode="numeric"
                 disabled={!usability.actions}
+                title="循环发送周期（毫秒）"
                 onChange={(event) => setAutosendInterval(event.target.value)}
                 onBlur={() => settleInterval('loop')}
               />
-              毫秒
             </label>
           </span>
-          <label>
-            字符集{' '}
-            <select
-              className="tx-charset"
-              value={txCharset}
-              onChange={(event) => {
-                setTxCharset(event.target.value)
-                void updateOptions({ tx_charset: event.target.value })
-              }}
-            >
-              <option value="gbk">GBK</option>
-              <option value="utf-8">UTF8</option>
-            </select>
-          </label>
           <button
             className="send-button btn-secondary"
             disabled={!usability.actions}
@@ -1600,6 +1568,49 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           >
             发送
           </button>
+          {/* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 的客户端
+              栏、UDP 的远程主机栏挂行最右（margin-left: auto 钉右端）。 */}
+          {connType === 'tcp-server' && (
+            <span className="client-bar">
+              客户端{' '}
+              <select
+                className="client-select"
+                value={selectedClient}
+                onChange={(event) => setSelectedClient(event.target.value)}
+              >
+                <option value="__all__">全部</option>
+                {page.clients.map((peer) => (
+                  <option key={peer} value={peer}>
+                    {peer}
+                  </option>
+                ))}
+              </select>
+              <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
+                断开
+              </button>
+            </span>
+          )}
+          {connType === 'udp' && (
+            <span className="sr-target">
+              远程主机{' '}
+              <span className="conn-device-wrap">
+                <input
+                  className="conn-udp-remote"
+                  list="udp-remote-list"
+                  name="udp-remote"
+                  autoComplete="off"
+                  value={udpRemote}
+                  disabled={!usability.remoteHost}
+                  onChange={(event) => setUdpRemote(event.target.value)}
+                />
+                <datalist id="udp-remote-list">
+                  {udpHistory.map((item) => (
+                    <option key={item} value={item} />
+                  ))}
+                </datalist>
+              </span>
+            </span>
+          )}
         </div>
         <textarea
           ref={sendRef}
