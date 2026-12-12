@@ -524,7 +524,7 @@ test.describe('记录行并入意图行（票 ui-polish3/01）', () => {
     const { page } = shell
     await waitOpen(shell)
     // AI 申报意图照 intent.spec.ts 的路数：没有 Origin 头的 WebSocket 是 AI，
-    // 审批门用后台 ws 轮询逐条放行，send 才落板。
+    // 审批门用后台 ws 轮询逐条放行，send 才落到调试机。
     const auto = autoApprove(shell.url)
     await expect
       .poll(() => send(shell.url, '演示意图：查看内核日志'), { timeout: 20_000 })

@@ -111,6 +111,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [device, setDevice] = useState('')
   /** 设备候选自绘下拉（ui-polish3 票 04）开着没有：聚焦/点击弹，点别处/Esc 收。 */
   const [suggestOpen, setSuggestOpen] = useState(false)
+  // 键盘导航的高亮位（ui-polish3 code-review）：随弹层开合重置到第一条。
+  const [suggestIndex, setSuggestIndex] = useState(0)
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
@@ -883,11 +885,33 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       return
     }
     void scanSerial()
+    setSuggestIndex(0)
     setSuggestOpen(true)
   }
   const pickDevice = (port: string) => {
     setDevice(port)
     setSuggestOpen(false)
+  }
+  // 候选下拉的最小键盘通路（ui-polish3 code-review）：方向键上下挪高亮、
+  // Enter 选中回填；Esc 的收起在上方 document 级 effect 里，这里不重复挂。
+  const onDeviceKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!suggestOpen || !usability.serialParams) {
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setSuggestIndex((index) => Math.min(index + 1, serialPorts.length - 1))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setSuggestIndex((index) => Math.max(index - 1, 0))
+    } else if (event.key === 'Enter' && !event.ctrlKey) {
+      // Ctrl+Enter 是本页的发送快捷键，不抢；普通 Enter 才是选中。
+      event.preventDefault()
+      const info = serialPorts[suggestIndex]
+      if (info !== undefined) {
+        pickDevice(info.port)
+      }
+    }
   }
 
   // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
@@ -998,29 +1022,46 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                   onChange={(event) => setDevice(event.target.value)}
                   onFocus={openSuggest}
                   onClick={openSuggest}
+                  onKeyDown={onDeviceKeyDown}
+                  aria-activedescendant={
+                    suggestOpen && serialPorts.length > 0
+                      ? `device-suggest-opt-${suggestIndex}`
+                      : undefined
+                  }
                 />
                 {/* 设备候选自绘下拉（ui-polish3 票 04）：datalist 退役——原生弹层
                     不受外壳 CSS 控制，字体与外壳紧凑风格不搭。数据源仍是既有的
                     串口扫描轮询，只换皮：聚焦/点击弹、点候选回填、点别处/Esc 收；
                     字体走次要字号、配色走主题变量。 */}
-                {suggestOpen && usability.serialParams && serialPorts.length > 0 && (
+                {suggestOpen && usability.serialParams && (
                   <ul className="device-suggest" role="listbox" aria-label="串口设备候选">
-                    {serialPorts.map((info) => (
-                      <li key={info.port}>
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={device === info.port}
-                          className="device-suggest-item"
-                          onClick={() => pickDevice(info.port)}
-                        >
-                          <span className="device-suggest-port">{info.port}</span>
-                          {info.description !== null && info.description !== '' && (
-                            <span className="device-suggest-desc">{info.description}</span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
+                    {serialPorts.length === 0 ? (
+                      // 空态（ui-polish3 code-review）：扫描结果为空也弹，一行
+                      // 不可选的提示，不是无声地什么都不出。
+                      <li className="device-suggest-empty">未检测到串口设备</li>
+                    ) : (
+                      serialPorts.map((info, index) => (
+                        <li key={info.port}>
+                          <button
+                            type="button"
+                            role="option"
+                            id={`device-suggest-opt-${index}`}
+                            aria-selected={device === info.port}
+                            className={
+                              index === suggestIndex
+                                ? 'device-suggest-item device-suggest-active'
+                                : 'device-suggest-item'
+                            }
+                            onClick={() => pickDevice(info.port)}
+                          >
+                            <span className="device-suggest-port">{info.port}</span>
+                            {info.description !== null && info.description !== '' && (
+                              <span className="device-suggest-desc">{info.description}</span>
+                            )}
+                          </button>
+                        </li>
+                      ))
+                    )}
                   </ul>
                 )}
               </span>
