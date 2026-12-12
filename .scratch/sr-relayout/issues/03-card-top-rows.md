@@ -1,7 +1,7 @@
 # 票 03：设置打散（数据日志/数据发送卡片顶行）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 01
 
 ## 内容
