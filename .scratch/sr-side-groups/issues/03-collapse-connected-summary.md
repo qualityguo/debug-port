@@ -1,7 +1,7 @@
 # 票 03：连接态折叠成摘要（照终端页）
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02
 
 ## 内容
@@ -23,3 +23,12 @@ Blocked by: 02
 ## 环境注意
 
 - e2e 前按 justfile 次序 ui-build + cargo build；新 worktree 首次 cargo build 后若 e2e 吃到旧产物，`touch build.rs` 强制重跑。
+
+## Comments
+
+- 已实现（2026-12-12）：open 态连接组中部折叠成摘要（`.term-summary`/`.term-summary-target`，复用终端页同类名同皮肤，零新增 CSS），目标一行 = 类型标签（`CONN_TYPE_TEXT[asConnType(page.conn_type)]`）· `page.target`；状态药丸与主按钮仍在组底 footer（spec story 9 的钉底不变，`.conn-state`/`.conn-toggle` 缝的 DOM 位置不动，锁高用例直接受益）。主按钮三态：配置态「打开连接」、open 态「修改（先断开）」（点击走既有 toggleConnection 关闭分支，`connect open:false` 同一条路）、connecting 态置灰（文案「连接中」，直关退场）。「关闭连接」文案全界面不再出现。
+- 解读偏离（记备考）：票面 connecting 条目写「表单态、参数置灰」。按同一票面的「可用性判定照旧：usabilityOf 只认连接态」与 spec story 23（置灰规则与现在完全一致）落地为：connecting 保持表单态、参数照 usabilityOf 现行矩阵可编辑（connecting 不是半可用态，与终端页/收发页既有判定一致），置灰落在主按钮上。若「参数置灰」确指真 disabled，需要动 usabilityOf 矩阵，另开票再议。
+- 摘要的 DOM 形态与终端页不同（终端页把目标/药丸/按钮堆进一个 term-summary；收发页是「中部摘要行 + 既有钉底 footer」）——为保 `.conn-state`/`.conn-toggle` 缝与钉底/锁高语义，观感一致（目标一行 + 底部药丸 + 主按钮）。
+- e2e 全改：`sr.spec.ts` 连接流走「打开 → 摘要（目标 + 已打开药丸）→ 修改（先断开）→ 表单展开 + 已关闭 → 再打开」；置灰矩阵用例的 open 态断言从「参数区 disabled」改为「表单收起（toHaveCount(0)）+ 摘要在」（终端页 terminal.spec 的同款收敛）；锁高用例补摘要态/断开后同高断言。`record.spec.ts`/`reorder-ownership.spec.ts` 只用打开流，零改动。
+- 测试：vitest 全量 236 绿（含 themeCss.test.ts；SendReceivePage.test.ts 的 open/connecting 结构断言随折叠翻新，另钉「open 无表单、connecting 有表单且 conn-toggle disabled」）；tsc、eslint、cargo fmt/clippy/test 全干净；e2e 全量 85 绿（含锁高、置灰、记忆、循环发送弹回）。
+- 人工核对观察项（机器测不到的）：① 连接中（TCP Client 握手在途）「表单态 + 药丸连接中 + 主按钮置灰」的观感与置灰档位——串口/TCP Server/UDP 都是同步建立，e2e 钉不到这个瞬态，vitest 只钉了结构；② 摘要行在 200px 栏里的留白与 footer 松紧（组高锁定已机验，观感归人工）；③ connecting 主按钮文案「连接中」是本票新落（无既有文案可照），顺眼与否待核。
