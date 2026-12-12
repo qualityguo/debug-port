@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { test, type Shell } from './harness'
+import { connectSerial, test, type Shell } from './harness'
 
 /** 终端画面的文本（xterm 各行的并排，照 terminal.spec.ts 的取法）。 */
 const rowsText = async (shell: Shell): Promise<string> =>
@@ -40,16 +40,9 @@ function vis(page: Page, selector: string) {
   return page.locator(`.page-slot:not([hidden]) ${selector}`)
 }
 
-/** 把设备路径填进串口设备框并点「打开连接」。 */
-async function connectSerial(page: Page, device: string) {
-  await vis(page, '.conn-device').fill(device)
-  await vis(page, '.conn-toggle').click()
-  await expect(vis(page, '.conn-state')).toContainText('已打开')
-}
-
 test.describe('文件选择对话框', () => {
   // 置灰语义（票 ui-availability/02）：操作区要连接开着才能动，所以给一块
-  // PTY 板子先连上——文件对话框是操作区的动作。
+  // PTY 调试机先连上——文件对话框是操作区的动作。
   test.use({ startup: { kind: 'send-receive-pty' } })
 
   test('文件选择对话框：列目录（list_dir 从家目录开始）、上级、进入目录的导航、取消', async ({
@@ -57,7 +50,7 @@ test.describe('文件选择对话框', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -95,7 +88,7 @@ test.describe('记录类型选择', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -116,7 +109,7 @@ test.describe('记录类型选择', () => {
       await expect(dialog.locator('.file-dialog-name')).toHaveValue('recv.log')
 
       // 挑好位置：记录开起来（勾保持勾着），核心按这个路径建了文件（追加打开
-      // 就建；没有板子，内容先空着）。
+      // 就建；没有调试机，内容先空着）。
       const target = join(dir, 'record-a.log')
       await dialog.locator('.file-dialog-name').fill(target)
       await dialog.locator('.file-dialog-ok').click()
@@ -136,7 +129,7 @@ test.describe('收发页记录流程', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -182,7 +175,7 @@ test.describe('终端页记录', () => {
   }) => {
     await withFiles({}, async (dir) => {
       const { page } = shell
-      // 等连接开起来、板子在说话（报时行每两秒一条）。
+      // 等连接开起来、调试机在说话（报时行每两秒一条）。
       await waitOpen(shell)
       await expect.poll(async () => rowsText(shell), { timeout: 20_000 }).toContain('报时')
 
@@ -225,7 +218,7 @@ test.describe('落盘内容', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -291,7 +284,7 @@ test.describe('暂停期间的记录', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -342,7 +335,7 @@ test.describe('路径保留', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -382,7 +375,7 @@ test.describe('刷新后的勾选框如实', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -424,7 +417,7 @@ test.describe('刷新后的勾选框如实', () => {
   test('刷新后勾选框如实：挂着数据源 → 勾着，发送照旧取文件字节', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -482,7 +475,7 @@ test.describe('发送文件数据源', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)

@@ -4,8 +4,8 @@
 //   临时端口；地址和令牌从实例发现文件读（DEBUG_PORT_INSTANCE_DIR 指临时目录），
 //   不靠进程打印的那行。
 // - 设置目录（XDG_CONFIG_HOME）也指临时目录：测试不碰真实的用户配置（spec 测试隔离）。
-// - 板子那一头用假板子充当（接缝 4）：--port 0 起在临时端口，地址从它的打印里读；
-//   串口场景用 PTY 回声板子。重启恢复的场景要连着起两回，起实例的抓手单独成函数。
+// - 调试机那一头用假调试机充当（接缝 4）：--port 0 起在临时端口，地址从它的打印里读；
+//   串口场景用 PTY 回声调试机。重启恢复的场景要连着起两回，起实例的抓手单独成函数。
 // - 导航地址带令牌 # 片段（ADR 0003）：从核心自己的地址进来，来源天然合法，
 //   不绕访问控制。
 
@@ -22,7 +22,7 @@ const FAKE_BOARD = join(REPO_ROOT, 'target', 'debug', 'examples', 'fake_board')
 
 const WAIT = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
-/** 场景要的启动页：不带页、带 --serial 启动页、带 --ssh 启动页（板子接假板子；
+/** 场景要的启动页：不带页、带 --serial 启动页、带 --ssh 启动页（调试机接假调试机；
  *  SSH 那格可选拒收密码，认证失败的场景用，默认来者不拒）、收发页（票 20 的场景用；
  *  serve 还没有按种类开启动页的参数，夹具经接口开一页）。 */
 export type Startup =
@@ -32,11 +32,11 @@ export type Startup =
   | { kind: 'send-receive' }
   | { kind: 'send-receive-pty' }
 
-/** PTY 回声板子：写到板子那头的字节原样回来，给收发页的串口场景充当真板子。 */
+/** PTY 回声调试机：写到调试机那头的字节原样回来，给收发页的串口场景充当真调试机。 */
 export interface PtyBoard {
   /** 串口设备路径（从端），页面连它。 */
   path: string
-  /** 拔掉板子：杀掉板子进程，核心那头的串口连接随之报错收场。 */
+  /** 拔掉调试机：杀掉调试机进程，核心那头的串口连接随之报错收场。 */
   unplug: () => void
 }
 
@@ -57,17 +57,17 @@ export interface ServeHandle {
   /** 实例进程的家目录：夹具造的小目录，不碰真用户的家（list_dir 等默认
    *  路径的场景据此断言，CI 家目录大小/内容不受控，照实列会慢或空）。 */
   home: string
-  /** 假板子的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
+  /** 假调试机的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
   ssh: { target: string; password: string } | null
-  /** 假板子的地址（ssh://root@host:port；serial 启动页没有板子，是 null）。 */
+  /** 假调试机的地址（ssh://root@host:port；serial 启动页没有调试机，是 null）。 */
   boardAddr: string | null
-  /** 挂断板子那一头（远端断开的场景用它）。 */
+  /** 挂断调试机那一头（远端断开的场景用它）。 */
   killBoard: () => void
   /** 实例的临时配置目录（设置文件在 debug-port/settings.json）。 */
   configDir: string
-  /** send-receive-pty 启动时的 PTY 回声板子。 */
+  /** send-receive-pty 启动时的 PTY 回声调试机。 */
   board?: PtyBoard
-  /** 收尾：先 TERM 后 KILL，假板子跟着一起收。 */
+  /** 收尾：先 TERM 后 KILL，假调试机跟着一起收。 */
   stop: () => Promise<void>
 }
 
@@ -80,7 +80,7 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
     RUST_LOG: 'warn',
     ...options.env,
   }
-  // 收尾先杀核心：它退了，假板子跟着没人管，一起收。
+  // 收尾先杀核心：它退了，假调试机跟着没人管，一起收。
   const procs: ChildProcess[] = []
   let fakeBoardProc: ChildProcess | null = null
   let boardAddr: string | null = null
@@ -88,7 +88,7 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
   const args = ['serve', '--listen', '127.0.0.1:0']
 
   if (options.startup.kind === 'ssh') {
-    // --say-every 让板子每两秒报一次时：外壳加入之前的字节流不回放，
+    // --say-every 让调试机每两秒报一次时：外壳加入之前的字节流不回放，
     // 晚到的外壳靠它和新键入看得到数据在流。--echo-keys/--demo-ansi 是
     // 票 21 场景要的回显与演示能力（键入路径的断言照样成立）。
     const boardArgs = ['--port', '0', '--say-every', '2', '--echo-keys', '--demo-ansi']
@@ -148,7 +148,7 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
     boardAddr,
     killBoard: () => {
       if (fakeBoardProc === null) {
-        throw new Error('这个启动页没有假板子可挂断')
+        throw new Error('这个启动页没有假调试机可挂断')
       }
       fakeBoardProc.kill('SIGKILL')
     },
@@ -167,15 +167,15 @@ export interface Shell {
   home: string
   /** 实例的带令牌地址（# 片段里是令牌）。 */
   url: string
-  /** 假板子的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
+  /** 假调试机的 SSH 地址和密码（--ssh 启动页才有）；界面经接口连它用。 */
   ssh: { target: string; password: string } | null
-  /** 假板子的地址（ssh://root@host:port；serial 启动页没有板子，是 null）。 */
+  /** 假调试机的地址（ssh://root@host:port；serial 启动页没有调试机，是 null）。 */
   boardAddr: string | null
-  /** 挂断板子那一头（远端断开的场景用它）。 */
+  /** 挂断调试机那一头（远端断开的场景用它）。 */
   killBoard: () => void
   /** 实例的临时配置目录（设置文件在 debug-port/settings.json）。 */
   configDir: string
-  /** send-receive-pty 启动时的 PTY 回声板子。 */
+  /** send-receive-pty 启动时的 PTY 回声调试机。 */
   board?: PtyBoard
 }
 
@@ -199,6 +199,12 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
         startup,
         env: { HOME: home },
       })
+      if (served.board !== undefined) {
+        // PTY 调试机要先让扫描看得见再开页面（票 sr-side-groups/02 的 PTY 夹具）：
+        // 设备的原生下拉（终端页与收发页同款）只能选清单里有的路径，
+        // routeWebSocket 要赶在页面建连接之前装。
+        await routeSerialScanWithBoard(page, served.board.path)
+      }
       await page.goto(served.url)
       await use({
         page,
@@ -269,9 +275,23 @@ export async function waitPageState(page: Page, pageRef: string, want: string): 
     .toBe(want)
 }
 
+/** 收发页连串口：在原生设备下拉里选调试机、点「打开连接」，等到状态药丸报
+ *  「已打开」（开连接是异步的）。限定可见页面槽——两页同挂时（没选中的隐藏）
+ *  不误中隐藏那份。原生下拉只能选清单里有的路径：PTY 调试机由
+ *  routeSerialScanWithBoard 补进扫描回答（票 sr-side-groups/02）。
+ *  三份场景（sr/record/reorder-ownership）各自手搓的同名版收拢到这里
+ *  （评审修复），按 record 版收最严：落定时药丸已报「已打开」——其余两份的
+ *  调用点本就紧跟同款断言或依赖已打开态，场景结局零变化。 */
+export async function connectSerial(page: Page, device: string): Promise<void> {
+  const vis = (selector: string) => page.locator(`.page-slot:not([hidden]) ${selector}`)
+  await vis(`.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
+  await vis('.conn-device').selectOption(device)
+  await vis('.conn-toggle').click()
+  await expect(vis('.conn-state')).toContainText('已打开')
+}
 
 /**
- * 起一块 PTY 回声板子（接缝 4 的替身）：python3 开一对伪终端，从端路径打印出来
+ * 起一块 PTY 回声调试机（接缝 4 的替身）：python3 开一对伪终端，从端路径打印出来
  * 当串口设备，写到主端的字节原样写回去。核心那头把从端设成原始模式
  * （serial 连接自己的事），字节两个方向都不走线路规程。
  */
@@ -306,11 +326,11 @@ async function startPtyBoard(procs: ChildProcess[]): Promise<PtyBoard> {
       }
     }
     if (board.exitCode !== null || board.signalCode !== null) {
-      throw new Error(`PTY 板子退出了（code=${board.exitCode}）：${printed}`)
+      throw new Error(`PTY 调试机退出了（code=${board.exitCode}）：${printed}`)
     }
     await WAIT(50)
   }
-  throw new Error(`PTY 板子 10 秒内没报出设备路径：${printed}`)
+  throw new Error(`PTY 调试机 10 秒内没报出设备路径：${printed}`)
 }
 
 /** 起一块假调试机（临时端口），把它的 ssh 地址和进程要回来。场景自己也能起：
@@ -339,11 +359,44 @@ export async function startFakeBoard(
       return { addr: match[1], proc: board }
     }
     if (board.exitCode !== null || board.signalCode !== null) {
-      throw new Error(`假板子退出了（code=${board.exitCode}, signal=${board.signalCode}）：${printed}`)
+      throw new Error(`假调试机退出了（code=${board.exitCode}, signal=${board.signalCode}）：${printed}`)
     }
     await WAIT(100)
   }
-  throw new Error(`假板子 10 秒内没报出地址：${printed}`)
+  throw new Error(`假调试机 10 秒内没报出地址：${printed}`)
+}
+
+/** 让扫描清单含 PTY 调试机（票 sr-side-groups/02）：serialport 在本机的回退扫描
+ *  （/sys/class/tty，无 libudev）够不到 openpty 的从端，设备的原生下拉没有这条
+ *  就选不了。装一条 WebSocket 路由（要赶在页面建连接之前），把 list_serial_ports
+ *  的回答补上调试机路径，其余消息双向原样转发——PTY 调试机在这里充当「扫得见的
+ *  串口设备」。 */
+async function routeSerialScanWithBoard(page: Page, boardPath: string): Promise<void> {
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((message) => {
+      server.send(typeof message === 'string' ? message : message.toString())
+    })
+    server.onMessage((message) => {
+      const text = typeof message === 'string' ? message : message.toString()
+      try {
+        const answer = JSON.parse(text) as {
+          result?: { ports?: Array<{ port: string; description: string | null }> }
+        }
+        const ports = answer.result?.ports
+        if (ports === undefined) {
+          ws.send(text)
+          return
+        }
+        if (!ports.some((info) => info.port === boardPath)) {
+          ports.push({ port: boardPath, description: null })
+        }
+        ws.send(JSON.stringify(answer))
+      } catch {
+        ws.send(text)
+      }
+    })
+  })
 }
 
 /** 从实例发现文件读地址和令牌（票 18：不靠进程打印的那行）。 */
@@ -371,7 +424,7 @@ async function readDiscovery(
   throw new Error(`实例发现文件 10 秒内没出现（${path}）：${stderrTail}`)
 }
 
-/** 收尾：先 TERM 后 KILL，别把实例和板子留给下一个场景。 */
+/** 收尾：先 TERM 后 KILL，别把实例和调试机留给下一个场景。 */
 async function stop(procs: ChildProcess[]): Promise<void> {
   for (const proc of procs) {
     proc.kill('SIGTERM')

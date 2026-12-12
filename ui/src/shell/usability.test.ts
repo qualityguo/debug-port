@@ -1,9 +1,9 @@
 // 可用性矩阵测试（票 ui-availability/01）：钉在唯一缝 usabilityOf 上，只测
 // 判定输出的状态 × 种类全组合矩阵，不测组件内部（先例照 pagePos 六口径）。
-// 口径：操作区只在已连接可用；连接参数区只在断开/连接中可编辑（connecting
-// 等同断开态）；互斥组按连接种类——串口参数只属 serial、远程主机组属
-// tcp_client 与 udp（UDP 远程历史随远程主机组）、监听地址组只属 tcp_server；
-// 字符集、换行、HEX/ASCII 这类全种类选项恒可用。
+// 口径：操作区只在已连接可用；连接参数区只在断开可编辑（connecting 置灰——票
+// sr-side-groups/03 追认照 spec 原文）；互斥组按连接种类——串口参数只属 serial、
+// 远程主机组属 tcp_client 与 udp（UDP 远程历史随远程主机组）、监听地址组只属
+// tcp_server；字符集、换行、HEX/ASCII 这类全种类选项恒可用。
 import { describe, expect, it } from 'vitest'
 import { usabilityOf } from './usability'
 
@@ -18,10 +18,10 @@ describe('usabilityOf 状态 × 种类矩阵', () => {
     }
   })
 
-  it('连接参数区只在 closed / connecting 可编辑，open 置灰', () => {
+  it('连接参数区只在 closed 可编辑，connecting / open 置灰（票 sr-side-groups/03 追认）', () => {
     for (const connType of CONN_TYPES) {
       expect(usabilityOf('closed', connType).params).toBe(true)
-      expect(usabilityOf('connecting', connType).params).toBe(true)
+      expect(usabilityOf('connecting', connType).params).toBe(false)
       expect(usabilityOf('open', connType).params).toBe(false)
     }
   })
@@ -48,8 +48,12 @@ describe('usabilityOf 状态 × 种类矩阵', () => {
     }
   })
 
-  it('互斥组跟着连接状态收口：连接后参数区各互斥组一并置灰', () => {
-    // 互斥组是连接参数区的子区：参数区置灰（open）时子区没有单独亮着的道理。
+  it('互斥组跟着参数区收口：连接中与连接后各互斥组一并置灰', () => {
+    // 互斥组是连接参数区的子区：参数区置灰（connecting/open）时子区没有单独亮着的道理。
+    expect(usabilityOf('connecting', 'serial')).toMatchObject({
+      params: false,
+      serialParams: false,
+    })
     expect(usabilityOf('open', 'serial')).toMatchObject({
       params: false,
       serialParams: false,

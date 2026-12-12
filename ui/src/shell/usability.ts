@@ -13,7 +13,9 @@ export type ConnType = 'serial' | 'tcp_client' | 'tcp_server' | 'udp' | 'ssh'
 export interface Usability {
   /** 操作区：发送框、发送六项、文件数据源、循环发送、记录、清零。只在已连接可用。 */
   readonly actions: boolean
-  /** 连接参数区整体（页面种类连接选择等）与终端页串口/SSH 表单：只在断开/连接中可编辑。 */
+  /** 连接参数区整体（页面种类连接选择等）与终端页串口/SSH 表单：只在断开可编辑
+   *  （connecting 置灰——票 sr-side-groups/03 追认，照 spec「连接中的形态照终端页
+   *  （表单态、参数置灰）」原文；终端页 connecting 走摘要分支不渲染表单，视觉零变化）。 */
   readonly params: boolean
   /** 串口参数组：只属 serial。连接参数区的互斥子区，跟着 params 收口。 */
   readonly serialParams: boolean
@@ -26,15 +28,17 @@ export interface Usability {
 // 不变量：全种类选项（字符集、自动换行、HEX/ASCII 等）恒可用，不随连接状态
 // 与种类变化——矩阵里没有它们的行，组件也不为它们挂 disabled。
 
-/** 连接状态 × 连接种类 → 各控件组可用性。connecting 等同断开态（过渡态不半可用）。 */
+/** 连接状态 × 连接种类 → 各控件组可用性。操作区只认已连接（过渡态不半可用）；
+ *  参数区只在断开可编辑——connecting 置灰（票 sr-side-groups/03 追认照 spec 原文），
+ *  不再等同断开态。 */
 export function usabilityOf(state: PageState, connType: ConnType): Usability {
   const connected = state === 'open'
-  const params = !connected
+  const closed = state === 'closed'
   return {
     actions: connected,
-    params,
-    serialParams: params && connType === 'serial',
-    remoteHost: params && (connType === 'tcp_client' || connType === 'udp'),
-    listenAddr: params && connType === 'tcp_server',
+    params: closed,
+    serialParams: closed && connType === 'serial',
+    remoteHost: closed && (connType === 'tcp_client' || connType === 'udp'),
+    listenAddr: closed && connType === 'tcp_server',
   }
 }

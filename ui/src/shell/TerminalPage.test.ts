@@ -1,6 +1,7 @@
 // 终端页的可用性接线（票 ui-availability/03）：置灰消费 usabilityOf 的判定——
-// 断开/连接中「记录」开关真 disabled、串口/SSH 表单可编辑（配置连接的路不挡）；
-// 已连接反过来（表单置灰、记录可用）。在这里只看首帧渲染的 disabled 属性
+// 断开/连接中「记录」开关真 disabled、串口/SSH 表单只在断开可编辑（connecting
+// 的 params 置灰视觉不可见——表单走摘要分支不渲染，票 sr-side-groups/03 追认）；
+// 已连接反过来（表单收起、记录可用）。在这里只看首帧渲染的 disabled 属性
 // （判定本身的矩阵归 usability.test.ts），交互归 e2e terminal.spec。环境是
 // node（vite.config.ts），用 react-dom/server 的 renderToString 只看首帧。
 import { readFileSync } from 'node:fs'

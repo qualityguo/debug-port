@@ -399,8 +399,9 @@ export function TerminalPage({ page, token, active, notify }: Props) {
 
   // 可用性（票 ui-availability/03）：判定收口在 usabilityOf（票 01 的纯函数模块），
   // 页面只消费判定结果挂 disabled——不在组件里手写条件。记录开关只在已连接可用
-  // （actions）；串口/SSH 表单只在断开/连接中可编辑（params：配置连接的路不挡，
-  // connecting 不是半可用态）。断开遮罩、未连接药丸、右键交互全禁（票
+  // （actions）；串口/SSH 表单只在断开可编辑（params：connecting 置灰是
+  // sr-side-groups/03 的追认照 spec 原文——本页 connecting 走摘要分支不渲染
+  // 表单，这层置灰视觉不可见）。断开遮罩、未连接药丸、右键交互全禁（票
   // ui-polish/04 的成果）照旧，走的还是上面的 closed。
   const usability = usabilityOf(info.state, mode)
 

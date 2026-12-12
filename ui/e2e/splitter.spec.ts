@@ -131,22 +131,23 @@ test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，
         const after = await sendTextHeight(page)
         expect(after).toBeGreaterThan(before)
 
-        // 窗格和输入域一致：textarea + 设置行 + 间距 + 卡片衬垫 ≈ 发送区总高
-        // （看得见的对齐；卡片衬垫是票 sr-relayout/01 起的分层底）。
+        // 窗格和输入行一致：顶行 + 发送框行（发送框与发送按钮同行，票
+        // sr-side-groups/01）+ 间距 + 卡片衬垫 ≈ 发送区总高（看得见的对齐；
+        // 卡片衬垫是票 sr-relayout/01 起的分层底）。
         const disagreement = await page.evaluate(() => {
           const slot = '.page-slot:not([hidden])'
           const area = document.querySelector(`${slot} .send-area`)
-          const text = document.querySelector(`${slot} .send-text`)
-          const row = document.querySelector(`${slot} .send-area .options-row`)
-          if (area === null || text === null || row === null) return Number.NaN
+          const head = document.querySelector(`${slot} .send-area .options-row`)
+          const row = document.querySelector(`${slot} .send-area .send-row`)
+          if (area === null || head === null || row === null) return Number.NaN
           const areaBox = area.getBoundingClientRect()
-          const textBox = text.getBoundingClientRect()
+          const headBox = head.getBoundingClientRect()
           const rowBox = row.getBoundingClientRect()
           const style = getComputedStyle(area)
           const gap = parseFloat(style.rowGap)
           const pad =
             parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
-          return Math.abs(rowBox.height + gap + textBox.height + pad - areaBox.height)
+          return Math.abs(headBox.height + gap + rowBox.height + pad - areaBox.height)
         })
         expect(disagreement).toBeLessThan(2)
       } finally {
