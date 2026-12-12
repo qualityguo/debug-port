@@ -670,20 +670,28 @@
   }
 }
 
-.tab-menu button {
+/* 菜单项一条（ui-restyle-b §4.12）：加号菜单/终端菜单/右键菜单三处同一套
+   项样式，原三份拷贝收成一条分组选择器；项 24px 高 + 4px 圆角——高度原靠
+   padding + 行高撑到约 27，内衬 0 10px 原左右 19.2 / 14.4 / 12.8。 */
+.tab-menu button,
+.term-menu > button,
+.context-menu button {
   appearance: none;
   border: none;
   background: none;
   color: var(--text);
-  /* 项 24px 高 + 4px 圆角（ui-restyle-b §4.12）：高度原靠 padding + 行高
-     撑到约 27，内衬 0 10px 原左右 19.2。 */
   height: 24px;
   padding: 0 10px;
   border-radius: 4px;
   font-size: 0.8125rem;
   text-align: left;
-  white-space: nowrap;
   cursor: pointer;
+}
+
+/* 三份对比后的唯一差异声明归位本菜单：文字不折行——壳收缩时宁可超宽
+   不竖排，与上面 width: max-content 双保险。 */
+.tab-menu button {
+  white-space: nowrap;
 }
 
 .tab-menu button:hover {
@@ -1127,19 +1135,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   box-shadow: var(--shadow);
 }
 
-.term-menu > button {
-  appearance: none;
-  border: none;
-  background: none;
-  color: var(--text);
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 4px;
-  font-size: 0.8125rem;
-  text-align: left;
-  cursor: pointer;
-}
-
+/* 项样式归上面三菜单共用的分组选择器（ui-restyle-b §4.12）。 */
 .term-menu > button:hover {
   background: var(--accent);
   color: var(--accent-text);
@@ -1637,8 +1633,9 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 /* 「清零」从次按钮降成文字档（ui-restyle-b §4.5）：卡头里不需要一个描边
-   按钮去和标题抢（类名换 btn-ghost 的那处 JSX 归空态那张票，这里先把
-   档位的 CSS 备好）。 */
+   按钮去和标题抢（连带的那处 JSX 与本条同批落地：类名 clear-counters
+   btn-secondary → clear-counters btn-ghost；.clear-counters 选择器不变，
+   e2e 不受影响）。 */
 .sr-card-head .btn-ghost {
   height: 20px;
   padding: 0 6px;
@@ -1893,19 +1890,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   box-shadow: var(--shadow);
 }
 
-.context-menu button {
-  appearance: none;
-  border: none;
-  background: none;
-  color: var(--text);
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 4px;
-  font-size: 0.8125rem;
-  text-align: left;
-  cursor: pointer;
-}
-
+/* 项样式归上面三菜单共用的分组选择器（ui-restyle-b §4.12）。 */
 .context-menu button:hover {
   background: var(--hover);
 }
