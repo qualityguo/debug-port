@@ -33,3 +33,4 @@ npx playwright test e2e/ai-toggle.spec.ts e2e/record.spec.ts
 - 已完成并合入集成分支 ui-restyle-b（`dd25250`，零 JSX、零断言改动）。深色焦点环取证：sr-conn select 聚焦 computed outline `1px solid rgb(17,119,187)`＝`--accent-line`≠`--accent`；弹层尺寸实测对照 §4.12 表逐项核对（菜单/文件对话框/记录类型精确对上；审批框高差 29px＝样例无意图行）。
 - 备案一处规格内部小出入：§4.12 尺寸表注「记录类型 `min-width: 18rem` 兜底」，但最终 CSS 块不含这条 min-width——照抄纪律未添加，留设计侧定夺。
 - 审查修复 `1d1a71d` 把三份菜单项度量拷贝合并回 §4.12 原形的一条分组规则（唯一差异声明 `white-space: nowrap` 留在 tab-menu 单独一条并注明缘由）。
+- 后续指示（2026-12-12）：`.record-kind-dialog` 补 `min-width: 18rem`——§4.12 表注的兜底此前漏在最终 CSS 块外，现按表落地，设计文档 CSS 块同步。

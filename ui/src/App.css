@@ -2035,6 +2035,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 18rem;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 8px;

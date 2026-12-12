@@ -10,3 +10,7 @@ ui/playwright-report/
 ui/preview-export/
 # 工作助手（workbuddy）的本地记忆日志：个人工具现场，不入库。
 .workbuddy/
+# 方案 B 的 dev-only 参考预览（设计规格附录 C 的本地跑法，人定不入库）。
+ui/b-preview.html
+ui/src/bPreview.css
+ui/src/bPreview.tsx

@@ -1038,6 +1038,7 @@ JSX（`SendReceivePage.tsx`，`<textarea className="receive-text" …/>` 之后�
 .record-kind-dialog {
   gap: 8px;                          /* 原 0.5rem */
   padding: 12px;                     /* 原 0.8rem */
+  min-width: 18rem;                  /* 表注的兜底：内容再短弹窗也不缩成药丸 */
 }
 .record-kind-row { gap: 8px; }                   /* 原 0.5rem */
 .record-kind-row button {
