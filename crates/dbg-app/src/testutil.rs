@@ -6,9 +6,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// 给一条测试一个自己的实例发现目录：不碰真实的用户目录，并行测试也不抢同一个槽位。
 /// 每次调用一个新目录：测试失败时不关实例，槽位不释放，共用一个目录会互相占满。
 /// 前缀只让人读路径时知道这份目录是谁的。
+///
+/// 唯一性靠「进程内原子计数器 + pid + 时间戳」：计数器保证同一进程内绝不重名
+/// （时间戳在时钟粒度粗的 CI 容器里可能毫秒级相同，同进程的 pid 又都一样——
+/// 曾经撞出过两个夹具争同一个发现文件的竞态，票 send-window-testability 期间
+/// 的 CI 失败实录）。跨进程由 pid 区分。
 pub fn instance_dir(prefix: &str) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "debug-port-{prefix}-{}-{}",
+        "debug-port-{prefix}-{}-{seq}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

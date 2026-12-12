@@ -21,3 +21,4 @@
 - `send`/`recv` 的「核心没了/业务错」两条手写出口收成 `call_typed`；顺带修掉一处：成功回答没带结果时原来 `expect` panic，现在按 `Reason` 冒错（MCP 服务不该因病理回答挂死）。
 - 「窗口到点续问接着等、裁决后返回」的行为由 wire 层集成测试（`tests/approval_gate.rs`）慢跑兜底，原样保留当回归网；纯决策层用例钉竞态形状。
 - 立票背景：架构评审候选 1（审批门编排抽离，ADR 0007）拷问时定下「外壳半边另开一票」。核心半边见 `dbg-app/src/approval_gate.rs` 与 ADR 0007。
+- 2026-12-12：CI 失败实录（run 48815333050，`allow_class_exempts_until_cleared`）与本票同域——`testutil::instance_dir` 的唯一性靠 pid+纳秒时间戳，同进程 pid 相同，CI 容器时钟粒度粗时两个并行夹具拿到同一目录，`discovery::claim` 的 `create_new` 撞 `os error 17`。已在 `instance_dir` 里加进程内原子计数器修掉（唯一性不再依赖时钟分辨率），本地复跑全绿后重推 CI 验证。
