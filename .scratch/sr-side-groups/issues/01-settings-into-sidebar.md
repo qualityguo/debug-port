@@ -1,7 +1,7 @@
 # 票 01：接收/发送设置搬进左栏（三组骨架 + 发送框行按钮 + 顶行瘦身）
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by:
 
 ## 内容
@@ -56,3 +56,5 @@ Blocked by:
 - 发送按钮与发送框同行同高（量测 sameHeight=true、按钮 96px 钉行最右），拖分隔条时高度跟随。
 - TCP Server 客户端栏 / UDP 远程主机栏挂数据发送顶行右端；串口/TCP Client 模式顶行右端无模式控件。
 - 矮窗口整栏滚动（480px 视口量测 scrolls=true）；深浅两主题下左栏观感（侧栏控件原生外观，与连接组一致）。
+
+**合并落点**：已 `--no-ff` 并入 sr-side-groups（合并提交 `0c19970`，分支顶端 `7a5a9a0`）；合并后回归 tsc + vitest 全绿（28 文件 235 用例，含 themeCss.test.ts）。
