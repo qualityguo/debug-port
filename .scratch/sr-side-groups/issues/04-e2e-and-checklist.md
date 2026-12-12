@@ -62,3 +62,11 @@ Blocked by: 01, 02, 03
 未动（已登记/待人拍板）：「PTY 板子」用词（GLOSSARY 豁免待人拍板）、themeCss 钉底用例标题「打开/关闭」陈旧措辞（本票前文已自记）、其余全部已登记偏离。
 
 **回归（全绿）**：vitest 全量 28 文件 236 用例（含 `themeCss.test.ts`）、tsc、eslint 干净；e2e 受影响三份全量 40 条全过（sr 22 + record 11 + reorder-ownership 7，1.5 分钟）；按 justfile 次序 ui-build → cargo build → fake_board 构建，新 worktree 保险 `touch build.rs` 重嵌产物。
+
+### 2026-12-12（追认落地：「板子」→「调试机」）
+
+维护者拍板（2026-12-12）：上文「未动（已登记/待人拍板）」里的「PTY 板子」用词条目就此落定——按 GLOSSARY 用语改，不豁免。范围收在本分支改动集（ac3762d..HEAD 文件集）内的中文注释/文案：`ui/e2e/harness.ts`（28 处，评审点名的「PTY 板子」注释在内）、`ui/e2e/sr.spec.ts`（18 处）、`ui/e2e/record.spec.ts`（12 处）、`ui/e2e/reorder-ownership.spec.ts`（1 处）、`ui/src/preview.tsx`（界面文案「确认板子温度」）、`docs/人工核对清单.md`（「真板子日志」）。复合词随同一口径：假板子→假调试机、PTY 板子→PTY 调试机、PTY 回声板子→PTY 回声调试机、真板子→真调试机。
+
+口径（记档）：**英文标识符不改**——`startPtyBoard`/`routeSerialScanWithBoard`/`fake_board`/`FAKE_BOARD`/`board`/`boardAddr` 等跟随既有惯例，GLOSSARY 管中文人话，不管标识符。范围外不动：main 上既有而本分支未碰的文件（intent.spec/terminal.spec/tab-shell.spec、Rust 测试等）留待各自顺手票；两张已关票（本票与票 02）正文里的「PTY 板子」是历史记录（GLOSSARY 明言「已关的票等历史文件里写的『板子』就是它」），不改写。
+
+同批落地的另一项追认（connecting 参数置灰照 spec 原文，落进 usabilityOf 矩阵）详见票 03 Comments。其 e2e 影响面已做文本核对：`sr.spec.ts`/`terminal.spec.ts` 均无钉「connecting 参数可编辑」的断言文本，零改动。e2e 按维护者指示未跑（改动面小，单测全绿足够）。测试：tsc、eslint 干净，vitest 全量 28 文件 236 用例全绿（含 `themeCss.test.ts`）。

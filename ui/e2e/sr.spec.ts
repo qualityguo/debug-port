@@ -213,7 +213,7 @@ test.describe('串口扫描：启动时先扫一遍，随后定时轮询喂原�
   })
 })
 
-test.describe('连接三态显示与板子拔出', () => {
+test.describe('连接三态显示与调试机拔出', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
   test('连接三态显示：已关闭/连接中/已打开与原因；串口拔出、远端断开时自动回已关闭并提示', async ({
@@ -223,7 +223,7 @@ test.describe('连接三态显示与板子拔出', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await expect(page.locator('.conn-state')).toContainText('已关闭')
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
 
     // 连上：三态走到已打开，提示报告目标；连接组折叠成摘要（票 sr-side-groups/03，
@@ -234,7 +234,7 @@ test.describe('连接三态显示与板子拔出', () => {
     await expect(page.locator('.term-summary')).toContainText(`串口 · ${board.path}`)
     await expect(page.locator('.conn-toggle')).toHaveText('修改（先断开）')
 
-    // 拔出板子：连接自动回已关闭，摘要展开回表单，原因可见、状态栏有提示。
+    // 拔出调试机：连接自动回已关闭，摘要展开回表单，原因可见、状态栏有提示。
     board.unplug()
     await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 15_000 })
     await expect(page.locator('.term-summary')).toHaveCount(0)
@@ -321,7 +321,7 @@ test.describe('接收区六项', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -352,7 +352,7 @@ test.describe('接收区六项', () => {
     await page.locator('.record-kind-cancel').click()
     await expect(page.locator('.opt-record')).not.toBeChecked()
 
-    // 暂停显示：显示与计数停住；取消后恢复（板子持续说话的替身见 D6 场景，
+    // 暂停显示：显示与计数停住；取消后恢复（调试机持续说话的替身见 D6 场景，
     // 这里用一发暂停后的回显缺失来钉 RX 半边：暂停期间的 RX 不上屏）。
     await page.locator('.send-text').fill('before-pause')
     await page.locator('.send-button').click()
@@ -371,7 +371,7 @@ test.describe('接收区六项', () => {
     // 评审 B：暂停对 TX 也是全停——TX 计数与回显都不动（字节照常出去）。
     expect(await page.locator('.rx-count').innerText()).toBe(frozenRx)
     expect(await page.locator('.tx-count').innerText()).toBe(frozenTx)
-    // 取消恢复：暂停期间板子回的话不会补上来，新的一帧才上屏。
+    // 取消恢复：暂停期间调试机回的话不会补上来，新的一帧才上屏。
     await page.locator('.opt-paused').uncheck()
     await page.locator('.send-text').fill('after-pause')
     await page.locator('.send-button').click()
@@ -430,7 +430,7 @@ test.describe('卡片顶行（票 sr-relayout/03）', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     // 自动换行默认勾选（界面初始 state 落，页面起来同步给核心）。
@@ -494,7 +494,7 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
   }) => {
     const { page, board, url } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -593,7 +593,7 @@ test.describe('字符集', () => {
   test('字符集：接收区和发送区各自 GBK/UTF8；切换后已有内容保持原样', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -630,7 +630,7 @@ test.describe('发送区六项', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -702,7 +702,7 @@ test.describe('循环发送', () => {
   test('循环发送（周期非法回 3000、断开置灰点击无效果、连接断开自停）', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -760,7 +760,7 @@ test.describe('发送操作', () => {
   test('发送操作：未连接按钮禁用、Ctrl+Enter 只作用当前页、空内容提示不崩溃', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await expect(vis(page, '.send-button')).toBeDisabled()
@@ -805,7 +805,7 @@ test.describe('计数', () => {
   test('计数：RX/TX 字节数显示、一键清零', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await expect(page.locator('.rx-count')).toHaveText('0')
@@ -833,7 +833,7 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -900,7 +900,7 @@ test.describe('右键菜单', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
@@ -950,7 +950,7 @@ test.describe('各项记忆', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -1041,7 +1041,7 @@ test.describe('连接组锁高（票 sr-side-groups/02）', () => {
   test('切类型、连接与断开：连接组高度不变，状态药丸与主按钮钉组底不漂', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -1092,7 +1092,7 @@ test.describe('人机共享屏幕（票 17 留给 M4 的一条）', () => {
   }) => {
     const { page, board } = shell
     if (board === undefined) {
-      throw new Error('夹具没给出 PTY 板子')
+      throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)

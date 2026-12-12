@@ -40,3 +40,11 @@ Blocked by: 02
 ### 2026-12-12（review 补记：connecting 形态与终端页的出入）
 
 双轴评审发现：票面「连接中（connecting）照终端页：表单态、参数置灰」的前提不成立——终端页的 connecting 实际走摘要分支（`TerminalPage.tsx` 的 `closed ? 表单 : term-summary`，`closed = info.state === 'closed'`，connecting 不在其内，看到的是摘要不是表单）。本票落地的是收发页 `page.state === 'open' ? 摘要 : 表单`——connecting 保持表单态、参数照 usabilityOf 现行矩阵可编辑、置灰落在主按钮（文案「连接中」）。即 connecting 一态两页形态不同（终端页摘要、收发页表单），这层出入此前未登记，现补记，待人追认——追认可选：接受现状（connecting 只是瞬态，spec story 23 置灰语义照旧），或另开票把收发页的 connecting 也折叠成摘要。
+
+### 2026-12-12（追认落地：connecting 参数置灰，照 spec 原文）
+
+维护者拍板（2026-12-12）：上文 review 补记的两个选项都不取——「参数置灰」确指真 disabled，照 spec 原文「连接中的形态照终端页（表单态、参数置灰）」落地：connecting 保持表单态（不折叠），连接表单参数置灰。
+
+落法照可用性架构（票 ui-availability/01 的「判定收口在 usabilityOf，页面不手写条件」）：`ui/src/shell/usability.ts` 矩阵改为 params 组（`params`/`serialParams`/`remoteHost`/`listenAddr`）只在 `closed` 可编辑、connecting 置灰，页面零改动（disabled 接线原样消费判定）。主按钮「连接中」disabled 照本票现状保留。矩阵终端页共用：终端页 connecting 走摘要分支不渲染表单，视觉零变化，同步的只有注释（`TerminalPage.tsx`「connecting 不是半可用态」条改为「connecting 置灰视觉不可见——表单走摘要分支不渲染」）与断言——`usability.test.ts`（连接参数区用例翻转、互斥组收口补 connecting 断言）、`SendReceivePage.test.ts`（connecting 块从「serial-baud 可编辑」翻成类型/设备/波特率全真 disabled，头注释同步）、`TerminalPage.test.ts`（头注释同步）。
+
+e2e 影响面（文本核对，未改）：`sr.spec.ts` 参数区 `toBeEnabled` 断言全在已关闭/断开语境，`terminal.spec.ts` 无 connecting 断言——两份都没有钉「connecting 参数可编辑」的用例（串口/TCP Server/UDP 同步建立、TCP Client 握手瞬态钉不住，置灰矩阵用例本就只断言 closed/open 两态）；「连接中主按钮置灰」（sr.spec 记忆用例）照旧成立。e2e 按维护者指示未跑（改动面小，单测全绿足够）。测试：tsc、eslint 干净，vitest 全量 28 文件 236 用例全绿（含 `themeCss.test.ts`）。

@@ -988,7 +988,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             状态药丸与主按钮仍在组底 footer——钉底位置不动（票 02 的锁高照旧），
             摘要只是把表单换成目标行。摘要复用终端页的 .term-summary/
             .term-summary-target（同类名同皮肤，主题 var() 全走既有变量）。
-            连接中照票 03 保持表单态（不折叠），主按钮置灰——「关闭连接」直关
+            连接中照 spec 原文保持表单态、参数置灰（票 03 追认，落进
+            usabilityOf 矩阵），主按钮置灰——「关闭连接」直关
             随折叠退场，关闭只走「修改（先断开）」的 connect open:false 同一条
             路。e2e 的缝（.conn-type、.conn-device、.conn-state、.conn-toggle、
             data-conn-form）原样保留。 */}

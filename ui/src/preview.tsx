@@ -90,7 +90,7 @@ const TerminalPage = () => (
             <code>dmesg | tail -n 50</code>
           </li>
           <li>
-            <span className="ai-intent-what">确认板子温度</span>
+            <span className="ai-intent-what">确认调试机温度</span>
             <code>cat /sys/class/thermal/thermal_zone0/temp</code>
           </li>
         </ul>
