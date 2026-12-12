@@ -1534,6 +1534,40 @@
   resize: none;
 }
 
+/* 日志空态（票 ui-restyle-b/03，照方案 §4.9）：终端页有 EMPTY_HINT 的先例，
+   收发页补一个同语言、不同类的空态（避免和 .terminal-empty 的遮罩逻辑纠缠）。
+   inset 让开 34px 卡头；pointer-events: none 是必须的——空态浮在接收框上，
+   不能挡它的右键菜单。绝对定位的锚是 .receive-area 的 position: relative
+   （方案 §4.5 落地时带上）。 */
+.sr-empty {
+  position: absolute;
+  inset: 44px 10px 12px; /* 让开 34px 卡头 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none; /* 不挡 textarea 的右键菜单 */
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+/* 一个虚线小方块：暗示「这里将来会有内容」。 */
+.sr-empty::before {
+  content: '';
+  width: 22px;
+  height: 22px;
+  margin-bottom: 2px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+}
+
+.sr-empty strong {
+  color: var(--text);
+  font-weight: 500;
+  font-size: 0.85rem;
+}
+
 .counters {
   margin-left: auto;
   color: var(--text-muted);
