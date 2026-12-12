@@ -117,7 +117,7 @@ const SendReceivePage = () => (
     <aside className="sr-side">
       <section className="sr-conn" aria-label="连接区">
         <div className="sr-group-title">连接</div>
-        <label className="sr-row">
+        <label className="term-row">
           <span>类型</span>
           <select className="conn-type" defaultValue="serial">
             <option value="serial">串口</option>
@@ -125,27 +125,27 @@ const SendReceivePage = () => (
           </select>
         </label>
         <div className="conn-form" data-conn-form="serial">
-          <label className="sr-row">
+          <label className="term-row">
             <span>设备</span>
             <select className="conn-device" defaultValue="/dev/ttyUSB0">
               <option>/dev/ttyUSB0</option>
               <option>/dev/ttyACM0</option>
             </select>
           </label>
-          <label className="sr-row">
+          <label className="term-row">
             <span>波特率</span>
             <select className="serial-baud" defaultValue="115200">
               <option>9600</option>
               <option>115200</option>
             </select>
           </label>
-          <label className="sr-row">
+          <label className="term-row">
             <span>数据位</span>
             <select className="serial-data-bits" defaultValue="8">
               <option>8</option>
             </select>
           </label>
-          <label className="sr-row">
+          <label className="term-row">
             <span>校验位</span>
             <select className="serial-parity" defaultValue="none">
               <option value="none">无</option>

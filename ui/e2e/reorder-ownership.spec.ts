@@ -24,7 +24,7 @@
 import net from 'node:net'
 import type { ChildProcess } from 'node:child_process'
 import { expect, type Page } from '@playwright/test'
-import { callMethod, startFakeBoard, test, waitPageState, type Shell } from './harness'
+import { callMethod, connectSerial, startFakeBoard, test, waitPageState, type Shell } from './harness'
 
 /** 标题恰好是这几个字的标签（tab-shell 同款）：标签块里还有个 ×，整块文本不是纯标题。 */
 const tabOf = (page: Page, title: string) =>
@@ -96,13 +96,8 @@ async function typeLine(page: Page, text: string): Promise<void> {
   await page.keyboard.press('Enter')
 }
 
-/** 收发页连串口（PTY 回声调试机的从端；原生下拉选夹具路由补进扫描清单的板子）
- *  与连 TCP 回声服务、发一条、等回声落地。 */
-async function connectSerial(page: Page, device: string): Promise<void> {
-  await vis(page, `.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
-  await vis(page, '.conn-device').selectOption(device)
-  await vis(page, '.conn-toggle').click()
-}
+/** 收发页连 TCP 回声服务、发一条、等回声落地（连串口走夹具的 connectSerial：
+ *  PTY 回声调试机的从端，原生下拉选夹具路由补进扫描清单的板子）。 */
 async function connectTcpClient(page: Page, host: string, port: string): Promise<void> {
   await vis(page, '.conn-type').selectOption('tcp-client')
   await vis(page, '.conn-host').fill(host)

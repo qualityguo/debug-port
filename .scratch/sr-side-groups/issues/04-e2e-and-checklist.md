@@ -47,3 +47,18 @@ Blocked by: 01, 02, 03
 ### 2026-12-12（合并落点）
 
 已 `--no-ff` 合入集成分支 `sr-side-groups`：合并提交 5177262，票分支顶端 6fbfaa7。合并后回归 `just ui-typecheck ui-test` 全绿（28 文件 236 用例，含 `themeCss.test.ts`）。
+
+### review 修复（分支 review-fix）
+
+双轴评审的六条收尾修复（分支 review-fix，基于集成分支顶端 f4a9972；Status 保持 resolved，记录在此）：
+
+1. **harness 排版**：`ui/e2e/harness.ts` 的 `readDiscovery` 签名行与首语句被挤到同一行（票 02 提交带入），恢复常规换行。
+2. **票号补引**：harness.ts 本分支新增的两处注释（shell 夹具里装路由的行注、`routeSerialScanWithBoard` 的文档注释）补上「票 sr-side-groups/02」，照文件既有注释惯例。
+3. **portOptions 对齐终端页**：`SendReceivePage.tsx` 设备 `<option>` 渲染删掉 `description === ''` 的多出分叉（终端页只认 `null`），与 `TerminalPage.tsx`（628-674 行）逐字段一致——spec story 4 要求「逐字段一样」，以终端页形态为准。**顺手票素材（本票不抽）**：两页的 portOptions 计算与设备下拉渲染逐字同体，值得抽共享渲染——spec「不抽新纯函数」的约束在，留给后续顺手票。
+4. **`.sr-row`/`.term-row` 复用统一——选 (a)：收发页 JSX 直接复用终端页类名，删 `.sr-row`**。理由：spec story 61 本就写收发页行式是「终端页 term-row 同款」，复用类名让「一样」从维护承诺变成结构事实；票 03 已有 `.term-summary` 复用的先例；`.sr-row` 不在 spec 点名的钩子清单里（`conn-type`/`conn-state`/`conn-toggle`/`opt-*`），e2e 也没有 `.sr-row` 断言——钩子全数保留，3.2em 不变量原样（themeCss 改钉 `.term-row`，不变量本身一字未动，用例标题未动）。落点：`SendReceivePage.tsx`（11 处）、`preview.tsx`（5 处）、`App.css`（删三条逐字同体规则与两处注释同步）、`SendReceivePage.test.ts`（行式结构断言与注释改 term-row）、`themeCss.test.ts`、`docs/人工核对清单.md`（两处落点引用）。
+5. **connectSerial 上提**：`sr.spec.ts`/`record.spec.ts`/`reorder-ownership.spec.ts` 三份同名自备 helper 收拢进 `ui/e2e/harness.ts`（照既有 helper 的导出风格，JSDoc 记出处），三处改 import。按 record 版收最严（多等一步状态药丸报「已打开」）：其余两份的调用点本就紧跟同款断言或依赖已打开态，场景结局零变化；reorder-ownership 里与连 TCP 共用的一段注释随之归位。
+6. **票 03 补登记**：评审发现票 03 的前提「connecting 照终端页（表单态）」不成立——终端页 connecting 实际走摘要分支（`closed ? 表单 : term-summary`）；收发页落法是 connecting 保持表单态、置灰落主按钮。这层出入已补进票 03 Comments（「review 补记」节），待人追认（接受现状，或另开票把 connecting 也折叠成摘要）。
+
+未动（已登记/待人拍板）：「PTY 板子」用词（GLOSSARY 豁免待人拍板）、themeCss 钉底用例标题「打开/关闭」陈旧措辞（本票前文已自记）、其余全部已登记偏离。
+
+**回归（全绿）**：vitest 全量 28 文件 236 用例（含 `themeCss.test.ts`）、tsc、eslint 干净；e2e 受影响三份全量 40 条全过（sr 22 + record 11 + reorder-ownership 7，1.5 分钟）；按 justfile 次序 ui-build → cargo build → fake_board 构建，新 worktree 保险 `touch build.rs` 重嵌产物。

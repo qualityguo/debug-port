@@ -168,8 +168,9 @@ describe('收发页连接栏（票 sr-side-groups/02）', () => {
   })
 
   it('参数表单行式（标签在左 3.2em、控件占满余宽，终端页 term-row 同构）', () => {
+    // 收发页的行直接复用 .term-row（评审修复删了 .sr-row），这条不变量两页共守。
     expect(ruleBody('App.css', '.conn-form')).toMatch(/flex-direction\s*:\s*column/)
-    expect(ruleBody('App.css', '.sr-row > span')).toMatch(/width\s*:\s*3\.2em/)
-    expect(readSrc('App.css')).toMatch(/\.sr-row > select,\s*\.sr-row > input\s*\{[^}]*flex\s*:\s*1/)
+    expect(ruleBody('App.css', '.term-row > span')).toMatch(/width\s*:\s*3\.2em/)
+    expect(readSrc('App.css')).toMatch(/\.term-row > select,\s*\.term-row > input\s*\{[^}]*flex\s*:\s*1/)
   })
 })

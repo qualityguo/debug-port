@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { test, type Shell } from './harness'
+import { connectSerial, test, type Shell } from './harness'
 
 /** 终端画面的文本（xterm 各行的并排，照 terminal.spec.ts 的取法）。 */
 const rowsText = async (shell: Shell): Promise<string> =>
@@ -38,14 +38,6 @@ async function withFiles<T>(files: Record<string, Buffer | string>, body: (dir: 
 /** 可见页面槽里的控件：多个页面同时挂着时（没选中的隐藏），不误中隐藏那份。 */
 function vis(page: Page, selector: string) {
   return page.locator(`.page-slot:not([hidden]) ${selector}`)
-}
-
-/** 在原生设备下拉里选板子并点「打开连接」（PTY 板子由夹具的路由补进扫描回答）。 */
-async function connectSerial(page: Page, device: string) {
-  await vis(page, `.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
-  await vis(page, '.conn-device').selectOption(device)
-  await vis(page, '.conn-toggle').click()
-  await expect(vis(page, '.conn-state')).toContainText('已打开')
 }
 
 test.describe('文件选择对话框', () => {

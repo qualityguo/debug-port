@@ -17,7 +17,7 @@
 
 import net from 'node:net'
 import { expect, type ElementHandle, type Page } from '@playwright/test'
-import { test } from './harness'
+import { connectSerial, test } from './harness'
 
 /** AI 外壳的一嘴（intent.spec 同款）：Node 侧开一条不带 Origin 的 WebSocket，
  * 调一个本地接口方法。intent 行的分流只认 AI 外壳，页面里发的不算。 */
@@ -67,14 +67,6 @@ function autoApprove(url: string) {
       call('resolve_approval', { request: each.request, choice: 'allow-once' })
     }
   }
-}
-
-/** 在原生设备下拉里选板子并点「打开连接」（限定可见页面槽）。原生下拉只能选
- *  清单里有的路径（PTY 板子由夹具的路由补进扫描回答，见 harness.ts）。 */
-async function connectSerial(page: Page, device: string) {
-  await vis(page, `.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
-  await vis(page, '.conn-device').selectOption(device)
-  await vis(page, '.conn-toggle').click()
 }
 
 /** 可见页面槽里的控件：两个页面同时挂着时（没选中的隐藏），不误中隐藏那份。 */

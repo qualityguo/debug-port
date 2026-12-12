@@ -1000,7 +1000,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           </div>
         ) : (
           <>
-        <label className="sr-row">
+        <label className="term-row">
           <span>类型</span>
           <select
             className="conn-type"
@@ -1022,7 +1022,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 「端口  描述」选项文案逐字段一致。扫描照旧喂它（定时轮询，
                 SERIAL_SCAN_MS 节奏）；已选的设备路径总在清单里，扫描够不到的
                 路径也回显得出来（终端页 portOptions 的同款兜底）。 */}
-            <label className="sr-row">
+            <label className="term-row">
               <span>设备</span>
               <select
                 className="conn-device"
@@ -1033,7 +1033,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 {portOptions.length === 0 && <option value="">(未检测到串口设备)</option>}
                 {portOptions.map((info) => (
                   <option key={info.port} value={info.port}>
-                    {info.description === null || info.description === ''
+                    {info.description === null
                       ? info.port
                       : `${info.port}  ${info.description}`}
                   </option>
@@ -1045,7 +1045,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 同源（BAUD_RATES，票 03）——自由文本的界外值不再支持
                 （spec 决定 3 的有意收窄），选项表本就全合法。行式与标签
                 文字照终端页（票 sr-side-groups/02）。 */}
-            <label className="sr-row">
+            <label className="term-row">
               <span>波特率</span>
               <select
                 className="serial-baud"
@@ -1060,7 +1060,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="sr-row">
+            <label className="term-row">
               <span>数据位</span>
               <select
                 className="serial-data-bits"
@@ -1075,7 +1075,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="sr-row">
+            <label className="term-row">
               <span>停止位</span>
               <select
                 className="serial-stop-bits"
@@ -1090,7 +1090,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="sr-row">
+            <label className="term-row">
               <span>校验位</span>
               <select
                 className="serial-parity"
@@ -1107,7 +1107,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="sr-row">
+            <label className="term-row">
               <span>流控</span>
               <select
                 className="serial-flow-control"
@@ -1132,7 +1132,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             下拉与同行「端口」交代。见票 Comments 的偏离记录。 */}
         {connType === 'tcp-client' && (
           <div className="conn-form" data-conn-form="tcp-client">
-            <label className="sr-row">
+            <label className="term-row">
               <span>远程</span>
               <input
                 className="conn-host"
@@ -1149,7 +1149,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </datalist>
             </label>
-            <label className="sr-row">
+            <label className="term-row">
               <span>端口</span>
               <input
                 className="conn-port"
@@ -1164,7 +1164,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         )}
         {connType === 'tcp-server' && (
           <div className="conn-form" data-conn-form="tcp-server">
-            <label className="sr-row">
+            <label className="term-row">
               <span>本机</span>
               <select
                 className="conn-listen"
@@ -1179,7 +1179,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="sr-row">
+            <label className="term-row">
               <span>端口</span>
               <input
                 className="conn-port"
