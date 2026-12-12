@@ -43,3 +43,7 @@ Blocked by: 01, 02, 03
 - `ui/src/shell/themeCss.test.ts` 钉底用例标题仍写「打开/关闭」——按钮自票 03 起是三态（打开连接/修改（先断开）/连接中），标题属陈旧措辞；测的是 `margin-top:auto` 钉底机制本身，判定不受影响。留待顺手票改标题。
 
 **合并落点**：本分支基于集成分支顶端 135a9e1 开出，收尾后 `git merge sr-side-groups` 应为无分歧（集成分支无新提交）。
+
+### 2026-12-12（合并落点）
+
+已 `--no-ff` 合入集成分支 `sr-side-groups`：合并提交 5177262，票分支顶端 6fbfaa7。合并后回归 `just ui-typecheck ui-test` 全绿（28 文件 236 用例，含 `themeCss.test.ts`）。
