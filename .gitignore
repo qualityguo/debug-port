@@ -5,3 +5,8 @@ node_modules/
 # Playwright 的现场痕迹（error context、报告）：机器产物，不入库。
 ui/test-results/
 ui/playwright-report/
+# 预览设施导出的静态快照（HTML/PNG，见 ui/src/srPreview.tsx 一族）：机器产物，
+# 可随时重导，不入库。
+ui/preview-export/
+# 工作助手（workbuddy）的本地记忆日志：个人工具现场，不入库。
+.workbuddy/
