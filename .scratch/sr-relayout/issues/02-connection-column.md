@@ -1,7 +1,7 @@
 # 票 02：连接栏细化（竖排表单、状态/按钮钉底、设备自绘下拉搬迁）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 01
 
 ## 内容
