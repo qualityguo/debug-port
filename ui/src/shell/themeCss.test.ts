@@ -159,8 +159,11 @@ describe('收发页连接栏（票 sr-relayout/02）', () => {
     expect(ruleBody('App.css', '.sr-conn-footer')).toMatch(/margin-top\s*:\s*auto/)
   })
 
-  it('连接分组栏高按串口模式锁定（min-height，切网络模式右侧不抖）', () => {
-    expect(ruleBody('App.css', '.sr-conn')).toMatch(/min-height\s*:/)
+  it('连接分组栏高按串口模式锁最小高度（min-height 走 --sr-conn-min-h 变量，切网络模式右侧不抖）', () => {
+    expect(ruleBody('App.css', '.sr-conn')).toMatch(/min-height\s*:\s*var\(--sr-conn-min-h\)/)
+    // 变量本体在场、值不丢（review 修复：22rem 提成变量，断言跟着变量走；
+    // 变量挂在 .sr-side 上——不进 :root 主题变量组，见 App.css 注释）。
+    expect(ruleBody('App.css', '.sr-side')).toMatch(/--sr-conn-min-h\s*:\s*22rem/)
   })
 
   it('参数表单竖排（字段纵向排、标签在上控件在下）', () => {

@@ -297,3 +297,36 @@ export function createSettingsSaver<S extends SettingsSlice>(
     saveFresh: (mutate) => saveWith(mutate, true),
   }
 }
+
+/** 自动换行的界面默认（票 sr-relayout/03：核心 wrap 键原样，默认值由界面初始
+ *  state 落，首启默认勾选）。 */
+export const DEFAULT_WRAP = true
+
+/** 连接 ready 这拍往核心落的 wrap 值（review 修复的测试缝）。
+ *
+ *  策略是「以界面当前 state 为准同步」：首次 ready 时界面 state 就是默认
+ *  （DEFAULT_WRAP），落下去即「首启默认勾选」；用户取消勾选后，界面与核心
+ *  都持着 false，之后的重连（ready 再次被叫）只会再落 false——不再像旧实现
+ *  那样无条件落 wrap:true、把用户取消的勾选强改回去（spec story 19「重布局
+ *  不改变任何接口语义」）。组件侧经 ref 现读界面 state（ready 闭包只随连接
+ *  生命周期重建，可能落后于最新勾选）；向量见 logic.test.ts，「取消后重连
+ *  不被重置」的端到端属重连场景（sr.spec 未覆盖重连），以这条单测缝为准。 */
+export function wrapOptionForReady(uiWrap: boolean): boolean {
+  return uiWrap
+}
+
+// ---- 编码下拉的折算（review 修复：rx/tx 两份同构下拉收拢进 EncodingSelect，
+//   boolean ↔ 下拉 value 的换算收敛在这一处） ----
+
+/** 编码下拉的两个值（ASCII/HEX 二选一）。 */
+export type Encoding = 'ascii' | 'hex'
+
+/** 布尔 → 下拉 option 的 value（受控 value 的折算）。 */
+export function encodingToValue(hex: boolean): Encoding {
+  return hex ? 'hex' : 'ascii'
+}
+
+/** 下拉 option 的 value → 布尔（onChange 的折算；不认识的值落 ASCII）。 */
+export function encodingFromValue(value: string): boolean {
+  return value === 'hex'
+}

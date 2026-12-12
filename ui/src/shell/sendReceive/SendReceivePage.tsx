@@ -32,6 +32,7 @@ import {
 } from '../serialOptions'
 import {
   clampSplitter,
+  DEFAULT_WRAP,
   escapeForCore,
   intervalOr,
   parsePort,
@@ -43,12 +44,14 @@ import {
   splitterFromSettings,
   splitterToSettings,
   trimDisplay,
+  wrapOptionForReady,
   createSettingsSaver,
   type SendBoxEcho,
   type SerialConnectForm,
   type SettingsSaver,
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
+import { EncodingSelect } from './EncodingSelect'
 import { usabilityOf, type ConnType as UsabilityConnType } from '../usability'
 
 /** 连接三态的文案（照核心 PageInfo.state 的三个值）。 */
@@ -134,7 +137,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   const [logMode, setLogMode] = useState(true)
   // 自动换行默认勾选（票 sr-relayout/03，照预览定稿；核心 wrap 键语义原样，
   // 默认值由界面初始 state 落）。
-  const [wrap, setWrap] = useState(true)
+  const [wrap, setWrap] = useState(DEFAULT_WRAP)
+  // ready 同步用的现读窗口（review 修复）：勾选随人操作翻新，ready 落核心的
+  // 一直是此刻界面的值——ready 闭包只随连接生命周期重建，可能落后于最新勾选。
+  const wrapRef = useRef(DEFAULT_WRAP)
+  // 自动换行间隔（review 修复钉单位）：值始终是「毫秒的字符串形」——输入框
+  // 中转、落核心的键是 wrap_interval_ms、设置快照 input.wrap_interval 与启动
+  // 回读全是毫秒数字的字符串，不再只靠 tooltip 背书。
   const [wrapInterval, setWrapInterval] = useState('200')
   const [paused, setPaused] = useState(false)
   const [locked, setLocked] = useState(false)
@@ -281,9 +290,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
     },
     ready: () => {
-      // 自动换行默认勾选落核心（票 sr-relayout/03）：wrap 的 update_options
-      // 键原样，界面初始 state 落——连接建好这拍同步一次。
-      void updateOptions({ wrap: true })
+      // 自动换行（票 sr-relayout/03；review 修复）：ready 这拍以界面当前 state
+      // 同步核心（wrapOptionForReady，wrapRef 现读）。原先无条件落 wrap:true，
+      // 用户取消勾选后重连会被强改回勾选——违反 spec story 19「重布局不改变
+      // 任何接口语义」；现在首启落默认勾选、取消后重连不被重置。
+      void updateOptions({ wrap: wrapOptionForReady(wrapRef.current) })
       void resync()
       // 节流器里攒着的发送框同步别再往已关的连接上打。
       return () => {
@@ -1318,18 +1329,14 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           <span className="sr-card-title">数据日志</span>
           <label>
             编码{' '}
-            <select
+            <EncodingSelect
               className="rx-encoding"
-              value={hex ? 'hex' : 'ascii'}
-              onChange={(event) => {
-                const on = event.target.value === 'hex'
+              hex={hex}
+              onEncoding={(on) => {
                 setHex(on)
                 void updateOptions({ hex: on })
               }}
-            >
-              <option value="ascii">ASCII</option>
-              <option value="hex">HEX</option>
-            </select>
+            />
           </label>
           <label>
             字符集{' '}
@@ -1354,8 +1361,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               className="opt-wrap"
               checked={wrap}
               onChange={(event) => {
-                setWrap(event.target.checked)
-                void updateOptions({ wrap: event.target.checked })
+                const on = event.target.checked
+                setWrap(on)
+                wrapRef.current = on
+                void updateOptions({ wrap: on })
               }}
             />
             自动换行
@@ -1455,18 +1464,14 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           <span className="sr-card-title">数据发送</span>
           <label>
             编码{' '}
-            <select
+            <EncodingSelect
               className="tx-encoding"
-              value={sendHex ? 'hex' : 'ascii'}
-              onChange={(event) => {
-                const on = event.target.value === 'hex'
+              hex={sendHex}
+              onEncoding={(on) => {
                 setSendHex(on)
                 void updateOptions({ send_hex: on })
               }}
-            >
-              <option value="ascii">ASCII</option>
-              <option value="hex">HEX</option>
-            </select>
+            />
           </label>
           <label>
             字符集{' '}

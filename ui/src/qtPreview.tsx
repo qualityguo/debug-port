@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- dev-only 布局原型，与 preview.tsx 同款豁免（快刷新不适用） */
 /* 收发页 Qt 布局原型入口（dev-only，`npx vite` 后开 /qt-preview.html）。
    参考 /home/ghq/qt/debug-assistant 的收发页布局（左侧设置栏 + 右侧两卡片），
    用假数据画，不连核心；顶部按钮切四种连接方式与深浅主题，供人工比对布局。 */
@@ -111,7 +112,7 @@ const SendOptions = () => (
   </div>
 )
 
-const RxSample = `​[10:21:03.412] [RX][GBK] AT+CWJAP="ssid","password"\r\n
+const RxSample = `[10:21:03.412] [RX][GBK] AT+CWJAP="ssid","password"\r\n
 [10:21:03.980] [RX][GBK] WIFI CONNECTED
 [10:21:04.205] [RX][GBK] GOT IP 192.168.1.87
 [10:21:05.001] [TX][GBK] AT+CIPSTART="TCP","192.168.1.100",4001`

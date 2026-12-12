@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   clampSplitter,
   createSettingsSaver,
+  DEFAULT_WRAP,
   escapeForCore,
   intervalOr,
   parsePort,
@@ -19,6 +20,7 @@ import {
   SPLITTER_MIN_SEND_PX,
   splitRemote,
   trimDisplay,
+  wrapOptionForReady,
 } from './logic'
 
 describe('rememberHistory（旧版 hosts[:8] 的规则：去重、新的排最前、最多 8 条）', () => {
@@ -350,5 +352,21 @@ describe('createSettingsSaver（票 1：并发读改写丢更新的回归钉）'
     })
     expect(written.value?.net.udp_remotes).toEqual(['10.0.0.1:1'])
     expect(written.value?.input.wrap_interval).toBe('500')
+  })
+})
+
+// ---- review 修复的测试缝：ready 这拍 wrap 落什么 ----
+// 旧实现在每次连接 ready 都无条件落 wrap:true——用户取消勾选后重连会被强改回
+// 勾选（违反 spec story 19「重布局不改变任何接口语义」）。新策略以界面当前
+// state 为准同步：首启界面 state 就是默认（首启默认勾选），取消后重连只落
+// false（不被重置）。重连场景 e2e 未覆盖（sr.spec 无重连用例），策略在这条
+// 单测缝钉住；组件接线（wrapRef 现读 + ready 调用）见 SendReceivePage。
+describe('wrapOptionForReady（review 修复：重连不重置用户取消的勾选）', () => {
+  it('首启：界面默认勾选落核心', () => {
+    expect(wrapOptionForReady(DEFAULT_WRAP)).toBe(true)
+  })
+
+  it('用户取消勾选后重连：落 false，不再被强改回勾选', () => {
+    expect(wrapOptionForReady(false)).toBe(false)
   })
 })
