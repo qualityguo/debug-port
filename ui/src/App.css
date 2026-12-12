@@ -1171,8 +1171,57 @@
   padding: 0.1rem 0.3rem;
 }
 
+.conn-device-wrap {
+  position: relative;
+  display: inline-block;
+}
+
 .conn-device {
   width: 18rem;
+}
+
+/* 设备候选自绘下拉（ui-polish3 票 04）：换掉原生 datalist 的弹层——字体用
+   外壳次要字号，配色全走主题变量（颜色好不好看归人工核对清单）。 */
+.device-suggest {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  min-width: 100%;
+  margin: 0.15rem 0 0;
+  padding: 0.15rem;
+  list-style: none;
+  background: var(--bg-menu);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  font-size: var(--font-size-secondary);
+}
+
+.device-suggest-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  width: 100%;
+  appearance: none;
+  border: none;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.device-suggest-item:hover,
+.device-suggest-item:focus-visible {
+  outline: none;
+  background: var(--hover);
+}
+
+/* 描述段退一档（次要字色）；路径段继承候选行的本色。 */
+.device-suggest-desc {
+  color: var(--text-muted);
 }
 
 .conn-host {
@@ -1303,7 +1352,8 @@
   background: var(--hover);
 }
 
-/* 右键菜单（接收区/发送区共用：清空、全选、切换字符集）。 */
+/* 右键菜单（接收区/发送区共用：清空、全选——ui-polish3 票 03 起菜单收窄成
+   两项，字符集切换只走选项行的下拉）。 */
 .context-menu {
   position: fixed;
   z-index: 10;
