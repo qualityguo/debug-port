@@ -1,6 +1,6 @@
 # 04 弹层统一 + 焦点环换支线色
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Spec: `../spec.md`（实现决策「弹层统一」「焦点环」条；用户故事 19–24）。细节见 `docs/界面改版方案-B.md` §4.11、§4.12。
 本步纯 CSS、只影响弹层，单独成票便于定位与回滚（设计文档也注明可并入 01 提交，二选一由执行时看 01 的体量定，默认单独）。
@@ -29,3 +29,7 @@ npx playwright test e2e/ai-toggle.spec.ts e2e/record.spec.ts
 人工截图照 spec（浅/深 · 弹层两张）：弹层与页底分得开、菜单项不贴边框、路径文字与条目可读、键盘焦点环深色下看得出是环（spec 交互态第三项）。
 
 ## Comments
+
+- 已完成并合入集成分支 ui-restyle-b（`dd25250`，零 JSX、零断言改动）。深色焦点环取证：sr-conn select 聚焦 computed outline `1px solid rgb(17,119,187)`＝`--accent-line`≠`--accent`；弹层尺寸实测对照 §4.12 表逐项核对（菜单/文件对话框/记录类型精确对上；审批框高差 29px＝样例无意图行）。
+- 备案一处规格内部小出入：§4.12 尺寸表注「记录类型 `min-width: 18rem` 兜底」，但最终 CSS 块不含这条 min-width——照抄纪律未添加，留设计侧定夺。
+- 审查修复 `1d1a71d` 把三份菜单项度量拷贝合并回 §4.12 原形的一条分组规则（唯一差异声明 `white-space: nowrap` 留在 tab-menu 单独一条并注明缘由）。

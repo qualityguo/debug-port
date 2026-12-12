@@ -1,6 +1,6 @@
 # 02 全局开关迁到状态栏（唯一的 JSX 结构迁移）
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Spec: `../spec.md`（实现决策「唯一的 JSX 结构迁移」条）。细节见 `docs/界面改版方案-B.md` §4.2 的 diff 与状态栏 CSS。
 
@@ -25,3 +25,7 @@ npx playwright test e2e/ai-toggle.spec.ts e2e/tab-shell.spec.ts
 - 人工截图照 spec：状态栏（药丸 12% 绿底可读、AI chip 绿点深底不消失）、AI 屏蔽态（黄底深字实心 chip）、退出 hover（红字 + 10% 红底）。
 
 ## Comments
+
+- 已完成并合入集成分支 ui-restyle-b（`8af2acf`，merge `3cc15e9`）。JSX 逐行照 §4.2 diff；三处语义零改动核实。e2e 断言随结构走：ai-toggle 两条用例定位 `.tabbar`→`.statusbar`、样式档位断言 `btn-primary`→`btn-ghost`（chip 化是票内明示的设计决策，非删断言）；`tab-shell.spec` 经查无「tabbar 内含 exit」假设，未改。
+- 附带清理：随迁移删除旧位置的四条死规则（`.exit`/`.ai-toggle`/`.tabbar .exit`/`.ai-toggle-blocked`）并同步过期注释。
+- 验收：tsc / eslint / vitest 238 / ai-toggle+tab-shell+shell 18 条 e2e 全绿。
