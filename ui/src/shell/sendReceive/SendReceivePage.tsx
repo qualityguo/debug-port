@@ -1529,6 +1529,15 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             setMenu({ x: event.clientX, y: event.clientY, target: 'rx' })
           }}
         />
+        {/* 日志空态（票 ui-restyle-b/03，照方案 §4.9）：只在还没收到数据时出现，
+            读作「等着数据」。pointer-events: none 必须保留——空态浮在接收框
+            上面，不能把右键菜单（target: 'rx'）吃掉。 */}
+        {receiveText === '' && (
+          <div className="sr-empty">
+            <strong>还没有收到数据</strong>
+            <span>连接成功后，收发的字节会出现在这里</span>
+          </div>
+        )}
       </section>
 
       {/* ---- 分隔条（票 23）：拖动调数据日志卡的高度，松手记进设置全局共用
