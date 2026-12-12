@@ -15,6 +15,7 @@
 // 票 25 落地后，收发页的 connect 换型/串口全参数/网络目标都是接口语义了，
 // 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。
 
+import dgram from 'node:dgram'
 import net from 'node:net'
 import { expect, type ElementHandle, type Page } from '@playwright/test'
 import { connectSerial, test } from './harness'
@@ -97,7 +98,7 @@ async function openPageViaApi(page: Page, plugin: string) {
 test.describe('连接区：四种连接类型切换表单；非法端口被拦', () => {
   test.use({ startup: { kind: 'send-receive' } })
 
-  test('连接区：四种连接类型切换表单——串口（波特率/数据位/停止位/校验/流控全参数）、TCP Client（远程主机+端口）、TCP Server（本机地址+端口）、UDP（远程主机+端口）；非法端口被拦', async ({
+  test('连接区：四种连接类型切换表单——串口（波特率/数据位/停止位/校验/流控全参数）、TCP Client（远程主机+端口）、TCP Server（本机地址+端口）、UDP（本机地址+端口，远程主机管发送目标）；非法端口被拦', async ({
     shell,
   }) => {
     const { page } = shell
@@ -163,20 +164,39 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await expect(page.locator('[data-conn-form="tcp-server"]')).toBeVisible()
     await expect(page.locator('.client-bar')).toBeVisible()
 
-    // UDP：远程主机（IP:端口）。没填就点打开：提示拦下，不发连接请求
-    // （story 20 的「没填时得到提示」；拆不开的判定归 splitRemote 的向量）。
+    // UDP：本机地址 + 端口（2026-12 双地址恢复：host/port 是本机 bind 收口，
+    // 远程主机栏只管发往哪儿）。端口非法被拦：0 不算端口。
     await page.locator('.conn-type').selectOption('udp')
-    await expect(page.locator(".sr-target")).toBeVisible()
+    await expect(page.locator('[data-conn-form="udp"]')).toBeVisible()
+    await expect(page.locator('.sr-target')).toBeVisible()
+    await page.locator('[data-conn-form="udp"] .conn-port').fill('0')
     await page.locator('.conn-toggle').click()
-    await expect(page.locator('.notice')).toContainText('远程主机要填成 IP:端口')
+    await expect(page.locator('.notice')).toContainText('端口非法')
     await expect(page.locator('.conn-state')).toContainText('已关闭')
-    // UDP 绑定的就是这主机（open_udp 把远端当本地地址 bind），得是本机可绑的：
-    // 127.0.0.1，不能拿 192.0.2.x（TEST-NET，绑不上）。
-    await page.locator('.conn-udp-remote').fill('127.0.0.1:6100')
+    // 本机 bind 得绑得上：地址取枚举里的现值（本机地址），端口拿刚腾出来的。
+    const bindProbe = dgram.createSocket('udp4')
+    await new Promise<void>((resolve) => bindProbe.bind(0, '127.0.0.1', resolve))
+    const bindPort = String((bindProbe.address() as net.AddressInfo).port)
+    bindProbe.close()
+    const bindHost = await page.locator('[data-conn-form="udp"] .conn-listen').inputValue()
+    await page.locator('[data-conn-form="udp"] .conn-port').fill(bindPort)
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
-    // UDP 的摘要同款（票 sr-side-groups/03）：目标一行 + 修改（先断开）。
-    await expect(page.locator('.term-summary')).toContainText('UDP · 127.0.0.1:6100')
+    // UDP 的摘要同款（票 sr-side-groups/03）：目标（bind 的 host:port）一行 +
+    // 修改（先断开）。
+    await expect(page.locator('.term-summary')).toContainText(`UDP · ${bindHost}:${bindPort}`)
+    // 发送目标端到端（2026-12 双地址恢复）：本机起一个 UDP 收端填进远程主机栏，
+    // 发送框的字节以数据报到得了对面（连接开着也能改目标，旧 remote_edit 语义）。
+    const udpReceived: string[] = []
+    const sink = dgram.createSocket('udp4')
+    sink.on('message', (msg) => udpReceived.push(msg.toString()))
+    await new Promise<void>((resolve) => sink.bind(0, '127.0.0.1', resolve))
+    const sinkPort = (sink.address() as net.AddressInfo).port
+    await page.locator('.conn-udp-remote').fill(`127.0.0.1:${sinkPort}`)
+    await page.locator('.send-text').fill('udp-form-to-peer')
+    await page.locator('.send-button').click()
+    await expect.poll(() => udpReceived.join(''), { timeout: 10_000 }).toContain('udp-form-to-peer')
+    sink.close()
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
   })
@@ -892,9 +912,10 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
     await page.locator('.conn-type').selectOption('tcp-server')
     await expect(page.locator('.conn-listen')).toBeEnabled()
     await expect(page.locator('[data-conn-form="tcp-server"] .conn-port')).toBeEnabled()
-    // UDP：远程主机组亮。
+    // UDP：本机地址组亮（bind 两行）；远程主机栏连接中也可改（发送目标）。
     await page.locator('.conn-type').selectOption('udp')
-    await expect(page.locator('.conn-udp-remote')).toBeEnabled()
+    await expect(page.locator('[data-conn-form="udp"] .conn-listen')).toBeEnabled()
+    await expect(page.locator('[data-conn-form="udp"] .conn-port')).toBeEnabled()
   })
 })
 
@@ -971,9 +992,17 @@ test.describe('各项记忆', () => {
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
 
-    // UDP 远程历史。
+    // UDP 远程历史：填远程主机与可 bind 的本机口，打开再关（连接时写回记忆；
+    // 远程主机只是发送目标，bind 用本机两行的值）。
     await page.locator('.conn-type').selectOption('udp')
+    const udpBindProbe = dgram.createSocket('udp4')
+    await new Promise<void>((resolve) => udpBindProbe.bind(0, '127.0.0.1', resolve))
+    const udpBindPort = String((udpBindProbe.address() as net.AddressInfo).port)
+    udpBindProbe.close()
     await page.locator('.conn-udp-remote').fill('192.0.2.10:6100')
+    await page.locator('[data-conn-form="udp"] .conn-port').fill(udpBindPort)
+    await page.locator('.conn-toggle').click()
+    await expect(page.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
 
@@ -995,7 +1024,8 @@ test.describe('各项记忆', () => {
     await page.locator('.conn-toggle').click()
     await expect(page.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
     await page.locator('.conn-type').selectOption('tcp-client')
-    await expect(page.locator('.conn-port')).toHaveValue('1')
+    // 端口记忆是共享的一份（网络三型都写），最后写它的是上面 UDP 的本机口。
+    await expect(page.locator('.conn-port')).toHaveValue(udpBindPort)
     await expect(page.locator('#remote-host-list option').first()).toHaveAttribute(
       'value',
       '127.0.0.1',

@@ -46,19 +46,17 @@ pub enum Phase {
     },
 }
 
-/// 往连接守护送的东西：要发的字节，或对 TCP Server 客户端的断开指令。
+/// 往连接守护送的东西：要发的字节（UDP 另带发送目标），或对 TCP Server
+/// 客户端的断开指令。
 pub enum ConnMsg {
-    Data(Bytes),
+    /// `peer` 只有 UDP 用：远程主机栏的发送目标（`ip:port`），其余连接方式
+    /// 传 `None`（TCP/串口的目标归连接本身）。
+    Data { data: Bytes, peer: Option<String> },
     /// `None` = 全部（旧版的空串），`Some(peer)` = 指定的那一个。
-    Disconnect {
-        peer: Option<String>,
-    },
+    Disconnect { peer: Option<String> },
     /// 终端行列同步给远端伪终端（SSH 的 window-change；串口没有行列，
     /// 连接那边什么都不做）。
-    Resize {
-        cols: u16,
-        rows: u16,
-    },
+    Resize { cols: u16, rows: u16 },
 }
 
 /// 「写」的来源标（票 ai-input-visibility/02）：字节流里没有「谁打的」信息，
@@ -220,6 +218,22 @@ fn connect_net_port(params: &ConnectParams) -> Result<u16, String> {
         Some(0) | None => Err("端口非法：端口必须是 1..65535 的整数".to_owned()),
         Some(port) => Ok(port),
     }
+}
+
+/// UDP 发送目标的格式预检（`ip:port`，与 dbg-transport `parse_peer` 同规则）。
+/// 在页面这层拦下报错回调用方，不让坏目标悄悄死在连接守护的冲刷里
+/// （旧版界面的「请先填写远程主机 IP:端口」权威语义）。
+fn check_udp_peer(peer: &str) -> Result<(), String> {
+    let bad = || "远程主机要填成 IP:端口".to_owned();
+    let (host, port) = peer.rsplit_once(':').ok_or_else(bad)?;
+    if host.is_empty()
+        || !port.bytes().all(|byte| byte.is_ascii_digit())
+        || port.parse::<u16>().is_err()
+        || host.parse::<std::net::IpAddr>().is_err()
+    {
+        return Err(bad());
+    }
+    Ok(())
 }
 
 impl SendReceiveMode {
@@ -1071,7 +1085,10 @@ impl PageSession {
         let sent = data.len();
         // 写不进去说明连接刚好断了，这不是成功，别骗调用方。
         writer
-            .send(ConnMsg::Data(Bytes::from(data)))
+            .send(ConnMsg::Data {
+                data: Bytes::from(data),
+                peer: None,
+            })
             .map_err(|_| format!("{page_ref} 的连接刚好断了，没发出去"))?;
         // AI 键入的原文记账（`note_ai_input`，票 02）；hex 没有原文不记。开着记录
         // 时同一拍把 `[AI] ` 前缀段写进记录文件（票 06）：走日志文件的独立写行，
@@ -1138,20 +1155,38 @@ impl PageSession {
                 true
             )
         );
-        // TX 行的对端一栏：UDP 是目标主机（旧版 remote_edit 的值），其余留空。
-        let peer = match &self.kind {
+        // UDP 的发送目标（远程主机栏的值；双地址模型——bind 归连接方式，这个
+        // 才是发往哪儿）。没填或格式不对就在这层报错回调用方（旧版「请先填写
+        // 远程主机 IP:端口」的接口侧等价），格式预检与 transport parse_peer
+        // 同规则，不让错误悄悄死在连接守护的冲刷里。
+        let udp_peer = match &self.kind {
             PageKind::SendReceive {
-                mode: SendReceiveMode::Udp(net),
+                mode: SendReceiveMode::Udp(_),
+                sr,
                 ..
-            } => net.display(),
-            _ => String::new(),
+            } => match sr.udp_remote() {
+                Some(remote) => {
+                    check_udp_peer(remote)?;
+                    Some(remote.to_owned())
+                }
+                None => return Err("UDP 发送要先填远程主机（IP:端口）".to_owned()),
+            },
+            _ => None,
         };
+        // TX 行的对端一栏：UDP 是发送目标（上面那项），其余留空。
+        let peer = udp_peer.clone().unwrap_or_default();
         let (payload, display) = match &mut self.kind {
             PageKind::SendReceive { sr, .. } => sr.prepare_payload()?,
             PageKind::Terminal { .. } => unreachable!("发送本体只有收发页走"),
         };
         let sent = payload.len();
-        let wrote = deliverable && writer.send(ConnMsg::Data(Bytes::from(payload))).is_ok();
+        let wrote = deliverable
+            && writer
+                .send(ConnMsg::Data {
+                    data: Bytes::from(payload),
+                    peer: udp_peer,
+                })
+                .is_ok();
         if wrote && let PageKind::SendReceive { sr, .. } = &mut self.kind {
             sr.note_sent(sent, &display, &peer);
         }
@@ -1429,7 +1464,7 @@ impl PageSession {
         let Phase::Open { writer } = &self.phase else {
             return;
         };
-        let _ = writer.send(ConnMsg::Data(data));
+        let _ = writer.send(ConnMsg::Data { data, peer: None });
     }
 }
 
@@ -1505,10 +1540,12 @@ fn spawn_guard(key: PageKey, spec: Spec, core: CoreHandle) -> JoinHandle<()> {
                         break;
                     };
                     match message {
-                        ConnMsg::Data(data) => {
+                        ConnMsg::Data { data, peer } => {
                             // 冲一下，保证这一段马上发出去。写失败不在这一步上报：连接废了
-                            // 会发错误事件，从上面那个分支走出去，只报一次。
-                            let _ = connection.send(&data, None).await;
+                            // 会发错误事件，从上面那个分支走出去，只报一次。UDP 的对端
+                            // 由页面按远程主机栏带给（目标格式已在页面这层预检过）。
+                            let peer = peer.as_deref().map(Peer::new);
+                            let _ = connection.send(&data, peer.as_ref()).await;
                         }
                         ConnMsg::Disconnect { peer } => {
                             let peer = peer.as_deref().map(Peer::new);

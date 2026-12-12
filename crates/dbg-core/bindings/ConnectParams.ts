@@ -20,7 +20,9 @@ device?: string | null,
 conn_type?: string | null, 
 /**
  * SSH 凭据与网络目标，给了就填进页面。只填给的是哪几样。
- * 网络三型的目标端口必填，0 不算端口。
+ * 网络三型的目标端口必填，0 不算端口。UDP 下 host/port 是**本机 bind
+ * 地址**（绑定成功即建立，发往哪儿归 `update_options` 的 udp_remote）；
+ * TCP Client 是远端，TCP Server 是本机监听地址。
  */
 host?: string | null, port?: number | null, user?: string | null, password?: string | null, 
 /**

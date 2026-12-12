@@ -659,6 +659,84 @@ async fn send_on_a_disconnected_terminal_page_reports_it() {
     fixture.instance.shutdown().await;
 }
 
+// ---- UDP 双地址（2026-12 直接指示）：connect 的 host/port 是本机 bind，
+// 发送目标走 update_options 的 udp_remote（远程主机栏），send 按它当对端。 ----
+
+#[tokio::test]
+async fn udp_binds_local_and_sends_to_remote_peer() {
+    // bind 端口先占后腾：拿一个本机可用的口号。
+    let probe = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let bind_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let instance = start_with(vec![Spec::Udp(NetSpec {
+        host: "127.0.0.1".into(),
+        port: bind_port,
+    })])
+    .await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    assert!(client.call("ping", serde_json::json!({})).await.ok);
+    // 绑定成功打开即建立。
+    assert_eq!(pages(&client).await[0].state, PageState::Open);
+
+    // 远程主机没填：send 报错（旧版「请先填写远程主机」的接口侧等价）。
+    let error = call_err(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:0", "text": "udp-to-peer" }),
+    )
+    .await;
+    assert_eq!(error, "UDP 发送要先填远程主机（IP:端口）");
+
+    // 格式不对也拦在页面这层（少个端口）。
+    set_options(
+        &client,
+        options("gui:0", serde_json::json!({ "udp_remote": "192.0.2.10" })),
+    )
+    .await;
+    let error = call_err(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:0", "text": "udp-to-peer" }),
+    )
+    .await;
+    assert_eq!(error, "远程主机要填成 IP:端口");
+
+    // 填好真发：本机再起一个 UDP 收端，字节到得了，数据报从 bind 口出去。
+    let listener = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let remote = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    set_options(
+        &client,
+        options("gui:0", serde_json::json!({ "udp_remote": remote })),
+    )
+    .await;
+    let result = call(
+        &client,
+        "send",
+        serde_json::json!({ "page": "gui:0", "text": "udp-to-peer" }),
+    )
+    .await;
+    assert_eq!(result["sent"], "udp-to-peer".len());
+    let mut buf = [0u8; 64];
+    let (n, from) = tokio::time::timeout(WAIT, listener.recv_from(&mut buf))
+        .await
+        .expect("对面的 UDP 该收到数据报")
+        .unwrap();
+    assert_eq!(&buf[..n], b"udp-to-peer");
+    assert_eq!(from.port(), bind_port);
+
+    // TX 行的对端一栏是远程主机（不再像接错时那样显示 bind 地址）。
+    let screen = read_screen(&client, "gui:0").await;
+    assert!(
+        screen.text.contains(&remote),
+        "TX 日志该带远程主机对端：{}",
+        screen.text
+    );
+
+    instance.shutdown().await;
+}
+
 // ---- `new_page`：默认种类、按种类依次命名、未知种类报错、指令页拒绝 ----
 
 /// 起一个不带 CLI 启动页的实例：首次启动的默认两页（收发、终端）在，

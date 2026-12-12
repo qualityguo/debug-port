@@ -2,8 +2,9 @@
 // 判定输出的状态 × 种类全组合矩阵，不测组件内部（先例照 pagePos 六口径）。
 // 口径：操作区只在已连接可用；连接参数区只在断开可编辑（connecting 置灰——票
 // sr-side-groups/03 追认照 spec 原文）；互斥组按连接种类——串口参数只属 serial、
-// 远程主机组属 tcp_client 与 udp（UDP 远程历史随远程主机组）、监听地址组只属
-// tcp_server；字符集、换行、HEX/ASCII 这类全种类选项恒可用。
+// 远程主机组属 tcp_client 与 udp（UDP 远程历史随远程主机组）、本机地址组属
+// tcp_server 与 udp（UDP 的本机地址是 bind 收口，2026-12 双地址恢复）；
+// 字符集、换行、HEX/ASCII 这类全种类选项恒可用。
 import { describe, expect, it } from 'vitest'
 import { usabilityOf } from './usability'
 
@@ -41,11 +42,17 @@ describe('usabilityOf 状态 × 种类矩阵', () => {
     expect(usabilityOf('closed', 'ssh').remoteHost).toBe(false)
   })
 
-  it('监听地址组只属 tcp_server，其余置灰', () => {
+  it('本机地址组属 tcp_server 与 udp（UDP 的本机地址是 bind 收口），其余置灰', () => {
     for (const connType of CONN_TYPES) {
-      const expected = connType === 'tcp_server'
+      const expected = connType === 'tcp_server' || connType === 'udp'
       expect(usabilityOf('closed', connType).listenAddr).toBe(expected)
     }
+  })
+
+  it('UDP 远程主机栏（发送目标）断开与连接中都可填，connecting 置灰（换目标接着发，旧 remote_edit 语义）', () => {
+    expect(usabilityOf('closed', 'udp').udpRemote).toBe(true)
+    expect(usabilityOf('open', 'udp').udpRemote).toBe(true)
+    expect(usabilityOf('connecting', 'udp').udpRemote).toBe(false)
   })
 
   it('互斥组跟着参数区收口：连接中与连接后各互斥组一并置灰', () => {
@@ -61,6 +68,7 @@ describe('usabilityOf 状态 × 种类矩阵', () => {
     expect(usabilityOf('open', 'udp')).toMatchObject({
       params: false,
       remoteHost: false,
+      listenAddr: false,
     })
     expect(usabilityOf('open', 'tcp_server')).toMatchObject({
       params: false,

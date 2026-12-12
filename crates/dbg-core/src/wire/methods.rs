@@ -221,7 +221,9 @@ pub struct ConnectParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conn_type: Option<String>,
     /// SSH 凭据与网络目标，给了就填进页面。只填给的是哪几样。
-    /// 网络三型的目标端口必填，0 不算端口。
+    /// 网络三型的目标端口必填，0 不算端口。UDP 下 host/port 是**本机 bind
+    /// 地址**（绑定成功即建立，发往哪儿归 `update_options` 的 udp_remote）；
+    /// TCP Client 是远端，TCP Server 是本机监听地址。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -576,6 +578,12 @@ pub struct UpdateOptionsParams {
     /// 其余按所选方式在尾部补校验字节。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_checksum: Option<SendChecksum>,
+    /// UDP 的发送目标（远程主机栏的值，`ip:port`）。本机收口的 bind 地址归
+    /// `connect` 的 host/port（UDP 的 host/port 是 bind，见 ConnectParams），
+    /// 这一项只管发往哪儿；send 路径拿它当对端，没填时 UDP 的 send 报错。
+    /// 空串 = 清掉。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub udp_remote: Option<String>,
 }
 
 /// `update_options` 的回答：改完之后的页面信息，`id` 照参数里的写法带回。

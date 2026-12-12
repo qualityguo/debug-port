@@ -196,8 +196,12 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
     expect(group).toContain('class="conn-port"')
     expect(group).toContain('class="sr-conn-footer"')
     // UDP 的远程主机栏挂数据发送顶行最右（票 sr-relayout/03 打散），左栏在
-    // UDP 模式下没有参数行；footer（随表单，终端页位置）照旧。
+    // UDP 模式下是「本机地址+端口」两行（2026-12 双地址恢复：本机 bind 收，
+    // 远程主机只管发往哪儿）；footer（随表单，终端页位置）照旧。
     const udp = connGroup(renderPage({ conn_type: 'udp' }))
+    expect(udp).toContain('data-conn-form="udp"')
+    expect(udp).toContain('class="conn-listen"')
+    expect(udp).toContain('class="conn-port"')
     expect(udp).not.toContain('class="conn-udp-remote"')
     expect(udp).toContain('class="sr-conn-footer"')
     const udpHtml = renderPage({ conn_type: 'udp' })
@@ -437,7 +441,7 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     expect(buttonAt, '发送按钮不在发送框行').toBeGreaterThan(textAt)
   })
 
-  it('TCP Server 的客户端栏、UDP 的远程主机栏挂数据发送顶行最右，不在左连接栏', () => {
+  it('TCP Server 的客户端栏、UDP 的远程主机栏挂数据发送顶行最右；UDP 的左栏是本机 bind 两行（2026-12 双地址恢复），远程主机不在左栏', () => {
     const side = (connType: string) => {
       const html = renderPage({ conn_type: connType })
       const sideStart = html.indexOf('<aside class="sr-side"')
@@ -450,6 +454,7 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     expect(tcp.html.slice(sendStart)).toContain('class="client-bar"')
     const udp = side('udp')
     expect(udp.side).not.toContain('class="conn-udp-remote"')
+    expect(udp.side).toContain('data-conn-form="udp"')
     const udpSendStart = udp.html.indexOf('class="send-area')
     expect(udp.html.slice(udpSendStart)).toContain('class="conn-udp-remote"')
   })

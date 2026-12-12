@@ -142,6 +142,9 @@ pub struct SendReceiveState {
     send_file: bool,
     /// 数据源文件路径，界面选好后交给核心读（ADR 0005：文件由核心读写）。
     send_file_path: Option<String>,
+    /// UDP 的发送目标（远程主机栏的值，`ip:port`）。本机 bind 归连接方式的
+    /// NetTarget，这一项只管发往哪儿；send 路径读它当对端，None = 还没填。
+    udp_remote: Option<String>,
 
     // ---- 显示日志与它的定时器 ----
     log: DisplayLog,
@@ -186,6 +189,7 @@ impl SendReceiveState {
             autosend_deadline: None,
             send_file: false,
             send_file_path: None,
+            udp_remote: None,
             log: DisplayLog::default(),
             burst: BytesMut::new(),
             burst_peer: String::new(),
@@ -197,6 +201,11 @@ impl SendReceiveState {
             record: None,
             pending: Vec::new(),
         }
+    }
+
+    /// UDP 的发送目标（远程主机栏）。send 路径读它当对端；None = 还没填。
+    pub fn udp_remote(&self) -> Option<&str> {
+        self.udp_remote.as_deref()
     }
 
     /// 开始记录：追加打开选中的路径。打不开就报错，状态不变。
@@ -606,6 +615,15 @@ impl SendReceiveState {
             } else {
                 self.stop_autosend();
             }
+        }
+        if let Some(remote) = &options.udp_remote {
+            // UDP 的发送目标（远程主机栏）。空串 = 清掉；格式在 send 路径权威
+            // 预检（报错能回到调用方），这里只存。
+            self.udp_remote = if remote.is_empty() {
+                None
+            } else {
+                Some(remote.clone())
+            };
         }
         Ok(())
     }

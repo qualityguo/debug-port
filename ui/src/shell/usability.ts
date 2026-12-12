@@ -19,10 +19,15 @@ export interface Usability {
   readonly params: boolean
   /** 串口参数组：只属 serial。连接参数区的互斥子区，跟着 params 收口。 */
   readonly serialParams: boolean
-  /** 远程主机组（含 UDP 远程历史）：只属 tcp_client 与 udp。 */
+  /** 远程主机组（TCP Client 的远端，含 UDP 远程历史输入框的归属）：只属
+   *  tcp_client 与 udp。 */
   readonly remoteHost: boolean
-  /** 监听地址组（本机监听地址+端口）：只属 tcp_server。 */
+  /** 本机地址组（本机地址+端口）：只属 tcp_server 与 udp（UDP 的本机地址是
+   *  bind 收口；远程主机栏只管发往哪儿，归 remoteHost 组）。 */
   readonly listenAddr: boolean
+  /** UDP 远程主机栏（发送目标）：断开可先填、连接中可改（换目标接着发，
+   *  旧 remote_edit 语义），connecting 置灰。 */
+  readonly udpRemote: boolean
 }
 
 // 不变量：全种类选项（字符集、自动换行、HEX/ASCII 等）恒可用，不随连接状态
@@ -39,6 +44,7 @@ export function usabilityOf(state: PageState, connType: ConnType): Usability {
     params: closed,
     serialParams: closed && connType === 'serial',
     remoteHost: closed && (connType === 'tcp_client' || connType === 'udp'),
-    listenAddr: closed && connType === 'tcp_server',
+    listenAddr: closed && (connType === 'tcp_server' || connType === 'udp'),
+    udpRemote: closed || connected,
   }
 }

@@ -610,18 +610,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     }
     // 打开之前先拦非法输入（「非法端口被拦」，拦下的不发请求）。串口没有端口
     // 输入；波特率自票 03 起是下拉框（选项表本就全合法），文本校验的拦截路
-    // 随自由文本框一起退场。
-    let host = remoteHost
+    // 随自由文本框一起退场。UDP 的端口是本机 bind 口（双地址模型：远程主机
+    // 栏只管发往哪儿，发送时才拦）。
+    const host = remoteHost
     let portValue = 0
-    if (connType === 'udp') {
-      const split = splitRemote(udpRemote)
-      if (split === null) {
-        notify('远程主机要填成 IP:端口', undefined, 'danger')
-        return
-      }
-      host = split.host
-      portValue = split.port
-    } else if (connType !== 'serial') {
+    if (connType !== 'serial') {
       const parsed = parsePort(port)
       if (parsed === null) {
         notify('端口非法：端口必须是 1..65535 的整数', undefined, 'danger')
@@ -630,10 +623,10 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       portValue = parsed
     }
     // 记忆写回：主机进历史（≤8 条）、端口记着，下次启动表单还是它们。
-    // 端口是 TCP 三种的输入（串口没有端口）；UDP 的端口长在远程主机字段里，
-    // 不动共享的 net/port。
+    // 端口是网络三型的输入（串口没有端口）；UDP 的远程主机历史照旧写回
+    // （≤8 条），它不再是连接目标，但「填了记住」的旧行为保留。
     void saveSettings((value) => {
-      if (connType === 'tcp-client' || connType === 'tcp-server') {
+      if (connType !== 'serial') {
         value.net.port = String(portValue)
       }
       if (connType === 'tcp-client' && host !== '') {
@@ -646,7 +639,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       }
     })
     // 类型与参数照表单进 connect（票 25 的接口语义）：核心按 conn_type 换型
-    // （换了型旧连接断）、按串口参数建连接、按 host/port 填网络目标。
+    // （换了型旧连接断）、按串口参数建连接、按 host/port 填网络目标。UDP 的
+    // host/port 是本机 bind 地址（核心 open_udp 绑定成功即建立）。
     const params: Record<string, unknown> = { page: page.id, conn_type: connType, open: true }
     if (connType === 'serial') {
       if (device !== '') {
@@ -655,7 +649,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       // 五样参数照表单进 connect（票 25）：数值类的换数在 serialConnectParams。
       Object.assign(params, serialConnectParams(serialParams))
     } else {
-      params.host = connType === 'tcp-server' ? listenAddr : host
+      params.host = connType === 'tcp-client' ? remoteHost : listenAddr
       params.port = portValue
     }
     const answer = await call('connect', params)
@@ -667,6 +661,11 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         undefined,
         info?.state === 'open' ? 'ok' : 'warn',
       )
+      // UDP 的发送目标同步给核心（页面状态随连接建，重开后得重推；人接着在
+      // 远程主机栏改就随 onChange 推）。
+      if (connType === 'udp') {
+        void updateOptions({ udp_remote: udpRemote })
+      }
     } else if (answer.error !== null) {
       notify(answer.error, undefined, 'danger')
     }
@@ -681,12 +680,17 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
       case 'tcp-server':
         return `${listenAddr}:${port}`
       case 'udp':
-        return udpRemote
+        return `绑定 ${listenAddr}:${port}`
     }
   }
 
   // ---- 发送（人点按钮 / Ctrl+Enter）：与人工点击同一条接口路（send 命令） ----
   const doSend = async () => {
+    // UDP 先拦发送目标（双地址模型：远程主机栏只管发往哪儿；核心侧也会权威拦一遍）。
+    if (connType === 'udp' && splitRemote(udpRemote) === null) {
+      notify('远程主机要填成 IP:端口', undefined, 'danger')
+      return
+    }
     const text = sendTextRef.current
     const params: Record<string, unknown> = {
       page: page.id,
@@ -706,6 +710,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     echoRef.current = { ...echoRef.current, known: String(params.text ?? params.hex ?? text) }
     const result = answer.result as { sent?: number } | null
     notify(`已发送 ${result?.sent ?? 0} 字节`, undefined, 'ok')
+    // UDP 的远程主机历史照旧版记在发送这一拍（发送成功 = 这个目标用过）。
+    if (connType === 'udp' && udpRemote !== '') {
+      void saveSettings((value) => {
+        value.net.udp_remotes = rememberHistory(value.net.udp_remotes, udpRemote)
+        setUdpHistory(value.net.udp_remotes)
+      })
+    }
   }
 
   // ---- 循环发送（票 ui-availability/02）：开关随操作区置灰，「未连接勾选弹回
@@ -1193,8 +1204,40 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             </label>
           </div>
         )}
-        {/* UDP 的远程主机栏已挂数据发送顶行最右（票 sr-relayout/03），左栏
-            在 UDP 模式下没有参数行——连接目标与发送框同窗格。 */}
+        {/* UDP 的「本机地址+端口」行（2026-12 直接指示恢复双地址模型）：本机
+            bind 收（地址枚举与端口都和 TCP Server 共用一份状态与记忆），数据
+            发送顶行的「远程主机」只管发往哪儿（update_options 的 udp_remote）。
+            标签两字「本机」，照 3.2em 标签宽的追加指示。 */}
+        {connType === 'udp' && (
+          <div className="conn-form" data-conn-form="udp">
+            <label className="term-row">
+              <span>本机</span>
+              <select
+                className="conn-listen"
+                value={listenAddr}
+                disabled={!usability.listenAddr}
+                onChange={(event) => setListenAddr(event.target.value)}
+              >
+                {addresses.map((addr) => (
+                  <option key={addr} value={addr}>
+                    {addr}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="term-row">
+              <span>端口</span>
+              <input
+                className="conn-port"
+                name="udp-bind-port"
+                autoComplete="off"
+                value={port}
+                disabled={!usability.listenAddr}
+                onChange={(event) => setPort(event.target.value)}
+              />
+            </label>
+          </div>
+        )}
           </>
         )}
         {/* 状态药丸与「打开/修改（先断开）」随表单（终端页 .term-conn 的位置，
@@ -1570,8 +1613,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                   name="udp-remote"
                   autoComplete="off"
                   value={udpRemote}
-                  disabled={!usability.remoteHost}
-                  onChange={(event) => setUdpRemote(event.target.value)}
+                  disabled={!usability.udpRemote}
+                  onChange={(event) => {
+                    setUdpRemote(event.target.value)
+                    // 发送目标同步给核心（send 路径按它当对端；双地址模型，
+                    // 2026-12）。打字每敲一下推一次，本地接口这点量不算什么。
+                    void updateOptions({ udp_remote: event.target.value })
+                  }}
                 />
                 <datalist id="udp-remote-list">
                   {udpHistory.map((item) => (

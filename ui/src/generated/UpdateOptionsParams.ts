@@ -76,4 +76,11 @@ send_file_path?: string | null,
  * 自动校验方式（旧版发送设置的自动校验）。`off` 不追加；`custom` 勾了但不追加；
  * 其余按所选方式在尾部补校验字节。
  */
-send_checksum?: SendChecksum | null, };
+send_checksum?: SendChecksum | null, 
+/**
+ * UDP 的发送目标（远程主机栏的值，`ip:port`）。本机收口的 bind 地址归
+ * `connect` 的 host/port（UDP 的 host/port 是 bind，见 ConnectParams），
+ * 这一项只管发往哪儿；send 路径拿它当对端，没填时 UDP 的 send 报错。
+ * 空串 = 清掉。
+ */
+udp_remote?: string | null, };
