@@ -130,7 +130,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
     expect(group, '分组标题缺了').toContain('>连接</div>')
     // 类型行仍是 .conn-type（e2e 的缝）。
     expect(group).toContain('class="conn-type"')
-    // 串口表单：设备 + 五参数各占一行；行式（sr-row，终端页 term-row 同构），
+    // 串口表单：设备 + 五参数各占一行；行式（复用终端页 term-row 类名），
     // 标签在左（span）、控件在后。标签文字照终端页：校验位（不是校验）。
     const formStart = group.indexOf('data-conn-form="serial"')
     expect(formStart, '串口表单缺了').toBeGreaterThan(0)
@@ -139,7 +139,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
       expect(form, cls).toContain(`class="${cls}"`)
     }
     for (const cls of ['conn-device', 'serial-baud']) {
-      const rowStart = form.lastIndexOf('class="sr-row"', form.indexOf(`class="${cls}"`))
+      const rowStart = form.lastIndexOf('class="term-row"', form.indexOf(`class="${cls}"`))
       expect(rowStart, `${cls} 不在行式行里`).toBeGreaterThan(0)
     }
     expect(form).toContain('<span>校验位</span>')

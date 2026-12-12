@@ -36,3 +36,7 @@ Blocked by: 02
 ### 2026-12-12（合并落点）
 
 `ticket-03`（8bfec0b）以 `--no-ff` 合入集成分支 `sr-side-groups`，合并提交 1041635；回归 `just ui-typecheck ui-test` 全绿（28 文件 236 用例，含 themeCss.test.ts）。
+
+### 2026-12-12（review 补记：connecting 形态与终端页的出入）
+
+双轴评审发现：票面「连接中（connecting）照终端页：表单态、参数置灰」的前提不成立——终端页的 connecting 实际走摘要分支（`TerminalPage.tsx` 的 `closed ? 表单 : term-summary`，`closed = info.state === 'closed'`，connecting 不在其内，看到的是摘要不是表单）。本票落地的是收发页 `page.state === 'open' ? 摘要 : 表单`——connecting 保持表单态、参数照 usabilityOf 现行矩阵可编辑、置灰落在主按钮（文案「连接中」）。即 connecting 一态两页形态不同（终端页摘要、收发页表单），这层出入此前未登记，现补记，待人追认——追认可选：接受现状（connecting 只是瞬态，spec story 23 置灰语义照旧），或另开票把收发页的 connecting 也折叠成摘要。

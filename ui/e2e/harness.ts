@@ -200,8 +200,9 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
         env: { HOME: home },
       })
       if (served.board !== undefined) {
-        // PTY 板子要先让扫描看得见再开页面：设备的原生下拉（终端页与收发页
-        // 同款）只能选清单里有的路径，routeWebSocket 要赶在页面建连接之前装。
+        // PTY 板子要先让扫描看得见再开页面（票 sr-side-groups/02 的 PTY 夹具）：
+        // 设备的原生下拉（终端页与收发页同款）只能选清单里有的路径，
+        // routeWebSocket 要赶在页面建连接之前装。
         await routeSerialScanWithBoard(page, served.board.path)
       }
       await page.goto(served.url)
@@ -274,6 +275,20 @@ export async function waitPageState(page: Page, pageRef: string, want: string): 
     .toBe(want)
 }
 
+/** 收发页连串口：在原生设备下拉里选板子、点「打开连接」，等到状态药丸报
+ *  「已打开」（开连接是异步的）。限定可见页面槽——两页同挂时（没选中的隐藏）
+ *  不误中隐藏那份。原生下拉只能选清单里有的路径：PTY 板子由
+ *  routeSerialScanWithBoard 补进扫描回答（票 sr-side-groups/02）。
+ *  三份场景（sr/record/reorder-ownership）各自手搓的同名版收拢到这里
+ *  （评审修复），按 record 版收最严：落定时药丸已报「已打开」——其余两份的
+ *  调用点本就紧跟同款断言或依赖已打开态，场景结局零变化。 */
+export async function connectSerial(page: Page, device: string): Promise<void> {
+  const vis = (selector: string) => page.locator(`.page-slot:not([hidden]) ${selector}`)
+  await vis(`.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
+  await vis('.conn-device').selectOption(device)
+  await vis('.conn-toggle').click()
+  await expect(vis('.conn-state')).toContainText('已打开')
+}
 
 /**
  * 起一块 PTY 回声板子（接缝 4 的替身）：python3 开一对伪终端，从端路径打印出来
@@ -351,10 +366,11 @@ export async function startFakeBoard(
   throw new Error(`假板子 10 秒内没报出地址：${printed}`)
 }
 
-/** 让扫描清单含 PTY 板子：serialport 在本机的回退扫描（/sys/class/tty，无
- *  libudev）够不到 openpty 的从端，设备的原生下拉没有这条就选不了。装一条
- *  WebSocket 路由（要赶在页面建连接之前），把 list_serial_ports 的回答补上
- *  板子路径，其余消息双向原样转发——PTY 板子在这里充当「扫得见的串口设备」。 */
+/** 让扫描清单含 PTY 板子（票 sr-side-groups/02）：serialport 在本机的回退扫描
+ *  （/sys/class/tty，无 libudev）够不到 openpty 的从端，设备的原生下拉没有这条
+ *  就选不了。装一条 WebSocket 路由（要赶在页面建连接之前），把 list_serial_ports
+ *  的回答补上板子路径，其余消息双向原样转发——PTY 板子在这里充当「扫得见的
+ *  串口设备」。 */
 async function routeSerialScanWithBoard(page: Page, boardPath: string): Promise<void> {
   await page.routeWebSocket(/\/ws/, (ws) => {
     const server = ws.connectToServer()
@@ -388,7 +404,8 @@ async function readDiscovery(
   instanceDir: string,
   core: ChildProcess,
   stderrTail: string,
-): Promise<{ addr: string; token: string }> {  const path = join(instanceDir, 'instance.json')
+): Promise<{ addr: string; token: string }> {
+  const path = join(instanceDir, 'instance.json')
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
     if (core.exitCode !== null || core.signalCode !== null) {
