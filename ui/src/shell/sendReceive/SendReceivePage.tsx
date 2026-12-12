@@ -113,10 +113,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
   // 页面只消费判定结果挂 disabled，不在组件里手写条件。
   const usability = usabilityOf(page.state, asUsabilityConnType(connType))
   const [device, setDevice] = useState('')
-  /** 设备候选自绘下拉（ui-polish3 票 04）开着没有：聚焦/点击弹，点别处/Esc 收。 */
-  const [suggestOpen, setSuggestOpen] = useState(false)
-  // 键盘导航的高亮位（ui-polish3 code-review）：随弹层开合重置到第一条。
-  const [suggestIndex, setSuggestIndex] = useState(0)
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
@@ -540,7 +536,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     void load()
   }, [active, call, settings])
 
-  // ---- 串口扫描：启动、点开下拉框、定时轮询；数量变化送状态栏 ----
+  // ---- 串口扫描（票 sr-side-groups/02 起喂原生下拉）：进串口模式先扫一遍、
+  //  之后定时轮询（SERIAL_SCAN_MS）；数量变化送状态栏。终端页的「聚焦才扫」
+  //  不照搬——这里常驻轮询，下拉的清单至多落后一个周期。 ----
   const scannedCount = useRef<number | null>(null)
   const scanSerial = useCallback(async () => {
     const answer = await call('list_serial_ports', {})
@@ -905,63 +903,6 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     return () => document.removeEventListener('keydown', onKey)
   }, [kindDialog])
 
-  // ---- 设备候选自绘下拉（ui-polish3 票 04）：点别处、Esc 收起（右键菜单同款） ----
-  useEffect(() => {
-    if (!suggestOpen) {
-      return
-    }
-    const close = () => setSuggestOpen(false)
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        close()
-      }
-    }
-    document.addEventListener('click', close)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('click', close)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [suggestOpen])
-
-  /** 点/聚焦设备框：拦截冒泡（不然这次点击冒到 document 的「点别处收起」上，
-   *  弹了又被收掉），置灰不弹（usabilityOf 的判定，票 ui-availability/02），
-   *  弹之前顺手扫一遍串口（点开下拉时扫描的既有语义）。 */
-  const openSuggest = (event: { stopPropagation: () => void }) => {
-    event.stopPropagation()
-    if (!usability.serialParams) {
-      return
-    }
-    void scanSerial()
-    setSuggestIndex(0)
-    setSuggestOpen(true)
-  }
-  const pickDevice = (port: string) => {
-    setDevice(port)
-    setSuggestOpen(false)
-  }
-  // 候选下拉的最小键盘通路（ui-polish3 code-review）：方向键上下挪高亮、
-  // Enter 选中回填；Esc 的收起在上方 document 级 effect 里，这里不重复挂。
-  const onDeviceKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!suggestOpen || !usability.serialParams) {
-      return
-    }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault()
-      setSuggestIndex((index) => Math.min(index + 1, serialPorts.length - 1))
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      setSuggestIndex((index) => Math.max(index - 1, 0))
-    } else if (event.key === 'Enter' && !event.ctrlKey) {
-      // Ctrl+Enter 是本页的发送快捷键，不抢；普通 Enter 才是选中。
-      event.preventDefault()
-      const info = serialPorts[suggestIndex]
-      if (info !== undefined) {
-        pickDevice(info.port)
-      }
-    }
-  }
-
   // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
   //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役） ----
   const clearReceive = useCallback(() => {
@@ -1014,6 +955,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     )
   }
 
+  // 串口下拉的选项清单（终端页 portOptions 同款）：扫描结果之外，已选的设备
+  // 路径总在列表里——页面已带着的目标（重连、回显）不因扫描够不到而消失。
+  const portOptions = [...serialPorts]
+  if (device !== '' && !serialPorts.some((info) => info.port === device)) {
+    portOptions.unshift({ port: device, description: null })
+  }
+
   return (
     <div
       ref={pageRootRef}
@@ -1026,17 +974,17 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         }
       }}
     >
-      {/* ---- 左栏（票 sr-side-groups/01）：aside 三组竖排——「连接」（本票
-          只搭骨架，组内维持 sr-relayout/02 的现状，重做归票 02）、「接收设置」、
-          「发送设置」（两列网格照 Qt 参照版，设置从两张卡片的顶行搬进来）。
-          三组排不下时整栏滚动（终端页同款）。e2e 的缝（.conn-type、
-          .conn-device、.conn-state、.conn-toggle、data-conn-form、.opt-*）
-          原样保留。 ---- */}
+      {/* ---- 左栏（票 sr-side-groups/01）：aside 三组竖排——「连接」（组内
+          行式表单与原生设备下拉照终端页，票 sr-side-groups/02 重做）、「接收
+          设置」、「发送设置」（两列网格照 Qt 参照版，设置从两张卡片的顶行搬
+          进来）。三组排不下时整栏滚动（终端页同款）。e2e 的缝（.conn-type、
+          .conn-device（现在是原生 select）、.conn-state、.conn-toggle、
+          data-conn-form、.opt-*）原样保留。 ---- */}
       <aside className="sr-side">
         <section className="sr-conn" aria-label="连接区">
         <div className="sr-group-title">连接</div>
-        <label className="conn-field">
-          <span className="conn-field-label">类型</span>
+        <label className="sr-row">
+          <span>类型</span>
           <select
             className="conn-type"
             value={connType}
@@ -1053,68 +1001,35 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
 
         {connType === 'serial' && (
           <div className="conn-form" data-conn-form="serial">
-            <label className="conn-field">
-              <span className="conn-field-label">设备</span>
-              <span className="conn-device-wrap">
-                <input
-                  className="conn-device"
-                  name="serial-device"
-                  autoComplete="off"
-                  value={device}
-                  disabled={!usability.serialParams}
-                  placeholder="扫描列表里选，或直接填设备路径"
-                  onChange={(event) => setDevice(event.target.value)}
-                  onFocus={openSuggest}
-                  onClick={openSuggest}
-                  onKeyDown={onDeviceKeyDown}
-                  aria-activedescendant={
-                    suggestOpen && serialPorts.length > 0
-                      ? `device-suggest-opt-${suggestIndex}`
-                      : undefined
-                  }
-                />
-                {/* 设备候选自绘下拉（ui-polish3 票 04）：候选/回填/空态/键盘/
-                    置灰不弹的语义原样，只是搬进竖排连接栏（弹层锚在
-                    conn-device-wrap 上，照旧绝对定位）。 */}
-                {suggestOpen && usability.serialParams && (
-                  <ul className="device-suggest" role="listbox" aria-label="串口设备候选">
-                    {serialPorts.length === 0 ? (
-                      // 空态（ui-polish3 code-review）：扫描结果为空也弹，一行
-                      // 不可选的提示，不是无声地什么都不出。
-                      <li className="device-suggest-empty">未检测到串口设备</li>
-                    ) : (
-                      serialPorts.map((info, index) => (
-                        <li key={info.port}>
-                          <button
-                            type="button"
-                            role="option"
-                            id={`device-suggest-opt-${index}`}
-                            aria-selected={device === info.port}
-                            className={
-                              index === suggestIndex
-                                ? 'device-suggest-item device-suggest-active'
-                                : 'device-suggest-item'
-                            }
-                            onClick={() => pickDevice(info.port)}
-                          >
-                            <span className="device-suggest-port">{info.port}</span>
-                            {info.description !== null && info.description !== '' && (
-                              <span className="device-suggest-desc">{info.description}</span>
-                            )}
-                          </button>
-                        </li>
-                      ))
-                    )}
-                  </ul>
-                )}
-              </span>
+            {/* 设备用终端页同款原生下拉（票 sr-side-groups/02）：空态、
+                「端口  描述」选项文案逐字段一致。扫描照旧喂它（定时轮询，
+                SERIAL_SCAN_MS 节奏）；已选的设备路径总在清单里，扫描够不到的
+                路径也回显得出来（终端页 portOptions 的同款兜底）。 */}
+            <label className="sr-row">
+              <span>设备</span>
+              <select
+                className="conn-device"
+                value={device}
+                disabled={!usability.serialParams}
+                onChange={(event) => setDevice(event.target.value)}
+              >
+                {portOptions.length === 0 && <option value="">(未检测到串口设备)</option>}
+                {portOptions.map((info) => (
+                  <option key={info.port} value={info.port}>
+                    {info.description === null || info.description === ''
+                      ? info.port
+                      : `${info.port}  ${info.description}`}
+                  </option>
+                ))}
+              </select>
             </label>
             {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。
                 默认 115200 8N1 无流控（旧版界面的默认值）。波特率与终端页
                 同源（BAUD_RATES，票 03）——自由文本的界外值不再支持
-                （spec 决定 3 的有意收窄），选项表本就全合法。 */}
-            <label className="conn-field">
-              <span className="conn-field-label">波特率</span>
+                （spec 决定 3 的有意收窄），选项表本就全合法。行式与标签
+                文字照终端页（票 sr-side-groups/02）。 */}
+            <label className="sr-row">
+              <span>波特率</span>
               <select
                 className="serial-baud"
                 value={serialParams.baud}
@@ -1128,8 +1043,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="conn-field">
-              <span className="conn-field-label">数据位</span>
+            <label className="sr-row">
+              <span>数据位</span>
               <select
                 className="serial-data-bits"
                 value={serialParams.dataBits}
@@ -1143,8 +1058,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="conn-field">
-              <span className="conn-field-label">停止位</span>
+            <label className="sr-row">
+              <span>停止位</span>
               <select
                 className="serial-stop-bits"
                 value={serialParams.stopBits}
@@ -1158,8 +1073,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="conn-field">
-              <span className="conn-field-label">校验</span>
+            <label className="sr-row">
+              <span>校验位</span>
               <select
                 className="serial-parity"
                 value={serialParams.parity}
@@ -1175,8 +1090,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="conn-field">
-              <span className="conn-field-label">流控</span>
+            <label className="sr-row">
+              <span>流控</span>
               <select
                 className="serial-flow-control"
                 value={serialParams.flowControl}
@@ -1194,10 +1109,14 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             </label>
           </div>
         )}
+        {/* 网络两式的行式（票 sr-side-groups/02）。标签是两字「远程」/「本机」
+            ——四字「远程主机/本机地址」在 3.2em 标签宽里装不下（200px 栏实测
+            折行），照追加指示缩成两字，标签列与串口六行同宽对齐；语义由类型
+            下拉与同行「端口」交代。见票 Comments 的偏离记录。 */}
         {connType === 'tcp-client' && (
           <div className="conn-form" data-conn-form="tcp-client">
-            <label className="conn-field">
-              <span className="conn-field-label">远程主机</span>
+            <label className="sr-row">
+              <span>远程</span>
               <input
                 className="conn-host"
                 list="remote-host-list"
@@ -1213,8 +1132,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </datalist>
             </label>
-            <label className="conn-field">
-              <span className="conn-field-label">端口</span>
+            <label className="sr-row">
+              <span>端口</span>
               <input
                 className="conn-port"
                 name="tcp-remote-port"
@@ -1228,8 +1147,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         )}
         {connType === 'tcp-server' && (
           <div className="conn-form" data-conn-form="tcp-server">
-            <label className="conn-field">
-              <span className="conn-field-label">本机地址</span>
+            <label className="sr-row">
+              <span>本机</span>
               <select
                 className="conn-listen"
                 value={listenAddr}
@@ -1243,8 +1162,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
                 ))}
               </select>
             </label>
-            <label className="conn-field">
-              <span className="conn-field-label">端口</span>
+            <label className="sr-row">
+              <span>端口</span>
               <input
                 className="conn-port"
                 name="tcp-listen-port"

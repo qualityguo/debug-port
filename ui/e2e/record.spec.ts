@@ -40,9 +40,10 @@ function vis(page: Page, selector: string) {
   return page.locator(`.page-slot:not([hidden]) ${selector}`)
 }
 
-/** 把设备路径填进串口设备框并点「打开连接」。 */
+/** 在原生设备下拉里选板子并点「打开连接」（PTY 板子由夹具的路由补进扫描回答）。 */
 async function connectSerial(page: Page, device: string) {
-  await vis(page, '.conn-device').fill(device)
+  await vis(page, `.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
+  await vis(page, '.conn-device').selectOption(device)
   await vis(page, '.conn-toggle').click()
   await expect(vis(page, '.conn-state')).toContainText('已打开')
 }

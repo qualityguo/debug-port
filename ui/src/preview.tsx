@@ -110,39 +110,43 @@ const TerminalPage = () => (
 )
 
 const SendReceivePage = () => (
-  // 票 sr-relayout 的静态样例（dev-only）：左连接栏 + 右双卡片，与
-  // SendReceivePage.tsx 的骨架同款，观感核对用。
+  // 票 sr-side-groups 的静态样例（dev-only）：左连接栏（行式表单 +
+  // 原生设备下拉，票 sr-side-groups/02）+ 右双卡片，与 SendReceivePage.tsx
+  // 的骨架同款，观感核对用。
   <div className="send-receive">
     <aside className="sr-side">
       <section className="sr-conn" aria-label="连接区">
         <div className="sr-group-title">连接</div>
-        <label className="conn-field">
-          <span className="conn-field-label">类型</span>
+        <label className="sr-row">
+          <span>类型</span>
           <select className="conn-type" defaultValue="serial">
             <option value="serial">串口</option>
-            <option value="tcp-client">TCP 客户端</option>
+            <option value="tcp-client">TCP Client</option>
           </select>
         </label>
         <div className="conn-form" data-conn-form="serial">
-          <label className="conn-field">
-            <span className="conn-field-label">设备</span>
-            <input className="conn-device" defaultValue="/dev/ttyUSB0" />
+          <label className="sr-row">
+            <span>设备</span>
+            <select className="conn-device" defaultValue="/dev/ttyUSB0">
+              <option>/dev/ttyUSB0</option>
+              <option>/dev/ttyACM0</option>
+            </select>
           </label>
-          <label className="conn-field">
-            <span className="conn-field-label">波特率</span>
+          <label className="sr-row">
+            <span>波特率</span>
             <select className="serial-baud" defaultValue="115200">
               <option>9600</option>
               <option>115200</option>
             </select>
           </label>
-          <label className="conn-field">
-            <span className="conn-field-label">数据位</span>
+          <label className="sr-row">
+            <span>数据位</span>
             <select className="serial-data-bits" defaultValue="8">
               <option>8</option>
             </select>
           </label>
-          <label className="conn-field">
-            <span className="conn-field-label">校验</span>
+          <label className="sr-row">
+            <span>校验位</span>
             <select className="serial-parity" defaultValue="none">
               <option value="none">无</option>
             </select>

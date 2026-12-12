@@ -96,9 +96,11 @@ async function typeLine(page: Page, text: string): Promise<void> {
   await page.keyboard.press('Enter')
 }
 
-/** 收发页连串口（PTY 回声调试机的从端）与连 TCP 回声服务、发一条、等回声落地。 */
+/** 收发页连串口（PTY 回声调试机的从端；原生下拉选夹具路由补进扫描清单的板子）
+ *  与连 TCP 回声服务、发一条、等回声落地。 */
 async function connectSerial(page: Page, device: string): Promise<void> {
-  await vis(page, '.conn-device').fill(device)
+  await vis(page, `.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
+  await vis(page, '.conn-device').selectOption(device)
   await vis(page, '.conn-toggle').click()
 }
 async function connectTcpClient(page: Page, host: string, port: string): Promise<void> {

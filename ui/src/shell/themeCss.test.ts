@@ -152,22 +152,24 @@ describe('等宽栈单一来源（ui-polish2/01：--font-mono 变量，四处引
   })
 })
 
-describe('收发页连接栏（票 sr-relayout/02）', () => {
-  // 机器缝同一条先例：竖排、钉底、栏高锁定这三条是票面点名的布局不变量，
+describe('收发页连接栏（票 sr-side-groups/02）', () => {
+  // 机器缝同一条先例：行式、钉底、锁高这三条是票面点名的布局不变量，
   // 用 CSS 文本钉住；观感本身归人工核对。
   it('状态药丸与「打开/关闭」钉底（margin-top:auto 的弹性空行做法）', () => {
     expect(ruleBody('App.css', '.sr-conn-footer')).toMatch(/margin-top\s*:\s*auto/)
   })
 
-  it('连接分组栏高按串口模式锁最小高度（min-height 走 --sr-conn-min-h 变量，切网络模式右侧不抖）', () => {
+  it('连接分组高度按串口模式锁最小高度（min-height 走 --sr-conn-min-h 变量，切类型/连接断开组高不变）', () => {
     expect(ruleBody('App.css', '.sr-conn')).toMatch(/min-height\s*:\s*var\(--sr-conn-min-h\)/)
-    // 变量本体在场、值不丢（review 修复：22rem 提成变量，断言跟着变量走；
-    // 变量挂在 .sr-side 上——不进 :root 主题变量组，见 App.css 注释）。
-    expect(ruleBody('App.css', '.sr-side')).toMatch(/--sr-conn-min-h\s*:\s*22rem/)
+    // 变量本体在场、值不丢（票 sr-side-groups/02 按行式表单重估成 19rem，
+    // e2e 实量串口配置态内容 293px）；变量挂在 .sr-side 上——不进 :root
+    // 主题变量组，见 App.css 注释。
+    expect(ruleBody('App.css', '.sr-side')).toMatch(/--sr-conn-min-h\s*:\s*19rem/)
   })
 
-  it('参数表单竖排（字段纵向排、标签在上控件在下）', () => {
+  it('参数表单行式（标签在左 3.2em、控件占满余宽，终端页 term-row 同构）', () => {
     expect(ruleBody('App.css', '.conn-form')).toMatch(/flex-direction\s*:\s*column/)
-    expect(ruleBody('App.css', '.conn-field')).toMatch(/flex-direction\s*:\s*column/)
+    expect(ruleBody('App.css', '.sr-row > span')).toMatch(/width\s*:\s*3\.2em/)
+    expect(readSrc('App.css')).toMatch(/\.sr-row > select,\s*\.sr-row > input\s*\{[^}]*flex\s*:\s*1/)
   })
 })
