@@ -216,46 +216,130 @@ describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录�
   })
 })
 
-// ---- 票 sr-relayout/03：设置打散到两张卡片的顶行。缝与上面相同：首帧渲染
-//  输出里按记号抠段比对；交互（下拉选值落 update_options）归 e2e sr.spec。 ----
+// ---- 票 sr-side-groups/01：设置从两张卡片的顶行搬进左栏三组，发送按钮挪到
+//  发送框行。缝与上面相同：首帧渲染输出里按记号抠段比对；交互（下拉选值落
+//  update_options）归 e2e sr.spec。 ----
 
 /** 渲染输出里有没有「毫秒」字样（间隔/周期框只留数字框，票 sr-relayout/03）。 */
 const hasMillisecondText = (html: string): boolean => html.includes('毫秒')
 
-describe('卡片顶行（票 sr-relayout/03：设置打散）', () => {
-  it('数据日志顶行：标题紧挨编码下拉（替代 HEX 勾选框）与字符集，接收设置在其后，计数挂行右端', () => {
+describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏）', () => {
+  /** aside 的整段（连接组之后跟接收设置组、发送设置组）。 */
+  const asideHtml = (html: string): string => {
+    const start = html.indexOf('<aside class="sr-side"')
+    expect(start, '左栏 aside 缺了').toBeGreaterThan(0)
+    return html.slice(start, html.indexOf('</aside>', start))
+  }
+
+  it('aside 三组竖排：连接 → 接收设置 → 发送设置（组标题在组首）', () => {
     const html = renderPage()
-    // 编码从单选/勾选改成下拉：opt-hex 勾选框退役，rx-encoding 下拉就位
-    // （ASCII/HEX 二选一语义不变，字面量独立于实现）。
-    expect(html).not.toContain('class="opt-hex"')
-    const encoding = html.indexOf('class="rx-encoding"')
-    expect(encoding, '编码下拉缺了').toBeGreaterThan(0)
-    const encodingControl = html.slice(html.lastIndexOf('<select', encoding), html.indexOf('</select>', encoding))
-    const options = [...encodingControl.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
-    expect(options).toEqual(['ASCII', 'HEX'])
-    // 顶行次序：标题 → 编码 → 字符集 → 自动换行+间隔 → 日志模式 → 暂停 → 锁定 → 计数。
-    const receiveStart = html.indexOf('class="receive-area')
-    const receiveEnd = html.indexOf('class="receive-text"', receiveStart)
-    const head = html.slice(receiveStart, receiveEnd)
+    const aside = asideHtml(html)
     const marks = [
-      '>数据日志<',
-      'class="rx-encoding"',
-      'class="rx-charset"',
+      'class="sr-conn"',
+      'class="sr-opt-group sr-opt-receive"',
+      'class="sr-opt-group sr-opt-send"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = aside.indexOf(mark)
+      expect(at, `${mark} 不在左栏`).toBeGreaterThan(last)
+      last = at
+    }
+    expect(aside).toContain('>接收设置</div>')
+    expect(aside).toContain('>发送设置</div>')
+  })
+
+  it('接收设置组：自动换行+间隔一对、日志模式、暂停显示+锁定（文档序=两列网格的摆法）', () => {
+    const html = renderPage()
+    const aside = asideHtml(html)
+    const start = aside.indexOf('class="sr-opt-group sr-opt-receive"')
+    const end = aside.indexOf('class="sr-opt-group sr-opt-send"')
+    const group = aside.slice(start, end)
+    const marks = [
       'class="opt-wrap"',
       'class="opt-wrap-interval"',
       'class="opt-log-mode"',
       'class="opt-paused"',
       'class="opt-locked"',
-      'class="counters"',
     ]
+    let last = -1
+    for (const mark of marks) {
+      const at = group.indexOf(mark)
+      expect(at, `${mark} 不在接收设置组`).toBeGreaterThan(last)
+      last = at
+    }
+    // 「记录」不在设置组：它只在意图行（票 sr-relayout/01 起的既有语义）。
+    expect(group).not.toContain('class="opt-record"')
+  })
+
+  it('发送设置组：解析转义+文件数据源、自动回车+自动校验（保留下拉）、循环发送+周期（文档序=两列网格的摆法）', () => {
+    const html = renderPage()
+    const aside = asideHtml(html)
+    const start = aside.indexOf('class="sr-opt-group sr-opt-send"')
+    const group = aside.slice(start)
+    const marks = [
+      'class="opt-send-escape"',
+      'class="opt-send-file"',
+      'class="opt-send-newline"',
+      'class="opt-checksum"',
+      'class="opt-autosend"',
+      'class="opt-autosend-interval"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = group.indexOf(mark)
+      expect(at, `${mark} 不在发送设置组`).toBeGreaterThan(last)
+      last = at
+    }
+    // 自动校验仍是下拉（spec story 15：不因搬家退化成一个开关），五个选项。
+    const at = group.indexOf('class="opt-checksum"')
+    const select = group.slice(group.lastIndexOf('<select', at), group.indexOf('</select>', at))
+    const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+    expect(options).toEqual(['不校验', '累加和', '异或', 'CRC16', '自定义'])
+  })
+
+  it('置灰规则跟着控件走（usabilityOf 判定原样套到新位置）：断开时发送设置的操作类控件 disabled，接收设置恒可用', () => {
+    const html = renderPage()
+    for (const cls of [
+      'opt-send-escape',
+      'opt-send-file',
+      'opt-send-newline',
+      'opt-checksum',
+      'opt-autosend',
+      'opt-autosend-interval',
+    ]) {
+      expect(controlTag(html, cls), cls).toMatch(/\sdisabled[=\s/>]/)
+    }
+    for (const cls of ['opt-wrap', 'opt-wrap-interval', 'opt-log-mode', 'opt-paused', 'opt-locked']) {
+      expect(controlTag(html, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
+    }
+  })
+})
+
+describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、按钮同行）', () => {
+  it('数据日志顶行只剩：标题 → 编码 → 字符集 → 计数（右端）；接收设置不再在本行', () => {
+    const html = renderPage()
+    // 编码下拉原样（票 sr-relayout/03 落下的形态）：ASCII/HEX 二选一。
+    const encoding = html.indexOf('class="rx-encoding"')
+    expect(encoding, '编码下拉缺了').toBeGreaterThan(0)
+    const encodingControl = html.slice(html.lastIndexOf('<select', encoding), html.indexOf('</select>', encoding))
+    const options = [...encodingControl.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+    expect(options).toEqual(['ASCII', 'HEX'])
+    // 顶行次序：标题 → 编码 → 字符集 → 计数（行右端）。
+    const receiveStart = html.indexOf('class="receive-area')
+    const receiveEnd = html.indexOf('class="receive-text"', receiveStart)
+    const head = html.slice(receiveStart, receiveEnd)
+    const marks = ['>数据日志<', 'class="rx-encoding"', 'class="rx-charset"', 'class="counters"']
     let last = -1
     for (const mark of marks) {
       const at = head.indexOf(mark)
       expect(at, `${mark} 不在数据日志顶行`).toBeGreaterThan(last)
       last = at
     }
-    // 「记录」只在意图行：接收顶行不再有（票 01 已搬，打散后再钉一遍）。
-    expect(head).not.toContain('class="opt-record"')
+    // 接收设置已进左栏：顶行不再有它们（「记录」也只在意图行）。
+    for (const cls of ['opt-wrap', 'opt-wrap-interval', 'opt-log-mode', 'opt-paused', 'opt-locked', 'opt-record']) {
+      expect(head, cls).not.toContain(`class="${cls}"`)
+    }
     // 间隔/周期框只留数字框：「毫秒」只许出现在 title 提示里，不做可见文字
     // （spec：单位在标题/tooltip 里交代）。
     expect(hasMillisecondText(html.replace(/title="[^"]*"/g, ''))).toBe(false)
@@ -266,34 +350,44 @@ describe('卡片顶行（票 sr-relayout/03：设置打散）', () => {
     expect(controlTag(html, 'opt-wrap')).toMatch(/checked/)
   })
 
-  it('数据发送顶行：标题紧挨编码/字符集下拉，发送设置在后；循环发送与周期一组，周期框不带毫秒', () => {
+  it('数据发送顶行只剩：标题 → 编码 → 字符集；发送设置与发送按钮都不在本行', () => {
     const html = renderPage()
     expect(html).not.toContain('class="opt-send-hex"')
     expect(html).not.toContain('class="opt-send-ascii"')
-    const encoding = html.indexOf('class="tx-encoding"')
-    expect(encoding, '发送编码下拉缺了').toBeGreaterThan(0)
     const sendStart = html.indexOf('class="send-area')
-    const sendEnd = html.indexOf('class="send-text"', sendStart)
+    const sendEnd = html.indexOf('class="send-row"', sendStart)
     const head = html.slice(sendStart, sendEnd)
-    const marks = [
-      '>数据发送<',
-      'class="tx-encoding"',
-      'class="tx-charset"',
-      'class="opt-send-escape"',
-      'class="opt-send-file"',
-      'class="opt-send-newline"',
-      'class="opt-checksum"',
-      'class="opt-autosend"',
-      'class="opt-autosend-interval"',
-    ]
+    const marks = ['>数据发送<', 'class="tx-encoding"', 'class="tx-charset"']
     let last = -1
     for (const mark of marks) {
       const at = head.indexOf(mark)
       expect(at, `${mark} 不在数据发送顶行`).toBeGreaterThan(last)
       last = at
     }
-    // 从属分组（ui-polish2/03）仍在：循环发送+周期一组。
-    expect(head).toContain('class="opt-group"')
+    for (const cls of [
+      'opt-send-escape',
+      'opt-send-file',
+      'opt-send-newline',
+      'opt-checksum',
+      'opt-autosend',
+      'opt-autosend-interval',
+      'send-button',
+    ]) {
+      expect(head, cls).not.toContain(`class="${cls}"`)
+    }
+  })
+
+  it('发送框行：发送框与发送按钮同行（按钮排框后、钉行右端）', () => {
+    const html = renderPage()
+    const sendStart = html.indexOf('class="send-area')
+    const sendArea = html.slice(sendStart)
+    const rowStart = sendArea.indexOf('class="send-row"')
+    expect(rowStart, '发送框行缺了').toBeGreaterThan(0)
+    const row = sendArea.slice(rowStart, sendArea.indexOf('</div>', rowStart))
+    const textAt = row.indexOf('class="send-text"')
+    const buttonAt = row.indexOf('class="send-button')
+    expect(textAt, '发送框不在发送框行').toBeGreaterThan(0)
+    expect(buttonAt, '发送按钮不在发送框行').toBeGreaterThan(textAt)
   })
 
   it('TCP Server 的客户端栏、UDP 的远程主机栏挂数据发送顶行最右，不在左连接栏', () => {

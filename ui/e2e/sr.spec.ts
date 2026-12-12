@@ -447,9 +447,19 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 次序用 DOM 文档位置断言（不钉像素）：左栏 aside 在最前，右面板里
-    // 意图行 → 数据日志卡 → 分隔条 → 数据发送卡依次排开。
-    const sels = ['aside.sr-side', '.sr-panes .ai-intent', '.receive-area', '.splitter', '.send-area']
+    // 次序用 DOM 文档位置断言（不钉像素）：左栏 aside 在最前、栏内连接 →
+    // 接收设置 → 发送设置三组（票 sr-side-groups/01），右面板里意图行 →
+    // 数据日志卡 → 分隔条 → 数据发送卡依次排开。
+    const sels = [
+      'aside.sr-side',
+      '.sr-conn',
+      '.sr-opt-receive',
+      '.sr-opt-send',
+      '.sr-panes .ai-intent',
+      '.receive-area',
+      '.splitter',
+      '.send-area',
+    ]
     const handles: Array<ElementHandle<SVGElement | HTMLElement>> = []
     for (const sel of sels) {
       const el = await page.locator(sel).first().elementHandle()
@@ -499,46 +509,67 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     await expect(page.locator('.ai-intent-history li').first()).toContainText('核对收发意图行')
   })
 
-  test('卡片顶行结构：「数据日志」标题紧挨编码/字符集下拉、其右是接收设置与计数；「数据发送」标题紧挨同款下拉、其右是发送设置', async ({
+  test('卡片顶行结构（票 sr-side-groups/01 瘦身）：「数据日志」顶行只剩标题+编码/字符集+计数（右端）；「数据发送」顶行只剩标题+编码/字符集（模式控件挂右端）；发送按钮挪进发送框行；接收/发送设置进左栏两组', async ({
     shell,
   }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 数据日志顶行：标题 → 编码 → 字符集 → 接收设置（自动换行/日志模式/
-    // 暂停显示/锁定）→ 计数（行右端）。断言次序用 DOM 位置，不钉像素。
+    // 接收设置组（左栏，两列网格照 Qt 参照版）：自动换行+间隔一对在前，其后
+    // 日志模式、暂停显示+锁定。次序用 DOM 位置，不钉像素。
+    const rxGroup = page.locator('.sr-opt-receive')
+    await expect(rxGroup.locator('.sr-group-title')).toHaveText('接收设置')
+    const rxTitle = await rxGroup.locator('.sr-group-title').elementHandle()
+    for (const sel of ['.opt-wrap', '.opt-wrap-interval', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
+      await expect(rxGroup.locator(sel)).toBeVisible()
+      const el = await rxGroup.locator(sel).elementHandle()
+      const after = await page.evaluate(
+        ([a, b]) => (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        [rxTitle, el],
+      )
+      expect(after, `${sel} 应在组标题之后`).toBe(true)
+    }
+
+    // 发送设置组（左栏）：解析转义+文件数据源、自动回车+自动校验（保留下拉）、
+    // 循环发送+周期。
+    const txGroup = page.locator('.sr-opt-send')
+    await expect(txGroup.locator('.sr-group-title')).toHaveText('发送设置')
+    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval']) {
+      await expect(txGroup.locator(sel)).toBeVisible()
+    }
+    // 间隔框不带「ms」字样（单位挪进 input 的 title tooltip）。
+    await expect(txGroup.locator('.opt-autosend-interval')).toHaveAttribute('title', /周期|毫秒/)
+
+    // 数据日志顶行：标题 → 编码 → 字符集 → 计数（行右端）；接收设置不再在本行。
     const logHead = page.locator('.receive-area .options-row.sr-card-head')
     await expect(logHead.locator('.sr-card-title')).toHaveText('数据日志')
     await expect(logHead.locator('.rx-encoding')).toBeVisible()
     await expect(logHead.locator('.rx-charset')).toBeVisible()
-    for (const sel of ['.opt-wrap', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
-      await expect(logHead.locator(sel)).toBeVisible()
-    }
     await expect(logHead.locator('.counters .clear-counters')).toBeVisible()
-    // 次序：标题/编码/字符集/自动换行都在行右端的计数之前。
-    const countersEl = await logHead.locator('.counters').elementHandle()
-    for (const sel of ['.sr-card-title', '.rx-encoding', '.rx-charset', '.opt-wrap']) {
-      const el = await logHead.locator(sel).elementHandle()
-      const before = await page.evaluate(
-        ([a, b]) =>
-          (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-        [el, countersEl],
-      )
-      expect(before, `${sel} 应在计数之前`).toBe(true)
+    for (const sel of ['.opt-wrap', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
+      await expect(logHead.locator(sel)).toHaveCount(0)
     }
 
-    // 数据发送顶行：标题 → 编码 → 字符集 → 发送设置（解析转义/文件数据源/
-    // 自动回车/自动校验/循环发送+周期）。间隔框不带 ms 字样（story 9）。
+    // 数据发送顶行：标题 → 编码 → 字符集；发送设置与发送按钮都不在本行。
     const sendHead = page.locator('.send-area .options-row.sr-card-head')
     await expect(sendHead.locator('.sr-card-title')).toHaveText('数据发送')
     await expect(sendHead.locator('.tx-encoding')).toBeVisible()
     await expect(sendHead.locator('.tx-charset')).toBeVisible()
-    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval']) {
-      await expect(sendHead.locator(sel)).toBeVisible()
+    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval', '.send-button']) {
+      await expect(sendHead.locator(sel)).toHaveCount(0)
     }
-    // 间隔框不带「ms」字样（story 9，单位挪进了 input 的 title tooltip）。
-    const intervalInput = sendHead.locator('.opt-autosend-interval')
-    await expect(intervalInput).toHaveAttribute('title', /周期|毫秒/)
+
+    // 发送框行：发送框与发送按钮同行，按钮排框后（钉行右端）。
+    const sendRow = page.locator('.send-area .send-row')
+    const textEl = await sendRow.locator('.send-text').elementHandle()
+    const buttonEl = await sendRow.locator('.send-button').elementHandle()
+    expect(textEl, '发送框不在发送框行').not.toBeNull()
+    expect(buttonEl, '发送按钮不在发送框行').not.toBeNull()
+    const buttonAfter = await page.evaluate(
+      ([a, b]) => (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+      [textEl, buttonEl],
+    )
+    expect(buttonAfter, '发送按钮应在发送框之后').toBe(true)
   })
 })
 

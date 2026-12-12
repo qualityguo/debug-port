@@ -26,3 +26,33 @@ Blocked by:
 ## 环境注意
 
 - e2e 前按 justfile 次序 ui-build + cargo build；新 worktree 首次 cargo build 后若 e2e 吃到旧产物，`touch build.rs` 强制重跑（sr-relayout 票 03 Comments 的实录）。
+
+## Comments
+
+### 2026-12-12（实现记录）
+
+**改动文件**：
+
+- `ui/src/shell/sendReceive/SendReceivePage.tsx`：aside 三组骨架（连接组原样不动 + 新增接收设置/发送设置两组）；两张卡片顶行瘦身；发送框与发送按钮包进 `.send-row`。
+- `ui/src/App.css`：`.sr-side` 改三组竖排 flex 列（新增 `--sr-opt-col1` 侧栏作用域变量）；新增 `.sr-opt-group`/`.sr-opt-grid`/`.sr-opt-select`/`.send-row`（按钮固定宽 6rem、高度随框）。
+- `ui/src/shell/sendReceive/SendReceivePage.test.ts`：渲染断言改到新结构（左栏三组、顶行瘦身、发送框行、新位置的置灰断言）。
+- `ui/e2e/sr.spec.ts`：次序断言扩到左栏三组；「卡片顶行结构」改钉瘦身后的顶行、左栏两组与发送框行（只改位置类，语义不变）。
+- `ui/e2e/splitter.spec.ts`：对齐算式里的「设置行」换成「发送框行」（顶行 + 发送框行 + 间距 + 衬垫 ≈ 发送区总高）。
+
+**测试结果**：vitest 28 文件 235 用例全绿（含 themeCss）；tsc、eslint 干净；e2e sr/record/splitter/reorder-ownership 43 条全绿。
+
+**偏离与取舍**：
+
+1. 「循环发送+周期」的从属分组 `.opt-group`（ui-polish2/03）随拆格退场——两列网格里成对关系由同行相邻交代；该 class 不在保留钩子清单，样式规则保留（preview.tsx 静态预览页还在用）。
+2. 自动校验照票面保留下拉，在右列以「标签在上、下拉在下」摆（conn-field 同款行式）——Qt 版是 checkbox+combo 两件，本工程早已合并成一个带标题的下拉，不回退。
+3. 接收组「日志模式」独占一行、右列留空（Qt 版右列是「记录」，本工程记录在意图行），让「暂停显示+锁定」照 Qt 同行成对。
+4. 接口键零改动核实过：搬动的控件只动 JSX 位置，`update_options`/`connect`/设置快照通路与 `usabilityOf` 判定逐字未动。
+
+**摆位观察项（机器测不了，请人工过，汇总归票 04）**：
+
+- 左栏三组在场：连接 → 接收设置 → 发送设置，切换连接类型/连接/断开时下方两组与右侧两卡片、小组件不动。
+- 两列网格松紧：左列 88px、右列 80px，「文件数据源」等五字标签实测放得下；嫌挤调 `.sr-side` 的 `--sr-opt-col1`。
+- 间隔/周期数字框与自动校验下拉右缘齐平（量测均在 199px，曾实测溢出 8px 已修 box-sizing）。
+- 发送按钮与发送框同行同高（量测 sameHeight=true、按钮 96px 钉行最右），拖分隔条时高度跟随。
+- TCP Server 客户端栏 / UDP 远程主机栏挂数据发送顶行右端；串口/TCP Client 模式顶行右端无模式控件。
+- 矮窗口整栏滚动（480px 视口量测 scrolls=true）；深浅两主题下左栏观感（侧栏控件原生外观，与连接组一致）。

@@ -1140,19 +1140,24 @@
   font-size: 0.85rem;
 }
 
-/* 左连接栏（票 sr-relayout/01 骨架、02 细化）：200px（与终端页侧栏同档），
-   卡片式描边。竖排表单、状态药丸与「打开/关闭」钉底都在 .sr-conn 一组里。
-   连接分组的最小高度（review 修复提成变量，值 22rem）：按串口模式（行数最多）
-   锁最小高度——切到网络模式行数变少，组高不变，footer 依旧钉底，右侧布局
-   不抖。变量挂在 .sr-side（.sr-conn 的容器，继承得到），不进 :root 主题变量
-   组——主题覆盖测试要求浅色变量都有深色对，布局量不属主题。 */
+/* 左栏（票 sr-side-groups/01）：200px（与终端页侧栏同档），卡片式描边；
+   aside 三组竖排——连接（sr-relayout/02 的现状，重做归票 02）、接收设置、
+   发送设置；放不下时整栏滚动（终端页 .term-side 同款）。连接分组的最小高度
+   （review 修复提成变量，值 22rem）：按串口模式（行数最多）锁最小高度——切到
+   网络模式行数变少，组高不变，footer 依旧钉底，右侧布局不抖。设置组两列网格
+   的左列宽（--sr-opt-col1）也挂在这里：两组共用一份、右列对齐（Qt 参照版
+   columnMinimumWidth 的先例）。变量挂在 .sr-side（不进 :root 主题变量组——
+   主题覆盖测试要求浅色变量都有深色对，布局量不属主题）。 */
 .sr-side {
   --sr-conn-min-h: 22rem;
-  width: 200px;
+  --sr-opt-col1: 5.5rem;
   width: 200px;
   flex: none;
   overflow-y: auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1161,6 +1166,7 @@
 }
 
 .sr-conn {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -1171,10 +1177,63 @@
   min-height: var(--sr-conn-min-h);
 }
 
-/* 「连接」分组标题（qt 原型的 qt-group-title 观感）。 */
+/* 「连接」分组标题（qt 原型的 qt-group-title 观感）；接收设置/发送设置两组
+   （票 sr-side-groups/01）同款标题。 */
 .sr-group-title {
   font-weight: 600;
   color: var(--text);
+}
+
+/* 左栏设置组（票 sr-side-groups/01）：接收设置、发送设置两组竖排在连接组
+   之后；组内两列网格照 Qt 参照版 _build_receive_options_group /
+   _build_send_options_group 的摆法——复选框占左列，成对的输入框/下拉紧跟
+   右列同一行。 */
+.sr-opt-group {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.sr-opt-grid {
+  display: grid;
+  grid-template-columns: var(--sr-opt-col1) minmax(0, 1fr);
+  column-gap: 0.4rem;
+  row-gap: 0.35rem;
+  align-items: center;
+}
+
+/* 网格里的标签不折行（栏窄，换行的复选框标签读不出来）；「间隔/周期 + 数字框」
+   这对吃满右列——数字框不再钉 5rem，随右列伸缩。 */
+.sr-opt-grid label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.sr-opt-grid .opt-wrap-interval,
+.sr-opt-grid .opt-autosend-interval {
+  width: auto;
+  flex: 1;
+  min-width: 3rem;
+  /* 原生 input 是 content-box：不加这条，边框与衬垫会把数字框推出右列
+     8px（摆位量测实录，票 sr-side-groups/01）。 */
+  box-sizing: border-box;
+}
+
+/* 自动校验保留下拉（spec story 15：不因搬家退化成一个开关）：右列里标签在
+   上、下拉在下（conn-field 同款行式），下拉吃满列宽。 */
+.sr-opt-grid .sr-opt-select {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.15rem;
+}
+
+.sr-opt-grid .sr-opt-select select {
+  width: 100%;
+  min-width: 0;
 }
 
 /* 竖排表单（票 sr-relayout/02）：一组参数字段纵向排布，每个字段标签在上、
@@ -1389,8 +1448,10 @@
   flex-wrap: wrap;
 }
 
-/* 卡片顶行（票 sr-relayout/03）：标题紧挨编码/字符集下拉，接收/发送设置打散
-   在同一行；标题加重一档与设置项分层。观感深浅归人工核对清单。 */
+/* 卡片顶行（票 sr-side-groups/01 瘦身）：标题紧挨编码/字符集两下拉；接收/
+   发送设置已进左栏三组，顶行只剩标题 + 编码 + 字符集（数据日志行右端还有
+   计数/清零，数据发送行右端还有模式控件）。标题加重一档分层。观感深浅归
+   人工核对清单。 */
 .sr-card-head {
   column-gap: 0.55rem;
 }
@@ -1474,7 +1535,26 @@
   resize: none;
 }
 
-/* 发送按钮归队 .btn-secondary（ui-polish2/01），这里不再有私有样式。 */
+/* 发送框行（票 sr-side-groups/01）：发送框与发送按钮同行——按钮钉行最右、
+   与发送框同高（Qt 原版竖排发送按钮的形态：固定宽 96px、高度随框伸缩）。
+   行吃掉发送卡里除顶行外的全部空间，发送框的高度仍归分隔条的记忆管。 */
+.send-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0.4rem;
+}
+
+.send-row .send-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.send-row .send-button {
+  flex: none;
+  width: 6rem;
+}
 
 /* 置灰观感底子（票 ui-availability/01）：全工程统一的 disabled 观感——原生
    :disabled 语义罩住按钮与输入类控件，色走主题变量 --disabled，不写死色值。

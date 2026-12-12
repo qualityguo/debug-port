@@ -1026,11 +1026,12 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         }
       }}
     >
-      {/* ---- 左连接栏（票 sr-relayout/01 骨架，本票 sr-relayout/02 细化）：
-          「连接」一组竖排表单——类型、设备/五参数（或网络地址/端口）每个字段
-          标签在上、控件在下；状态药丸与「打开/关闭」收进 footer 钉在分组底部
-          （不随参数行数漂移，组高按串口模式锁定）。e2e 的缝（.conn-type、
-          .conn-device、.conn-state、.conn-toggle、data-conn-form）原样保留。 ---- */}
+      {/* ---- 左栏（票 sr-side-groups/01）：aside 三组竖排——「连接」（本票
+          只搭骨架，组内维持 sr-relayout/02 的现状，重做归票 02）、「接收设置」、
+          「发送设置」（两列网格照 Qt 参照版，设置从两张卡片的顶行搬进来）。
+          三组排不下时整栏滚动（终端页同款）。e2e 的缝（.conn-type、
+          .conn-device、.conn-state、.conn-toggle、data-conn-form、.opt-*）
+          原样保留。 ---- */}
       <aside className="sr-side">
         <section className="sr-conn" aria-label="连接区">
         <div className="sr-group-title">连接</div>
@@ -1271,6 +1272,166 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
           </button>
         </div>
         </section>
+
+        {/* ---- 接收设置组（票 sr-side-groups/01）：从数据日志顶行搬进左栏，
+            两列网格照 Qt 参照版 _build_receive_options_group 的摆法——自动换行+
+            间隔框一对同行（只留数字框，单位在 title tooltip），日志模式一行
+            （Qt 参照里同行是「记录」，本工程「记录」在意图行），暂停显示+锁定
+            一行。控件 class 钩子原样（e2e 的缝跟着控件走），置灰判定不变。 ---- */}
+        <section className="sr-opt-group sr-opt-receive" aria-label="接收设置">
+          <div className="sr-group-title">接收设置</div>
+          <div className="sr-opt-grid">
+            <label>
+              <input
+                type="checkbox"
+                className="opt-wrap"
+                checked={wrap}
+                onChange={(event) => {
+                  const on = event.target.checked
+                  setWrap(on)
+                  wrapRef.current = on
+                  void updateOptions({ wrap: on })
+                }}
+              />
+              自动换行
+            </label>
+            <label>
+              间隔{' '}
+              <input
+                className="opt-wrap-interval"
+                value={wrapInterval}
+                inputMode="numeric"
+                title="自动换行间隔（毫秒）"
+                onChange={(event) => setWrapInterval(event.target.value)}
+                onBlur={() => settleInterval('wrap')}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                className="opt-log-mode"
+                checked={logMode}
+                onChange={(event) => {
+                  setLogMode(event.target.checked)
+                  void updateOptions({ log_mode: event.target.checked })
+                }}
+              />
+              日志模式
+            </label>
+            {/* 空格位（照 Qt 参照的摆法）：Qt 版日志模式的右列是「记录」，本工程
+                「记录」在意图行——右列留空，让暂停显示+锁定照 Qt 同行成对。 */}
+            <span aria-hidden="true" />
+            <label>
+              <input
+                type="checkbox"
+                className="opt-paused"
+                checked={paused}
+                onChange={(event) => {
+                  setPaused(event.target.checked)
+                  void updateOptions({ paused: event.target.checked })
+                }}
+              />
+              暂停显示
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                className="opt-locked"
+                checked={locked}
+                onChange={(event) => setLocked(event.target.checked)}
+              />
+              锁定
+            </label>
+          </div>
+        </section>
+
+        {/* ---- 发送设置组（票 sr-side-groups/01）：从数据发送顶行搬进左栏，
+            两列网格照 Qt 参照版 _build_send_options_group 的摆法——解析转义+
+            文件数据源、自动回车+自动校验（保留下拉）、循环发送+周期框三对同行。
+            控件 class 钩子原样；循环发送与周期的从属分组（.opt-group）随拆格
+            退场，成对关系由同行相邻交代。 ---- */}
+        <section className="sr-opt-group sr-opt-send" aria-label="发送设置">
+          <div className="sr-group-title">发送设置</div>
+          <div className="sr-opt-grid">
+            <label>
+              <input
+                type="checkbox"
+                className="opt-send-escape"
+                checked={sendEscape}
+                disabled={!usability.actions}
+                onChange={(event) => {
+                  setSendEscape(event.target.checked)
+                  void updateOptions({ send_escape: event.target.checked })
+                }}
+              />
+              解析转义
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                className="opt-send-file"
+                checked={sendFile}
+                disabled={!usability.actions}
+                onChange={(event) => toggleSendFile(event.target.checked)}
+              />
+              文件数据源
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                className="opt-send-newline"
+                checked={sendNewline}
+                disabled={!usability.actions}
+                onChange={(event) => {
+                  setSendNewline(event.target.checked)
+                  void updateOptions({ send_newline: event.target.checked })
+                }}
+              />
+              自动回车
+            </label>
+            <label className="sr-opt-select">
+              自动校验
+              <select
+                className="opt-checksum"
+                value={checksum}
+                disabled={!usability.actions}
+                onChange={(event) => {
+                  const value = event.target.value as SendChecksum
+                  setChecksum(value)
+                  void updateOptions({ send_checksum: value })
+                }}
+              >
+                <option value="off">不校验</option>
+                <option value="sum8">累加和</option>
+                <option value="xor">异或</option>
+                <option value="crc16-modbus">CRC16</option>
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                className="opt-autosend"
+                checked={autosend}
+                disabled={!usability.actions}
+                onChange={(event) => void toggleAutosend(event.target.checked)}
+              />
+              循环发送
+            </label>
+            <label>
+              周期{' '}
+              <input
+                className="opt-autosend-interval"
+                value={autosendInterval}
+                inputMode="numeric"
+                disabled={!usability.actions}
+                title="循环发送周期（毫秒）"
+                onChange={(event) => setAutosendInterval(event.target.value)}
+                onBlur={() => settleInterval('loop')}
+              />
+            </label>
+          </div>
+        </section>
       </aside>
 
       {/* ---- 右收发面板（票 sr-relayout/01）：AI 意图行 →「数据日志」卡 →
@@ -1352,67 +1513,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <option value="utf-8">UTF8</option>
             </select>
           </label>
-          {/* 接收设置打散在本行（票 sr-relayout/03）：自动换行（默认勾选）+
-              间隔框（只留数字框，不带 ms）→ 日志模式 → 暂停显示 → 锁定。
-              「记录」只在意图行，这里不再重复。 */}
-          <label>
-            <input
-              type="checkbox"
-              className="opt-wrap"
-              checked={wrap}
-              onChange={(event) => {
-                const on = event.target.checked
-                setWrap(on)
-                wrapRef.current = on
-                void updateOptions({ wrap: on })
-              }}
-            />
-            自动换行
-          </label>
-          <label>
-            间隔{' '}
-            <input
-              className="opt-wrap-interval"
-              value={wrapInterval}
-              inputMode="numeric"
-              title="自动换行间隔（毫秒）"
-              onChange={(event) => setWrapInterval(event.target.value)}
-              onBlur={() => settleInterval('wrap')}
-            />
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-log-mode"
-              checked={logMode}
-              onChange={(event) => {
-                setLogMode(event.target.checked)
-                void updateOptions({ log_mode: event.target.checked })
-              }}
-            />
-            日志模式
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-paused"
-              checked={paused}
-              onChange={(event) => {
-                setPaused(event.target.checked)
-                void updateOptions({ paused: event.target.checked })
-              }}
-            />
-            暂停显示
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-locked"
-              checked={locked}
-              onChange={(event) => setLocked(event.target.checked)}
-            />
-            锁定
-          </label>
+          {/* 接收设置已进左栏（票 sr-side-groups/01）：顶行瘦身成标题 + 编码 +
+              字符集 + 计数/清零（右端），不再挤一串复选框。 */}
           <span className="counters">
             接收 <span className="rx-count">{page.rx_count}</span> 字节 · 发送{' '}
             <span className="tx-count">{page.tx_count}</span> 字节
@@ -1487,95 +1589,8 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               <option value="utf-8">UTF8</option>
             </select>
           </label>
-          {/* 发送设置打散在本行（票 sr-relayout/03）：解析转义、文件数据源、
-              自动回车、自动校验、循环发送+周期（组间只用间距，不画竖线；
-              周期框只留数字框）。 */}
-          <label>
-            <input
-              type="checkbox"
-              className="opt-send-escape"
-              checked={sendEscape}
-              disabled={!usability.actions}
-              onChange={(event) => {
-                setSendEscape(event.target.checked)
-                void updateOptions({ send_escape: event.target.checked })
-              }}
-            />
-            解析转义
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-send-file"
-              checked={sendFile}
-              disabled={!usability.actions}
-              onChange={(event) => toggleSendFile(event.target.checked)}
-            />
-            文件数据源
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              className="opt-send-newline"
-              checked={sendNewline}
-              disabled={!usability.actions}
-              onChange={(event) => {
-                setSendNewline(event.target.checked)
-                void updateOptions({ send_newline: event.target.checked })
-              }}
-            />
-            自动回车
-          </label>
-          <label>
-            自动校验{' '}
-            <select
-              className="opt-checksum"
-              value={checksum}
-              disabled={!usability.actions}
-              onChange={(event) => {
-                const value = event.target.value as SendChecksum
-                setChecksum(value)
-                void updateOptions({ send_checksum: value })
-              }}
-            >
-              <option value="off">不校验</option>
-              <option value="sum8">累加和</option>
-              <option value="xor">异或</option>
-              <option value="crc16-modbus">CRC16</option>
-              <option value="custom">自定义</option>
-            </select>
-          </label>
-          <span className="opt-group">
-            <label>
-              <input
-                type="checkbox"
-                className="opt-autosend"
-                checked={autosend}
-                disabled={!usability.actions}
-                onChange={(event) => void toggleAutosend(event.target.checked)}
-              />
-              循环发送
-            </label>
-            <label>
-              周期{' '}
-              <input
-                className="opt-autosend-interval"
-                value={autosendInterval}
-                inputMode="numeric"
-                disabled={!usability.actions}
-                title="循环发送周期（毫秒）"
-                onChange={(event) => setAutosendInterval(event.target.value)}
-                onBlur={() => settleInterval('loop')}
-              />
-            </label>
-          </span>
-          <button
-            className="send-button btn-secondary"
-            disabled={!usability.actions}
-            onClick={() => void doSend()}
-          >
-            发送
-          </button>
+          {/* 发送设置已进左栏、发送按钮挪进发送框行（票 sr-side-groups/01）：
+              顶行瘦身成标题 + 编码 + 字符集 + 模式控件（右端）。 */}
           {/* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 的客户端
               栏、UDP 的远程主机栏挂行最右（margin-left: auto 钉右端）。 */}
           {connType === 'tcp-server' && (
@@ -1620,18 +1635,30 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             </span>
           )}
         </div>
-        <textarea
-          ref={sendRef}
-          className="send-text"
-          value={sendText}
-          disabled={!usability.actions}
-          placeholder="要发送的内容（Ctrl+Enter 发送）"
-          onChange={(event) => syncSendBox(event.target.value)}
-          onContextMenu={(event) => {
-            event.preventDefault()
-            setMenu({ x: event.clientX, y: event.clientY, target: 'tx' })
-          }}
-        />
+        {/* 发送框行（票 sr-side-groups/01）：发送框与发送按钮同行——按钮钉行
+            最右，与发送框同高（Qt 原版竖排发送按钮：固定宽、高度随框伸缩）。
+            发送框的高度仍归分隔条的记忆管（票 23 通路零改动）。 */}
+        <div className="send-row">
+          <textarea
+            ref={sendRef}
+            className="send-text"
+            value={sendText}
+            disabled={!usability.actions}
+            placeholder="要发送的内容（Ctrl+Enter 发送）"
+            onChange={(event) => syncSendBox(event.target.value)}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              setMenu({ x: event.clientX, y: event.clientY, target: 'tx' })
+            }}
+          />
+          <button
+            className="send-button btn-secondary"
+            disabled={!usability.actions}
+            onClick={() => void doSend()}
+          >
+            发送
+          </button>
+        </div>
       </section>
       </div>
       {renderMenu()}
