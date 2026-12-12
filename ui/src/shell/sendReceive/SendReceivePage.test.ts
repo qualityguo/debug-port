@@ -56,9 +56,10 @@ function baudControl(html: string): string {
 }
 
 /** 可用性接线（票 ui-availability/02）：置灰消费 usabilityOf 的判定——
- *  断开/连接中操作区真 disabled（发送框、记录、循环发送、清零），连接参数区
- *  保持可编辑；已连接反过来（参数区置灰、操作区亮）。在这里只看首帧渲染的
- *  disabled 属性（判定本身的矩阵归 usability.test.ts），交互归 e2e sr.spec。 */
+ *  断开时操作区真 disabled（发送框、记录、循环发送、清零）、连接参数区可编辑；
+ *  连接中参数区置灰（票 sr-side-groups/03 追认照 spec 原文）；已连接反过来
+ *  （表单收起成摘要、操作区亮）。在这里只看首帧渲染的 disabled 属性
+ *  （判定本身的矩阵归 usability.test.ts），交互归 e2e sr.spec。 */
 describe('收发页可用性接线（票 ui-availability/02）', () => {
   it('closed：操作区（发送框/记录/循环发送/清零/发送按钮）disabled，连接参数区（类型选择/波特率）可编辑', () => {
     const html = renderPage()
@@ -77,7 +78,7 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     }
   })
 
-  it('open：连接态折叠成摘要（票 sr-side-groups/03），操作区可编辑；connecting 保持表单态（参数可编辑照旧）', () => {
+  it('open：连接态折叠成摘要（票 sr-side-groups/03），操作区可编辑；connecting 保持表单态、参数置灰（票 03 追认照 spec 原文）', () => {
     const open = renderPage({ state: 'open', target: '/dev/ttyUSB0' })
     // 折叠后打开态没有表单可置灰——「表单灰」由「表单收起」替代（终端页
     // ui-polish2/03 的语义）：类型/设备/参数都不在，摘要是「类型 · 目标」一行，
@@ -100,13 +101,18 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     ]) {
       expect(controlTag(open, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
-    // 连接中照票 03 保持表单态（不折叠）：参数可编辑照旧（usabilityOf 的矩阵
-    // 不动），操作区置灰；主按钮置灰——「关闭连接」直关随折叠退场。
+    // 连接中照 spec 原文参数置灰（票 sr-side-groups/03 追认，落进 usabilityOf
+    // 矩阵）：表单不折叠，参数组（类型/设备/波特率）真 disabled，操作区置灰；
+    // 主按钮置灰——「关闭连接」直关随折叠退场。
     const connecting = renderPage({ state: 'connecting' })
     expect(controlTag(connecting, 'conn-type'), 'connecting 态表单不收起').not.toBe('')
     expect(controlTag(connecting, 'conn-device'), 'connecting 态表单不收起').not.toBe('')
     expect(controlTag(connecting, 'send-text')).toMatch(/\sdisabled[=\s/>]/)
-    expect(controlTag(connecting, 'serial-baud')).not.toMatch(/\sdisabled[=\s/>]/)
+    for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
+      expect(controlTag(connecting, cls), `connecting 态 ${cls} 置灰`).toMatch(
+        /\sdisabled[=\s/>]/,
+      )
+    }
     expect(controlTag(connecting, 'conn-toggle')).toMatch(/\sdisabled[=\s/>]/)
   })
 })
