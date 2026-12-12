@@ -19,6 +19,56 @@ import net from 'node:net'
 import { expect, type Page } from '@playwright/test'
 import { test } from './harness'
 
+/** AI 外壳的一嘴（intent.spec 同款）：Node 侧开一条不带 Origin 的 WebSocket，
+ * 调一个本地接口方法。intent 行的分流只认 AI 外壳，页面里发的不算。 */
+function aiCall(
+  url: string,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<{ ok: boolean; error: string | null }> {
+  const host = new URL(url).host
+  const token = url.split('#')[1] ?? ''
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method, params }))
+    ws.onmessage = (event) => {
+      if (typeof event.data !== 'string') return
+      const message = JSON.parse(event.data) as { id?: number; ok?: boolean; error?: string | null }
+      if (message.id === 1) {
+        resolve({ ok: message.ok === true, error: message.error ?? null })
+        ws.close()
+      }
+    }
+    ws.onerror = () => resolve({ ok: false, error: '接口连不上' })
+  })
+}
+
+/** 后台轮询待批单逐条放行（AI 写默认必问；intent.spec 同款）。 */
+function autoApprove(url: string) {
+  const host = new URL(url).host
+  const token = url.split('#')[1] ?? ''
+  const ws = new WebSocket(`ws://${host}/ws?token=${token}`)
+  let nextId = 1
+  const call = (method: string, params: Record<string, unknown>) =>
+    ws.send(JSON.stringify({ id: nextId++, method, params }))
+  ws.onopen = () => {
+    const timer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        clearInterval(timer)
+        return
+      }
+      call('list_pending_approvals', {})
+    }, 100)
+  }
+  ws.onmessage = (event) => {
+    if (typeof event.data !== 'string') return
+    const message = JSON.parse(event.data) as { result?: { requests?: Array<{ request: number }> } }
+    for (const each of message.result?.requests ?? []) {
+      call('resolve_approval', { request: each.request, choice: 'allow-once' })
+    }
+  }
+}
+
 /** 把设备路径填进串口设备框并点「打开连接」（限定可见页面槽）。 */
 async function connectSerial(page: Page, device: string) {
   await vis(page, '.conn-device').fill(device)
@@ -385,6 +435,86 @@ test.describe('卡片顶行（票 sr-relayout/03）', () => {
     await expect(page.locator('.clear-counters')).toBeEnabled()
     await page.locator('.clear-counters').click()
     await expect(page.locator('.rx-count')).toHaveText('0')
+  })
+})
+
+test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时不画意图按钮、「记录」常驻', async ({
+    shell,
+  }) => {
+    const { page, board, url } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 板子')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 意图行容器常驻；无意图时意图按钮不画、「记录」勾选框照旧在行右端
+    // （机制本身（替换/保持/历史浮层）已在终端页 intent.spec 钉住）。
+    await expect(page.locator('.sr-panes .ai-intent')).toBeVisible()
+    await expect(page.locator('.ai-intent-line')).toHaveCount(0)
+    await expect(page.locator('.ai-intent .term-record .opt-record')).toBeVisible()
+    await expect(page.locator('.ai-intent .opt-record')).not.toBeChecked()
+
+    // 「记录」只在意图行出现：数据日志顶行不再有它（story 10）。
+    await expect(page.locator('.receive-area .opt-record')).toHaveCount(0)
+
+    // AI 带 intent 的 send（AI 外壳的通路，审批由后台放行）：意图按钮画出来
+    // （意图机制在收发页同一份分流）。
+    await connectSerial(page, board.path)
+    autoApprove(url)
+    await expect
+      .poll(() => aiCall(url, 'send', { page: 'gui:0', text: 'x', hex: null, append_newline: false, intent: '核对收发意图行' }), { timeout: 15_000 })
+      .toMatchObject({ ok: true })
+    await expect(page.locator('.ai-intent-line')).toContainText('🤖 正在做：核对收发意图行', {
+      timeout: 15_000,
+    })
+    // 点开：历史浮层照终端页的语义（绝对定位，不推挤布局）。
+    await page.locator('.ai-intent-line').click()
+    await expect(page.locator('.ai-intent-history li').first()).toContainText('核对收发意图行')
+  })
+
+  test('卡片顶行结构：「数据日志」标题紧挨编码/字符集下拉、其右是接收设置与计数；「数据发送」标题紧挨同款下拉、其右是发送设置', async ({
+    shell,
+  }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 数据日志顶行：标题 → 编码 → 字符集 → 接收设置（自动换行/日志模式/
+    // 暂停显示/锁定）→ 计数（行右端）。断言次序用 DOM 位置，不钉像素。
+    const logHead = page.locator('.receive-area .options-row.sr-card-head')
+    await expect(logHead.locator('.sr-card-title')).toHaveText('数据日志')
+    await expect(logHead.locator('.rx-encoding')).toBeVisible()
+    await expect(logHead.locator('.rx-charset')).toBeVisible()
+    for (const sel of ['.opt-wrap', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
+      await expect(logHead.locator(sel)).toBeVisible()
+    }
+    await expect(logHead.locator('.counters .clear-counters')).toBeVisible()
+    // 次序：标题/编码/字符集/自动换行都在行右端的计数之前。
+    const countersEl = await logHead.locator('.counters').elementHandle()
+    for (const sel of ['.sr-card-title', '.rx-encoding', '.rx-charset', '.opt-wrap']) {
+      const el = await logHead.locator(sel).elementHandle()
+      const before = await page.evaluate(
+        ([a, b]) =>
+          (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        [el, countersEl],
+      )
+      expect(before, `${sel} 应在计数之前`).toBe(true)
+    }
+
+    // 数据发送顶行：标题 → 编码 → 字符集 → 发送设置（解析转义/文件数据源/
+    // 自动回车/自动校验/循环发送+周期）。间隔框不带 ms 字样（story 9）。
+    const sendHead = page.locator('.send-area .options-row.sr-card-head')
+    await expect(sendHead.locator('.sr-card-title')).toHaveText('数据发送')
+    await expect(sendHead.locator('.tx-encoding')).toBeVisible()
+    await expect(sendHead.locator('.tx-charset')).toBeVisible()
+    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval']) {
+      await expect(sendHead.locator(sel)).toBeVisible()
+    }
+    // 间隔框不带「ms」字样（story 9，单位挪进了 input 的 title tooltip）。
+    const intervalInput = sendHead.locator('.opt-autosend-interval')
+    await expect(intervalInput).toHaveAttribute('title', /周期|毫秒/)
   })
 })
 
