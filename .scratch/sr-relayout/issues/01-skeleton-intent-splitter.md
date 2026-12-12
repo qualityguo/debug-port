@@ -1,7 +1,7 @@
 # 票 01：页面骨架（左连接栏 + 右三段面板）+ AI 意图行 + 分隔条改挂
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: —
 
 ## 内容
