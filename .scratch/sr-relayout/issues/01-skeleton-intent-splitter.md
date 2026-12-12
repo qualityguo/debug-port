@@ -1,7 +1,7 @@
 # 票 01：页面骨架（左连接栏 + 右三段面板）+ AI 意图行 + 分隔条改挂
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: —
 
 ## 内容
@@ -22,3 +22,5 @@ Blocked by: —
 - 相关 e2e（splitter.spec、record.spec、intent.spec 中收发页相关）改到新结构上原语义通过。
 
 ## Comments
+
+- c8067b3（分支 ticket-01）：骨架落地——左 `aside` 连接栏（`.sr-side` 200px 卡片描边，连接控件原样搬入）+ 右 `.sr-panes` 三段（意图行 → 数据日志卡 → 分隔条 → 数据发送卡，无边框线靠底色分层）；AI 意图行复用 IntentStatus/ai-intent 类与 ai_input 分流，「记录」挂行右端（`opt-record` 类保留，接收选项行撤除）；分隔条收 4px 窄缝 hover 显形、拖的对象换成数据日志卡，`window/splitter` 语义不变；splitter.spec 对齐算式补了卡片衬垫。vitest 216 全绿（含 themeCss），e2e splitter/record/sr 全过（record 一例偶发重跑即过）；intent.spec 终端页专用，未动。合并由 merger 负责。
