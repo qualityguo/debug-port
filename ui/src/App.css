@@ -610,26 +610,40 @@
   appearance: none;
   border: none;
   background: none;
-  /* 通高页签栏里加号不跟着拉伸（ui-restyle-b §4.1）：定 22px 方钮居中，
-     hover 与页签同一套语言。 */
-  align-self: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border-radius: 4px;
+  /* 与页签同样大小（2026-12 直接指示：22px 小方钮在通高页签栏里读成异物）：
+     通高几何归外壳 .tab-add-wrap（见下，照 .tab 那套），按钮 height:100%
+     撑满外壳内容区，「+」字的竖直几何与页签文字一致；圆角归零——通高块
+     带圆角会读成按钮，页签那条 §4.1 判词同理。左右内衬取页签左内衬一档：
+     点按区与页签同级观感，宽随「+」字走。 */
+  height: 100%;
+  border-radius: 0;
+  padding: 0 0.6rem;
   font-size: 1rem;
   line-height: 1;
   color: var(--text-muted);
   cursor: pointer;
+  transition: color var(--transition-fast);
 }
 
-.tab-add:hover {
+/* hover 底画在外壳上（2026-12 同指示）：悬停按钮必然悬停外壳，目标区是
+   整块页签大小；字色随外壳悬停翻到可读档。 */
+.tab-add-wrap:hover {
   background: var(--hover);
 }
 
-/* 加号的外壳：种类菜单的定位锚——菜单跟在加号正下方，不跟标签栏走。 */
+.tab-add-wrap:hover .tab-add {
+  color: var(--text);
+}
+
+/* 加号的外壳：种类菜单的定位锚——菜单跟在加号正下方，不跟标签栏走。
+   通高几何照 .tab（2026-12 直接指示加号与页签同样大小）：2px 底边 +
+   负外距压到栏底，hover 底从内衬盒起画（页签同款，栏底灰线不被盖断）。 */
 .tab-add-wrap {
   position: relative;
+  margin-bottom: -2px;
+  border-bottom: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background var(--transition-fast);
 }
 
 /* 加号的种类菜单：收发页、终端页两项（指令页不在迁移范围，不出现在菜单）。 */
@@ -966,11 +980,13 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  /* 固定行高（ui-restyle-b §4.6）：有没有意图文字都占位，两页工具条同构。 */
-  min-height: 30px;
-  padding: 0 2px 4px;
+  /* 固定行高（ui-restyle-b §4.6）：有没有意图文字都占位，两页工具条同构。
+     2026-12 直接指示右栏紧凑一档：行高 30→26、下内衬 4→2、下距 8→4——
+     顶部那条几乎全空的行不再占半截内容区。 */
+  min-height: 26px;
+  padding: 0 2px 2px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   font-size: 0.8125rem;
   /* 历史浮层的定位锚。 */
   position: relative;
@@ -1511,15 +1527,17 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 /* 右收发面板（票 sr-relayout/01）：纵向三段。ui-restyle-b §4.6 删掉旧的
    「意图行不画线」覆盖（.send-receive .ai-intent）后，收发页的工具条回到
    .ai-intent 基础形态（有行高、有下沿细线），与终端页天然同构；两页的
-   纵向间距分工：终端页吃 .ai-intent 自己的 8px 下距，收发页由这里的 gap
-   统一管（.sr-panes > .ai-intent 归零外距，否则中间 8 + 8 = 16px）。 */
+   纵向间距分工：终端页吃 .ai-intent 自己的 4px 下距（2026-12 直接指示由
+   8px 收紧），收发页由这里的 gap 统一管（.sr-panes > .ai-intent 归零外距，
+   否则中间 4 + 4 = 8px；gap 同批 8→4，意图行→日志卡、日志卡↔分隔条↔
+   发送卡的段间空隙各收一档）。 */
 .sr-panes {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .sr-panes > .ai-intent {
