@@ -1,0 +1,1102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>布局预览 v3：菜单栏 + 连接面板（含建页）+ 卡头图标靠右</title>
+<!--
+  静态布局预览 v3（mockup），非产品代码。按评审意见更新：
+  - 页面设置面板顶部有「新建页面」（收发页/终端页），页签行「+」退役
+  - 面板下方只剩连接栏（收发设置撤出面板）
+  - 收发计数 + 清零挪到状态栏「已连接」之后（终端页时隐藏）
+  - 数据日志/数据发送卡头行里打散出来的图标全部靠右；
+    ASCII/HEX 与 UTF8/GBK 两个下拉留在标题后左侧
+  - 接收图标：暂停（⏸/▶ 两态）、锁定（常亮）、日志模式（常亮）、
+    ⋯（自动换行+周期、收发分区显示）
+  - 发送图标：解析转义、自动回车、自动校验下拉、文件（点击选文件）、
+    定时发送（闹钟：启用+周期）；收发分区显示选中后日志并排拆收/发两栏
+  观感（颜色/度量/控件）照抄 src/App.css 的真实变量与尺寸。
+-->
+<style>
+  :root {
+    --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas,
+      'Noto Sans Mono CJK SC', monospace;
+    --transition-fast: 50ms ease;
+    --transition-ui: 100ms ease;
+    --font-size-group: 0.75rem;
+    --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236e7781' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --bg: #eff1f4;
+    --bg-panel: #ffffff;
+    --bg-menu: #ffffff;
+    --bg-input: #ffffff;
+    --terminal-bg: #000000;
+    --terminal-fg: #d4d4d4;
+    --text: #24292f;
+    --text-muted: #6e7781;
+    --text-faint: #8b939e;
+    --border: #dde1e7;
+    --border-strong: #b9bec7;
+    --hover: #eaeef2;
+    --accent: #1d7bd1;
+    --accent-hover: #1668b3;
+    --accent-line: #1d7bd1;
+    --accent-text: #ffffff;
+    --ok: #1a7f37;
+    --danger: #d1242f;
+    --warn: #9a6700;
+    --info: #0969da;
+    --disabled: #b0b6bf;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.18);
+  }
+  [data-theme='dark'] {
+    --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239e9e9e' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    color-scheme: dark;
+    --bg: #181819;
+    --bg-panel: #232324;
+    --bg-menu: #2d2d2d;
+    --bg-input: #232324;
+    --terminal-bg: #141414;
+    --terminal-fg: #d4d4d4;
+    --text: #d4d4d4;
+    --text-muted: #9e9e9e;
+    --text-faint: #7d7d7d;
+    --border: #343436;
+    --border-strong: #444444;
+    --hover: #37373d;
+    --accent: #0e639c;
+    --accent-hover: #1177bb;
+    --accent-line: #1177bb;
+    --ok: #6a9955;
+    --danger: #f48771;
+    --warn: #dcdcaa;
+    --info: #9cdcfe;
+    --disabled: #565b64;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, 'Segoe UI', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+    font-size: 0.85rem;
+  }
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  /* ===== 菜单栏（本票新增） ===== */
+  .menubar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 30px;
+    padding: 0 8px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .menubar-entry {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-input);
+    color: var(--text);
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: background var(--transition-fast);
+  }
+  .menubar-entry:hover { background: var(--hover); }
+  .entry-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    transition: background var(--transition-fast);
+  }
+  .entry-dot.open { background: var(--ok); }
+
+  /* ===== 页面设置面板：只剩连接栏 ===== */
+  .config-panel {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    width: 340px;
+    max-height: calc(100vh - 110px);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    background: var(--bg-menu);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    z-index: 30;
+    font-size: 0.8rem;
+    animation: menu-in var(--transition-ui);
+  }
+  .config-panel[hidden] { display: none; }
+  @keyframes menu-in {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .panel-title {
+    font-weight: 600;
+    color: var(--text-muted);
+    font-size: var(--font-size-group);
+    letter-spacing: 0.06em;
+  }
+  .panel-body { display: flex; flex-direction: column; gap: 4px; }
+
+  .term-row { display: flex; align-items: center; gap: 6px; }
+  .term-row > span { flex: none; width: 3.2em; color: var(--text-muted); font-size: 0.8rem; }
+  .term-row > select, .term-row > input { flex: 1; min-width: 0; }
+  .conn-form { display: flex; flex-direction: column; gap: 4px; }
+  .conn-footer { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .conn-footer .state-pill { align-self: flex-start; }
+
+  .term-summary { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; }
+  .term-summary-target { font-family: var(--font-mono); overflow-wrap: anywhere; }
+
+  select,
+  input:not([type='checkbox']):not([type='radio']) {
+    height: 24px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background-color: var(--bg-input);
+    color: var(--text);
+    font-size: 0.8rem;
+    padding: 0 6px;
+  }
+  select {
+    appearance: none;
+    padding-right: 20px;
+    background-image: var(--select-arrow);
+    background-repeat: no-repeat;
+    background-position: right 6px center;
+    background-size: 9px;
+  }
+  select:hover, input:not([type='checkbox']):hover { border-color: var(--border-strong); }
+  .config-panel select:focus-visible, .config-panel input:focus-visible {
+    outline: 1px solid var(--accent-line);
+    outline-offset: -1px;
+  }
+
+  .state-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px 2px 7px;
+    border-radius: 999px;
+    font-weight: 500;
+  }
+  .state-pill::before {
+    content: '';
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .state-pill-open { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .state-pill-open::before { background: var(--ok); }
+  .state-pill-closed { color: var(--text-muted); background: color-mix(in srgb, var(--text-muted) 12%, transparent); }
+  .state-pill-closed::before { background: var(--text-faint); }
+
+  button { font-family: inherit; }
+  .btn-primary {
+    height: 26px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 5px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: background var(--transition-fast);
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-ghost {
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .btn-ghost:hover { background: var(--hover); color: var(--text); }
+
+  /* ===== 卡头图标按钮：选中即常亮（accent 底色） ===== */
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0;
+    transition: background var(--transition-fast), color var(--transition-fast);
+  }
+  .icon-btn:hover { background: var(--hover); color: var(--text); }
+  .icon-btn.lit { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .icon-btn.lit:hover { color: var(--accent-hover); }
+  .icon-btn svg { display: block; }
+  /* 靠右的图标组：第一个图标吃掉剩余空间 */
+  .push-right { margin-left: auto; }
+
+  /* 面板顶部的「新建页面」区（+ 按钮退役后并入这里） */
+  .create-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .panel-sep { border-top: 1px solid var(--border); margin-top: 2px; padding-top: 10px; }
+  .btn-secondary {
+    height: 26px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-input);
+    color: var(--text);
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .btn-secondary:hover { background: var(--hover); }
+
+  /* 状态栏里的收发计数 */
+  #srCountersWrap { display: inline-flex; align-items: center; gap: 2px; }
+  #srCountersWrap[hidden] { display: none; }
+  .statusbar .counters { margin-left: 0; }
+  .statusbar #clearBtn { height: 20px; padding: 0 6px; font-size: 0.72rem; }
+
+  /* 卡头小弹层（⋯ / 闹钟 / 文件） */
+  .pop-anchor { position: relative; display: inline-flex; }
+  .pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: 230px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: var(--bg-menu);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    z-index: 40;
+    font-size: 0.8rem;
+    animation: menu-in var(--transition-ui);
+  }
+  .pop[hidden] { display: none; }
+  .pop-title {
+    font-weight: 600;
+    color: var(--text-muted);
+    font-size: var(--font-size-group);
+    letter-spacing: 0.06em;
+  }
+  .pop-row { display: flex; align-items: center; gap: 6px; }
+  .pop-row label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .pop-row input[type='number'] { width: 5.5rem; }
+  .pop-menu button {
+    display: block;
+    width: 100%;
+    border: none;
+    background: none;
+    color: var(--text);
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+    font-family: var(--font-mono);
+  }
+  .pop-menu button:hover { background: var(--hover); }
+
+  /* 已选文件小片 */
+  .file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    max-width: 9rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .file-chip button {
+    border: none;
+    background: none;
+    color: var(--text-faint);
+    cursor: pointer;
+    padding: 0;
+    font-size: 0.8rem;
+    line-height: 1;
+  }
+  .file-chip button:hover { color: var(--danger); }
+
+  /* ===== 页签栏 ===== */
+  .tabbar {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 1px;
+    height: 34px;
+    padding: 0 8px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -2px;
+    background-clip: padding-box;
+    border-radius: 0;
+    border-top: none; border-left: none; border-right: none;
+    color: var(--text-muted);
+    padding: 0 0.45rem 0 0.75rem;
+    font-size: 0.8125rem;
+    cursor: pointer;
+    user-select: none;
+    transition: background var(--transition-fast), color var(--transition-fast);
+  }
+  .tab:not(.tab-current):hover { background: var(--hover); color: var(--text); }
+  .tab-current { background: var(--bg); color: var(--text); border-bottom-color: var(--accent-line); font-weight: 600; }
+  .tab-title {
+    padding-left: 0.2rem;
+    max-width: 12rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab-title.mono { font-family: var(--font-mono); font-size: 0.75rem; }
+  .tab-close {
+    border: none;
+    background: none;
+    color: var(--text-faint);
+    font-size: 0.85rem;
+    line-height: 1;
+    border-radius: 50%;
+    width: 1rem;
+    height: 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+  }
+  .tab-current .tab-close { color: var(--text-muted); }
+  .tab-close:hover { background: var(--hover); color: var(--danger); }
+  .tab-add-wrap { position: relative; margin-bottom: -2px; border-bottom: 2px solid transparent; }
+  .tab-add-wrap:hover { background: var(--hover); }
+  .tab-add {
+    border: none;
+    background: none;
+    height: 100%;
+    border-radius: 0;
+    padding: 0 0.6rem;
+    font-size: 1rem;
+    line-height: 1;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  /* ===== 页面区 ===== */
+  .page-area { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .page-slot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .page-slot[hidden] { display: none; }
+
+  .ai-intent {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 2px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.8rem;
+  }
+  .ai-intent label { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+
+  .send-receive {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 10px 12px 12px;
+    font-size: 0.8125rem;
+  }
+  .sr-panes {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .receive-area, .send-area {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0 10px 10px;
+    background: var(--bg-panel);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .receive-area { flex: 1; }
+  .send-area { flex: none; height: 150px; }
+  .options-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .sr-card-head {
+    min-height: 34px;
+    margin: 0 -10px 2px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border);
+    column-gap: 8px;
+  }
+  .sr-card-title { font-weight: 600; color: var(--text); font-size: 0.75rem; letter-spacing: 0.06em; }
+  .sr-card-head select { height: 24px; }
+  .sr-card-head .enc-select { width: 5.2rem; }
+  .sr-card-head .checksum-select { width: 6.2rem; }
+  .counters { font-size: 0.72rem; color: var(--text-muted); margin-left: auto; white-space: nowrap; }
+  .sr-card-head .btn-ghost { height: 20px; padding: 0 6px; font-size: 0.72rem; }
+  .head-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--border);
+    margin: 0 2px;
+  }
+
+  /* 数据日志：整栏 / 收发分区两种形态 */
+  .log-wrap { flex: 1; min-height: 0; display: flex; margin-top: 4px; }
+  .log-text {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text);
+  }
+  .log-text .ts { color: var(--text-muted); }
+  .log-text .note { color: var(--info); }
+  .log-text .txline { color: var(--accent); }
+  .log-split { flex: 1; min-width: 0; display: flex; gap: 8px; }
+  .log-split[hidden] { display: none; }
+  .log-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .log-pane-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    padding-bottom: 2px;
+    margin-bottom: 4px;
+    border-bottom: 1px dashed var(--border);
+  }
+  .log-pane-head .pane-count { margin-left: auto; }
+  .log-pane .log-text { flex: 1; }
+  .log-wrap.split > .log-text { display: none; }
+  .log-wrap:not(.split) > .log-split { display: none; }
+
+  .splitter { flex: none; height: 4px; cursor: row-resize; }
+  .send-body { flex: 1; min-height: 0; display: flex; gap: 8px; padding-top: 6px; }
+  .send-body textarea {
+    flex: 1;
+    min-width: 0;
+    resize: none;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-input);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    padding: 6px;
+  }
+  .send-btn {
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    height: auto;
+    align-self: stretch;
+    width: 2rem;
+    padding: 0;
+    letter-spacing: 0.2em;
+    border: none;
+    border-radius: 5px;
+    background: var(--accent);
+    color: var(--accent-text);
+    cursor: pointer;
+    font-size: 0.8rem;
+  }
+  .send-btn:hover { background: var(--accent-hover); }
+
+  /* ===== 终端页 ===== */
+  .term-page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 12px 12px;
+  }
+  .term-screen {
+    flex: 1;
+    min-height: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--terminal-bg);
+    color: var(--terminal-fg);
+    padding: 10px;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-y: auto;
+  }
+  .term-screen .prompt { color: #23d18b; }
+
+  /* ===== 状态栏 ===== */
+  .statusbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 32px;
+    padding: 0 12px;
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border);
+    font-size: 0.8rem;
+  }
+  .statusbar .state-pill { font-size: 0.75rem; }
+  .statusbar-right { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+
+  .hint {
+    position: fixed;
+    bottom: 42px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--bg-menu);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    box-shadow: var(--shadow);
+    padding: 4px 14px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    z-index: 50;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <div class="menubar">
+    <div>
+      <button class="btn-ghost" id="themeToggle" title="预览辅助：切换深浅主题（非本票内容）">深色</button>
+    </div>
+    <div style="position: relative;">
+      <button class="menubar-entry" id="settingsEntry">
+        <span class="entry-dot" id="entryDot"></span>页面设置
+      </button>
+      <!-- 面板：只剩连接栏 -->
+      <div class="config-panel" id="configPanel" hidden>
+        <div id="panelBody" style="display:flex; flex-direction:column; gap:10px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <header class="tabbar">
+    <button class="tab tab-current" data-page="sr-new">
+      <span class="tab-title">收发页</span><span class="tab-close">×</span>
+    </button>
+    <button class="tab" data-page="sr-udp" title="UDP 127.0.0.1:8080">
+      <span class="tab-title mono">UDP 127.0.0.1:8080</span><span class="tab-close">×</span>
+    </button>
+    <button class="tab" data-page="term">
+      <span class="tab-title">终端页</span><span class="tab-close">×</span>
+    </button>
+  </header>
+
+  <div class="page-area">
+
+    <!-- 收发页：设置打散进两条卡头行 -->
+    <div class="page-slot" id="slot-sr">
+      <div class="send-receive">
+        <div class="sr-panes">
+          <div class="ai-intent">
+            <button class="btn-ghost">AI 意图 ▾</button>
+            <label><input type="checkbox" checked>记录</label>
+          </div>
+
+          <div class="receive-area">
+            <div class="options-row sr-card-head">
+              <span class="sr-card-title">数据日志</span>
+              <select class="enc-select" title="编码"><option>ASCII</option><option>HEX</option></select>
+              <select class="enc-select" title="字符集"><option>UTF8</option><option>GBK</option></select>
+              <!-- 从接收设置打散的图标：整组靠右。暂停两态（⏸/▶），锁定、日志模式选中常亮，⋯ 打开换行/分区配置 -->
+              <button class="icon-btn push-right" id="pauseBtn" title="暂停接收（点击停止/开始显示）">
+                <svg id="pauseIcon" viewBox="0 0 16 16" width="14" height="14"><rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor"/></svg>
+              </button>
+              <button class="icon-btn" id="lockBtn" title="锁定滚动">
+                <svg viewBox="0 0 16 16" width="14" height="14"><rect x="4" y="7" width="8" height="6" rx="1.5" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
+              </button>
+              <button class="icon-btn" id="modeBtn" title="日志模式：帧一行 / 分片一行（选中=分片一行）">
+                <svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+              </button>
+              <span class="pop-anchor">
+                <button class="icon-btn" id="moreBtn" title="更多接收设置：自动换行、收发分区显示">
+                  <svg viewBox="0 0 16 16" width="14" height="14"><circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/></svg>
+                </button>
+                <div class="pop" id="morePop" hidden>
+                  <div class="pop-title">接收设置</div>
+                  <div class="pop-row">
+                    <label><input type="checkbox" id="wrapChk" checked>自动换行</label>
+                    <input type="number" id="wrapMs" value="50" min="0" title="换行周期">ms
+                  </div>
+                  <div class="pop-row">
+                    <label><input type="checkbox" id="splitChk">收发分区显示</label>
+                  </div>
+                </div>
+              </span>
+            </div>
+            <div class="log-wrap" id="logWrap">
+              <div class="log-text" id="logAll"></div>
+              <div class="log-split" id="logSplit">
+                <div class="log-pane">
+                  <div class="log-pane-head">收<span class="pane-count" id="rxCount"></span></div>
+                  <div class="log-text" id="logRx"></div>
+                </div>
+                <div class="log-pane">
+                  <div class="log-pane-head">发<span class="pane-count" id="txCount"></span></div>
+                  <div class="log-text" id="logTx"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="splitter"></div>
+
+          <div class="send-area">
+            <div class="options-row sr-card-head">
+              <span class="sr-card-title">数据发送</span>
+              <!-- 从发送设置打散的图标：整组靠右。转义/回车常亮开关，校验下拉，文件点击选择，闹钟=定时发送 -->
+              <button class="icon-btn push-right" id="escBtn" title="解析转义（\n \t \x..）">
+                <svg viewBox="0 0 16 16" width="14" height="14"><text x="1.5" y="12" font-size="10" font-family="monospace" fill="currentColor">\n</text></svg>
+              </button>
+              <button class="icon-btn" id="crBtn" title="自动回车（发送末尾补换行）">
+                <svg viewBox="0 0 16 16" width="14" height="14"><path d="M7 4.5L3 8.5l4 4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 8.5h6.5a3 3 0 0 0 3-3v-2" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+              </button>
+              <select class="checksum-select" title="自动校验">
+                <option>不校验</option><option>累加和</option><option>异或</option><option>CRC16</option><option>自定义</option>
+              </select>
+              <span class="pop-anchor">
+                <button class="icon-btn" id="fileBtn" title="文件数据源（点击选择文件）">
+                  <svg viewBox="0 0 16 16" width="14" height="14"><path d="M5 2.5h4l3 3V13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M9 2.5v3h3" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>
+                </button>
+                <div class="pop" id="filePop" hidden>
+                  <div class="pop-title">选择文件</div>
+                  <div class="pop-menu">
+                    <button data-file="data.txt">data.txt</button>
+                    <button data-file="cmd/list.txt">cmd/list.txt</button>
+                    <button data-file="banner.hex">banner.hex</button>
+                  </div>
+                </div>
+              </span>
+              <span class="pop-anchor">
+                <button class="icon-btn" id="timerBtn" title="定时发送（启用 + 周期）">
+                  <svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8.5" r="5.2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M8 5.8v2.9l2 1.2" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M6 1.5h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                </button>
+                <div class="pop" id="timerPop" hidden>
+                  <div class="pop-title">定时发送</div>
+                  <div class="pop-row">
+                    <label><input type="checkbox" id="timerChk">启用定时发送</label>
+                  </div>
+                  <div class="pop-row">
+                    周期 <input type="number" id="timerMs" value="1000" min="100">ms
+                  </div>
+                </div>
+              </span>
+              <span id="fileChipWrap" hidden>
+                <span class="file-chip"><span id="fileName"></span><button id="fileClear" title="清除">×</button></span>
+              </span>
+              <span class="counters">条数 24</span>
+            </div>
+            <div class="send-body">
+              <textarea id="sendInput" placeholder="输入要发送的数据…">TEMP?</textarea>
+              <button class="send-btn" id="sendBtn">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 终端页 -->
+    <div class="page-slot" id="slot-term" hidden>
+      <div class="term-page">
+        <div class="ai-intent">
+          <button class="btn-ghost">AI 意图 ▾</button>
+          <label><input type="checkbox" checked>记录</label>
+        </div>
+        <div class="term-screen" id="termScreen"></div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="statusbar">
+    <span class="state-pill state-pill-open">已连接</span>
+    <!-- 当前收发页的收发计数 + 清零，紧跟状态药丸；终端页时隐藏 -->
+    <span id="srCountersWrap">
+      <span class="counters">收 <span id="cntRx">12 345</span> · 发 <span id="cntTx">678</span></span>
+      <button class="btn-ghost" id="clearBtn" title="收发计数清零">清零</button>
+    </span>
+    <div class="statusbar-right">
+      <button class="btn-ghost">免问白名单 (0)</button>
+      <button class="btn-ghost">AI 写：允许</button>
+      <button class="btn-ghost">退出</button>
+    </div>
+  </footer>
+</div>
+
+<div class="hint" id="hint">静态预览 v3：建页并入「页面设置」（+ 已移除）· 计数/清零在状态栏已连接后面 · 两行卡头图标靠右 · ⋯ 里开收发分区显示 · Esc/点外收起</div>
+
+<!-- 面板模板：只剩连接栏 -->
+<template id="tpl-sr-form">
+  <div class="panel-title">连接</div>
+  <div class="panel-body">
+    <div class="term-row"><span>类型</span>
+      <select><option selected>串口</option><option>TCP Client</option><option>TCP Server</option><option>UDP</option></select>
+    </div>
+    <div class="conn-form">
+      <div class="term-row"><span>设备</span>
+        <select><option selected>/dev/ttyUSB0</option><option>/dev/ttyACM0</option></select>
+      </div>
+      <div class="term-row"><span>波特率</span>
+        <select><option>9600</option><option selected>115200</option></select>
+      </div>
+      <div class="term-row"><span>数据位</span><select><option selected>8</option><option>7</option></select></div>
+      <div class="term-row"><span>停止位</span><select><option selected>1</option><option>2</option></select></div>
+      <div class="term-row"><span>校验位</span><select><option selected>无</option><option>偶</option><option>奇</option></select></div>
+      <div class="term-row"><span>流控</span><select><option selected>无</option><option>硬件</option></select></div>
+    </div>
+    <div class="conn-footer">
+      <span class="state-pill state-pill-closed">已关闭</span>
+      <button class="btn-primary" style="width:100%;">打开连接</button>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-sr-summary">
+  <div class="panel-title">连接</div>
+  <div class="panel-body">
+    <div class="term-summary">
+      <span class="term-summary-target">UDP · 127.0.0.1:8080</span>
+      <span class="state-pill state-pill-open">已打开</span>
+    </div>
+    <div class="conn-footer">
+      <button class="btn-primary" style="width:100%;">修改（先断开）</button>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-term-ssh">
+  <div class="panel-title">连接</div>
+  <div class="panel-body">
+    <div class="term-row"><span>模式</span>
+      <select><option>串口</option><option selected>SSH</option></select>
+    </div>
+    <div class="conn-form">
+      <div class="term-row"><span>主机</span><input value="192.168.1.20"></div>
+      <div class="term-row"><span>端口</span><input value="22"></div>
+      <div class="term-row"><span>用户名</span><input value="root"></div>
+      <div class="term-row"><span>密码</span><input type="password" value="password"></div>
+    </div>
+    <div class="conn-footer">
+      <span class="state-pill state-pill-closed">已关闭</span>
+      <button class="btn-primary" style="width:100%;">打开连接</button>
+    </div>
+  </div>
+</template>
+
+<script>
+  const TAB_META = {
+    'sr-new': { slot: 'slot-sr', dot: false, tpl: 'tpl-sr-form' },
+    'sr-udp': { slot: 'slot-sr', dot: true,  tpl: 'tpl-sr-summary' },
+    'term':   { slot: 'slot-term', dot: false, tpl: 'tpl-term-ssh' },
+  };
+  let current = 'sr-new';
+
+  const entry = document.getElementById('settingsEntry');
+  const entryDot = document.getElementById('entryDot');
+  const panel = document.getElementById('configPanel');
+  const panelBody = document.getElementById('panelBody');
+
+  function renderPanel() {
+    panelBody.innerHTML = '';
+    // 新建页面区：页签行「+」退役后并入面板
+    const create = document.createElement('div');
+    create.innerHTML =
+      '<div class="panel-title">新建页面</div>' +
+      '<div class="create-grid">' +
+      '<button class="btn-secondary" data-add="sr">＋ 收发页</button>' +
+      '<button class="btn-secondary" data-add="term">＋ 终端页</button>' +
+      '</div>';
+    create.querySelectorAll('[data-add]').forEach((b) => {
+      b.addEventListener('click', () => {
+        addPage(b.dataset.add);
+        panel.hidden = true;
+      });
+    });
+    panelBody.appendChild(create);
+    const sep = document.createElement('div');
+    sep.className = 'panel-sep';
+    panelBody.appendChild(sep);
+    panelBody.appendChild(document.getElementById(TAB_META[current].tpl).content.cloneNode(true));
+  }
+  const seq = { sr: 1, term: 1 };
+  function addPage(kind) {
+    seq[kind] += 1;
+    const id = `gen-${kind}-${seq[kind]}`;
+    const base = kind === 'sr' ? '收发页' : '终端页';
+    const label = seq[kind] === 2 ? base : `${base} ${seq[kind] - 1}`;
+    const tab = document.createElement('button');
+    tab.className = 'tab';
+    tab.dataset.page = id;
+    tab.innerHTML = `<span class="tab-title">${label}</span><span class="tab-close">×</span>`;
+    tab.addEventListener('click', () => selectTab(id));
+    document.querySelector('.tabbar').appendChild(tab);
+    TAB_META[id] = {
+      slot: kind === 'sr' ? 'slot-sr' : 'slot-term',
+      dot: false,
+      tpl: kind === 'sr' ? 'tpl-sr-form' : 'tpl-term-ssh',
+    };
+    selectTab(id);
+  }
+  function renderDot() {
+    entryDot.classList.toggle('open', TAB_META[current].dot);
+  }
+  function selectTab(id) {
+    current = id;
+    document.querySelectorAll('.tab').forEach((t) => {
+      t.classList.toggle('tab-current', t.dataset.page === id);
+    });
+    const activeSlot = TAB_META[id].slot;
+    ['slot-sr', 'slot-term'].forEach((sid) => {
+      document.getElementById(sid).hidden = sid !== activeSlot;
+    });
+    // 收发计数只对收发页有意义
+    document.getElementById('srCountersWrap').hidden = activeSlot !== 'slot-sr';
+    renderPanel();
+    renderDot();
+  }
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.addEventListener('click', () => selectTab(t.dataset.page));
+  });
+
+  entry.addEventListener('click', (e) => {
+    e.stopPropagation();
+    panel.hidden = !panel.hidden;
+  });
+
+  // ===== 弹层统一收口：一次只开一个；点外 / Esc 收起 =====
+  const POPS = ['morePop', 'filePop', 'timerPop'].map((id) => document.getElementById(id));
+  function closePops() { POPS.forEach((p) => { p.hidden = true; }); }
+  function bindPop(btnId, popId) {
+    const btn = document.getElementById(btnId);
+    const pop = document.getElementById(popId);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasHidden = pop.hidden;
+      closePops();
+      pop.hidden = !wasHidden;
+    });
+  }
+  bindPop('moreBtn', 'morePop');
+  bindPop('fileBtn', 'filePop');
+  bindPop('timerBtn', 'timerPop');
+  document.addEventListener('pointerdown', (e) => {
+    if (POPS.some((p) => !p.hidden && (p.contains(e.target)))) return;
+    if (['moreBtn', 'fileBtn', 'timerBtn'].some((id) => document.getElementById(id).contains(e.target))) return;
+    closePops();
+    if (!panel.hidden && !panel.contains(e.target) && !entry.contains(e.target)) panel.hidden = true;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closePops(); panel.hidden = true; }
+  });
+
+  // ===== 接收侧图标 =====
+  let paused = false;
+  const pauseBtn = document.getElementById('pauseBtn');
+  const pauseIcon = document.getElementById('pauseIcon');
+  const PAUSE_SVG = '<rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor"/>';
+  const PLAY_SVG = '<path d="M5.5 3.5v9l8-4.5z" fill="currentColor"/>';
+  pauseBtn.addEventListener('click', () => {
+    paused = !paused;
+    pauseIcon.innerHTML = paused ? PLAY_SVG : PAUSE_SVG;
+    pauseBtn.classList.toggle('lit', paused);
+    pauseBtn.title = paused ? '已暂停，点击开始接收显示' : '暂停接收（点击停止/开始显示）';
+  });
+  const lockBtn = document.getElementById('lockBtn');
+  lockBtn.addEventListener('click', () => lockBtn.classList.toggle('lit'));
+  const modeBtn = document.getElementById('modeBtn');
+  modeBtn.addEventListener('click', () => modeBtn.classList.toggle('lit'));
+
+  // ⋯：自动换行（仅记状态） + 收发分区显示（真的拆）
+  const logWrap = document.getElementById('logWrap');
+  document.getElementById('splitChk').addEventListener('change', (e) => {
+    logWrap.classList.toggle('split', e.target.checked);
+  });
+
+  // ===== 发送侧图标 =====
+  document.getElementById('escBtn').addEventListener('click', (e) => e.currentTarget.classList.toggle('lit'));
+  document.getElementById('crBtn').addEventListener('click', (e) => e.currentTarget.classList.toggle('lit'));
+
+  // 文件：选完点亮 + 出小片
+  const fileBtn = document.getElementById('fileBtn');
+  const fileChipWrap = document.getElementById('fileChipWrap');
+  const fileName = document.getElementById('fileName');
+  document.querySelectorAll('#filePop [data-file]').forEach((b) => {
+    b.addEventListener('click', () => {
+      fileName.textContent = b.dataset.file;
+      fileChipWrap.hidden = false;
+      fileBtn.classList.add('lit');
+      closePops();
+    });
+  });
+  document.getElementById('fileClear').addEventListener('click', () => {
+    fileChipWrap.hidden = true;
+    fileBtn.classList.remove('lit');
+  });
+
+  // 定时发送：启用后按周期真的发（演示）
+  const timerChk = document.getElementById('timerChk');
+  const timerMs = document.getElementById('timerMs');
+  const timerBtn = document.getElementById('timerBtn');
+  let timerHandle = null;
+  function stopTimer() {
+    if (timerHandle) { clearInterval(timerHandle); timerHandle = null; }
+  }
+  timerChk.addEventListener('change', () => {
+    stopTimer();
+    if (timerChk.checked) {
+      const period = Math.max(200, Number(timerMs.value) || 1000);
+      timerHandle = setInterval(sendNow, period);
+      timerBtn.classList.add('lit');
+    } else {
+      timerBtn.classList.remove('lit');
+    }
+  });
+
+  // ===== 日志：收持续滚，发按点击/定时来 =====
+  const logAll = document.getElementById('logAll');
+  const logRx = document.getElementById('logRx');
+  const logTx = document.getElementById('logTx');
+  const rxCount = document.getElementById('rxCount');
+  const txCount = document.getElementById('txCount');
+  const cntRx = document.getElementById('cntRx');
+  const cntTx = document.getElementById('cntTx');
+  const fmt = (n) => n.toLocaleString('en-US').replace(/,/g, ' ');
+  let rxN = 12345, txN = 678, chunkTick = 0;
+  function ts() {
+    const d = new Date();
+    const p = (n, w = 2) => String(n).padStart(w, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  }
+  function trim(el) {
+    while (el.childNodes.length > 120) el.removeChild(el.firstChild);
+    el.scrollTop = el.scrollHeight;
+  }
+  const RX = [
+    ['41 42 43 2C 31 32 33 0D 0A', 'ABC,123..'],
+    ['54 45 4D 50 3D 32 35 2E 36', 'TEMP=25.6'],
+    ['7B 22 69 64 22 3A 31 7D', '{"id":1}'],
+  ];
+  function appendRx() {
+    if (paused) return;
+    const i = chunkTick % 5;
+    const rxBoxes = logWrap.classList.contains('split') ? [logRx] : [logAll];
+    let html;
+    if (i === 2) {
+      html = `<span class="ts">[${ts()}]</span> <span class="note">[通知] UDP 分片来自 192.168.1.5:53100</span>`;
+    } else if (modeBtn.classList.contains('lit')) {
+      // 分片一行：一条帧拆成两行小片
+      const [hex] = RX[i % 3 === 3 ? 0 : i % 3];
+      const parts = hex.split(' ');
+      html = `<span class="ts">[${ts()}]</span> ${parts.slice(0, 4).join(' ')}` +
+             `\n<span class="ts">[${ts()}]</span> ${parts.slice(4).join(' ')}`;
+    } else {
+      const k = i % 3 === 3 ? 0 : i % 3;
+      html = `<span class="ts">[${ts()}]</span> ${RX[k][0]}   <span style="color:var(--text-muted)">${RX[k][1]}</span>`;
+    }
+    rxBoxes.forEach((box) => {
+      box.insertAdjacentHTML('beforeend', html + '\n');
+      trim(box);
+    });
+    rxN += 9;
+    rxCount.textContent = fmt(rxN);
+    cntRx.textContent = fmt(rxN);
+    chunkTick++;
+  }
+  function appendTx(text) {
+    const split = logWrap.classList.contains('split');
+    const html = split
+      ? `<span class="ts">[${ts()}]</span> ${text}`
+      : `<span class="ts">[${ts()}]</span> <span class="txline">[发] ${text}</span>`;
+    const box = split ? logTx : logAll;
+    box.insertAdjacentHTML('beforeend', html + '\n');
+    trim(box);
+    txN += text.length;
+    txCount.textContent = fmt(txN);
+    cntTx.textContent = fmt(txN);
+  }
+  function sendNow() {
+    appendTx(document.getElementById('sendInput').value);
+  }
+  document.getElementById('sendBtn').addEventListener('click', sendNow);
+  // 清零：计数归零（含分栏计数）
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    rxN = 0;
+    txN = 0;
+    rxCount.textContent = fmt(rxN);
+    cntRx.textContent = fmt(rxN);
+    txCount.textContent = fmt(txN);
+    cntTx.textContent = fmt(txN);
+  });
+
+  // ===== 预览辅助 =====
+  const themeToggle = document.getElementById('themeToggle');
+  themeToggle.addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    document.documentElement.dataset.theme = dark ? '' : 'dark';
+    themeToggle.textContent = dark ? '深色' : '浅色';
+  });
+  document.getElementById('hint').addEventListener('click', (e) => e.target.remove());
+
+  const termScreen = document.getElementById('termScreen');
+  termScreen.innerHTML = [
+    ['prompt', 'root@debug:~# ', 'uname -a'],
+    ['', '', 'Linux debug 6.1.0-13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.55-1 (2023-09-29) x86_64'],
+    ['prompt', 'root@debug:~# ', 'tail -f /var/log/syslog'],
+    ['', '', 'Dec 16 20:17:21 debug systemd[1]: Started Debug Agent.'],
+    ['', '', 'Dec 16 20:17:23 debug agent[8121]: frame 0x41 0x42 0x43 from 192.168.1.5'],
+  ].map(([cls, pre, text]) => `<span class="${cls}">${pre}</span>${text}`).join('\n') + '\n<span class="prompt">root@debug:~# </span>';
+
+  selectTab('sr-new');
+  for (let i = 0; i < 8; i++) appendRx();
+  setInterval(appendRx, 1200);
+</script>
+</body>
+</html>
