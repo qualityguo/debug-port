@@ -1,7 +1,7 @@
 # 票 01：菜单栏与「页面设置」面板骨架（含建页，「+」退役）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by:
 
 ## 内容
