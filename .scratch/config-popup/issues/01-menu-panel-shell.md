@@ -1,7 +1,7 @@
 # 票 01：菜单栏与「页面设置」面板骨架（含建页，「+」退役）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by:
 
 ## 内容
@@ -22,3 +22,23 @@ Blocked by:
 - 人工观察项登记进本票 Comments：深浅两主题下菜单栏/面板观感、面板锚点不遮页签行、矮窗面板内部滚动。
 
 ## Comments
+
+- 落点（分支 `config-popup-ticket-01`，基于 config-popup 顶端 668279d）：c0394f9 认领（claimed）、cc614cc 实现。
+- 改动文件：
+  - `ui/src/App.tsx`：新增菜单栏（`.menubar` > `.config-anchor` > `.menubar-entry` + 状态点 `.entry-dot`），插在页签栏之前；`menuOpen` 换 `panelOpen`（外壳本地 state，默认关不持久化）；外点收起 effect 的判定改为「面板内/入口上/页签行上不算外点」，Esc 收起并进既有确认框 Esc effect；`addPage` 改为收面板（建页通路 `new_page` 不动）；空壳态指引文案改指「页面设置」。
+  - `ui/src/shell/configPanel.tsx`（新）：面板骨架——顶部「新建页面」区两枚按钮 + 分隔线 + 连接段占位（占位报当前页名）；`ui/src/shell/configPanel.test.ts`（新）照 SendReceivePage 的 renderToString 先例钉首帧：文档序、无连接控件（票 02 边界）、占位跟随页名、空壳文案。
+  - `ui/src/App.css`：新增 `.menubar/.config-anchor/.menubar-entry/.entry-dot-{open,connecting,closed}/.config-panel/.create-grid/.panel-sep/.config-conn/` 一组（全部主题 var()，无新 :root 变量）；`.panel-title` 并入分组标题选择器组；`.tab-add`/`.tab-add-wrap`/`.tab-menu` 全部退役，两项式分组选择器（菜单项样式、焦点底）收掉 tab-menu 分支，`menu-in` 动画保留由面板沿用。
+  - `ui/e2e/config-popup.spec.ts`（新）：五条场景——菜单栏在最顶/入口钉右端；入口开面板（锚入口下方右对齐、钳视口内）、Esc/外点收起、面板内点击不误关；开面板切页签内容跟随；建页出页签并选中、序号接核心命名、页签行无「+」、建完面板收起；状态点两态（ssh 启动页绿 → 面板新建未连页翻灰，断言到主题色值 rgb，点有 50ms 换色过渡用 expect.poll 等落定）。
+  - `ui/e2e/harness.ts`：新增 `createPage(page, kind)`（面板建页的夹具助手）；`tab-shell.spec.ts`（建页场景改走面板并断言自动选中；加号菜单钳制视口的场景随菜单退役，面板几何归新场景文件）、`reorder-ownership.spec.ts`（四处建页改走助手）只迁位置类断言。
+  - `ui/src/preview.tsx`：dev-only 布局预览同步新外壳结构（菜单栏 + 常开面板样例照 exemptions-popover 的 position:static 惯例；tab-add 样例移除）。
+- 测试结果：`npx tsc -b` 干净；eslint 干净；vitest 全量 29 文件 241 用例绿（含 themeCss，无新配色字面量、无新主题变量故无需补对）；playwright 目标文件 config-popup 5 / tab-shell 8 / reorder-ownership 7 全绿（ui-build + `touch build.rs` + cargo build 按 justfile 次序，票面实录的共享 target 陷阱已防）。全量 e2e 顺手跑了一轮：89 passed + reorder-ownership「两个收发页」1 例红，单独重跑绿——PTY/TCP 回声数据流时序在全量负载下的偶发（与 `.scratch/pty-test-load-flakiness`、`sr-recall-e2e-flakiness` 同类），与本票改动无关（本票不碰页面正文与收发通路）。
+- 偏离与取舍：
+  - **外点收起豁免页签行**：spec story 13（面板开着切页签内容跟着换、不反复开关）与 story 14（点面板外任意处关闭）字面冲突——预览基准 v3 的实现是点页签先触发外点关面板。按票面验收「面板开时切页签内容跟随」改判：pointerdown 落在 `.tabbar` 上不关面板（面板内、入口上照旧不算外点）。e2e 有断言钉住这个行为。
+  - **建页后面板收起**：票面只说「新建并自动选中」，未说面板去留；照交互基准预览页（建完 `panel.hidden = true`）做随手收起。
+  - **入口状态点连接中态**：票面「已打开绿、已关闭灰」，连接中按「照药丸现值映射」落 `--warn`（黄），与 `.state-pill-connecting` 同源；e2e 未钉连接中态（过渡态难稳定捕获），类名映射与 open/closed 同一条通路。
+  - **面板内「输入不误关」的钉法**：本票面板还没有输入控件（票 02 迁），e2e 以「点面板内非交互件不关」钉容器判定；输入/下拉的专项断言随票 02 的表单一起补。
+- 留给人工的观察项（深浅两主题都请过一眼）：
+  - 菜单栏/面板在深色主题下的观感（面板用 `--bg-menu`，浅深两档各一色）；
+  - 面板锚在入口下方右对齐，开合时不遮页签行（面板 z-index 30，浮在页签栏与正文之上是否符合预期）；
+  - 矮窗（如 480×320）下面板 `max-height: calc(100vh - 110px)` 的内部滚动是否顺眼（110px = 菜单栏 30 + 页签栏 34 + 状态栏 32 + 余量）；
+  - 状态点 8px 与入口文字的视觉平衡、三态色在按钮底上的可辨度。

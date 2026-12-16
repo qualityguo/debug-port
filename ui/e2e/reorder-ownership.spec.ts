@@ -24,7 +24,7 @@
 import net from 'node:net'
 import type { ChildProcess } from 'node:child_process'
 import { expect, type Page } from '@playwright/test'
-import { callMethod, connectSerial, startFakeBoard, test, waitPageState, type Shell } from './harness'
+import { callMethod, connectSerial, createPage, startFakeBoard, test, waitPageState, type Shell } from './harness'
 
 /** 标题恰好是这几个字的标签（tab-shell 同款）：标签块里还有个 ×，整块文本不是纯标题。 */
 const tabOf = (page: Page, title: string) =>
@@ -123,8 +123,7 @@ async function twoEchoingTerminals(shell: Shell, procs: ChildProcess[]): Promise
 
   // 加开终端 2：次序 [终端, 终端 2]。先点开它（外壳的每页连接在首 activated
   // 才接上，晚到的字节流不回放）再经接口连第二台调试机，开场横幅才接得住。
-  await page.locator('.tab-add').click()
-  await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+  await createPage(page, '终端页')
   await expect(tabTitles(page)).toHaveText(['终端', '终端 2'])
   await tabOf(page, '终端 2').click()
 
@@ -215,8 +214,7 @@ test.describe('拖拽换位后内容归属：两个收发页', () => {
       await expect(page.locator('.status')).toHaveText('已连接')
 
       // 加开收发 2（新建后它被选中），再点回收发连 PTY 回声调试机。
-      await page.locator('.tab-add').click()
-      await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+      await createPage(page, '收发页')
       await expect(tabOf(page, '收发 2')).toBeVisible()
       await tabOf(page, '收发').click()
       await connectSerial(page, board.path)
@@ -291,8 +289,7 @@ test.describe('拖拽换位后内容归属：混合排布', () => {
 
       // ssh 启动页只有「终端」一条：加开收发页（新建后它被选中），
       // 连本机 TCP 回声服务，打标记 B。
-      await page.locator('.tab-add').click()
-      await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+      await createPage(page, '收发页')
       await expect(tabOf(page, '收发')).toBeVisible()
       await tabOf(page, '收发').click()
       await connectTcpClient(page, '127.0.0.1', echo.port)
@@ -394,8 +391,7 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
 
     // 加开终端页（一直不连，断开态）；收发页连 PTY 回声调试机并打一个标记。
-    await page.locator('.tab-add').click()
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    await createPage(page, '终端页')
     await expect(tabOf(page, '终端')).toBeVisible()
     await tabOf(page, '收发').click()
     await connectSerial(page, board.path)

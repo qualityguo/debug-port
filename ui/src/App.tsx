@@ -1,9 +1,10 @@
-// 外壳骨架（票 18）：标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
+// 外壳骨架（票 18）：菜单栏、标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
 // 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice）
 // 「AI 写」toggle（票 ai-input-visibility/05，机制在 shell/aiWrite）
 // 和「退出」入口（调 exit，核心收尾退出）。
-// 标签的交互语义是票 19 的：加号新建（种类菜单）、关闭确认、拖动排序、
-// 写回设置；页面清单跟着核心的 pages_changed 事件走。
+// 标签的交互语义是票 19 的：关闭确认、拖动排序、写回设置；建页走菜单栏的
+// 「页面设置」面板（config-popup/01，页签行的加号与种类菜单退役）；
+// 页面清单跟着核心的 pages_changed 事件走。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Response } from './generated/Response'
 import type { JsonValue } from './generated/serde_json/JsonValue'
@@ -22,6 +23,7 @@ import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { pageOfKey } from './shell/pagePos'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { applyTheme, resolveTheme, type ThemePreference } from './shell/theme'
+import { ConfigPanel } from './shell/configPanel'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
@@ -55,7 +57,9 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; tone: NoticeTone } | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  // 页面设置面板（票 config-popup/01）：非模态浮层的开合是纯视图态，归外壳
+  // 本地 state——默认关、开关不持久化（配置值仍全在核心，ADR 0002）。
+  const [panelOpen, setPanelOpen] = useState(false)
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
   const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
   /** 「退出」是杀核心的全局操作（所有页、所有连接、记录文件），弹一次确认
@@ -229,35 +233,43 @@ export default function App() {
     }
   }, [token, notices, aiWrite, approvalGate])
 
-  // 菜单开着时点别处收起：菜单不是常驻控件，失焦就算放弃。
+  // 面板开着时点别处收起（收起机制照退役的种类菜单）：面板内与入口上的按下
+  // 不算外点——面板里的输入、下拉不误关（票 02 的表单靠这条）。页签行也豁免：
+  // 面板开着切页签内容跟着换，不反复开关（票面验收；预览基准在这一点上点
+  // 页签会连带关面板，按验收改判）。
   useEffect(() => {
-    if (!menuOpen) {
+    if (!panelOpen) {
       return
     }
-    const close = (event: MouseEvent) => {
+    const close = (event: PointerEvent) => {
       const target = event.target as Element | null
-      if (target?.closest('.tab-add') === null && target?.closest('.tab-menu') === null) {
-        setMenuOpen(false)
+      if (
+        target?.closest('.config-panel') === null &&
+        target?.closest('.config-anchor') === null &&
+        target?.closest('.tabbar') === null
+      ) {
+        setPanelOpen(false)
       }
     }
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
-  }, [menuOpen])
+  }, [panelOpen])
 
-  // 确认框开着时 Esc 收起（ui-polish2/02）：模态框 Esc 取消是桌面软件的肌肉记忆。
+  // 确认框/面板开着时 Esc 收起（ui-polish2/02）：模态框 Esc 取消是桌面软件的肌肉记忆。
   useEffect(() => {
-    if (!confirmClose && !confirmExit) {
+    if (!confirmClose && !confirmExit && !panelOpen) {
       return
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setConfirmClose(null)
         setConfirmExit(false)
+        setPanelOpen(false)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [confirmClose, confirmExit])
+  }, [confirmClose, confirmExit, panelOpen])
 
   // 系统深浅色实时跟随（票 23）：matchMedia 的 change 事件，不刷新就切。
   // 进程强制（light/dark）时这段状态照样更新，折算那边不看它。
@@ -304,6 +316,11 @@ export default function App() {
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
   const current = resolveSelection(pages, selected)
   const selectedIndex = pages.findIndex((page) => page.key === current)
+  // 面板内容与入口状态点的「当前页」（config-popup/01）：面板跟着页签切换；
+  // 状态点与状态药丸同源同义——取当前选中页面的连接三态，不发明新状态，
+  // 没有页面就按已关闭画灰点。
+  const currentPage = pages.find((page) => page.key === current) ?? null
+  const dotState = currentPage?.state ?? 'closed'
 
   // 标签栏的方向键切换（ui-polish2/04）：双手不离键盘能换页，循环走。
   const moveSelection = (delta: number) => {
@@ -536,10 +553,11 @@ export default function App() {
       .catch(() => notices.show(`${label}：和核心的连接断了`, undefined, 'danger'))
   }
 
-  // 加号新建：点选种类就 new_page，标签出现（pages_changed 事件带着来），
-  // 新页面成为当前页，状态栏提示一声。
+  // 面板建页（原页签行加号的种类菜单迁进面板顶部，config-popup/01）：点选
+  // 种类就 new_page，标签出现（pages_changed 事件带着来），新页面成为当前页，
+  // 状态栏提示一声；面板随手收起——建完即用，别让面板挡着内容（预览基准 v3）。
   const addPage = (kind: 'send_receive' | 'terminal') => {
-    setMenuOpen(false)
+    setPanelOpen(false)
     callNotifying('new_page', { plugin: kind }, '新建失败', (answer: Response) => {
       const created = answer.result as { key?: number; title?: string } | null
       if (created?.key !== undefined) {
@@ -610,6 +628,24 @@ export default function App() {
   const approval = approvals[0]
   return (
     <main className="shell">
+      {/* 菜单栏（票 config-popup/01）：外壳最顶的薄条，页签栏之上，底色/描边
+          照页签栏同款语言。只有右端一个「页面设置」入口——不做通用菜单框架、
+          不加空菜单占位。按钮里的 8px 状态点与状态药丸同源同义：面板关着也
+          看得到当前页连没连。 */}
+      <div className="menubar">
+        <div className="config-anchor">
+          <button
+            className="menubar-entry"
+            onClick={() => setPanelOpen((open) => !open)}
+            aria-expanded={panelOpen}
+            aria-controls="config-panel"
+          >
+            <span className={`entry-dot entry-dot-${dotState}`} aria-hidden="true" />
+            页面设置
+          </button>
+          {panelOpen && <ConfigPanel current={currentPage} onCreatePage={addPage} />}
+        </div>
+      </div>
       <header
         className="tabbar"
         role="tablist"
@@ -676,48 +712,6 @@ export default function App() {
             </button>
           </div>
         ))}
-        <div className="tab-add-wrap">
-          <button
-            className="tab-add"
-            onClick={() => setMenuOpen((open) => !open)}
-            title="新建页面"
-            aria-label="新建页面"
-            aria-expanded={menuOpen}
-          >
-            +
-          </button>
-          {menuOpen && (
-            <div
-              className="tab-menu"
-              role="menu"
-              onKeyDown={(event) => {
-                // Esc 收起、方向键在两项之间移动（ui-polish2/04）：挂了 menu
-                // 角色就要给键盘行为。
-                if (event.key === 'Escape') {
-                  setMenuOpen(false)
-                } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  const items = event.currentTarget.querySelectorAll<HTMLElement>('button')
-                  if (items.length === 0) {
-                    return
-                  }
-                  const activeIndex = Array.prototype.indexOf.call(items, document.activeElement)
-                  const delta = event.key === 'ArrowDown' ? 1 : -1
-                  const nextItem =
-                    items[(activeIndex + delta + items.length) % items.length]
-                  nextItem?.focus()
-                }
-              }}
-            >
-              <button role="menuitem" onClick={() => addPage('send_receive')}>
-                收发页
-              </button>
-              <button role="menuitem" onClick={() => addPage('terminal')}>
-                终端页
-              </button>
-            </div>
-          )}
-        </div>
       </header>
       <section className="page-area">
         {current === null ? (
@@ -725,7 +719,7 @@ export default function App() {
             <p className="problem">{problem}</p>
           ) : (
             <p className="problem">
-              没有页面。点标签栏的加号新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
+              没有页面。从菜单栏的「页面设置」新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
             </p>
           )
         ) : (

@@ -6,8 +6,8 @@
    （docs/人工核对清单.md 的票 23 段）。 */
 
 /* 主题变量块里的时长与动效（ui-polish2/04）：只给三处「响应动作」的微过渡
-   ——新建菜单弹出、确认框/对话框进场、按钮 hover。系统减弱动效时全部归零
-   （见文件尾的 prefers-reduced-motion）。等宽栈单一来源见 --font-mono 注。 */
+   ——页面设置面板弹出、确认框/对话框进场、按钮 hover。系统减弱动效时全部
+   归零（见文件尾的 prefers-reduced-motion）。等宽栈单一来源见 --font-mono 注。 */
 :root {
   --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas,
     'Noto Sans Mono CJK SC', monospace;
@@ -187,7 +187,134 @@
   color: var(--text);
 }
 
-/* 标签栏：一个标签一个页面，加号在末尾；种类菜单锚在这里。
+/* 菜单栏（票 config-popup/01）：外壳最顶的薄条，页签栏之上，底色/描边照
+   页签栏同款语言（同面板色 + 同一条下沿细线）。初始只有右端一个「页面设置」
+   入口——不做通用菜单框架、不加空菜单占位。 */
+.menubar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+
+/* 入口钉右端（菜单栏唯一的子项）；面板的定位锚在这里，面板跟着入口走。 */
+.config-anchor {
+  position: relative;
+  margin-left: auto;
+  display: inline-flex;
+}
+
+/* 「页面设置」入口按钮：8px 状态点 + 文字（预览基准 v3 的 menubar-entry）。
+   盒度量对齐全局控件档：22px 高 + 5px 圆角 + 细描边。 */
+.menubar-entry {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.menubar-entry:hover {
+  background: var(--hover);
+}
+
+/* 入口状态点：与状态药丸同源同义（config-popup/01）——取当前选中页面的
+   连接三态，色走药丸三态的同一份主题变量：已打开绿、连接中黄、已关闭灰。 */
+.entry-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transition: background var(--transition-fast);
+}
+
+.entry-dot-open {
+  background: var(--ok);
+}
+
+.entry-dot-connecting {
+  background: var(--warn);
+}
+
+.entry-dot-closed {
+  background: var(--text-faint);
+}
+
+/* 页面设置面板（票 config-popup/01）：非模态浮层——锚在入口下方、右对齐，
+   无遮罩不变暗。固定宽 340px；max-height 钳在视口内（扣掉菜单栏 + 页签栏 +
+   状态栏三行的净空），超高时面板内部滚动。弹出的微过渡照退役种类菜单的
+   menu-in（100ms 淡入加下落）。 */
+.config-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 340px;
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  z-index: 30;
+  font-size: 0.8rem;
+  animation: menu-in var(--transition-ui);
+}
+
+/* 面板顶部的「新建页面」区（页签行加号退役后并入这里）：两枚按钮一行等宽。 */
+.create-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+/* 建页按钮的盒度量（预览基准）：26px 高的通栏次按钮——比全局次按钮矮一档，
+   一行两枚放进 340px 的面板正合适。 */
+.create-grid .btn-secondary {
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  font-size: 0.8rem;
+}
+
+/* 分隔线：新建页面区与连接段之间（spec：分隔线之下是连接段）。 */
+.panel-sep {
+  border-top: 1px solid var(--border);
+}
+
+/* 连接段占位（票 config-popup/01 只留骨架）：真实连接表单由票 02 迁进来；
+   占位报当前页名，面板内容跟随页签切换。 */
+.config-conn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.config-conn-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+/* 标签栏：一个标签一个页面，行内只放页签本体（建页已并进菜单栏的页面设置
+   面板，config-popup/01 起页签行不再有加号）。
    ui-restyle-b §4.1：页签通高（align-items: stretch），2px 强调线落到栏底
    ——页签读作「页」，不读作浮在栏中的一排按钮；栏底与卡片同色，选中块的
    凹面（翻回 --bg）才成立。 */
@@ -606,72 +733,9 @@
   padding: 0.25rem 0.6rem;
 }
 
-.tab-add {
-  appearance: none;
-  border: none;
-  background: none;
-  /* 与页签同样大小（2026-12 直接指示：22px 小方钮在通高页签栏里读成异物）：
-     通高几何归外壳 .tab-add-wrap（见下，照 .tab 那套），按钮 height:100%
-     撑满外壳内容区，「+」字的竖直几何与页签文字一致；圆角归零——通高块
-     带圆角会读成按钮，页签那条 §4.1 判词同理。左右内衬取页签左内衬一档：
-     点按区与页签同级观感，宽随「+」字走。 */
-  height: 100%;
-  border-radius: 0;
-  padding: 0 0.6rem;
-  font-size: 1rem;
-  line-height: 1;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--transition-fast);
-}
-
-/* hover 底画在外壳上（2026-12 同指示）：悬停按钮必然悬停外壳，目标区是
-   整块页签大小；字色随外壳悬停翻到可读档。 */
-.tab-add-wrap:hover {
-  background: var(--hover);
-}
-
-.tab-add-wrap:hover .tab-add {
-  color: var(--text);
-}
-
-/* 加号的外壳：种类菜单的定位锚——菜单跟在加号正下方，不跟标签栏走。
-   通高几何照 .tab（2026-12 直接指示加号与页签同样大小）：2px 底边 +
-   负外距压到栏底，hover 底从内衬盒起画（页签同款，栏底灰线不被盖断）。 */
-.tab-add-wrap {
-  position: relative;
-  margin-bottom: -2px;
-  border-bottom: 2px solid transparent;
-  background-clip: padding-box;
-  transition: background var(--transition-fast);
-}
-
-/* 加号的种类菜单：收发页、终端页两项（指令页不在迁移范围，不出现在菜单）。 */
-.tab-menu {
-  position: absolute;
-  /* 锚在加号正下方（验收反馈：锚在标签栏右缘会跑到窗口最右，离加号很远）。 */
-  top: 100%;
-  left: 0;
-  /* 钳制在视口内：菜单自窗口顶部向下展开，超高时内部滚动，绝不越过视口底。 */
-  max-height: calc(100vh - 100% - 0.5rem);
-  overflow-y: auto;
-  /* 壳只有加号那么宽，绝对定位会被收缩到把菜单项的文字竖排——宽度照内容走。
-     min-width 96px（ui-restyle-b §4.12）：两三个字的项贴着边框像标签。 */
-  width: max-content;
-  min-width: 96px;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-menu);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  /* 内衬 4px（ui-restyle-b §4.12）：项文字不再直接怼在边框上。 */
-  padding: 4px;
-  box-shadow: var(--shadow);
-  z-index: 10;
-  /* 弹出的微过渡（ui-polish2/04）：100ms 淡入加轻微下落，响应「展开了」。
-     播放与初始态分开写——挂动画类即可，卸载是硬切（可接受，动画不加拖泥）。 */
-  animation: menu-in var(--transition-ui);
-}
+/* 加号与种类菜单已退役（config-popup/01：建页并入菜单栏的「页面设置」面板，
+   页签行只剩页签本体）。弹出微过渡的 menu-in 动画由页面设置面板沿用；
+   菜单一套的项样式只剩终端菜单与右键菜单两处（ui-restyle-b §4.12 收拢不变）。 */
 
 @keyframes menu-in {
   from {
@@ -684,10 +748,9 @@
   }
 }
 
-/* 菜单项一条（ui-restyle-b §4.12）：加号菜单/终端菜单/右键菜单三处同一套
-   项样式，原三份拷贝收成一条分组选择器；项 24px 高 + 4px 圆角——高度原靠
-   padding + 行高撑到约 27，内衬 0 10px 原左右 19.2 / 14.4 / 12.8。 */
-.tab-menu button,
+/* 菜单项一条（ui-restyle-b §4.12）：终端菜单/右键菜单两处同一套项样式，
+   项 24px 高 + 4px 圆角——高度原靠 padding + 行高撑到约 27，
+   内衬 0 10px 原左右 19.2 / 14.4 / 12.8。 */
 .term-menu > button,
 .context-menu button {
   appearance: none;
@@ -702,13 +765,7 @@
   cursor: pointer;
 }
 
-/* 三份对比后的唯一差异声明归位本菜单：文字不折行——壳收缩时宁可超宽
-   不竖排，与上面 width: max-content 双保险。 */
-.tab-menu button {
-  white-space: nowrap;
-}
-
-.tab-menu button:hover {
+.term-menu > button:hover {
   background: var(--hover);
 }
 
@@ -811,9 +868,11 @@
 }
 
 .sr-group-title,
-.term-group-title {
+.term-group-title,
+.panel-title {
   /* 两页分组标题同体（ui-restyle-b §4.3）：不再靠字号变大分层，600 字重 +
-     0.06em 字距 + 上方细线（细线见 .sr-side > .sr-opt-group）。 */
+     0.06em 字距 + 上方细线（细线见 .sr-side > .sr-opt-group）。页面设置面板
+     的分组标题（config-popup/01：新建页面/连接）同一份语言。 */
   font-weight: 600;
   color: var(--text-muted);
   font-size: var(--font-size-group);
@@ -1144,8 +1203,9 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 6px;
-  /* 内衬 4px + 项 24px（ui-restyle-b §4.12）：与加号菜单/右键菜单同一套
-     菜单度量；min-width: 96px 原有保留。 */
+  /* 内衬 4px + 项 24px（ui-restyle-b §4.12）：与右键菜单同一套
+     菜单度量（原加号菜单退役后余两处，config-popup/01）；min-width: 96px
+     原有保留。 */
   min-width: 96px;
   padding: 4px;
   box-shadow: var(--shadow);
@@ -1879,7 +1939,6 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 
 /* 菜单/右键菜单项的键盘焦点：描边之外再给一层 hover 同款浅底，
    方向键走到哪一眼可见。 */
-.tab-menu button:focus-visible,
 .term-menu > button:focus-visible,
 .context-menu button:focus-visible {
   outline: none;
