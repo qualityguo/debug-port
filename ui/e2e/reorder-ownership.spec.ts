@@ -211,17 +211,18 @@ test.describe('拖拽换位后内容归属：两个终端页', () => {
     const { page } = shell
     const procs: ChildProcess[] = []
     try {
-      await twoEchoingTerminals(shell, procs)
+      const summaries = await twoEchoingTerminals(shell, procs)
 
-      // 拖拽交换：终端 拖到 终端 2 上，次序翻转。
-      await tabOf(page, '终端').dragTo(tabOf(page, '终端 2'))
-      await expect(tabTitles(page)).toHaveText(['终端 2', '终端'])
+      // 拖拽交换：终端 拖到 终端 2 上，次序翻转（两条都连着，页签是摘要，
+      // 按位认；翻转后的 title 属性全文跟着换，config-popup/02）。
+      await tabAt(page, 0).dragTo(tabAt(page, 1))
+      await expectTabTexts(page, [summaries.b, summaries.a])
 
       // 内容归属：每个标签下显示的仍是自己的内容，对方的标记一字不在。
-      await tabOf(page, '终端 2').click()
+      await tabAt(page, 0).click()
       await expect.poll(async () => termText(page), { timeout: 15_000 }).toContain('swap-mark-B')
       expect(await termText(page)).not.toContain('swap-mark-A')
-      await tabOf(page, '终端').click()
+      await tabAt(page, 1).click()
       await expect.poll(async () => termText(page), { timeout: 15_000 }).toContain('swap-mark-A')
       expect(await termText(page)).not.toContain('swap-mark-B')
 
@@ -233,11 +234,11 @@ test.describe('拖拽换位后内容归属：两个终端页', () => {
       // 交换后各打新文本：路由仍正确——A 的新回声落在「终端」下，B 的落在「终端 2」下。
       await typeLine(page, 'post-swap-A')
       await expect.poll(async () => termText(page), { timeout: 15_000 }).toContain('post-swap-A')
-      await tabOf(page, '终端 2').click()
+      await tabAt(page, 0).click()
       await typeLine(page, 'post-swap-B')
       await expect.poll(async () => termText(page), { timeout: 15_000 }).toContain('post-swap-B')
       expect(await termText(page)).not.toContain('post-swap-A')
-      await tabOf(page, '终端').click()
+      await tabAt(page, 1).click()
       expect(await termText(page)).not.toContain('post-swap-B')
     } finally {
       for (const proc of procs) proc.kill('SIGKILL')

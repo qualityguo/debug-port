@@ -243,9 +243,11 @@ test.describe('落盘内容', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
     // 显示日志模式关掉（面板的接收设置段，config-popup/02）：记录照旧带前缀，
-    // 不跟显示模式走。
+    // 不跟显示模式走。开着的面板会盖住页面体右上角的「记录」——动完就收起。
     await openPanel(page)
     await panelOf(page).locator('.opt-log-mode').uncheck()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.config-panel')).toHaveCount(0)
 
     await withFiles({}, async (dir) => {
       // 数据文件：只存原始数据（TX 原文一行、RX 回显一行，没有时间戳前缀）。
@@ -451,16 +453,21 @@ test.describe('刷新后的勾选框如实', () => {
 
     await withFiles({ 'payload.bin': Buffer.from([0xde, 0xad]) }, async (dir) => {
       await vis(page, '.rx-encoding').selectOption('hex')
-      await vis(page, '.opt-send-file').click()
+      // 勾在面板上（config-popup/02）；对话框上的点击会把面板外点收起，
+      // 看勾之前重开。
+      await openPanel(page)
+      await panelOf(page).locator('.opt-send-file').click()
       const dialog = vis(page, '.file-dialog')
       await dialog.locator('.file-dialog-name').fill(join(dir, 'payload.bin'))
       await dialog.locator('.file-dialog-ok').click()
-      await expect(vis(page, '.opt-send-file')).toBeChecked()
+      await openPanel(page)
+      await expect(panelOf(page).locator('.opt-send-file')).toBeChecked()
 
-      // 刷新网页：核心的数据源还挂着，勾选框如实勾着。
+      // 刷新网页：核心的数据源还挂着，勾选框如实勾着（面板默认关，重开看勾）。
       await page.reload()
       await expect(page.locator('.status')).toHaveText('已连接')
-      await expect(vis(page, '.opt-send-file')).toBeChecked({ timeout: 10_000 })
+      await openPanel(page)
+      await expect(panelOf(page).locator('.opt-send-file')).toBeChecked({ timeout: 10_000 })
 
       // 发送照旧取文件的原始字节（核心的数据源没因刷新丢）。
       await vis(page, '.send-button').click()
@@ -478,6 +485,10 @@ test.describe('终端页记录刷新', () => {
     await withFiles({}, async (dir) => {
       const { page } = shell
       await waitOpen(shell)
+      // 「记录」勾选框在页面体上（意图行右端），开着的面板会盖住它——先收起
+      // （config-popup/01 的外点语义；不收就点不进去）。
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.config-panel')).toHaveCount(0)
       const target = join(dir, 'term-kept.log')
       await page.locator('.term-record input').click()
       const dialog = page.locator('.term-page .file-dialog')
