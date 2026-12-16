@@ -12,6 +12,33 @@ import './App.css'
 
 type PageKind = 'terminal' | 'send_receive'
 
+// 菜单栏与页面设置面板的样例（config-popup/01，dev-only）：面板常开摆出来
+// 看观感（position: static 照 exemptions-popover 样例的惯例）。
+const Menubar = () => (
+  <div className="menubar">
+    <div className="config-anchor">
+      <button className="menubar-entry">
+        <span className="entry-dot entry-dot-open" aria-hidden="true" />
+        页面设置
+      </button>
+      <div className="config-panel" style={{ position: 'static' }}>
+        <div className="config-create">
+          <div className="panel-title">新建页面</div>
+          <div className="create-grid">
+            <button className="btn-secondary">＋ 收发页</button>
+            <button className="btn-secondary">＋ 终端页</button>
+          </div>
+        </div>
+        <div className="panel-sep" />
+        <div className="config-conn">
+          <div className="panel-title">连接</div>
+          <p className="config-conn-empty">「串口 /dev/ttyUSB0」的连接设置将出现在这里。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+)
+
 const Tabbar = ({
   pages,
   current,
@@ -34,13 +61,6 @@ const Tabbar = ({
         <button className="tab-close" aria-label={`关闭 ${page.title}`}>×</button>
       </div>
     ))}
-    <div className="tab-add-wrap">
-      <button className="tab-add" title="新建页面" aria-label="新建页面">+</button>
-      <div className="tab-menu" role="menu" style={{ position: 'static' }}>
-        <button role="menuitem">收发页</button>
-        <button role="menuitem">终端页</button>
-      </div>
-    </div>
     {/* 总闸挨着退出（approval-dialog-polish）：两个全局开关归一处。 */}
     <button className="ai-toggle btn-primary">AI 写：允许</button>
     <button className="exit btn-ghost" title="退出 debug-port（会关闭所有页面和连接）">
@@ -288,6 +308,7 @@ function Preview() {
           深色
         </button>
       </div>
+      <Menubar />
       <Tabbar pages={pages} current={current} onSelect={setCurrent} />
       <section className="page-area">
         {active.kind === 'terminal' ? <TerminalPage /> : <SendReceivePage />}

@@ -6,34 +6,32 @@ import { expect, type Page } from '@playwright/test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { callMethod, startServe, test, waitPageState } from './harness'
+import { callMethod, createPage, startServe, test, waitPageState } from './harness'
 
 /** 标题恰好是这几个字的标签：标签块里还有个 ×，整块文本不是纯标题。 */
 const tabOf = (page: Page, title: string) =>
   page.locator(`.tab:has(.tab-title:text-is("${title}"))`)
 
-test.describe('加号新建，弹出页面种类菜单', () => {
-  test('加号新建，弹出页面种类菜单，点选后标签按核心命名出现', async ({ shell }) => {
+test.describe('面板建页，标签按核心命名出现（config-popup/01：加号种类菜单退役）', () => {
+  test('「页面设置」面板建页，点选后标签按核心命名出现、新页签自动选中', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 菜单两项：收发页、终端页；指令页不出现在菜单（迁移范围不含指令页）。
-    await page.locator('.tab-add').click()
-    const menu = page.locator('.tab-menu')
-    await expect(menu).toBeVisible()
-    await expect(menu.getByRole('menuitem')).toHaveText(['收发页', '终端页'])
-    await expect(menu).not.toContainText('指令页')
+    // 面板新建区两项：＋ 收发页、＋ 终端页；指令页不在迁移范围。
+    await page.locator('.menubar-entry').click()
+    const panel = page.locator('.config-panel')
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('button', { name: '＋ 收发页' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: '＋ 终端页' })).toBeVisible()
 
-    // 点选就新建：首次默认两页占了「收发」「终端」，新终端页叫终端 2。
-    await menu.getByRole('menuitem', { name: '终端页' }).click()
-    await expect(menu).toBeHidden()
-    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
+    // 点选就新建：首次默认两页占了「收发」「终端」，新终端页叫终端 2，自动选中。
+    await panel.getByRole('button', { name: '＋ 终端页' }).click()
+    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toHaveClass(/tab-current/)
 
     // 同种类再开一条：叫收发 2（票 18 的冒烟场景借接口开过收发页，那是没有
-    // 加号时的办法；这里走的是加号本身）。
-    await page.locator('.tab-add').click()
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
-    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
+    // 面板建页时的办法；这里走的是面板本身）。
+    await createPage(page, '收发页')
+    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toHaveClass(/tab-current/)
     // 标签的次序就是页面的次序：新建的接在后面。
     await expect(page.locator('.tabbar .tab .tab-title')).toHaveText([
       '收发',
@@ -56,8 +54,7 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     await expect(connected).toBeVisible()
 
     // 未连接直接关：新开一条不连的终端页（gui:1），点它的 × 不弹确认，标签直接没了。
-    await page.locator('.tab-add').click()
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    await createPage(page, '终端页')
     const idle = page.locator('.tabbar .tab', { hasText: '终端 2' })
     await expect(idle).toBeVisible()
     await idle.locator('.tab-close').click()
@@ -81,8 +78,7 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     // MCP 远程关闭不弹：新开一条终端页，界面经接口把它连上板子（表单归 21），
     // 等它到已打开，点 × 弹出确认，再经接口远程关页——标签直接移除，
     // 确认框从头到尾没替远程关闭弹过。
-    await page.locator('.tab-add').click()
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    await createPage(page, '终端页')
     const fresh = page.locator('.tabbar .tab', { hasText: '终端 3' })
     await expect(fresh).toBeVisible()
     await callMethod(page, 'connect', {
@@ -108,9 +104,8 @@ test.describe('标签可拖动排序', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 默认两页 + 加开一条收发页：三张标签。
-    await page.locator('.tab-add').click()
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+    // 默认两页 + 面板加开一条收发页：三张标签。
+    await createPage(page, '收发页')
     await expect(tabOf(page, '收发 2')).toBeVisible()
     await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端', '收发 2'])
 
@@ -192,8 +187,7 @@ test.describe('状态栏临时提示', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
 
     // 新建一条收发页（默认两页占了收发，新的是收发 2）：提示报出来。
-    await page.locator('.tab-add').click()
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+    await createPage(page, '收发页')
     const notice = page.locator('.notice')
     await expect(notice).toBeVisible()
     await expect(notice).toContainText('收发 2')
@@ -221,9 +215,8 @@ test.describe('同一种页面种类可以开多个，每个标签一套独立�
       ws.on('close', () => consoleLog.push(`${stamp()} WS-CLOSE ${ws.url()}`))
     })
 
-    // 加号新开一条终端页（gui:1）：同一种类第二条，各有一套自己的状态。
-    await page.locator('.tab-add').click()
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    // 面板新开一条终端页（gui:1）：同一种类第二条，各有一套自己的状态。
+    await createPage(page, '终端页')
     await expect(tabOf(page, '终端 2')).toBeVisible()
 
     const firstScreen = page.locator('.page-slot').nth(0).locator('.xterm-rows')
@@ -276,41 +269,5 @@ test.describe('把标签全部关掉，空壳不被拦', () => {
   })
 })
 
-test.describe('加号菜单钳制在视口内（验收修复：原先落在静态位置，可能探出窗口顶）', () => {
-  // 小视口让回归有意义：菜单再想往上/往下探就看得见。
-  test.use({ viewport: { width: 480, height: 320 } })
-
-  test('点加号，种类菜单整块落在视口内：不越过窗口顶或底', async ({ shell }) => {
-    const { page } = shell
-    await expect(page.locator('.status')).toHaveText('已连接')
-
-    await page.locator('.tab-add').click()
-    const menu = page.locator('.tab-menu')
-    await expect(menu).toBeVisible()
-
-    // 弹出有微过渡（ui-polish2/04，100ms 淡入加下落）：等动画播完再量几何，
-    // 否则 boundingBox 量到的是还在下落半路的菜单位置。
-    await page.evaluate(() =>
-      Promise.all(Array.from(document.getAnimations()).map((a) => a.finished.catch(() => {}))),
-    )
-    const box = await menu.boundingBox()
-    expect(box).not.toBeNull()
-    const viewport = page.viewportSize()
-    expect(viewport).not.toBeNull()
-    expect(box!.y).toBeGreaterThanOrEqual(0)
-    expect(box!.x).toBeGreaterThanOrEqual(0)
-    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
-    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
-
-    // 验收反馈第二刀：菜单要跟着加号走，不是贴窗口右缘——菜单左缘与加号左缘对齐（±2px）。
-    const add = await page.locator('.tab-add').boundingBox()
-    expect(add).not.toBeNull()
-    expect(Math.abs(box!.x - add!.x)).toBeLessThanOrEqual(2)
-    expect(box!.y).toBeGreaterThanOrEqual(add!.y + add!.height - 1)
-
-    // 验收反馈第三刀：壳只有加号宽，菜单曾被收缩到文字竖排——每个菜单项单行不折行。
-    const heights = await menu.locator('button').evaluateAll((els) =>
-      els.map((el) => el.getBoundingClientRect().height))
-    for (const h of heights) expect(h).toBeLessThan(40)
-  })
-})
+// 加号种类菜单钳制在视口内的场景随菜单退役（config-popup/01）：面板的
+// 锚点/右对齐/视口钳制几何归 config-popup.spec.ts 同款场景。

@@ -275,6 +275,14 @@ export async function waitPageState(page: Page, pageRef: string, want: string): 
     .toBe(want)
 }
 
+/** 经菜单栏「页面设置」面板新建页面（config-popup/01 起：页签行的加号与种类
+ *  菜单退役，面板顶部的新建区是唯一建页路径）。点「＋ 收发页」/「＋ 终端页」
+ *  后面板随手收起，新页签由 pages_changed 事件带着出现并自动选中。 */
+export async function createPage(page: Page, kind: '收发页' | '终端页'): Promise<void> {
+  await page.locator('.menubar-entry').click()
+  await page.locator('.config-panel').getByRole('button', { name: `＋ ${kind}` }).click()
+}
+
 /** 收发页连串口：在原生设备下拉里选调试机、点「打开连接」，等到状态药丸报
  *  「已打开」（开连接是异步的）。限定可见页面槽——两页同挂时（没选中的隐藏）
  *  不误中隐藏那份。原生下拉只能选清单里有的路径：PTY 调试机由
