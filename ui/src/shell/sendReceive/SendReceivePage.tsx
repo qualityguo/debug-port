@@ -7,6 +7,8 @@
 // 参数（票 25 的接口语义，核心按它换型/建连接）。发送框绑定页面状态（核心的
 // send_text，票 25）：AI 经接口写的原文经轮询读回，界面不再靠 TX 行反推。
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { PageInfo } from '../../generated/PageInfo'
 import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
@@ -18,6 +20,8 @@ import { FileDialog } from '../FileDialog'
 import { IntentStatus, type IntentEntry } from '../intentStatus'
 import { usePageShell } from '../usePageShell'
 import type { NoticeTone } from '../notice'
+import type { PanelSlots } from '../configPanel'
+import { tabSummaryText, connTypeLabel } from '../tabSummary'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -61,15 +65,11 @@ const STATE_TEXT: Record<string, string> = {
   open: '已打开',
 }
 
-/** 连接类型下拉的四个值（旧版 conn_type_combo 的四格）。 */
+/** 连接类型下拉的四个值（旧版 conn_type_combo 的四格）；界面标签在
+ *  shell/tabSummary 的 connTypeLabel（页签摘要同源，票 config-popup/02）。 */
 type ConnType = 'serial' | 'tcp-client' | 'tcp-server' | 'udp'
 
-const CONN_TYPE_TEXT: Record<ConnType, string> = {
-  serial: '串口',
-  'tcp-client': 'TCP Client',
-  'tcp-server': 'TCP Server',
-  udp: 'UDP',
-}
+const CONN_TYPES: ConnType[] = ['serial', 'tcp-client', 'tcp-server', 'udp']
 
 /** 自动换行间隔：默认 200 毫秒，范围 10..=3,600,000（附录 A.3）。 */
 const WRAP_INTERVAL = { min: 10, max: 3_600_000, fallback: 200 }
@@ -90,6 +90,10 @@ interface Props {
   active: boolean
   /** 状态栏的临时提示（App 的 NoticeSlot，新提示顶掉旧的）。 */
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
+  /** 面板内容槽（票 config-popup/02）：undefined = 没给槽位（renderToString
+   *  的单测环境，段落位内直渲染）；null = 本页不是当前页（面板挂的是别页的
+   *  段落），不渲染；对象 = portal 进对应槽（连接段 + 接收/发送设置段）。 */
+  panelSlots?: PanelSlots | null
 }
 
 interface SerialPort {
@@ -103,7 +107,7 @@ type SettingsShape = Pick<Settings, 'net' | 'input'> & {
   window?: Partial<Pick<Window, 'splitter'>>
 }
 
-export function SendReceivePage({ page, token, active, notify }: Props) {
+export function SendReceivePage({ page, token, active, notify, panelSlots }: Props) {
   // ---- 页面信息（核心所有，随 App 的轮询进来） ----
   const connected = page.state === 'open'
 
@@ -973,6 +977,25 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
     portOptions.unshift({ port: device, description: null })
   }
 
+  // ---- 面板承载的挂载（票 config-popup/02）：连接段与接收/发送设置三段不再
+  //  有页面里的左栏承载，改挂菜单栏「页面设置」面板的内容槽——状态与接线
+  //  （表单、扫描、设置快照、connect）全在本组件里不动，控件只换位置。三种
+  //  挂载环境：面板开着且本页是当前页 → portal 进槽（槽位 DOM 由外壳传进）；
+  //  没给槽位（panelSlots 缺省）→ 位内直渲染——renderToString 的单测环境，
+  //  React 19 的服务端渲染不支持 portal（报错原话就是「Render them
+  //  conditionally」），测试因此看得见同一段 JSX；本页不是当前页（null）→
+  //  不渲染，两页的段落不叠进面板的同一个槽。 ----
+  const mountInPanel = (which: keyof PanelSlots, section: ReactNode): ReactNode => {
+    if (panelSlots === undefined) {
+      return section
+    }
+    if (panelSlots === null) {
+      return null
+    }
+    const slot = panelSlots[which]
+    return slot !== null && createPortal(section, slot)
+  }
+
   return (
     <div
       ref={pageRootRef}
@@ -985,13 +1008,13 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         }
       }}
     >
-      {/* ---- 左栏（票 sr-side-groups/01）：aside 三组竖排——「连接」（组内
-          行式表单与原生设备下拉照终端页，票 sr-side-groups/02 重做）、「接收
-          设置」、「发送设置」（两列网格照 Qt 参照版，设置从两张卡片的顶行搬
-          进来）。三组排不下时整栏滚动（终端页同款）。e2e 的缝（.conn-type、
-          .conn-device（现在是原生 select）、.conn-state、.conn-toggle、
-          data-conn-form、.opt-*）原样保留。 ---- */}
-      <aside className="sr-side">
+      {/* ---- 连接段（票 config-popup/02 直迁面板，原左栏票 sr-side-groups/01
+          的承载退役）：组内行式表单与原生设备下拉照终端页（票 sr-side-groups/02
+          重做），已连接折叠成摘要。e2e 的缝（.conn-type、.conn-device（现在是
+          原生 select）、.conn-state、.conn-toggle、data-conn-form）原样保留。
+          ---- */}
+      {mountInPanel(
+        'conn',
         <section className="sr-conn" aria-label="连接区">
         <div className="sr-group-title">连接</div>
         {/* 连接态折叠成摘要、配置态才展开表单（票 sr-side-groups/03，照终端页
@@ -1007,7 +1030,7 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
         {page.state === 'open' ? (
           <div className="term-summary">
             <div className="term-summary-target">
-              {CONN_TYPE_TEXT[asConnType(page.conn_type)]} · {page.target}
+              {tabSummaryText(asConnType(page.conn_type), page.target)}
             </div>
           </div>
         ) : (
@@ -1020,9 +1043,9 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             disabled={!usability.params}
             onChange={(event) => setConnType(asConnType(event.target.value))}
           >
-            {(Object.keys(CONN_TYPE_TEXT) as ConnType[]).map((value) => (
+            {(CONN_TYPES).map((value) => (
               <option key={value} value={value}>
-                {CONN_TYPE_TEXT[value]}
+                {connTypeLabel(value)}
               </option>
             ))}
           </select>
@@ -1261,14 +1284,16 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
             {connected ? '修改（先断开）' : page.state === 'connecting' ? '连接中' : '打开连接'}
           </button>
         </div>
-        </section>
+        </section>,
+      )}
 
-        {/* ---- 接收设置组（票 sr-side-groups/01）：从数据日志顶行搬进左栏，
-            两列网格照 Qt 参照版 _build_receive_options_group 的摆法——自动换行+
-            间隔框一对同行（「间隔」文本已去、只留数字框，单位在 title tooltip），
-            日志模式一行
-            （Qt 参照里同行是「记录」，本工程「记录」在意图行），暂停显示+锁定
-            一行。控件 class 钩子原样（e2e 的缝跟着控件走），置灰判定不变。 ---- */}
+      {/* ---- 接收设置组（票 config-popup/02 直迁面板段落，过渡承载：原左栏
+          （票 sr-side-groups/01）的两列网格照 Qt 参照版摆法——自动换行+间隔框
+          一对同行、「间隔」文本已去、只留数字框（单位在 title tooltip），日志
+          模式一行，暂停显示+锁定一行。票 03/05 再打散到卡头行。控件 class 钩子
+          原样（e2e 的缝跟着控件走），置灰判定不变。 ---- */}
+      {mountInPanel(
+        'receive',
         <section className="sr-opt-group sr-opt-receive" aria-label="接收设置">
           <div className="sr-group-title">接收设置</div>
           <div className="sr-opt-grid">
@@ -1333,14 +1358,18 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               锁定
             </label>
           </div>
-        </section>
+        </section>,
+      )}
 
-        {/* ---- 发送设置组（票 sr-side-groups/01）：从数据发送顶行搬进左栏，
-            两列网格照 Qt 参照版 _build_send_options_group 的摆法——解析转义+
-            文件数据、自动回车+自动校验、循环发送+周期框三对同行。「自动校验」
-            与「周期」文本已去（2026-12 直接指示）：下拉/数字框直接占位，语义
-            挪进 title，五个选项原样。控件 class 钩子原样；循环发送与周期的从属分组
-            （.opt-group）随拆格退场，成对关系由同行相邻交代。 ---- */}
+      {/* ---- 发送设置组（票 config-popup/02 直迁面板段落，过渡承载）：两列
+          网格照 Qt 参照版 _build_send_options_group 的摆法——解析转义+文件数据、
+          自动回车+自动校验、循环发送+周期框三对同行。「自动校验」与「周期」
+          文本已去（2026-12 直接指示）：下拉/数字框直接占位，语义挪进 title，
+          五个选项原样。票 03/05 再打散到卡头行。控件 class 钩子原样；循环发送
+          与周期的从属分组（.opt-group）随拆格退场，成对关系由同行相邻交代。
+          ---- */}
+      {mountInPanel(
+        'send',
         <section className="sr-opt-group sr-opt-send" aria-label="发送设置">
           <div className="sr-group-title">发送设置</div>
           <div className="sr-opt-grid">
@@ -1421,13 +1450,14 @@ export function SendReceivePage({ page, token, active, notify }: Props) {
               />
             </label>
           </div>
-        </section>
-      </aside>
+        </section>,
+      )}
 
       {/* ---- 右收发面板（票 sr-relayout/01）：AI 意图行 →「数据日志」卡 →
           分隔条 →「数据发送」卡，纵向三段；三段不带边框线，靠底色与间距
           分层。意图行复用终端页机制与类名，「记录」挂行右端（无意图时
-          不画意图按钮、「记录」常驻，票 ui-polish3/01 的同行语义）。 ---- */}
+          不画意图按钮、「记录」常驻，票 ui-polish3/01 的同行语义）。左栏
+          退役（票 config-popup/02）后它占满整行。 ---- */}
       <div className="sr-panes">
         <div className="ai-intent">
           {intentView.active !== null && (

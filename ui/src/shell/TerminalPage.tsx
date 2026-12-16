@@ -7,6 +7,8 @@
 // 同步 set_term_size、重连同目标不清屏（核心只广播清屏帧，界面照帧清）、
 // 空态提示。右键菜单的清屏走 clear_screen，人和 AI 看到同一份。
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { PageInfo } from '../generated/PageInfo'
@@ -19,6 +21,8 @@ import { pageOfKey } from './pagePos'
 import { useEchoHighlight } from './echoHighlight'
 import { IntentStatus, type IntentEntry } from './intentStatus'
 import { usePageShell } from './usePageShell'
+import type { PanelSlots } from './configPanel'
+import { tabSummaryText } from './tabSummary'
 import {
   BAUD_RATES,
   DATA_BITS,
@@ -73,6 +77,10 @@ interface Props {
   active: boolean
   /** 状态栏的临时提示（旧版 status_message 信号，槽在外壳）。 */
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
+  /** 面板内容槽（票 config-popup/02）：undefined = 没给槽位（renderToString
+   *  的单测环境，连接段落内直渲染）；null = 本页不是当前页（面板挂的是别页
+   *  的段落），不渲染；对象 = 连接段 portal 进面板的 conn 槽。 */
+  panelSlots?: Pick<PanelSlots, 'conn'> | null
 }
 
 /** 量一个字符格子的尺寸：同字体的探针，量完就摘。高度按 xterm 6 的取整链
@@ -109,7 +117,7 @@ function gridForHost(host: HTMLElement, cell: { width: number; height: number })
   return gridFromContentBox(host.clientWidth, host.clientHeight, padX, padY, cell.width, cell.height)
 }
 
-export function TerminalPage({ page, token, active, notify }: Props) {
+export function TerminalPage({ page, token, active, notify, panelSlots }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
   // 连接句柄：骨架（usePageShell）与页面共用一份，页体里的调用都读它。
@@ -633,9 +641,29 @@ export function TerminalPage({ page, token, active, notify }: Props) {
 
   const reason = info.reason !== null && info.reason !== undefined ? info.reason : null
 
+  // ---- 连接段的挂载（票 config-popup/02）：左栏 .term-side 退役，连接段改挂
+  //  菜单栏「页面设置」面板的 conn 槽——状态与接线（表单、串口枚举、SSH 凭据
+  //  记忆、connect）全在本组件里不动，控件只换位置。三种挂载环境（与收发页
+  //  mountInPanel 同款）：面板开着且本页是当前页 → portal 进槽；没给槽位
+  //  （panelSlots 缺省）→ 位内直渲染——renderToString 的单测环境，React 19
+  //  的服务端渲染不支持 portal（报错原话就是「Render them conditionally」）；
+  //  本页不是当前页（null）→ 不渲染，两页的段落不叠进面板的同一个槽。 ----
+  const mountInPanel = (section: ReactNode): ReactNode => {
+    if (panelSlots === undefined) {
+      return section
+    }
+    if (panelSlots === null) {
+      return null
+    }
+    const slot = panelSlots.conn
+    return slot !== null && createPortal(section, slot)
+  }
+
   return (
     <div className="term-page">
-      <aside className="term-side">
+      {/* ---- 连接段（票 config-popup/02 直迁面板）：串口/SSH 双模式表单，
+          连接态折叠成摘要（ui-polish2/03 的语义随段落走）。 ---- */}
+      {mountInPanel(
         <section className="term-conn">
           <div className="term-group-title">连接</div>
           {/* 连接态折叠成摘要、配置态才展开表单（ui-polish2/03）：打开后左栏
@@ -795,7 +823,7 @@ export function TerminalPage({ page, token, active, notify }: Props) {
           ) : (
             <div className="term-summary">
               <div className="term-summary-target">
-                {mode === 'serial' ? '串口' : 'SSH'} · {info.target}
+                {tabSummaryText(mode, info.target)}
               </div>
               <div className={`term-state state-pill state-pill-${info.state}`}>
                 {STATE_TEXT[info.state] ?? info.state}
@@ -805,8 +833,8 @@ export function TerminalPage({ page, token, active, notify }: Props) {
               </button>
             </div>
           )}
-        </section>
-      </aside>
+        </section>,
+      )}
       <div className="term-main">
         {/* 状态行（票 ui-polish3/01，原意图行 ai-operation-modes/02）：常驻渲染——
             「记录」勾选框并入这一行，撤掉原来只放「记录」的 term-bar 行，终端

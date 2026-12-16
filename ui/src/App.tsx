@@ -23,7 +23,8 @@ import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { pageOfKey } from './shell/pagePos'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { applyTheme, resolveTheme, type ThemePreference } from './shell/theme'
-import { ConfigPanel } from './shell/configPanel'
+import { ConfigPanel, type PanelSlots, type SlotBinder } from './shell/configPanel'
+import { tabSummaryText } from './shell/tabSummary'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
@@ -60,6 +61,28 @@ export default function App() {
   // 页面设置面板（票 config-popup/01）：非模态浮层的开合是纯视图态，归外壳
   // 本地 state——默认关、开关不持久化（配置值仍全在核心，ADR 0002）。
   const [panelOpen, setPanelOpen] = useState(false)
+  // 面板的内容槽（票 config-popup/02）：面板只画挂载点，连接段与收发页的
+  // 接收/发送设置段由当前页面 portal 进来——槽位 DOM 经回调 ref 收进来，再
+  // 作为 props 转给当前页。面板关着（ConfigPanel 卸载）时槽位回落 null，
+  // 页面不再往面板挂任何东西。三份绑定各自 useCallback 钉稳同一份：React
+  // 对换了身份的回调 ref 会先 null 再重调， unstable 会让页面段落闪卸重挂。
+  const [panelSlots, setPanelSlots] = useState<PanelSlots>({
+    conn: null,
+    receive: null,
+    send: null,
+  })
+  const bindConn = useCallback<SlotBinder>(
+    (el) => setPanelSlots((prev) => (prev.conn === el ? prev : { ...prev, conn: el })),
+    [],
+  )
+  const bindReceive = useCallback<SlotBinder>(
+    (el) => setPanelSlots((prev) => (prev.receive === el ? prev : { ...prev, receive: el })),
+    [],
+  )
+  const bindSend = useCallback<SlotBinder>(
+    (el) => setPanelSlots((prev) => (prev.send === el ? prev : { ...prev, send: el })),
+    [],
+  )
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
   const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
   /** 「退出」是杀核心的全局操作（所有页、所有连接、记录文件），弹一次确认
@@ -608,6 +631,9 @@ export default function App() {
   }
 
   const renderPage = (page: PageInfo, active: boolean) => {
+    // 面板内容槽只给当前页（config-popup/02）：两页都挂会把自己那几段叠进
+    // 同一个槽。面板关着时槽位是 null，页面不往面板挂东西。
+    const slots = page.key === current ? panelSlots : null
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
         return (
@@ -615,11 +641,20 @@ export default function App() {
             page={page}
             token={token}
             active={active}
+            panelSlots={slots === null ? null : { conn: slots.conn }}
             notify={(text, durationMs, tone) => notices.show(text, durationMs, tone)}
           />
         )
       case 'send_receive':
-        return <SendReceivePage page={page} token={token} active={active} notify={notify} />
+        return (
+          <SendReceivePage
+            page={page}
+            token={token}
+            active={active}
+            panelSlots={slots}
+            notify={notify}
+          />
+        )
       case 'unknown':
         return <p className="problem">页面种类「{page.plugin}」没有界面。</p>
     }
@@ -643,7 +678,15 @@ export default function App() {
             <span className={`entry-dot entry-dot-${dotState}`} aria-hidden="true" />
             页面设置
           </button>
-          {panelOpen && <ConfigPanel current={currentPage} onCreatePage={addPage} />}
+          {panelOpen && (
+            <ConfigPanel
+              current={currentPage}
+              onCreatePage={addPage}
+              bindConn={bindConn}
+              bindReceive={bindReceive}
+              bindSend={bindSend}
+            />
+          )}
         </div>
       </div>
       <header
@@ -659,7 +702,12 @@ export default function App() {
           }
         }}
       >
-        {pages.map((page, index) => (
+        {pages.map((page, index) => {
+          // 页签连接摘要（config-popup/02）：连接打开后文本 =「类型 · 目标」，
+          // 未连接维持页名；折算收口在 shell/tabSummary（纯逻辑，单测钉着）。
+          const opened = page.state === 'open'
+          const tabText = opened ? tabSummaryText(page.conn_type, page.target) : page.title
+          return (
           // 标签是个容器（旧版 setTabsClosable + setMovable 的实物）：点它选页，
           // 点 × 关页——两件事别叠在一起，× 自己停住冒泡；拖动排序也在这块上。
           <div
@@ -699,7 +747,14 @@ export default function App() {
               }
             }}
           >
-            <span className="tab-title" title={page.title}>{page.title}</span>
+            {/* 等宽与省略号走 .tab-title-conn（连接态才有）：超长摘要截断，
+                悬停 title 给全文（既有 .tab-title 的限宽规则接管）。 */}
+            <span
+              className={`tab-title${opened ? ' tab-title-conn' : ''}`}
+              title={tabText}
+            >
+              {tabText}
+            </span>
             <button
               className="tab-close"
               aria-label={`关闭 ${page.title}`}
@@ -711,7 +766,8 @@ export default function App() {
               ×
             </button>
           </div>
-        ))}
+          )
+        })}
       </header>
       <section className="page-area">
         {current === null ? (

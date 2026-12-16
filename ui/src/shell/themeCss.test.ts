@@ -167,15 +167,11 @@ describe('收发页连接栏（票 sr-side-groups/02）', () => {
     expect(readSrc('App.css')).not.toContain('.sr-conn-footer .conn-state')
   })
 
-  it('连接分组高度按串口模式锁最小高度（min-height 走 --sr-conn-min-h 变量，切类型/连接断开组高不变）', () => {
-    expect(ruleBody('App.css', '.sr-conn')).toMatch(/min-height\s*:\s*var\(--sr-conn-min-h\)/)
-    // 变量本体在场、值不丢（票 sr-side-groups/02 按行式表单重估成 19rem
-    // （实量 293px）；2026-12 直接指示连接栏紧凑一档（字号定稿 0.8rem）后
-    // 按同法重估成 17.25rem，预览实量串口配置态内容 265px；§4.4 24px 控件
-    // 使串口态内容 265→282px，锁高按目的重估：保切类型组位置不跳，
-    // 2026-12 改判成 17.75rem）；变量挂在
-    // .sr-side 上——不进 :root 主题变量组，见 App.css 注释。
-    expect(ruleBody('App.css', '.sr-side')).toMatch(/--sr-conn-min-h\s*:\s*17\.75rem/)
+  it('连接组锁高随左栏退役（票 config-popup/02）：面板高度随内容，min-height 锁与 --sr-conn-min-h 变量都删', () => {
+    // 锁的目的是「左栏里切类型、连接断开时下方两组不跳」；承载进了面板，
+    // 面板高度随内容自由变化（票面原文），锁随之退役。
+    expect(ruleBody('App.css', '.sr-conn')).not.toMatch(/min-height/)
+    expect(readSrc('App.css')).not.toContain('--sr-conn-min-h')
   })
 
   it('参数表单行式（标签在左 3.2em、控件占满余宽，终端页 term-row 同构）', () => {
@@ -186,16 +182,21 @@ describe('收发页连接栏（票 sr-side-groups/02）', () => {
   })
 })
 
-describe('收发页左栏滚动条（2026-12 直接指示：竖横滚动条都不要）', () => {
-  // 机器缝同一条先例：CSS 文本钉不变量。滚动条不显示也不占宽——右边那条
-  // 竖滚动条平时挤掉一截内容宽；矮窗仍可滚轮滚（overflow-y 保留 auto），
-  // 横向直接不出滚动条。
-  it('滚动条藏掉不占宽，纵向滚轮照常、横向不滚', () => {
-    const body = ruleBody('App.css', '.sr-side')
-    expect(body).toMatch(/scrollbar-width\s*:\s*none/)
-    expect(body).toMatch(/overflow-y\s*:\s*auto/)
-    expect(body).toMatch(/overflow-x\s*:\s*hidden/)
-    // 旧 Chromium 的兜底也在：::-webkit-scrollbar 彻底不画。
-    expect(readSrc('App.css')).toMatch(/\.sr-side::-webkit-scrollbar\s*\{[^}]*display\s*:\s*none/)
+describe('左栏退役与面板段（票 config-popup/02）', () => {
+  // 机器缝同一条先例：CSS 文本钉不变量。左栏 aside 整体退役（两页正文占满
+  // 整行），设置组暂以面板段落承载（过渡态）——组间一条细线的语言跟着搬进
+  // 面板，空槽不占位。
+  it('侧栏外框规则随左栏退役：.sr-side 与 .term-side 都不在 App.css 里', () => {
+    expect(readSrc('App.css')).not.toContain('.sr-side')
+    expect(readSrc('App.css')).not.toContain('.term-side')
+  })
+
+  it('面板段落：接收/发送设置槽带组间细线，空槽不占位（:empty 藏起）', () => {
+    const slot = ruleBody('App.css', '.config-panel > .config-opt-slot')
+    expect(slot).toMatch(/border-top\s*:\s*1px solid var\(--border\)/)
+    // 终端页没有接收/发送设置槽；槽空着（还没被 portal）时不能留空壳。
+    expect(readSrc('App.css')).toMatch(
+      /\.config-panel > \.config-conn:empty,\s*\.config-panel > \.config-opt-slot:empty\s*\{[^}]*display\s*:\s*none/,
+    )
   })
 })
