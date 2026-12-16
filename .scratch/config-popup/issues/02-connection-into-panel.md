@@ -1,7 +1,7 @@
 # 票 02：连接栏进面板、两页面左栏退役、页签连接摘要
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 01
 
 ## 内容
@@ -35,3 +35,13 @@ Blocked by: 01
     4. **页签摘要后，连接中的页签按位认**：页名不再是定位符——reorder-ownership 用 `tabAt`（次序已知）+ `expectTabTexts`（title 属性全文，摘要=「类型 · 目标」、断开=页名）；`waitTabsSettled` 的比对用独立观察版摘要折算（字面量表，不引实现），tab-shell 的终端 3 按选中态（tab-current）认。
     5. **config-popup 终端回显场景的回声断言放在断开前的第一会话**：假板子的输出通道只接第一条 SSH 会话（harness 注记），断开重连后第二会话无回声可断言——场景改为「先证回显、再经面板断开重连、重连后断言摘要与页签」。
   - 人工观察项（待人工核对）：深浅主题下面板连接段观感（过渡态含收发设置段，面板较高）；矮窗面板内部滚动（票 01 的 max-height/overflow 通路不变）；连接/断开/切类型时面板高度随内容变化不再锁高（票面原文），确认观感可接受。
+
+### 合并落点
+
+- 合并提交：`6ee7818`（integration 分支 `config-popup`，`--no-ff` 合并 config-popup-ticket-02 eb2d7d8，无冲突）
+- 票分支顶端：`eb2d7d8`（领先 6 提交：dad1b11 认领 + 4852a4d / 27c2d59 / fbf3c06 / 30d2d76 / eb2d7d8）
+- 合并后复验（integration 工作树）：`npx tsc -b` 干净；eslint 干净；`npx vitest run` 30 文件 248 例全绿——与实现者报告一致。
+- e2e：引用实现者记录——全量 playwright **93 passed**（3.2m，workers=1）；合并未重跑 e2e。
+- 给票 03+ 的 e2e 交互语义提醒（转述实现记录）：
+  - 面板是浮层：点页面体（发送、对话框、客户端断开）按票 01 外点语义收起面板，测试节奏为「动面板→收起→动页面体→要面板再 `openPanel` 重开」；开着的高面板（过渡态含收发设置段）会盖住页面右上控件，「记录」/勾选框必须先收面板再点。
+  - `connectSerial` 连上后用 Esc 收起面板（`addPage` 建完即用的同款精神：连接后要看的是数据）；如人工核对觉得突兀可在后续票调整。
