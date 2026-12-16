@@ -3,7 +3,7 @@
 // 页面区按种类渲染、退出入口的完整对齐场景由 19–23 各自积累。
 
 import { expect } from '@playwright/test'
-import { callMethod, test } from './harness'
+import { callMethod, openPanel, test } from './harness'
 
 test.describe('冒烟：开壳后状态栏到「已连接」', () => {
   test('开壳后状态栏到「已连接」', async ({ shell }) => {
@@ -52,9 +52,11 @@ test.describe('冒烟：收发页占位', () => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
     // 连接区亮出三态与类型，标签栏可见收发页。
     // 首次默认两页在（票 19：收发、终端），经接口开的这条叫收发 2，认准它那份。
-    const created = shell.page.locator('.page-slot').nth(2)
-    await expect(created.locator('.conn-state')).toContainText('已关闭')
-    await expect(created.locator('.conn-type')).toHaveValue('serial')
+    // 连接段在面板里且只挂当前页（config-popup/02）：选中收发 2 再开面板看。
+    await shell.page.locator('.tabbar .tab', { hasText: '收发 2' }).click()
+    await openPanel(shell.page)
+    await expect(shell.page.locator('#config-panel .conn-state')).toContainText('已关闭')
+    await expect(shell.page.locator('#config-panel .conn-type')).toHaveValue('serial')
     await expect(shell.page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
   })
 })

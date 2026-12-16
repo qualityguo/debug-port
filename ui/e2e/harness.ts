@@ -283,19 +283,29 @@ export async function createPage(page: Page, kind: '收发页' | '终端页'): P
   await page.locator('.config-panel').getByRole('button', { name: `＋ ${kind}` }).click()
 }
 
-/** 收发页连串口：在原生设备下拉里选调试机、点「打开连接」，等到状态药丸报
- *  「已打开」（开连接是异步的）。限定可见页面槽——两页同挂时（没选中的隐藏）
- *  不误中隐藏那份。原生下拉只能选清单里有的路径：PTY 调试机由
- *  routeSerialScanWithBoard 补进扫描回答（票 sr-side-groups/02）。
+/** 经菜单栏入口开「页面设置」面板；已开着就不再点——入口是开关，再点会收起
+ *  （config-popup/01 的开合语义）。 */
+export async function openPanel(page: Page): Promise<void> {
+  if ((await page.locator('.config-panel').count()) === 0) {
+    await page.locator('.menubar-entry').click()
+  }
+}
+
+/** 收发页连串口：经「页面设置」面板的原生设备下拉选调试机、点「打开连接」，
+ *  等到状态药丸报「已打开」（开连接是异步的）。连接控件在面板里且只挂当前页
+ *  的段落（config-popup/02）——两页同挂时不会误中隐藏那份，不用再按页面槽
+ *  限定。原生下拉只能选清单里有的路径：PTY 调试机由 routeSerialScanWithBoard
+ *  补进扫描回答（票 sr-side-groups/02）。
  *  三份场景（sr/record/reorder-ownership）各自手搓的同名版收拢到这里
  *  （评审修复），按 record 版收最严：落定时药丸已报「已打开」——其余两份的
  *  调用点本就紧跟同款断言或依赖已打开态，场景结局零变化。 */
 export async function connectSerial(page: Page, device: string): Promise<void> {
-  const vis = (selector: string) => page.locator(`.page-slot:not([hidden]) ${selector}`)
-  await vis(`.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
-  await vis('.conn-device').selectOption(device)
-  await vis('.conn-toggle').click()
-  await expect(vis('.conn-state')).toContainText('已打开')
+  await openPanel(page)
+  const panel = page.locator('#config-panel')
+  await panel.locator(`.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
+  await panel.locator('.conn-device').selectOption(device)
+  await panel.locator('.conn-toggle').click()
+  await expect(panel.locator('.conn-state')).toContainText('已打开')
 }
 
 /**
