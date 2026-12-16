@@ -1,7 +1,7 @@
 # 票 01：菜单栏与「页面设置」面板骨架（含建页，「+」退役）
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by:
 
 ## 内容
@@ -42,3 +42,10 @@ Blocked by:
   - 面板锚在入口下方右对齐，开合时不遮页签行（面板 z-index 30，浮在页签栏与正文之上是否符合预期）；
   - 矮窗（如 480×320）下面板 `max-height: calc(100vh - 110px)` 的内部滚动是否顺眼（110px = 菜单栏 30 + 页签栏 34 + 状态栏 32 + 余量）；
   - 状态点 8px 与入口文字的视觉平衡、三态色在按钮底上的可辨度。
+
+### 合并落点
+
+- 合并提交：a6a09a2（`git merge --no-ff config-popup-ticket-01`，无冲突；合并信息含票 01 范围与偏离四条要点）。
+- 票分支顶端：d179145（基于 integration 顶端 668279d）。
+- 合并后复验（integration 工作树，merge commit a6a09a2 上）：`npx tsc -b` 干净；eslint 干净；`npx vitest run` 29 文件 241 用例全绿——与实现者报告值一致。
+- e2e 结果照实现者 Comments 记录：目标文件 config-popup 5 / tab-shell 8 / reorder-ownership 7 全绿；全量 89 passed + reorder-ownership「两个收发页」1 例负载偶发（单独重跑绿，与本票改动无关）。合并没有重跑 e2e。
