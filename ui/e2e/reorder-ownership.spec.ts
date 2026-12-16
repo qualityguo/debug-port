@@ -163,7 +163,9 @@ async function twoEchoingTerminals(
   // 加开终端 2：次序 [终端, 终端 2]。先点开它（外壳的每页连接在首 activated
   // 才接上，晚到的字节流不回放）再经接口连第二台调试机，开场横幅才接得住。
   await createPage(page, '终端页')
-  await expect(tabTitles(page)).toHaveText(['终端', '终端 2'])
+  // 第一条（SSH 启动页）连着：页签是「SSH · …」摘要；第二条还没连，仍是页名。
+  await expect(tabTitles(page).first()).toContainText('SSH · ssh://root@')
+  await expect(tabTitles(page).nth(1)).toHaveText('终端 2')
   await tabOf(page, '终端 2').click()
 
   // 终端 2 经接口连到第二台调试机（SSH）。
@@ -263,6 +265,7 @@ test.describe('拖拽换位后内容归属：两个收发页', () => {
       await expect(tabOf(page, '收发 2')).toBeVisible()
       await tabOf(page, '收发').click()
       await connectSerial(page, board.path)
+      await openPanel(page)
       await expect(panelOf(page).locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
 
       // 收发打标记 A：TX 与回声 RX 都落在自己的日志里。
@@ -447,7 +450,9 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     await expect(tabOf(page, '终端')).toBeVisible()
     await tabOf(page, '收发').click()
     await connectSerial(page, board.path)
-    // 连接摘要归面板（config-popup/02）：状态看面板的药丸。
+    // 连接摘要归面板（config-popup/02）：状态看面板的药丸（connectSerial
+    // 连上后把面板收起了——建完即用同款——先重开）。
+    await openPanel(page)
     await expect(panelOf(page).locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
     await sendSr(page, 'dc-mark')
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')

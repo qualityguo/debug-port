@@ -16,6 +16,9 @@ test.describe('冒烟：--serial 启动页', () => {
 
   test('带 --serial 启动页时标签栏可见对应标签', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
+    // --serial 启动页是终端页但没连（目标设备不存在，连接如实回已关闭）：
+    // 页签维持页名（config-popup/02 的摘要只属已连接）。--ssh 那条冒烟才是
+    // 连着进来的（页签是「SSH · …」摘要）。
     await expect(shell.page.locator('.tabbar .tab', { hasText: '终端' })).toBeVisible()
   })
 })
@@ -25,6 +28,9 @@ test.describe('冒烟：--ssh 启动页', () => {
 
   test('带 --ssh 启动页时标签栏可见对应标签', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
+    // --serial 启动页是终端页但没连（目标设备不存在，连接如实回已关闭）：
+    // 页签维持页名（config-popup/02 的摘要只属已连接）。--ssh 那条冒烟才是
+    // 连着进来的（页签是「SSH · …」摘要）。
     await expect(shell.page.locator('.tabbar .tab', { hasText: '终端' })).toBeVisible()
   })
 

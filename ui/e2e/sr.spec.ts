@@ -164,7 +164,9 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await expect.poll(() => received.join(''), { timeout: 10_000 }).toContain('form-to-core')
 
     // 关得掉：关闭走「修改（先断开）」同一条路（直关按钮退场）——点它断开并
-    // 展开表单，回已关闭，对面的服务那头也收尾。
+    // 展开表单，回已关闭，对面的服务那头也收尾。（发送点了页面体：面板被
+    // 外点收起，config-popup/01 的语义——重开再动连接段。）
+    await openPanel(page)
     await panel(page).locator('.conn-toggle').click()
     await expect(panel(page).locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
     await expect(panel(page).locator('[data-conn-form="tcp-client"]')).toBeVisible()
@@ -209,6 +211,7 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     await page.locator('.send-button').click()
     await expect.poll(() => udpReceived.join(''), { timeout: 10_000 }).toContain('udp-form-to-peer')
     sink.close()
+    await openPanel(page)
     await panel(page).locator('.conn-toggle').click()
     await expect(panel(page).locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
   })
@@ -262,6 +265,7 @@ test.describe('连接三态显示与调试机拔出', () => {
     // 连上：三态走到已打开，提示报告目标；连接组折叠成摘要（票 sr-side-groups/03，
     // 目标 + 已打开药丸 + 「修改（先断开）」）。
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
     await expect(page.locator('.notice')).toContainText('已连接')
     await expect(panel(page).locator('.term-summary')).toContainText(`串口 · ${board.path}`)
@@ -295,6 +299,7 @@ test.describe('TCP Server 客户端栏', () => {
     // 「全部」断开：对端不存在也不出错（核心对没有客户端的页面什么都不发生）。
     await page.locator('.client-disconnect').click()
     await expect(page.locator('.notice')).toContainText('已断开全部客户端')
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已关闭')
   })
 })
@@ -362,6 +367,7 @@ test.describe('接收区六项', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
 
     // 日志模式默认开：TX 占一行，回显的 RX 占一行，都带时间戳/方向/字符集前缀。
@@ -396,8 +402,10 @@ test.describe('接收区六项', () => {
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]before-pause')
-    // 计数走 500 毫秒的轮询，先等它跟上再取「冻结前」的值。
+    // 计数走 500 毫秒的轮询，先等它跟上再取「冻结前」的值。（发送交互把
+    // 面板外点收起了，config-popup/01 语义——动设置前重开。）
     await page.waitForTimeout(600)
+    await openPanel(page)
     await panel(page).locator('.opt-paused').check()
     const frozen = await page.locator('.receive-text').inputValue()
     const frozenRx = await page.locator('.rx-count').innerText()
@@ -409,6 +417,7 @@ test.describe('接收区六项', () => {
     expect(await page.locator('.rx-count').innerText()).toBe(frozenRx)
     expect(await page.locator('.tx-count').innerText()).toBe(frozenTx)
     // 取消恢复：暂停期间调试机回的话不会补上来，新的一帧才上屏。
+    await openPanel(page)
     await panel(page).locator('.opt-paused').uncheck()
     await page.locator('.send-text').fill('after-pause')
     await page.locator('.send-button').click()
@@ -421,7 +430,8 @@ test.describe('接收区六项', () => {
       true,
     )
 
-    // 锁定：往上翻时不被新数据拽回底部。
+    // 锁定：往上翻时不被新数据拽回底部。（发送交互又收起了面板，重开。）
+    await openPanel(page)
     await panel(page).locator('.opt-locked').check()
     const box = await page.locator('.receive-text').boundingBox()
     if (box === null) {
@@ -441,9 +451,11 @@ test.describe('接收区六项', () => {
     await page.locator('.send-button').click()
     await page.waitForTimeout(500)
     expect(await page.locator('.receive-text').evaluate((el: HTMLElement) => el.scrollTop)).toBe(0)
+    await openPanel(page)
     await panel(page).locator('.opt-locked').uncheck()
 
     // 自动换行（日志模式关才生效）：静默超过间隔才补换行。
+    await openPanel(page)
     await panel(page).locator('.opt-log-mode').uncheck()
     await panel(page).locator('.opt-wrap').check()
     await panel(page).locator('.opt-wrap-interval').fill('10')
@@ -657,6 +669,7 @@ test.describe('字符集', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
 
     // 默认 GBK。先来一行旧内容，再切接收字符集，已有内容保持原样。
@@ -694,6 +707,7 @@ test.describe('发送区六项', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
 
     // HEX 非法字符报错：GG 发不出去，提示进状态栏。
@@ -702,7 +716,9 @@ test.describe('发送区六项', () => {
     await page.locator('.send-button').click()
     await expect(page.locator('.notice')).toContainText('非法十六进制字符')
 
-    // 解析转义：`\x41` 解析成 A（发 AAC，回显就是 AAC）。
+    // 解析转义：`\x41` 解析成 A（发 AAC，回显就是 AAC）。（发送交互把面板
+    // 外点收起了，config-popup/01 语义——动设置前重开。）
+    await openPanel(page)
     await page.locator('.tx-encoding').selectOption('ascii')
     await panel(page).locator('.opt-send-escape').check()
     await page.locator('.send-text').fill('A\\x41C')
@@ -712,6 +728,7 @@ test.describe('发送区六项', () => {
       .toContain('[RX][GBK]AAC')
 
     // 转义关着：`\n` 原样是两个字符（回显里是反斜杠和 n，不是换行断行）。
+    await openPanel(page)
     await panel(page).locator('.opt-send-escape').uncheck()
     await page.locator('.send-text').fill('E\\nF')
     await page.locator('.send-button').click()
@@ -720,6 +737,7 @@ test.describe('发送区六项', () => {
       .toContain('[RX][GBK]E\\nF')
 
     // 自动回车：末尾补 \r\n（先把接收切到 HEX，回显里看得见 0D 0A）。
+    await openPanel(page)
     await panel(page).locator('.opt-send-newline').check()
     await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('nl')
@@ -728,6 +746,7 @@ test.describe('发送区六项', () => {
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('6E 6C 0D 0A')
     await page.locator('.rx-encoding').selectOption('ascii')
+    await openPanel(page)
     await panel(page).locator('.opt-send-newline').uncheck()
 
     // 自动校验：累加和在尾部追加（41 42 → 41 42 83）；自定义不追加。
@@ -739,19 +758,23 @@ test.describe('发送区六项', () => {
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('41 42 83')
+    await openPanel(page)
     await panel(page).locator('.opt-checksum').selectOption('custom')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toMatch(/41 42\n/)
+    await openPanel(page)
     await panel(page).locator('.opt-checksum').selectOption('off')
     await page.locator('.rx-encoding').selectOption('ascii')
 
     // 文件数据源：勾选先开文件选择对话框（票 22 的流程），取消则勾弹回
-    // （弹回是同步的，用点击）。
+    // （弹回是同步的，用点击）。对话框上的点击把面板外点收起了，重开看勾。
+    await openPanel(page)
     await panel(page).locator('.opt-send-file').click()
     await expect(page.locator('.file-dialog')).toBeVisible()
     await page.locator('.file-dialog-cancel').click()
+    await openPanel(page)
     await expect(panel(page).locator('.opt-send-file')).not.toBeChecked()
   })
 })
@@ -783,6 +806,7 @@ test.describe('循环发送', () => {
     // 连上（周期属操作区，断开时真 disabled——非法周期的回退改在连接后验）：
     // 周期非法：失焦回 3000（界面上看得见的回退）。
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
     await panel(page).locator('.opt-autosend-interval').fill('0')
     await panel(page).locator('.opt-autosend-interval').blur()
@@ -791,6 +815,7 @@ test.describe('循环发送', () => {
     // 最小周期跑起来：计数持续增长；停了就冻结。发送框先有内容——
     // 核心对空内容如实拒绝（发送内容为空），循环就没得发了。
     await page.locator('.send-text').fill('AB')
+    await openPanel(page)
     await panel(page).locator('.opt-autosend-interval').fill('10')
     await panel(page).locator('.opt-autosend-interval').blur()
     await panel(page).locator('.opt-autosend').click()
@@ -911,6 +936,7 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
     // 连接（串口）：置灰区立即跟随——表单收起成摘要（票 sr-side-groups/03，
     // 终端页 ui-polish2/03 的同款收敛：「表单灰」由「表单收起」替代），操作区亮。
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
     await expect(panel(page).locator('.conn-type')).toHaveCount(0)
     await expect(panel(page).locator('.conn-device')).toHaveCount(0)
@@ -1038,7 +1064,9 @@ test.describe('各项记忆', () => {
     const udpBindPort = String((udpBindProbe.address() as net.AddressInfo).port)
     udpBindProbe.close()
     await page.locator('.conn-udp-remote').fill('192.0.2.10:6100')
-    await page.locator('[data-conn-form="udp"] .conn-port').fill(udpBindPort)
+    // 面板被上面的页面体交互外点收起（config-popup/01 语义）：重开再动 bind 口。
+    await openPanel(page)
+    await panel(page).locator('[data-conn-form="udp"] .conn-port').fill(udpBindPort)
     await panel(page).locator('.conn-toggle').click()
     await expect(panel(page).locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
     await panel(page).locator('.conn-toggle').click()
@@ -1049,6 +1077,7 @@ test.describe('各项记忆', () => {
     await panel(page).locator('.opt-wrap-interval').blur()
     await panel(page).locator('.conn-type').selectOption('serial')
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
     await panel(page).locator('.opt-autosend-interval').fill('1500')
     await panel(page).locator('.opt-autosend-interval').blur()
@@ -1157,6 +1186,7 @@ test.describe('连接段进面板后的高度（票 config-popup/02：左栏锁�
 
     // 连接（串口打开即建立）与断开：摘要态比串口表单短；断开回配置态复原。
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
     await expect(panel(page).locator('.term-summary')).toBeVisible()
     const open = await measure()
@@ -1216,6 +1246,7 @@ test.describe('人机共享屏幕（票 17 留给 M4 的一条）', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
 
     // AI 经接口发送（MCP send 的同一条路）：发送框亮出原文，接收区有 TX 行。

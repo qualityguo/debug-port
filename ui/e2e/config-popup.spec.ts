@@ -217,13 +217,13 @@ test.describe('面板连接段：「修改（先断开）」换目标（票 conf
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 两台本机回声服务当目标 A、B。
+    // 两台本机回声服务当目标 A、B（真的挂着听：TCP Client 连得上才算开）。
+    const servers: net.Server[] = []
     const listen = async (): Promise<string> => {
-      const server = net.createServer()
+      const server = net.createServer((socket) => socket.resume())
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-      const port = String((server.address() as net.AddressInfo).port)
-      server.close()
-      return port
+      servers.push(server)
+      return String((server.address() as net.AddressInfo).port)
     }
     const portA = await listen()
     const portB = await listen()
@@ -254,13 +254,16 @@ test.describe('面板连接段：「修改（先断开）」换目标（票 conf
     await expect(page.locator('.tabbar .tab', { hasText: 'TCP Client ·' })).toContainText(
       `TCP Client · 127.0.0.1:${portB}`,
     )
+    for (const server of servers) {
+      server.close()
+    }
   })
 })
 
 test.describe('面板连接段：终端页断开重连（票 config-popup/02）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('终端页经面板断开重连：摘要/表单随三态折叠展开、页签摘要随连接走、重连后回显照常', async ({ shell }) => {
+  test('终端页经面板断开重连：摘要/表单随三态折叠展开、页签摘要随连接走、键入回显照常', async ({ shell }) => {
     const { page, ssh } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -271,8 +274,20 @@ test.describe('面板连接段：终端页断开重连（票 config-popup/02）'
     const panel = page.locator('#config-panel')
     await expect(panel.locator('.term-summary')).toContainText('SSH · ssh://root@')
     await expect(panel.locator('.term-open')).toHaveText('修改（先断开）')
+    // 终端页没有收发设置段（那是收发页的过渡承载）：专属的槽不渲染。
+    await expect(panel.locator('[data-panel-slot="receive"]')).toHaveCount(0)
+    await expect(panel.locator('[data-panel-slot="send"]')).toHaveCount(0)
+
+    // 键入回显照常（M0 路径零改动）：点终端把焦点拿回来（顺带把面板外点收起
+    // ——config-popup/01 的语义），敲一行拿到板子的回声。假板子的输出通道只接
+    // 第一条 SSH 会话（harness 注记），回声断言放在断开之前的这条会话里。
+    await page.locator('.terminal-wrap').click()
+    await page.keyboard.type('panel-typed')
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => termRows(page), { timeout: 10_000 }).toContain('you typed it')
 
     // 修改（先断开）：断开并展开表单（凭据记忆在场，密码不落盘要补）。
+    await openPanel(page)
     await panel.locator('.term-open').click()
     await expect(panel.locator('.term-state')).toHaveText('已关闭', { timeout: 10_000 })
     await expect(panel.locator('.term-mode')).toBeEnabled()
@@ -285,11 +300,5 @@ test.describe('面板连接段：终端页断开重连（票 config-popup/02）'
     await expect(panel.locator('.term-summary')).toContainText('SSH · ssh://root@')
     // 页签变摘要。
     await expect(page.locator('.tabbar .tab', { hasText: 'SSH ·' })).toBeVisible()
-
-    // 重连后回显照常（M0 键入路径零改动；面板非模态，终端照常键入）。
-    await page.locator('.terminal-wrap').click()
-    await page.keyboard.type('panel-reconnect')
-    await page.keyboard.press('Enter')
-    await expect.poll(async () => termRows(page), { timeout: 10_000 }).toContain('you typed it')
   })
 })

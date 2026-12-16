@@ -292,10 +292,13 @@ export async function openPanel(page: Page): Promise<void> {
 }
 
 /** 收发页连串口：经「页面设置」面板的原生设备下拉选调试机、点「打开连接」，
- *  等到状态药丸报「已打开」（开连接是异步的）。连接控件在面板里且只挂当前页
- *  的段落（config-popup/02）——两页同挂时不会误中隐藏那份，不用再按页面槽
- *  限定。原生下拉只能选清单里有的路径：PTY 调试机由 routeSerialScanWithBoard
- *  补进扫描回答（票 sr-side-groups/02）。
+ *  等到状态药丸报「已打开」（开连接是异步的），随后把面板收起——建完即用的
+ *  同款精神（config-popup/01 的 addPage 先例）：面板开着会盖住页面右上角的
+ *  内容（过渡态里收发设置段还在面板上，票 03/05 才打散），连接后要看的是
+ *  数据；要再看摘要/动连接的断言用 openPanel 重开。
+ *  连接控件在面板里且只挂当前页的段落（config-popup/02）——两页同挂时不会
+ *  误中隐藏那份，不用再按页面槽限定。原生下拉只能选清单里有的路径：PTY 调试
+ *  机由 routeSerialScanWithBoard 补进扫描回答（票 sr-side-groups/02）。
  *  三份场景（sr/record/reorder-ownership）各自手搓的同名版收拢到这里
  *  （评审修复），按 record 版收最严：落定时药丸已报「已打开」——其余两份的
  *  调用点本就紧跟同款断言或依赖已打开态，场景结局零变化。 */
@@ -306,6 +309,8 @@ export async function connectSerial(page: Page, device: string): Promise<void> {
   await panel.locator('.conn-device').selectOption(device)
   await panel.locator('.conn-toggle').click()
   await expect(panel.locator('.conn-state')).toContainText('已打开')
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
 }
 
 /**

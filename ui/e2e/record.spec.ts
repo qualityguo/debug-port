@@ -38,9 +38,18 @@ async function withFiles<T>(files: Record<string, Buffer | string>, body: (dir: 
   }
 }
 
-/** 可见页面槽里的控件：多个页面同时挂着时（没选中的隐藏），不误中隐藏那份。 */
+/** 可见页面槽里的控件：多个页面同时挂着时（没选中的隐藏），不误中隐藏那份。
+ *  （「记录」勾选框与对话框仍在页面里；「文件数据源」等收发设置在面板上——
+ *  config-popup/02。） */
 function vis(page: Page, selector: string) {
   return page.locator(`.page-slot:not([hidden]) ${selector}`)
+}
+
+/** 面板里的控件（config-popup/02）：连接段与收发设置段挂「页面设置」面板。
+ *  注意面板是浮层：点页面体（发送、对话框）会被外点收起（config-popup/01
+ *  的语义），动面板控件前用 openPanel 重开。 */
+function panelOf(page: Page) {
+  return page.locator('#config-panel')
 }
 
 test.describe('文件选择对话框', () => {
@@ -58,8 +67,11 @@ test.describe('文件选择对话框', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
 
-    // 勾「文件数据源」打开对话框（对话框是两种用途共用的一个组件）。
-    await vis(page, '.opt-send-file').click()
+    // 勾「文件数据源」打开对话框（对话框是两种用途共用的一个组件）。勾在
+    // 面板的发送设置段上（config-popup/02）——connectSerial 已把面板收起，
+    // 重开再勾。
+    await openPanel(page)
+    await panelOf(page).locator('.opt-send-file').click()
     const dialog = vis(page, '.file-dialog')
     await expect(dialog).toBeVisible()
 
@@ -78,7 +90,9 @@ test.describe('文件选择对话框', () => {
     // 取消：对话框收起，勾选弹回（什么都没选）。
     await dialog.locator('.file-dialog-cancel').click()
     await expect(dialog).not.toBeVisible()
-    await expect(vis(page, '.opt-send-file')).not.toBeChecked()
+    // 勾选框在面板上；对话框导航把面板外点收起了，重开看勾。
+    await openPanel(page)
+    await expect(panelOf(page).locator('.opt-send-file')).not.toBeChecked()
   })
 })
 
@@ -178,8 +192,11 @@ test.describe('终端页记录', () => {
   }) => {
     await withFiles({}, async (dir) => {
       const { page } = shell
-      // 等连接开起来、调试机在说话（报时行每两秒一条）。
+      // 等连接开起来、调试机在说话（报时行每两秒一条）。waitOpen 开着面板，
+      // 「记录」勾选框在页面体上（意图行右端）会被面板盖住——先收起。
       await waitOpen(shell)
+      await shell.page.keyboard.press('Escape')
+      await expect(shell.page.locator('.config-panel')).toHaveCount(0)
       await expect.poll(async () => rowsText(shell), { timeout: 20_000 }).toContain('报时')
 
       // 终端页没有数据文件类型：数据文件的选项在界面上不存在。
@@ -225,8 +242,10 @@ test.describe('落盘内容', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
-    // 显示日志模式关掉：记录照旧带前缀，不跟显示模式走。
-    await vis(page, '.opt-log-mode').uncheck()
+    // 显示日志模式关掉（面板的接收设置段，config-popup/02）：记录照旧带前缀，
+    // 不跟显示模式走。
+    await openPanel(page)
+    await panelOf(page).locator('.opt-log-mode').uncheck()
 
     await withFiles({}, async (dir) => {
       // 数据文件：只存原始数据（TX 原文一行、RX 回显一行，没有时间戳前缀）。
@@ -308,8 +327,10 @@ test.describe('暂停期间的记录', () => {
         .toContain('[RX][GBK]one')
 
       // 暂停：收发的帧都不落盘（评审 B：TX 半边也停——spec story 34「显示、
-      // 计数和记录都停住」对两个方向都算数；回显 RX 照旧不落）。
-      await vis(page, '.opt-paused').check()
+      // 计数和记录都停住」对两个方向都算数；回显 RX 照旧不落）。勾在面板上，
+      // 发送交互把它外点收起了，重开。
+      await openPanel(page)
+      await panelOf(page).locator('.opt-paused').check()
       await vis(page, '.send-text').fill('two')
       await vis(page, '.send-button').click()
       await page.waitForTimeout(700)
@@ -318,7 +339,8 @@ test.describe('暂停期间的记录', () => {
       expect(during).not.toContain('[RX][GBK]two')
 
       // 恢复：新的 RX 帧接着落盘，暂停期间那句不会补上来。
-      await vis(page, '.opt-paused').uncheck()
+      await openPanel(page)
+      await panelOf(page).locator('.opt-paused').uncheck()
       await vis(page, '.send-text').fill('three')
       await vis(page, '.send-button').click()
       await expect
@@ -361,11 +383,13 @@ test.describe('路径保留', () => {
       await expect(vis(page, '.file-dialog-name')).toHaveValue(target, { timeout: 10_000 })
       await vis(page, '.file-dialog-cancel').click()
 
-      // 数据源用同一份路径：对话框里也是它。
-      await vis(page, '.opt-send-file').click()
+      // 数据源用同一份路径：对话框里也是它。（勾在面板上，config-popup/02。）
+      await openPanel(page)
+      await panelOf(page).locator('.opt-send-file').click()
       await expect(vis(page, '.file-dialog-name')).toHaveValue(target)
       await vis(page, '.file-dialog-cancel').click()
-      await expect(vis(page, '.opt-send-file')).not.toBeChecked()
+      await openPanel(page)
+      await expect(panelOf(page).locator('.opt-send-file')).not.toBeChecked()
     })
   })
 })
@@ -462,9 +486,11 @@ test.describe('终端页记录刷新', () => {
       await dialog.locator('.file-dialog-ok').click()
       await expect(page.locator('.term-record input')).toBeChecked()
 
-      // 刷新网页：核心还在记录，终端页的勾选框如实勾着（票 26）。
+      // 刷新网页：核心还在记录，终端页的勾选框如实勾着（票 26）。勾选框在
+      // 页面体上，waitOpen 开着的面板会盖住它——先收起再点。
       await page.reload()
       await waitOpen(shell)
+      await shell.page.keyboard.press('Escape')
       await expect(page.locator('.term-record input')).toBeChecked({ timeout: 10_000 })
     })
   })
@@ -486,15 +512,18 @@ test.describe('发送文件数据源', () => {
     await withFiles(
       { 'payload.bin': Buffer.from([0x00, 0x11, 0xff]), 'empty.bin': '' },
       async (dir) => {
-        // HEX 显示开着，文件的原始字节（含 00 和 FF）在接收区看得见。
+        // HEX 显示开着，文件的原始字节（含 00 和 FF）在接收区看得见。勾在
+        // 面板上（config-popup/02）。
         await vis(page, '.rx-encoding').selectOption('hex')
-        await vis(page, '.opt-send-file').click()
+        await openPanel(page)
+        await panelOf(page).locator('.opt-send-file').click()
         const dialog = vis(page, '.file-dialog')
         await expect(dialog).toBeVisible()
         await dialog.locator('.file-dialog-name').fill(join(dir, 'payload.bin'))
         await dialog.locator('.file-dialog-ok').click()
         await expect(dialog).not.toBeVisible()
-        await expect(vis(page, '.opt-send-file')).toBeChecked()
+        await openPanel(page)
+        await expect(panelOf(page).locator('.opt-send-file')).toBeChecked()
 
         // 发送的是文件的原始字节（数据源开着时发送框内容不参与）。
         await vis(page, '.send-button').click()
@@ -502,20 +531,24 @@ test.describe('发送文件数据源', () => {
           .poll(() => vis(page, '.receive-text').inputValue(), { timeout: 10_000 })
           .toContain('00 11 FF')
 
-        // 空文件：重新选一个空文件，发送得到提示而不是崩溃。
-        await vis(page, '.opt-send-file').uncheck()
-        await vis(page, '.opt-send-file').click()
+        // 空文件：重新选一个空文件，发送得到提示而不是崩溃。（发送交互把
+        // 面板外点收起了，重开。）
+        await openPanel(page)
+        await panelOf(page).locator('.opt-send-file').uncheck()
+        await panelOf(page).locator('.opt-send-file').click()
         await vis(page, '.file-dialog-name').fill(join(dir, 'empty.bin'))
         await vis(page, '.file-dialog-ok').click()
         await vis(page, '.send-button').click()
         await expect(page.locator('.notice')).toContainText('文件内容为空')
 
         // 对话框里取消：勾选弹回，界面状态和实际一致。
-        await vis(page, '.opt-send-file').uncheck()
-        await vis(page, '.opt-send-file').click()
+        await openPanel(page)
+        await panelOf(page).locator('.opt-send-file').uncheck()
+        await panelOf(page).locator('.opt-send-file').click()
         await vis(page, '.file-dialog-cancel').click()
         await expect(vis(page, '.file-dialog')).not.toBeVisible()
-        await expect(vis(page, '.opt-send-file')).not.toBeChecked()
+        await openPanel(page)
+        await expect(panelOf(page).locator('.opt-send-file')).not.toBeChecked()
       },
     )
   })

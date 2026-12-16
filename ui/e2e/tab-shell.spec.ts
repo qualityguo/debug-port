@@ -80,7 +80,9 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     // 等它到已打开，点 × 弹出确认，再经接口远程关页——标签直接移除，
     // 确认框从头到尾没替远程关闭弹过。
     await createPage(page, '终端页')
-    const fresh = page.locator('.tabbar .tab', { hasText: '终端 3' })
+    // 经接口把它连上（gui:0）：连接后页签文本是摘要（config-popup/02），
+    // 「终端 3」不再是页签文本——它刚被建页选中，按选中态认。
+    const fresh = page.locator('.tabbar .tab.tab-current')
     await expect(fresh).toBeVisible()
     await callMethod(page, 'connect', {
       page: 'gui:0',
@@ -248,8 +250,9 @@ test.describe('同一种页面种类可以开多个，每个标签一套独立�
     expect(await secondScreen.textContent()).not.toContain('you typed it')
     expect(await secondScreen.textContent()).not.toContain('报时')
 
-    // 切回第一条：画面还在自己的槽里，没被第二条挤掉。
-    await tabOf(page, '终端').click()
+    // 切回第一条（SSH 启动页连着，页签是「SSH · …」摘要，config-popup/02）：
+    // 画面还在自己的槽里，没被第二条挤掉。
+    await page.locator('.tabbar .tab', { hasText: 'SSH ·' }).click()
     await waitText('slot0-切回', firstScreen, 'you typed it')
   })
 })
