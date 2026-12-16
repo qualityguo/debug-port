@@ -210,20 +210,19 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
   })
 })
 
-describe('收发页骨架（票 sr-relayout/01：左连接栏 aside + 右三段面板）', () => {
-  it('左栏 aside 装着连接控件，右面板依次是意图行 → 数据日志卡 → 分隔条 → 数据发送卡', () => {
+describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板，正文占满整行）', () => {
+  it('页面正文没有左栏 aside；连接控件原样在场（渲染进面板的槽——renderToString 不认 portal，单测环境位内直渲染同一段 JSX），右面板依次是意图行 → 数据日志卡 → 分隔条 → 数据发送卡', () => {
     const html = renderPage()
-    // 左栏：aside 里装着类型下拉与串口参数（连接控件原样搬进栏内，票 02 再细化）。
-    const sideStart = html.indexOf('<aside class="sr-side"')
-    expect(sideStart, '左连接栏 aside 缺了').toBeGreaterThan(0)
-    const panesStart = html.indexOf('<div class="sr-panes"')
-    expect(panesStart, '右收发面板缺了').toBeGreaterThan(sideStart)
-    // 连接控件在左栏里（aside 到 panes 之间）。
-    const side = html.slice(sideStart, panesStart)
+    // 左栏 aside 退役（e2e 同款断言钉两页）：sr-side 不许回来。
+    expect(html).not.toContain('<aside')
+    expect(html).not.toContain('sr-side')
+    // 连接控件原样（通路零改动，控件只换位置）。
     for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
-      expect(side, cls).toContain(`class="${cls}"`)
+      expect(html, cls).toContain(`class="${cls}"`)
     }
     // 右面板纵向三段：意图行 → 数据日志卡 → 分隔条 → 数据发送卡，按这个顺序。
+    const panesStart = html.indexOf('<div class="sr-panes"')
+    expect(panesStart, '收发面板缺了').toBeGreaterThan(0)
     const marks = [
       'class="ai-intent"',
       'class="receive-area',
@@ -237,6 +236,22 @@ describe('收发页骨架（票 sr-relayout/01：左连接栏 aside + 右三段�
       if (prev !== undefined) {
         expect(positions[i], `次序错：${marks[i]} 应在 ${marks[i - 1]} 之后`).toBeGreaterThan(prev)
       }
+    }
+  })
+
+  it('连接段 → 接收设置 → 发送设置三段按文档序（面板槽的挂载次序；直迁不改组内结构）', () => {
+    const html = renderPage()
+    const sections: Array<[string, string]> = [
+      ['连接段', 'class="sr-conn"'],
+      ['接收设置组', 'class="sr-opt-group sr-opt-receive"'],
+      ['发送设置组', 'class="sr-opt-group sr-opt-send"'],
+    ]
+    let last = -1
+    for (const [name, mark] of sections) {
+      const at = html.indexOf(mark)
+      expect(at, `${mark} 缺了`).toBeGreaterThan(0)
+      expect(at, `${name} 应在前一段之后`).toBeGreaterThan(last)
+      last = at
     }
   })
 })
@@ -262,17 +277,13 @@ describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录�
 /** 渲染输出里有没有「毫秒」字样（间隔/周期框只留数字框，票 sr-relayout/03）。 */
 const hasMillisecondText = (html: string): boolean => html.includes('毫秒')
 
-describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏）', () => {
-  /** aside 的整段（连接组之后跟接收设置组、发送设置组）。 */
-  const asideHtml = (html: string): string => {
-    const start = html.indexOf('<aside class="sr-side"')
-    expect(start, '左栏 aside 缺了').toBeGreaterThan(0)
-    return html.slice(start, html.indexOf('</aside>', start))
-  }
+describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01 的两组直迁面板段落，过渡态）', () => {
+  /** 整页渲染输出（直迁后的三段就在文档序前部，直接全文抠）。 */
+  const pageHtml = (html: string): string => html
 
-  it('aside 三组竖排：连接 → 接收设置 → 发送设置（组标题在组首）', () => {
+  it('三段次序：连接 → 接收设置 → 发送设置（组标题在组首）', () => {
     const html = renderPage()
-    const aside = asideHtml(html)
+    const aside = pageHtml(html)
     const marks = [
       'class="sr-conn"',
       'class="sr-opt-group sr-opt-receive"',
@@ -281,7 +292,7 @@ describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏
     let last = -1
     for (const mark of marks) {
       const at = aside.indexOf(mark)
-      expect(at, `${mark} 不在左栏`).toBeGreaterThan(last)
+      expect(at, `${mark} 不在面板承载的段落里`).toBeGreaterThan(last)
       last = at
     }
     expect(aside).toContain('>接收设置</div>')
@@ -290,7 +301,7 @@ describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏
 
   it('接收设置组：自动换行+间隔框一对（无「间隔」文本）、日志模式、暂停显示+锁定（文档序=两列网格的摆法）', () => {
     const html = renderPage()
-    const aside = asideHtml(html)
+    const aside = pageHtml(html)
     const start = aside.indexOf('class="sr-opt-group sr-opt-receive"')
     const end = aside.indexOf('class="sr-opt-group sr-opt-send"')
     const group = aside.slice(start, end)
@@ -316,7 +327,7 @@ describe('左栏设置组（票 sr-side-groups/01：接收/发送设置进左栏
 
   it('发送设置组：解析转义+文件数据、自动回车+自动校验下拉（无「自动校验」文本）、循环发送+周期框（无「周期」文本）（文档序=两列网格的摆法）', () => {
     const html = renderPage()
-    const aside = asideHtml(html)
+    const aside = pageHtml(html)
     const start = aside.indexOf('class="sr-opt-group sr-opt-send"')
     const group = aside.slice(start)
     const marks = [
@@ -441,20 +452,20 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     expect(buttonAt, '发送按钮不在发送框行').toBeGreaterThan(textAt)
   })
 
-  it('TCP Server 的客户端栏、UDP 的远程主机栏挂数据发送顶行最右；UDP 的左栏是本机 bind 两行（2026-12 双地址恢复），远程主机不在左栏', () => {
-    const side = (connType: string) => {
+  it('TCP Server 的客户端栏、UDP 的远程主机栏挂数据发送顶行最右；UDP 的面板连接段是本机 bind 两行（2026-12 双地址恢复），远程主机不在连接段', () => {
+    const inConnSection = (connType: string) => {
       const html = renderPage({ conn_type: connType })
-      const sideStart = html.indexOf('<aside class="sr-side"')
-      const panesStart = html.indexOf('<div class="sr-panes"')
-      return { side: html.slice(sideStart, panesStart), html }
+      const connStart = html.indexOf('<section class="sr-conn"')
+      const connEnd = html.indexOf('</section>', connStart)
+      return { conn: html.slice(connStart, connEnd), html }
     }
-    const tcp = side('tcp-server')
-    expect(tcp.side).not.toContain('class="client-bar"')
+    const tcp = inConnSection('tcp-server')
+    expect(tcp.conn).not.toContain('class="client-bar"')
     const sendStart = tcp.html.indexOf('class="send-area')
     expect(tcp.html.slice(sendStart)).toContain('class="client-bar"')
-    const udp = side('udp')
-    expect(udp.side).not.toContain('class="conn-udp-remote"')
-    expect(udp.side).toContain('data-conn-form="udp"')
+    const udp = inConnSection('udp')
+    expect(udp.conn).not.toContain('class="conn-udp-remote"')
+    expect(udp.conn).toContain('data-conn-form="udp"')
     const udpSendStart = udp.html.indexOf('class="send-area')
     expect(udp.html.slice(udpSendStart)).toContain('class="conn-udp-remote"')
   })

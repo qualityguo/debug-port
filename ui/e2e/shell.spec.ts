@@ -3,7 +3,7 @@
 // 页面区按种类渲染、退出入口的完整对齐场景由 19–23 各自积累。
 
 import { expect } from '@playwright/test'
-import { callMethod, test } from './harness'
+import { callMethod, openPanel, test } from './harness'
 
 test.describe('冒烟：开壳后状态栏到「已连接」', () => {
   test('开壳后状态栏到「已连接」', async ({ shell }) => {
@@ -16,6 +16,9 @@ test.describe('冒烟：--serial 启动页', () => {
 
   test('带 --serial 启动页时标签栏可见对应标签', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
+    // --serial 启动页是终端页但没连（目标设备不存在，连接如实回已关闭）：
+    // 页签维持页名（config-popup/02 的摘要只属已连接）。--ssh 那条冒烟才是
+    // 连着进来的（页签是「SSH · …」摘要）。
     await expect(shell.page.locator('.tabbar .tab', { hasText: '终端' })).toBeVisible()
   })
 })
@@ -25,7 +28,9 @@ test.describe('冒烟：--ssh 启动页', () => {
 
   test('带 --ssh 启动页时标签栏可见对应标签', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    await expect(shell.page.locator('.tabbar .tab', { hasText: '终端' })).toBeVisible()
+    // --ssh 启动页一上来就连（板子是假板子）：页签文本是「SSH · …」摘要
+    // （config-popup/02）。--serial 那条冒烟没连，页签维持页名。
+    await expect(shell.page.locator('.tabbar .tab', { hasText: 'SSH ·' })).toBeVisible()
   })
 
   test('终端页占位保住 M0 的键入路径（watchPage、流帧、onData）', async ({ shell }) => {
@@ -52,9 +57,11 @@ test.describe('冒烟：收发页占位', () => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
     // 连接区亮出三态与类型，标签栏可见收发页。
     // 首次默认两页在（票 19：收发、终端），经接口开的这条叫收发 2，认准它那份。
-    const created = shell.page.locator('.page-slot').nth(2)
-    await expect(created.locator('.conn-state')).toContainText('已关闭')
-    await expect(created.locator('.conn-type')).toHaveValue('serial')
+    // 连接段在面板里且只挂当前页（config-popup/02）：选中收发 2 再开面板看。
+    await shell.page.locator('.tabbar .tab', { hasText: '收发 2' }).click()
+    await openPanel(shell.page)
+    await expect(shell.page.locator('#config-panel .conn-state')).toContainText('已关闭')
+    await expect(shell.page.locator('#config-panel .conn-type')).toHaveValue('serial')
     await expect(shell.page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
   })
 })

@@ -100,4 +100,15 @@ describe('终端页可用性接线（票 ui-availability/03）', () => {
     expect(html).toContain('terminal-offline-pill')
     expect(html).toContain('未连接')
   })
+
+  it('左栏退役（票 config-popup/02）：连接段迁进面板槽，页面正文没有 term-side aside', () => {
+    const html = renderPage()
+    // 左栏 aside 退役（e2e 同款断言钉两页）：term-side 不许回来；连接控件
+    // 原样在场（renderToString 不认 portal，单测环境位内直渲染同一段 JSX）。
+    expect(html).not.toContain('<aside')
+    expect(html).not.toContain('term-side')
+    for (const cls of ['term-mode', 'term-port', 'term-open']) {
+      expect(controlTag(html, cls), cls).not.toBe('')
+    }
+  })
 })

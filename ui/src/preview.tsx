@@ -12,8 +12,10 @@ import './App.css'
 
 type PageKind = 'terminal' | 'send_receive'
 
-// 菜单栏与页面设置面板的样例（config-popup/01，dev-only）：面板常开摆出来
-// 看观感（position: static 照 exemptions-popover 样例的惯例）。
+// 菜单栏与页面设置面板的样例（config-popup/01 骨架 + 票 02 连接段，dev-only）：
+// 面板常开摆出来看观感（position: static 照 exemptions-popover 样例的惯例）。
+// 连接段与收发页的接收/发送设置段照票 02 的承载——面板只画槽，内容由页面的
+// 段落 portal 进来；这里用静态样例段直接放进槽里（看观感，不接线）。
 const Menubar = () => (
   <div className="menubar">
     <div className="config-anchor">
@@ -30,9 +32,63 @@ const Menubar = () => (
           </div>
         </div>
         <div className="panel-sep" />
-        <div className="config-conn">
-          <div className="panel-title">连接</div>
-          <p className="config-conn-empty">「串口 /dev/ttyUSB0」的连接设置将出现在这里。</p>
+        <div className="config-conn" data-panel-slot="conn">
+          <section className="sr-conn" aria-label="连接区">
+            <div className="sr-group-title">连接</div>
+            <label className="term-row">
+              <span>类型</span>
+              <select className="conn-type" defaultValue="serial">
+                <option value="serial">串口</option>
+                <option value="tcp-client">TCP Client</option>
+              </select>
+            </label>
+            <div className="conn-form" data-conn-form="serial">
+              <label className="term-row">
+                <span>设备</span>
+                <select className="conn-device" defaultValue="/dev/ttyUSB0">
+                  <option>/dev/ttyUSB0</option>
+                </select>
+              </label>
+              <label className="term-row">
+                <span>波特率</span>
+                <select className="serial-baud" defaultValue="115200">
+                  <option>115200</option>
+                </select>
+              </label>
+            </div>
+            <div className="sr-conn-footer">
+              <span className="conn-state state-pill state-pill-connecting">连接中</span>
+              <button className="conn-toggle btn-primary">打开连接</button>
+            </div>
+          </section>
+        </div>
+        <div className="config-opt-slot" data-panel-slot="receive">
+          <section className="sr-opt-group sr-opt-receive" aria-label="接收设置">
+            <div className="sr-group-title">接收设置</div>
+            <div className="sr-opt-grid">
+              <label>
+                <input type="checkbox" defaultChecked /> 自动换行
+              </label>
+              <label>
+                <input className="opt-wrap-interval" defaultValue="200" />
+              </label>
+            </div>
+          </section>
+        </div>
+        <div className="config-opt-slot" data-panel-slot="send">
+          <section className="sr-opt-group sr-opt-send" aria-label="发送设置">
+            <div className="sr-group-title">发送设置</div>
+            <div className="sr-opt-grid">
+              <label>
+                <input type="checkbox" /> 解析转义
+              </label>
+              <label className="sr-opt-select">
+                <select className="opt-checksum" title="自动校验">
+                  <option>不校验</option>
+                </select>
+              </label>
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -44,7 +100,7 @@ const Tabbar = ({
   current,
   onSelect,
 }: {
-  pages: { key: number; title: string; kind: PageKind }[]
+  pages: { key: number; title: string; kind: PageKind; conn?: boolean }[]
   current: number
   onSelect: (key: number) => void
 }) => (
@@ -57,7 +113,12 @@ const Tabbar = ({
         aria-selected={page.key === current}
         onClick={() => onSelect(page.key)}
       >
-        <span className="tab-title" title={page.title}>{page.title}</span>
+        <span
+          className={`tab-title${page.conn === true ? ' tab-title-conn' : ''}`}
+          title={page.title}
+        >
+          {page.title}
+        </span>
         <button className="tab-close" aria-label={`关闭 ${page.title}`}>×</button>
       </div>
     ))}
@@ -70,35 +131,8 @@ const Tabbar = ({
 )
 
 const TerminalPage = () => (
+  // 票 config-popup/02：连接段迁面板（见 Menubar 样例），页面正文只剩终端区。
   <div className="term-page">
-    <aside className="term-side">
-      <section className="term-conn">
-        <div className="term-group-title">连接</div>
-        <label className="term-row">
-          <span>方式</span>
-          <select className="term-mode" defaultValue="serial">
-            <option value="serial">串口</option>
-            <option value="ssh">SSH</option>
-          </select>
-        </label>
-        <label className="term-row">
-          <span>串口</span>
-          <select className="term-port">
-            <option>/dev/ttyUSB0</option>
-            <option>/dev/ttyACM0</option>
-          </select>
-        </label>
-        <label className="term-row">
-          <span>波特率</span>
-          <select defaultValue="115200">
-            <option>9600</option>
-            <option>115200</option>
-          </select>
-        </label>
-        <div className="term-state state-pill state-pill-open">已打开</div>
-        <button className="term-open btn-secondary">断开</button>
-      </section>
-    </aside>
     <div className="term-main">
       <div className="ai-intent">
         <button className="ai-intent-line" aria-expanded="true">
@@ -130,54 +164,9 @@ const TerminalPage = () => (
 )
 
 const SendReceivePage = () => (
-  // 票 sr-side-groups 的静态样例（dev-only）：左连接栏（行式表单 +
-  // 原生设备下拉，票 sr-side-groups/02）+ 右双卡片，与 SendReceivePage.tsx
-  // 的骨架同款，观感核对用。
+  // 票 config-popup/02：连接段与两设置组迁面板（见 Menubar 样例），页面正文
+  // 只剩右双卡片，占满整行。
   <div className="send-receive">
-    <aside className="sr-side">
-      <section className="sr-conn" aria-label="连接区">
-        <div className="sr-group-title">连接</div>
-        <label className="term-row">
-          <span>类型</span>
-          <select className="conn-type" defaultValue="serial">
-            <option value="serial">串口</option>
-            <option value="tcp-client">TCP Client</option>
-          </select>
-        </label>
-        <div className="conn-form" data-conn-form="serial">
-          <label className="term-row">
-            <span>设备</span>
-            <select className="conn-device" defaultValue="/dev/ttyUSB0">
-              <option>/dev/ttyUSB0</option>
-              <option>/dev/ttyACM0</option>
-            </select>
-          </label>
-          <label className="term-row">
-            <span>波特率</span>
-            <select className="serial-baud" defaultValue="115200">
-              <option>9600</option>
-              <option>115200</option>
-            </select>
-          </label>
-          <label className="term-row">
-            <span>数据位</span>
-            <select className="serial-data-bits" defaultValue="8">
-              <option>8</option>
-            </select>
-          </label>
-          <label className="term-row">
-            <span>校验位</span>
-            <select className="serial-parity" defaultValue="none">
-              <option value="none">无</option>
-            </select>
-          </label>
-        </div>
-        <div className="sr-conn-footer">
-          <span className="conn-state state-pill state-pill-connecting">连接中</span>
-          <button className="conn-toggle btn-primary">断开</button>
-        </div>
-      </section>
-    </aside>
     <div className="sr-panes">
       <div className="ai-intent">
         <label className="term-record" title="把收发的数据整理保存到文件">
@@ -281,8 +270,8 @@ function Preview() {
   const [current, setCurrent] = useState(1)
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
   const pages = [
-    { key: 1, title: '串口 /dev/ttyUSB0', kind: 'terminal' as const },
-    { key: 2, title: 'TCP 192.168.1.50:4001', kind: 'send_receive' as const },
+    { key: 1, title: 'SSH · ssh://root@192.168.1.20:22', kind: 'terminal' as const, conn: true },
+    { key: 2, title: '收发页', kind: 'send_receive' as const },
   ]
   // 主题落根元素的 data-theme，与 shell/theme.ts 的落法一致。
   useEffect(() => {
