@@ -1,7 +1,7 @@
 # 票 02：连接栏进面板、两页面左栏退役、页签连接摘要
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 01
 
 ## 内容
