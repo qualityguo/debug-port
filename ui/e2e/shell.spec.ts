@@ -28,7 +28,7 @@ test.describe('冒烟：--ssh 启动页', () => {
 
   test('带 --ssh 启动页时标签栏可见对应标签', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // --ssh 启动页一上来就连（板子是假板子）：页签文本是「SSH · …」摘要
+    // --ssh 启动页一上来就连（调试机是假件）：页签文本是「SSH · …」摘要
     // （config-popup/02）。--serial 那条冒烟没连，页签维持页名。
     await expect(shell.page.locator('.tabbar .tab', { hasText: 'SSH ·' })).toBeVisible()
   })

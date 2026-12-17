@@ -19,8 +19,8 @@ interface Props {
   rxRef: Ref<HTMLTextAreaElement>
   /** 「发」栏文本域的 ref。 */
   txRef: Ref<HTMLTextAreaElement>
-  /** 两栏日志的右键菜单：清空照整栏语义（两栏与单栏混合一起清）、全选
-      选中点中的那一栏（SendReceivePage 的 menu）。 */
+  /** 两栏日志的右键菜单：清空落收缓冲（照整栏语义，两栏与单栏混合一起清——
+      SendReceivePage 的 menu，clearRxBuf 恒 true）、全选选中点中的那一栏。 */
   onLogMenu: (event: MouseEvent<HTMLTextAreaElement>) => void
 }
 

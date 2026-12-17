@@ -7,8 +7,6 @@
 // 参数（票 25 的接口语义，核心按它换型/建连接）。发送框绑定页面状态（核心的
 // send_text，票 25）：AI 经接口写的原文经轮询读回，界面不再靠 TX 行反推。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import type { PageInfo } from '../../generated/PageInfo'
 import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
@@ -20,7 +18,8 @@ import { FileDialog } from '../FileDialog'
 import { IntentStatus, type IntentEntry } from '../intentStatus'
 import { usePageShell } from '../usePageShell'
 import type { NoticeTone } from '../notice'
-import type { PanelSlots } from '../configPanel'
+import { mountInPanel, type PanelSlots } from '../configPanel'
+import { useOutsideDismiss } from '../useOutsideDismiss'
 import { tabSummaryText, connTypeLabel } from '../tabSummary'
 import {
   BAUD_RATES,
@@ -98,7 +97,8 @@ interface Props {
    *  的单测环境，段落位内直渲染）；null = 本页不是当前页（面板挂的是别页的
    *  段落），不渲染；对象 = portal 进对应槽（只剩连接段——接收段的过渡承载
    *  随票 config-popup/03 撤出进数据日志卡头，发送段的过渡承载随票
-   *  config-popup/05 撤出进数据发送卡头行）。 */
+   *  config-popup/05 撤出进数据发送卡头行）。三态折算收口在 configPanel 的
+   *  mountInPanel（评审修复，两页面共用一份）。 */
   panelSlots?: PanelSlots | null
 }
 
@@ -183,9 +183,6 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   const [checksum, setChecksum] = useState<SendChecksum>('off')
   const [autosend, setAutosend] = useState(false)
   const [autosendInterval, setAutosendInterval] = useState('3000')
-  // 定时发送弹层的开合（票 config-popup/05）：纯视图态（弹层常驻 DOM、hidden
-  // 管显隐），收起机制照面板的点外/Esc。
-  const [autosendOpen, setAutosendOpen] = useState(false)
   const [txCharset, setTxCharset] = useState('gbk')
   const sendRef = useRef<HTMLTextAreaElement | null>(null)
   const sendTextRef = useRef('')
@@ -193,43 +190,28 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   const echoRef = useRef<SendBoxEcho>({ box: '', known: '', pending: null })
 
   // ---- 右键菜单 ----
-  // `el` 是点出菜单的那块文本域（票 config-popup/04）：全选选中它——分栏后
-  // 菜单可以开在「收」「发」任意一栏上。
+  // `clearRxBuf` 是「清空」的落点（评审修复：字段原名 target 'rx'/'tx'，分栏
+  // 之后语义漂成「清空落收缓冲与否」——收侧清空照整栏语义，单栏混合与两栏
+  // 一起清，true；发送框清发送框，false）。`el` 是点出菜单的那块文本域（票
+  // config-popup/04）：全选选中它——分栏后菜单可以开在「收」「发」任意一栏上。
   const [menu, setMenu] = useState<{
     x: number
     y: number
-    target: 'rx' | 'tx'
+    clearRxBuf: boolean
     el: HTMLTextAreaElement
   } | null>(null)
 
-  // ---- 「⋯」弹层（票 config-popup/03）：自动换行 + 周期（接收设置组的迁居，
-  //  面板的过渡承载撤出）；收发分区显示的位留出（功能归票 04）。开合照面板的
-  //  收起机制（外壳 pointerdown 外点 + Esc），一次只开一个——弹层就这一份状态。 ----
-  const [moreOpen, setMoreOpen] = useState(false)
-  useEffect(() => {
-    if (!moreOpen) {
-      return
-    }
-    const close = (event: PointerEvent) => {
-      const target = event.target as Element | null
-      // 锚点（⋯ 按钮与弹层本体）上的按下不算外点：弹层里的输入、勾选不误关
-      // （面板同款语义，config-popup/01）。
-      if (target?.closest('.sr-more-anchor') === null) {
-        setMoreOpen(false)
-      }
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMoreOpen(false)
-      }
-    }
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [moreOpen])
+  // ---- 卡头弹层的开合（票 config-popup/03「⋯」与票 05 定时发送共用一份）：
+  //  状态装的是「哪枚弹层开着」——spec 74「弹层一次只开一个」的显式互斥就在
+  //  这一处落地（评审修复：原先两枚各一个布尔、无显式互斥；票 05 Comments
+  //  偏离 5 预留的「归协调者」在此兑现）。收层照面板的机制（useOutsideDismiss：
+  //  pointerdown 外点 + Esc，评审修复收拢），各自锚点上的按下不算外点——
+  //  弹层里的输入、勾选不误关。 ----
+  const [openPop, setOpenPop] = useState<'more' | 'autosend' | null>(null)
+  const moreOpen = openPop === 'more'
+  const autosendOpen = openPop === 'autosend'
+  const closePops = useCallback(() => setOpenPop(null), [])
+  useOutsideDismiss(moreOpen, '.sr-more-anchor', closePops)
 
   // ---- 分隔条（票 23）：接收区/发送区之间的高度，全局一份记忆 ----
   // null 是没调过（接收区吃掉剩下的空间，照旧布局）；存了就按像素钉住。
@@ -997,31 +979,10 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [intentOpen])
 
-  // ---- 定时发送弹层（票 config-popup/05）：点外/Esc 收（照页面设置面板的
-  //  收起机制）。锚点（闹钟图标 + 弹层）上的按下不算外点——开关与周期框的
-  //  输入不误关；一次只开这一个弹层（本组件唯一的卡头弹层状态）。 ----
-  useEffect(() => {
-    if (!autosendOpen) {
-      return
-    }
-    const close = (event: PointerEvent) => {
-      const target = event.target as Element | null
-      if (target?.closest('.autosend-anchor') === null) {
-        setAutosendOpen(false)
-      }
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setAutosendOpen(false)
-      }
-    }
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', close)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [autosendOpen])
+  // ---- 定时发送弹层的收层（开合归上面的 openPop，与「⋯」的互斥在一处落地；
+  //  纯视图态，弹层常驻 DOM、hidden 管显隐。锚点（闹钟图标 + 弹层）上的按下
+  //  不算外点——开关与周期框的输入不误关）。 ----
+  useOutsideDismiss(autosendOpen, '.autosend-anchor', closePops)
 
   // ---- 记录类型弹窗：Esc 收起（ui-polish2/02） ----
   useEffect(() => {
@@ -1056,14 +1017,14 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     if (menu === null) {
       return null
     }
-    const isRx = menu.target === 'rx'
+    const clearsRxBuf = menu.clearRxBuf
     return (
       <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
         <button
           type="button"
           role="menuitem"
           onClick={() => {
-            if (isRx) {
+            if (clearsRxBuf) {
               clearReceive()
             } else {
               clearSend()
@@ -1098,22 +1059,8 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   // ---- 面板承载的挂载（票 config-popup/02；接收设置段随票 03、发送设置段
   //  随票 05 先后撤出，只剩连接段一段）不再有页面里的左栏承载，改挂菜单栏
   //  「页面设置」面板的内容槽——状态与接线（表单、扫描、设置快照、connect）
-  //  全在本组件里不动，控件只换位置。三种挂载环境：面板开着且本页是当前页
-  //  → portal 进槽（槽位 DOM 由外壳传进）；没给槽位（panelSlots 缺省）→
-  //  位内直渲染——renderToString 的单测环境，React 19 的服务端渲染不支持
-  //  portal（报错原话就是「Render them conditionally」），测试因此看得见
-  //  同一段 JSX；本页不是当前页（null）→ 不渲染，两页的段落不叠进面板的
-  //  同一个槽。 ----
-  const mountInPanel = (which: keyof PanelSlots, section: ReactNode): ReactNode => {
-    if (panelSlots === undefined) {
-      return section
-    }
-    if (panelSlots === null) {
-      return null
-    }
-    const slot = panelSlots[which]
-    return slot !== null && createPortal(section, slot)
-  }
+  //  全在本组件里不动，控件只换位置；三态折算归 configPanel 的 mountInPanel
+  //  （评审修复收口，注释与细节在那边）。 ----
 
   return (
     <div
@@ -1133,7 +1080,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
           原生 select）、.conn-state、.conn-toggle、data-conn-form）原样保留。
           ---- */}
       {mountInPanel(
-        'conn',
+        panelSlots,
         <section className="sr-conn" aria-label="连接区">
         <div className="sr-group-title">连接</div>
         {/* 连接态折叠成摘要、配置态才展开表单（票 sr-side-groups/03，照终端页
@@ -1384,7 +1331,8 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
         )}
         {/* 状态药丸与「打开/修改（先断开）」随表单（终端页 .term-conn 的位置，
             2026-12 直接指示撤钉底）：排在整个表单/摘要之后顺序进流，参数行数
-            变化时跟着走；组高仍由 .sr-conn 的 min-height 锁住，下方两组不动。 */}
+            变化时跟着走；组高锁随左栏一并退役（spec 72 的「最小高度锁随左栏
+            退役」，themeCss 钉着），footer 现随内容走。 */}
         <div className="sr-conn-footer">
           <span className={`conn-state state-pill state-pill-${page.state}`}>
             {STATE_TEXT[page.state] ?? page.state}
@@ -1571,7 +1519,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
               title="更多接收设置：自动换行、收发分区显示"
               aria-expanded={moreOpen}
               aria-haspopup="true"
-              onClick={() => setMoreOpen((open) => !open)}
+              onClick={() => setOpenPop(openPop === 'more' ? null : 'more')}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <circle cx="3" cy="8" r="1.4" fill="currentColor" />
@@ -1642,7 +1590,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
             txRef={txPaneRef}
             onLogMenu={(event) => {
               event.preventDefault()
-              setMenu({ x: event.clientX, y: event.clientY, target: 'rx', el: event.currentTarget })
+              setMenu({ x: event.clientX, y: event.clientY, clearRxBuf: true, el: event.currentTarget })
             }}
           />
         ) : (
@@ -1653,13 +1601,13 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
             value={receiveText}
             onContextMenu={(event) => {
               event.preventDefault()
-              setMenu({ x: event.clientX, y: event.clientY, target: 'rx', el: event.currentTarget })
+              setMenu({ x: event.clientX, y: event.clientY, clearRxBuf: true, el: event.currentTarget })
             }}
           />
         )}
         {/* 日志空态（票 ui-restyle-b/03，照方案 §4.9）：只在还没收到数据时出现，
             读作「等着数据」。pointer-events: none 必须保留——空态浮在接收框
-            上面，不能把右键菜单（target: 'rx'）吃掉。两栏的空也是同一份判据：
+            上面，不能把开在收栏上的右键菜单吃掉。两栏的空也是同一份判据：
             单栏混合始终维护（两栏是它按方向滤出来的两份）。 */}
         {receiveText === '' && (
           <div className="sr-empty">
@@ -1844,7 +1792,8 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
             {/* 定时发送（票 config-popup/05）：闹钟图标开弹层——启用定时发送
                 开关 + 周期框，即现有循环发送 + 周期的重新安家（update_options
                 的 autosend/autosend_interval_ms 通路原样）。弹层常驻 DOM、
-                hidden 管显隐；一次只开这一个弹层，点外/Esc 收（effects 里）。 */}
+                hidden 管显隐；与「⋯」弹层互斥（openPop 一份状态，spec 74），
+                点外/Esc 收（useOutsideDismiss）。 */}
             <span className="autosend-anchor">
               <button
                 type="button"
@@ -1853,7 +1802,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 aria-pressed={autosend}
                 aria-expanded={autosendOpen}
                 disabled={!usability.actions}
-                onClick={() => setAutosendOpen(!autosendOpen)}
+                onClick={() => setOpenPop(openPop === 'autosend' ? null : 'autosend')}
               >
                 <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                   <circle cx="8" cy="8.5" r="5.2" stroke="currentColor" strokeWidth="1.5" fill="none" />
@@ -1929,7 +1878,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
             onChange={(event) => syncSendBox(event.target.value)}
             onContextMenu={(event) => {
               event.preventDefault()
-              setMenu({ x: event.clientX, y: event.clientY, target: 'tx', el: event.currentTarget })
+              setMenu({ x: event.clientX, y: event.clientY, clearRxBuf: false, el: event.currentTarget })
             }}
           />
           <button

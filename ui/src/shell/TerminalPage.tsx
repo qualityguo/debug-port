@@ -7,8 +7,6 @@
 // 同步 set_term_size、重连同目标不清屏（核心只广播清屏帧，界面照帧清）、
 // 空态提示。右键菜单的清屏走 clear_screen，人和 AI 看到同一份。
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { PageInfo } from '../generated/PageInfo'
@@ -21,7 +19,7 @@ import { pageOfKey } from './pagePos'
 import { useEchoHighlight } from './echoHighlight'
 import { IntentStatus, type IntentEntry } from './intentStatus'
 import { usePageShell } from './usePageShell'
-import type { PanelSlots } from './configPanel'
+import { mountInPanel, type PanelSlots } from './configPanel'
 import { tabSummaryText } from './tabSummary'
 import {
   BAUD_RATES,
@@ -79,8 +77,9 @@ interface Props {
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
   /** 面板内容槽（票 config-popup/02）：undefined = 没给槽位（renderToString
    *  的单测环境，连接段落内直渲染）；null = 本页不是当前页（面板挂的是别页
-   *  的段落），不渲染；对象 = 连接段 portal 进面板的 conn 槽。 */
-  panelSlots?: Pick<PanelSlots, 'conn'> | null
+   *  的段落），不渲染；对象 = 连接段 portal 进面板的 conn 槽。三态折算收口在
+   *  configPanel 的 mountInPanel（评审修复，两页面共用一份）。 */
+  panelSlots?: PanelSlots | null
 }
 
 /** 量一个字符格子的尺寸：同字体的探针，量完就摘。高度按 xterm 6 的取整链
@@ -643,27 +642,15 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
 
   // ---- 连接段的挂载（票 config-popup/02）：左栏 .term-side 退役，连接段改挂
   //  菜单栏「页面设置」面板的 conn 槽——状态与接线（表单、串口枚举、SSH 凭据
-  //  记忆、connect）全在本组件里不动，控件只换位置。三种挂载环境（与收发页
-  //  mountInPanel 同款）：面板开着且本页是当前页 → portal 进槽；没给槽位
-  //  （panelSlots 缺省）→ 位内直渲染——renderToString 的单测环境，React 19
-  //  的服务端渲染不支持 portal（报错原话就是「Render them conditionally」）；
-  //  本页不是当前页（null）→ 不渲染，两页的段落不叠进面板的同一个槽。 ----
-  const mountInPanel = (section: ReactNode): ReactNode => {
-    if (panelSlots === undefined) {
-      return section
-    }
-    if (panelSlots === null) {
-      return null
-    }
-    const slot = panelSlots.conn
-    return slot !== null && createPortal(section, slot)
-  }
+  //  记忆、connect）全在本组件里不动，控件只换位置；三态折算归 configPanel
+  //  的 mountInPanel（评审修复收口，注释与细节在那边）。 ----
 
   return (
     <div className="term-page">
       {/* ---- 连接段（票 config-popup/02 直迁面板）：串口/SSH 双模式表单，
           连接态折叠成摘要（ui-polish2/03 的语义随段落走）。 ---- */}
       {mountInPanel(
+        panelSlots,
         <section className="term-conn">
           <div className="term-group-title">连接</div>
           {/* 连接态折叠成摘要、配置态才展开表单（ui-polish2/03）：打开后左栏

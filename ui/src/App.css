@@ -1456,9 +1456,10 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 
 /* 状态药丸与「打开/修改（先断开）」跟随表单（终端页 .term-conn 的位置，
    2026-12 直接指示撤钉底）：footer 排在表单/摘要之后顺序进流，不再吃
-   margin-top:auto 的弹性空行（这条禁令 themeCss 钉着，见 §5.4）；组高仍由
-   .sr-conn 的 min-height 锁住，空隙留在组底，下方两组的位置照旧不动
-   （依旧向下对齐）。ui-restyle-b §4.3：footer 与表单留一口气。 */
+   margin-top:auto 的弹性空行（这条禁令 themeCss 钉着，见 §5.4）；组高锁随
+   左栏一并退役（票 config-popup/02：.sr-conn 已无 min-height，themeCss 同有
+   钉），面板高度随内容走，footer 也随内容。ui-restyle-b §4.3：footer 与
+   表单留一口气。 */
 .sr-conn-footer {
   display: flex;
   flex-direction: column;

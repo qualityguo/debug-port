@@ -1,8 +1,8 @@
-// 外壳骨架（票 18）：菜单栏、标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
+// 外壳骨架（票 18）：菜单栏、页签栏、页面区（按页面种类挂组件的插槽）、状态栏。
 // 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice）
 // 「AI 写」toggle（票 ai-input-visibility/05，机制在 shell/aiWrite）
 // 和「退出」入口（调 exit，核心收尾退出）。
-// 标签的交互语义是票 19 的：关闭确认、拖动排序、写回设置；建页走菜单栏的
+// 页签的交互语义是票 19 的：关闭确认、拖动排序、写回设置；建页走菜单栏的
 // 「页面设置」面板（config-popup/01，页签行的加号与种类菜单退役）；
 // 页面清单跟着核心的 pages_changed 事件走。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -24,6 +24,7 @@ import { pageOfKey } from './shell/pagePos'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { applyTheme, resolveTheme, type ThemePreference } from './shell/theme'
 import { ConfigPanel, type PanelSlots, type SlotBinder } from './shell/configPanel'
+import { useOutsideDismiss } from './shell/useOutsideDismiss'
 import { tabSummaryText } from './shell/tabSummary'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
@@ -247,43 +248,30 @@ export default function App() {
     }
   }, [token, notices, aiWrite, approvalGate])
 
-  // 面板开着时点别处收起（收起机制照退役的种类菜单）：面板内与入口上的按下
-  // 不算外点——面板里的输入、下拉不误关（票 02 的表单靠这条）。页签行也豁免：
-  // 面板开着切页签内容跟着换，不反复开关（票面验收；预览基准在这一点上点
-  // 页签会连带关面板，按验收改判）。
-  useEffect(() => {
-    if (!panelOpen) {
-      return
-    }
-    const close = (event: PointerEvent) => {
-      const target = event.target as Element | null
-      if (
-        target?.closest('.config-panel') === null &&
-        target?.closest('.config-anchor') === null &&
-        target?.closest('.tabbar') === null
-      ) {
-        setPanelOpen(false)
-      }
-    }
-    document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
-  }, [panelOpen])
+  // 面板开着时点别处收起、Esc 收起（收层机制收拢在 shell/useOutsideDismiss，
+  // 评审修复；语义照退役的种类菜单）：面板内与入口上的按下不算外点——面板里
+  // 的输入、下拉不误关（票 02 的表单靠这条）。页签行也豁免：面板开着切页签
+  // 内容跟着换，不反复开关（票面验收；预览基准在这一点上点页签会连带关面板，
+  // 按验收改判）。Esc 那半边原先与两个确认框合用一条 effect，行为等价地归了
+  // 钩子——同一拍 Esc 面板与确认框照旧一起收。
+  const closePanel = useCallback(() => setPanelOpen(false), [])
+  useOutsideDismiss(panelOpen, '.config-panel, .config-anchor, .tabbar', closePanel)
 
-  // 确认框/面板开着时 Esc 收起（ui-polish2/02）：模态框 Esc 取消是桌面软件的肌肉记忆。
+  // 确认框开着时 Esc 收起（ui-polish2/02）：模态框 Esc 取消是桌面软件的肌肉记忆。
+  // 页面设置面板的 Esc 收起归 useOutsideDismiss（上一条）。
   useEffect(() => {
-    if (!confirmClose && !confirmExit && !panelOpen) {
+    if (!confirmClose && !confirmExit) {
       return
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setConfirmClose(null)
         setConfirmExit(false)
-        setPanelOpen(false)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [confirmClose, confirmExit, panelOpen])
+  }, [confirmClose, confirmExit])
 
   // 系统深浅色实时跟随（票 23）：matchMedia 的 change 事件，不刷新就切。
   // 进程强制（light/dark）时这段状态照样更新，折算那边不看它。
@@ -568,7 +556,7 @@ export default function App() {
   }
 
   // 面板建页（原页签行加号的种类菜单迁进面板顶部，config-popup/01）：点选
-  // 种类就 new_page，标签出现（pages_changed 事件带着来），新页面成为当前页，
+  // 种类就 new_page，页签出现（pages_changed 事件带着来），新页面成为当前页，
   // 状态栏提示一声；面板随手收起——建完即用，别让面板挡着内容（预览基准 v3）。
   const addPage = (kind: 'send_receive' | 'terminal') => {
     setPanelOpen(false)
