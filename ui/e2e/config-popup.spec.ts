@@ -353,7 +353,7 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     await expect(mode).toHaveAttribute('aria-pressed', 'true')
   })
 
-  test('「⋯」弹层：一次只开一个、Esc/点外收、弹层内点击不误关；自动换行开关生效（默认勾选，周期框落间隔）', async ({ shell }) => {
+  test('「⋯」弹层与定时发送弹层互斥（开其一关另一，spec 74）、Esc/点外收、弹层内点击不误关；自动换行开关生效（默认勾选，周期框落间隔）', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
@@ -386,6 +386,18 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     await expect(pop).toBeVisible()
     await more.click()
     await expect(pop).toHaveCount(0)
+
+    // 弹层互斥（spec 74 的显式落地，评审修复）：⋯ 开着点闹钟——⋯ 收、定时开；
+    // 定时开着点 ⋯——定时收、⋯ 开。两枚卡头弹层共用一份开合状态。
+    await more.click()
+    await expect(pop).toBeVisible()
+    await page.locator('.icon-autosend').click()
+    await expect(pop).toHaveCount(0)
+    const alarmPop = page.locator('.autosend-pop')
+    await expect(alarmPop).toBeVisible()
+    await more.click()
+    await expect(alarmPop).toBeHidden()
+    await expect(pop).toBeVisible()
 
     // 自动换行开关生效（日志模式关才换行）：勾上 + 间隔 10ms，发一句，
     // 静默超间隔补换行。

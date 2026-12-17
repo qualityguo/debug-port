@@ -183,9 +183,6 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   const [checksum, setChecksum] = useState<SendChecksum>('off')
   const [autosend, setAutosend] = useState(false)
   const [autosendInterval, setAutosendInterval] = useState('3000')
-  // 定时发送弹层的开合（票 config-popup/05）：纯视图态（弹层常驻 DOM、hidden
-  // 管显隐），收起机制照面板的点外/Esc。
-  const [autosendOpen, setAutosendOpen] = useState(false)
   const [txCharset, setTxCharset] = useState('gbk')
   const sendRef = useRef<HTMLTextAreaElement | null>(null)
   const sendTextRef = useRef('')
@@ -204,13 +201,17 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     el: HTMLTextAreaElement
   } | null>(null)
 
-  // ---- 「⋯」弹层（票 config-popup/03）：自动换行 + 周期（接收设置组的迁居，
-  //  面板的过渡承载撤出）；收发分区显示的位留出（功能归票 04）。开合照面板的
-  //  收起机制（useOutsideDismiss：外壳 pointerdown 外点 + Esc，评审修复收拢），
-  //  锚点（⋯ 按钮与弹层本体）上的按下不算外点——弹层里的输入、勾选不误关。 ----
-  const [moreOpen, setMoreOpen] = useState(false)
-  const closeMore = useCallback(() => setMoreOpen(false), [])
-  useOutsideDismiss(moreOpen, '.sr-more-anchor', closeMore)
+  // ---- 卡头弹层的开合（票 config-popup/03「⋯」与票 05 定时发送共用一份）：
+  //  状态装的是「哪枚弹层开着」——spec 74「弹层一次只开一个」的显式互斥就在
+  //  这一处落地（评审修复：原先两枚各一个布尔、无显式互斥；票 05 Comments
+  //  偏离 5 预留的「归协调者」在此兑现）。收层照面板的机制（useOutsideDismiss：
+  //  pointerdown 外点 + Esc，评审修复收拢），各自锚点上的按下不算外点——
+  //  弹层里的输入、勾选不误关。 ----
+  const [openPop, setOpenPop] = useState<'more' | 'autosend' | null>(null)
+  const moreOpen = openPop === 'more'
+  const autosendOpen = openPop === 'autosend'
+  const closePops = useCallback(() => setOpenPop(null), [])
+  useOutsideDismiss(moreOpen, '.sr-more-anchor', closePops)
 
   // ---- 分隔条（票 23）：接收区/发送区之间的高度，全局一份记忆 ----
   // null 是没调过（接收区吃掉剩下的空间，照旧布局）；存了就按像素钉住。
@@ -978,11 +979,10 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [intentOpen])
 
-  // ---- 定时发送弹层（票 config-popup/05）：点外/Esc 收（useOutsideDismiss，
-  //  照页面设置面板的收起机制）。锚点（闹钟图标 + 弹层）上的按下不算外点——
-  //  开关与周期框的输入不误关。 ----
-  const closeAutosend = useCallback(() => setAutosendOpen(false), [])
-  useOutsideDismiss(autosendOpen, '.autosend-anchor', closeAutosend)
+  // ---- 定时发送弹层的收层（开合归上面的 openPop，与「⋯」的互斥在一处落地；
+  //  纯视图态，弹层常驻 DOM、hidden 管显隐。锚点（闹钟图标 + 弹层）上的按下
+  //  不算外点——开关与周期框的输入不误关）。 ----
+  useOutsideDismiss(autosendOpen, '.autosend-anchor', closePops)
 
   // ---- 记录类型弹窗：Esc 收起（ui-polish2/02） ----
   useEffect(() => {
@@ -1519,7 +1519,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
               title="更多接收设置：自动换行、收发分区显示"
               aria-expanded={moreOpen}
               aria-haspopup="true"
-              onClick={() => setMoreOpen((open) => !open)}
+              onClick={() => setOpenPop(openPop === 'more' ? null : 'more')}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <circle cx="3" cy="8" r="1.4" fill="currentColor" />
@@ -1792,7 +1792,8 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
             {/* 定时发送（票 config-popup/05）：闹钟图标开弹层——启用定时发送
                 开关 + 周期框，即现有循环发送 + 周期的重新安家（update_options
                 的 autosend/autosend_interval_ms 通路原样）。弹层常驻 DOM、
-                hidden 管显隐；一次只开这一个弹层，点外/Esc 收（effects 里）。 */}
+                hidden 管显隐；与「⋯」弹层互斥（openPop 一份状态，spec 74），
+                点外/Esc 收（useOutsideDismiss）。 */}
             <span className="autosend-anchor">
               <button
                 type="button"
@@ -1801,7 +1802,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 aria-pressed={autosend}
                 aria-expanded={autosendOpen}
                 disabled={!usability.actions}
-                onClick={() => setAutosendOpen(!autosendOpen)}
+                onClick={() => setOpenPop(openPop === 'autosend' ? null : 'autosend')}
               >
                 <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                   <circle cx="8" cy="8.5" r="5.2" stroke="currentColor" strokeWidth="1.5" fill="none" />
