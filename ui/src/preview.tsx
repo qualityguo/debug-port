@@ -14,8 +14,9 @@ type PageKind = 'terminal' | 'send_receive'
 
 // 菜单栏与页面设置面板的样例（config-popup/01 骨架 + 票 02 连接段，dev-only）：
 // 面板常开摆出来看观感（position: static 照 exemptions-popover 样例的惯例）。
-// 连接段与收发页的接收/发送设置段照票 02 的承载——面板只画槽，内容由页面的
-// 段落 portal 进来；这里用静态样例段直接放进槽里（看观感，不接线）。
+// 连接段与收发页的发送设置段（过渡承载）照票 02/03 的承载——面板只画槽，
+// 内容由页面的段落 portal 进来；这里用静态样例段直接放进槽里（看观感，不
+// 接线）。票 03 起接收设置不再有槽（打散进数据日志卡头，见下面卡头样例）。
 const Menubar = () => (
   <div className="menubar">
     <div className="config-anchor">
@@ -59,19 +60,6 @@ const Menubar = () => (
             <div className="sr-conn-footer">
               <span className="conn-state state-pill state-pill-connecting">连接中</span>
               <button className="conn-toggle btn-primary">打开连接</button>
-            </div>
-          </section>
-        </div>
-        <div className="config-opt-slot" data-panel-slot="receive">
-          <section className="sr-opt-group sr-opt-receive" aria-label="接收设置">
-            <div className="sr-group-title">接收设置</div>
-            <div className="sr-opt-grid">
-              <label>
-                <input type="checkbox" defaultChecked /> 自动换行
-              </label>
-              <label>
-                <input className="opt-wrap-interval" defaultValue="200" />
-              </label>
             </div>
           </section>
         </div>
@@ -176,24 +164,52 @@ const SendReceivePage = () => (
       <section className="receive-area" aria-label="数据日志">
         <div className="options-row sr-card-head">
           <span className="sr-card-title">数据日志</span>
-          <label>
-            编码{' '}
-            <select className="rx-encoding" defaultValue="hex">
-              <option value="ascii">ASCII</option>
-              <option value="hex">HEX</option>
-            </select>
-          </label>
-          <label>
-            字符集{' '}
-            <select className="rx-charset" defaultValue="gbk">
-              <option value="gbk">GBK</option>
-              <option value="utf-8">UTF8</option>
-            </select>
-          </label>
-          <label className="opt-group">
-            <input type="checkbox" defaultChecked /> 自动换行
-          </label>
-          <span className="counters">接收 12 340 字节 · 发送 6 字节</span>
+          <select className="rx-encoding" title="编码" defaultValue="hex">
+            <option value="ascii">ASCII</option>
+            <option value="hex">HEX</option>
+          </select>
+          <select className="rx-charset" title="字符集" defaultValue="gbk">
+            <option value="gbk">GBK</option>
+            <option value="utf-8">UTF8</option>
+          </select>
+          {/* 右端图标组（票 config-popup/03，弹层常开摆观感，position: static
+              照面板样例的惯例）：暂停两态（⏸ 灰 / ▶ 常亮）、锁定、日志模式
+              选中常亮，「⋯」配自动换行 + 周期（收发分区显示归票 04）。 */}
+          <button className="icon-btn push-right" title="暂停显示">
+            <svg viewBox="0 0 16 16" width="14" height="14">
+              <rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" />
+              <rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor" />
+            </svg>
+          </button>
+          <button className="icon-btn" title="锁定">
+            <svg viewBox="0 0 16 16" width="14" height="14">
+              <rect x="4" y="7" width="8" height="6" rx="1.5" fill="currentColor" />
+              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" strokeWidth="1.5" fill="none" />
+            </svg>
+          </button>
+          <button className="icon-btn icon-btn-lit" title="日志模式（选中 = 分片一行）">
+            <svg viewBox="0 0 16 16" width="14" height="14">
+              <path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+            </svg>
+          </button>
+          <span className="sr-more-anchor">
+            <button className="icon-btn" title="更多接收设置：自动换行、周期">
+              <svg viewBox="0 0 16 16" width="14" height="14">
+                <circle cx="3" cy="8" r="1.4" fill="currentColor" />
+                <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+                <circle cx="13" cy="8" r="1.4" fill="currentColor" />
+              </svg>
+            </button>
+            <div className="sr-more-pop" style={{ position: 'static' }}>
+              <div className="sr-group-title">接收设置</div>
+              <div className="sr-more-row">
+                <label>
+                  <input type="checkbox" defaultChecked /> 自动换行
+                </label>
+                <input className="opt-wrap-interval" defaultValue="200" />ms
+              </div>
+            </div>
+          </span>
         </div>
         <textarea className="receive-text" readOnly defaultValue={'54 65 73 74 0d 0a…'} />
       </section>
@@ -304,6 +320,11 @@ function Preview() {
       </section>
       <footer className="statusbar">
         <span className="status state-pill state-pill-open">已连接</span>
+        {/* 收发计数迁状态栏（票 config-popup/03）：紧跟核心连接药丸。 */}
+        <span className="counters">
+          收 <span className="rx-count">12 340</span> · 发 <span className="tx-count">6</span>
+          <button className="clear-counters btn-ghost" title="收发计数清零">清零</button>
+        </span>
         <span className="notice notice-ok">已新建「串口 /dev/ttyUSB0」</span>
         <div className="exemptions-standalone">
           <button className="btn-ghost approval-exemptions-toggle">免问白名单（1）</button>

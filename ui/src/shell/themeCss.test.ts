@@ -200,3 +200,38 @@ describe('左栏退役与面板段（票 config-popup/02）', () => {
     )
   })
 })
+
+describe('卡头图标、「⋯」弹层与状态栏计数（票 config-popup/03）', () => {
+  // 机器缝同一条先例：CSS 文本钉布局与配色不变量；常亮态深浅两主题的对比度
+  // 观感归人工（票面人工观察项），这里钉「常亮 = 强调色浅底、色全走主题变量」。
+  it('图标按钮 24px 方形；选中常亮走强调色浅底（color-mix 只引主题变量，state-pill 同款手法）', () => {
+    const body = ruleBody('App.css', '.icon-btn')
+    expect(body).toMatch(/width\s*:\s*24px/)
+    expect(body).toMatch(/height\s*:\s*24px/)
+    const lit = ruleBody('App.css', '.icon-btn-lit')
+    expect(lit).toContain('color: var(--accent)')
+    expect(lit).toMatch(/color-mix\(in srgb, var\(--accent\) 14%, transparent\)/)
+    // 悬停底与图标底都走主题变量（不发明新色）。
+    expect(ruleBody('App.css', '.icon-btn:hover')).toContain('var(--hover)')
+  })
+
+  it('首个卡头图标吃掉剩余空间（整组靠右）', () => {
+    expect(ruleBody('App.css', '.push-right')).toMatch(/margin-left\s*:\s*auto/)
+  })
+
+  it('「⋯」弹层锚按钮下方、浮层皮肤走面板/右键菜单同款变量', () => {
+    const pop = ruleBody('App.css', '.sr-more-pop')
+    expect(pop).toContain('position: absolute')
+    expect(pop).toContain('var(--bg-menu)')
+    expect(pop).toContain('var(--shadow)')
+    expect(pop).toMatch(/z-index\s*:/)
+  })
+
+  it('卡头的计数/清零规则随迁出退场；状态栏计数档跟进（数字落正文色、标签 muted）', () => {
+    expect(readSrc('App.css')).not.toContain('.sr-card-head .counters')
+    expect(readSrc('App.css')).not.toContain('.sr-card-head .btn-ghost')
+    const counters = ruleBody('App.css', '.statusbar .counters')
+    expect(counters).toMatch(/display\s*:\s*inline-flex/)
+    expect(counters).toMatch(/font-variant-numeric\s*:\s*tabular-nums/)
+  })
+})

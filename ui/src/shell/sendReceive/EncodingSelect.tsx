@@ -7,15 +7,18 @@ import { encodingFromValue, encodingToValue } from './logic'
 interface Props {
   /** e2e 的缝原样：rx-encoding / tx-encoding 由调用方传入。 */
   className: string
+  /** 悬停语义（票 config-popup/03：卡头下拉去文字标签，title 补语义）。 */
+  title?: string
   hex: boolean
   /** 选下的编码（已折算回布尔——调用方直接落 update_options 的键）。 */
   onEncoding: (hex: boolean) => void
 }
 
-export function EncodingSelect({ className, hex, onEncoding }: Props) {
+export function EncodingSelect({ className, title, hex, onEncoding }: Props) {
   return (
     <select
       className={className}
+      title={title}
       value={encodingToValue(hex)}
       onChange={(event) => onEncoding(encodingFromValue(event.target.value))}
     >

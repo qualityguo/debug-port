@@ -1245,6 +1245,24 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   flex: none;
 }
 
+/* 收发计数迁状态栏（票 config-popup/03）：核心连接药丸之后「收 N · 发 M」
+   + 清零，只显当前收发页的（终端页整组不渲染）。字号贴药丸档；数字落正文
+   色、标签落 muted，tabular-nums 让计数跳动不抖宽；清零照状态栏按钮的
+   「淡字 + hover 才显形」。计数字号/间距与药丸的协调归人工核对清单。 */
+.statusbar .counters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.statusbar .counters .rx-count,
+.statusbar .counters .tx-count {
+  color: var(--text);
+}
+
 /* 临时提示：看得出来，不挡视线（新提示顶掉旧的，到时自动消失）。
    限宽省略（ui-polish2/01）：核心的错误原话可能很长。语义档（ui-polish2/02）：
    成功的绿、提示的黄、失败的红。栏里唯一的 flex:1（票 ui-restyle-b/02，§3.4）：
@@ -1635,10 +1653,10 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   flex-wrap: wrap;
 }
 
-/* 卡片顶行（票 sr-side-groups/01 瘦身）：标题紧挨编码/字符集两下拉；接收/
-   发送设置已进左栏三组，顶行只剩标题 + 编码 + 字符集（数据日志行右端还有
-   计数/清零，数据发送行右端还有模式控件）。ui-restyle-b §4.5：卡头行 34px
-   通栏（负 margin 抵消卡内衬），下沿细线分层。 */
+/* 卡片顶行（票 sr-side-groups/01 瘦身，票 config-popup/03 图标化）：标题
+   紧挨编码/字符集两下拉；数据日志行右端整组靠右是暂停/锁定/日志模式/「⋯」
+   四枚图标（计数/清零迁状态栏），数据发送行右端还有模式控件（票 05 打散）。
+   ui-restyle-b §4.5：卡头行 34px 通栏（负 margin 抵消卡内衬），下沿细线分层。 */
 .sr-card-head {
   min-height: 34px;
   margin: 0 -10px 2px;
@@ -1662,26 +1680,93 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   font-size: 0.75rem;
 }
 
-/* 计数落微档（ui-restyle-b §4.5：计数的专属档，唯一例外是卡头按钮）。 */
-.sr-card-head .counters {
-  font-size: 0.72rem;
-}
-
-/* 「清零」从次按钮降成文字档（ui-restyle-b §4.5）：卡头里不需要一个描边
-   按钮去和标题抢（连带的那处 JSX 与本条同批落地：类名 clear-counters
-   btn-secondary → clear-counters btn-ghost；.clear-counters 选择器不变，
-   e2e 不受影响）。 */
-.sr-card-head .btn-ghost {
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 4px;
-  font-size: 0.72rem;
+/* 卡头图标按钮（票 config-popup/03，预览基准 v3 的形态）：24px 方形、悬停
+   底、选中常亮 = 强调色浅底（color-mix 只引主题变量，state-pill 的既有手法
+   ——「颜色一律主题变量」）；常亮态深浅主题的对比度归人工核对清单。 */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: none;
   color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
-.sr-card-head .btn-ghost:hover {
+.icon-btn:hover {
   background: var(--hover);
   color: var(--text);
+}
+
+.icon-btn-lit {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.icon-btn-lit:hover {
+  color: var(--accent-hover);
+}
+
+.icon-btn svg {
+  display: block;
+}
+
+/* 靠右的图标组：首个图标吃掉剩余空间（预览基准 v3 的 .push-right），整组
+   钉卡头右端，左边是内容语义（标题 + 两下拉）。 */
+.push-right {
+  margin-left: auto;
+}
+
+/* 「⋯」弹层（票 config-popup/03）：锚在按钮下方、右对齐（按钮贴卡头右缘，
+   向左展开不探出卡片）；浮层皮肤照面板/右键菜单同款变量，微过渡同款
+   menu-in。开合机制（外壳 pointerdown 外点 + Esc）照页面设置面板。 */
+.sr-more-anchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.sr-more-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: 230px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 0.8rem;
+  animation: menu-in var(--transition-ui);
+}
+
+.sr-more-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sr-more-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.sr-more-row .opt-wrap-interval {
+  width: 5.5rem;
+  height: 24px;
+  box-sizing: border-box;
 }
 
 /* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 客户端栏、UDP
@@ -1712,13 +1797,12 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   line-height: 1.2;
 }
 
-/* 标签、模式栏与计数段自己也竖直居中（inline-flex）：基线排版里按钮的
-   字形下延比下拉深，盒高钉齐后行仍会被撑高零点几像素——flex 后四类模式、
-   两张卡的行高完全一致；字面空格的缝换成 0.3rem gap（宽度几乎不变）。 */
+/* 标签与模式栏自己也竖直居中（inline-flex）：基线排版里按钮的字形下延比
+   下拉深，盒高钉齐后行仍会被撑高零点几像素——flex 后四类模式、两张卡的
+   行高完全一致；字面空格的缝换成 0.3rem gap（宽度几乎不变）。 */
 .sr-card-head label,
 .sr-card-head .client-bar,
-.sr-card-head .sr-target,
-.sr-card-head .counters {
+.sr-card-head .sr-target {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;

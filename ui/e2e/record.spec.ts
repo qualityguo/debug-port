@@ -242,12 +242,10 @@ test.describe('落盘内容', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
-    // 显示日志模式关掉（面板的接收设置段，config-popup/02）：记录照旧带前缀，
-    // 不跟显示模式走。开着的面板会盖住页面体右上角的「记录」——动完就收起。
-    await openPanel(page)
-    await panelOf(page).locator('.opt-log-mode').uncheck()
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.config-panel')).toHaveCount(0)
+    // 显示日志模式关掉（数据日志卡头的图标，票 config-popup/03）：记录照旧带
+    // 前缀，不跟显示模式走。
+    await page.locator('.icon-log-mode').click()
+    await expect(page.locator('.icon-log-mode')).not.toHaveClass(/icon-btn-lit/)
 
     await withFiles({}, async (dir) => {
       // 数据文件：只存原始数据（TX 原文一行、RX 回显一行，没有时间戳前缀）。
@@ -329,10 +327,10 @@ test.describe('暂停期间的记录', () => {
         .toContain('[RX][GBK]one')
 
       // 暂停：收发的帧都不落盘（评审 B：TX 半边也停——spec story 34「显示、
-      // 计数和记录都停住」对两个方向都算数；回显 RX 照旧不落）。勾在面板上，
-      // 发送交互把它外点收起了，重开。
-      await openPanel(page)
-      await panelOf(page).locator('.opt-paused').check()
+      // 计数和记录都停住」对两个方向都算数；回显 RX 照旧不落）。暂停是数据
+      // 日志卡头的两态图标（票 config-popup/03），页面体上直接点。
+      await page.locator('.icon-paused').click()
+      await expect(page.locator('.icon-paused')).toHaveClass(/icon-btn-lit/)
       await vis(page, '.send-text').fill('two')
       await vis(page, '.send-button').click()
       await page.waitForTimeout(700)
@@ -341,8 +339,8 @@ test.describe('暂停期间的记录', () => {
       expect(during).not.toContain('[RX][GBK]two')
 
       // 恢复：新的 RX 帧接着落盘，暂停期间那句不会补上来。
-      await openPanel(page)
-      await panelOf(page).locator('.opt-paused').uncheck()
+      await page.locator('.icon-paused').click()
+      await expect(page.locator('.icon-paused')).not.toHaveClass(/icon-btn-lit/)
       await vis(page, '.send-text').fill('three')
       await vis(page, '.send-button').click()
       await expect

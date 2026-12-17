@@ -5,11 +5,14 @@
 // 票 02 追加：连接段进面板的真实表单场景——面板里串口连接收发页收到帧日志/
 // 终端回显、连接后面板折叠摘要、页签变「类型 · 目标」、「修改（先断开）」换
 // 目标页签跟着变、两页面正文无左栏。
+// 票 03 追加：数据日志卡头图标化——暂停两态（⏸/▶）、锁定/日志模式常亮开关、
+// 「⋯」弹层（自动换行 + 周期，开收照面板机制）、收发计数/清零迁状态栏（终端
+// 页整组隐藏）。
 
 import { expect, type Page } from '@playwright/test'
 import net from 'node:net'
 import { test } from './harness'
-import { openPanel } from './harness'
+import { connectSerial, openPanel } from './harness'
 
 /** 等弹出微过渡播完再量几何（ui-polish2/04 的 100ms menu-in，tab-shell 先例）。 */
 const settleAnimations = (page: Page) =>
@@ -257,6 +260,192 @@ test.describe('面板连接段：「修改（先断开）」换目标（票 conf
     for (const server of servers) {
       server.close()
     }
+  })
+})
+
+test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('暂停两态：点击日志停显、图标 ▶ 常亮；再点恢复且回 ⏸ 灰（挂现有「暂停显示」选项，通路零改动）', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    // 显示中：⏸ 灰（不亮，aria-pressed 如实）。
+    const pause = page.locator('.icon-paused')
+    await expect(pause).not.toHaveClass(/icon-btn-lit/)
+    await expect(pause).toHaveAttribute('aria-pressed', 'false')
+    await expect(pause).toHaveAttribute('title', '暂停显示')
+
+    // 点暂停：▶ 常亮；暂停期间的回显不上屏（核心侧丢弃路照旧）。
+    await pause.click()
+    await expect(pause).toHaveClass(/icon-btn-lit/)
+    await expect(pause).toHaveAttribute('aria-pressed', 'true')
+    const frozen = await page.locator('.receive-text').inputValue()
+    await page.locator('.send-text').fill('while-paused')
+    await page.locator('.send-button').click()
+    await page.waitForTimeout(700)
+    expect(await page.locator('.receive-text').inputValue()).toBe(frozen)
+
+    // 再点：恢复显示（图标回灰），新的一帧上屏。
+    await pause.click()
+    await expect(pause).not.toHaveClass(/icon-btn-lit/)
+    await page.locator('.send-text').fill('after-pause')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]after-pause')
+  })
+
+  test('锁定与日志模式：点击点亮、再点熄灭（常亮开关，aria-pressed 跟随；日志模式亮 = 分片一行）', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    // 默认：锁定没开（灰），日志模式默认开（分片一行 → 常亮）。
+    const lock = page.locator('.icon-locked')
+    const mode = page.locator('.icon-log-mode')
+    await expect(lock).not.toHaveClass(/icon-btn-lit/)
+    await expect(mode).toHaveClass(/icon-btn-lit/)
+
+    // 点一下各自翻转：锁定点亮（aria-pressed true），日志模式熄灭（帧一行，
+    // aria-pressed false）。
+    await lock.click()
+    await mode.click()
+    await expect(lock).toHaveClass(/icon-btn-lit/)
+    await expect(mode).not.toHaveClass(/icon-btn-lit/)
+    await expect(lock).toHaveAttribute('aria-pressed', 'true')
+    await expect(mode).toHaveAttribute('aria-pressed', 'false')
+
+    // 再点翻回：锁定熄灭、日志模式回亮（分片一行）。
+    await lock.click()
+    await mode.click()
+    await expect(lock).not.toHaveClass(/icon-btn-lit/)
+    await expect(mode).toHaveClass(/icon-btn-lit/)
+    await expect(mode).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('「⋯」弹层：一次只开一个、Esc/点外收、弹层内点击不误关；自动换行开关生效（默认勾选，周期框落间隔）', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    const more = page.locator('.icon-more')
+    const pop = page.locator('.sr-more-pop')
+    await more.click()
+    await expect(pop).toBeVisible()
+    // 自动换行默认勾选（界面初始 state 落）；周期框在（迁自接收设置组）。
+    await expect(pop.locator('.opt-wrap')).toBeChecked()
+    await expect(pop.locator('.opt-wrap-interval')).toHaveValue('200')
+    // 弹层里的点击不误关（面板同款语义）：开关勾选框，弹层还在。
+    await pop.locator('.opt-wrap').uncheck()
+    await expect(pop).toBeVisible()
+    await expect(pop.locator('.opt-wrap')).not.toBeChecked()
+
+    // Esc 收（照面板的收起机制）。
+    await page.keyboard.press('Escape')
+    await expect(pop).toHaveCount(0)
+    // 点外收：再开，点卡头标题（锚点之外）收起。
+    await more.click()
+    await expect(pop).toBeVisible()
+    await page.locator('.receive-area .sr-card-title').click()
+    await expect(pop).toHaveCount(0)
+    // ⋯ 按钮自己再点一下是开关（收起），不是「开着又开」。
+    await more.click()
+    await expect(pop).toBeVisible()
+    await more.click()
+    await expect(pop).toHaveCount(0)
+
+    // 自动换行开关生效（日志模式关才换行）：勾上 + 间隔 10ms，发一句，
+    // 静默超间隔补换行。
+    await page.locator('.icon-log-mode').click()
+    await more.click()
+    await pop.locator('.opt-wrap').check()
+    await pop.locator('.opt-wrap-interval').fill('10')
+    await pop.locator('.opt-wrap-interval').blur()
+    await page.locator('.send-text').fill('wrap-me')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toMatch(/wrap-me\n/)
+  })
+})
+
+test.describe('状态栏收发计数（票 config-popup/03）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('状态栏紧跟核心连接药丸显「收 N · 发 M」+ 清零：计数随收发增长、清零归零；卡头不再有计数', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    // 位置：计数组紧跟状态药丸（在临时提示槽之前）。
+    const counters = page.locator('.statusbar .counters')
+    const pillBox = await page.locator('.statusbar .status').boundingBox()
+    const countersBox = await counters.boundingBox()
+    expect(pillBox).not.toBeNull()
+    expect(countersBox).not.toBeNull()
+    expect(countersBox!.x).toBeGreaterThanOrEqual(pillBox!.x + pillBox!.width - 1)
+
+    // 计数随收发增长（数据取核心既有 rx_count/tx_count，轮询带着来）。
+    await expect(counters.locator('.rx-count')).toHaveText('0')
+    await page.locator('.send-text').fill('count-me')
+    await page.locator('.send-button').click()
+    await expect.poll(() => counters.locator('.tx-count').innerText(), { timeout: 10_000 }).not.toBe('0')
+    await expect.poll(() => counters.locator('.rx-count').innerText(), { timeout: 10_000 }).not.toBe('0')
+
+    // 清零走现有 clear_counters：整栏计数一起清。
+    await counters.locator('.clear-counters').click()
+    await expect(counters.locator('.rx-count')).toHaveText('0')
+    await expect(counters.locator('.tx-count')).toHaveText('0')
+
+    // 卡头不再有计数与清零（迁走了）。
+    await expect(page.locator('.receive-area .counters')).toHaveCount(0)
+    await expect(page.locator('.receive-area .clear-counters')).toHaveCount(0)
+  })
+
+  test('置灰沿用可用性矩阵：未连接时清零置灰，连接后可点', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+    // 清零属操作区（usabilityOf 的 actions，只在已连接可用）——起始页未连接。
+    const clear = page.locator('.statusbar .clear-counters')
+    await expect(clear).toBeDisabled()
+    // 连接开着才能点：置灰的清零点了没反应（计数不动、不弹提示）。
+    await clear.click({ force: true })
+    await expect(page.locator('.notice')).toHaveCount(0)
+  })
+})
+
+test.describe('终端页计数隐藏（票 config-popup/03）', () => {
+  test('切到终端页：状态栏的收发计数与清零整组不渲染（spec story 37），切回收发页回来', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 起始页是收发页：计数组在场（未连接、计数 0、清零置灰）。
+    const counters = page.locator('.statusbar .counters')
+    await expect(counters).toBeVisible()
+    await expect(counters.locator('.rx-count')).toHaveText('0')
+
+    // 切到终端页：整组消失；状态药丸还在（它是核心连接的，不是页面的）。
+    await page.locator('.tabbar .tab', { hasText: '终端' }).click()
+    await expect(page.locator('.statusbar .counters')).toHaveCount(0)
+    await expect(page.locator('.statusbar .status')).toBeVisible()
+
+    // 切回收发页：计数组回来。
+    await page.locator('.tabbar .tab', { hasText: '收发' }).click()
+    await expect(counters).toBeVisible()
   })
 })
 

@@ -61,22 +61,18 @@ export default function App() {
   // 页面设置面板（票 config-popup/01）：非模态浮层的开合是纯视图态，归外壳
   // 本地 state——默认关、开关不持久化（配置值仍全在核心，ADR 0002）。
   const [panelOpen, setPanelOpen] = useState(false)
-  // 面板的内容槽（票 config-popup/02）：面板只画挂载点，连接段与收发页的
-  // 接收/发送设置段由当前页面 portal 进来——槽位 DOM 经回调 ref 收进来，再
-  // 作为 props 转给当前页。面板关着（ConfigPanel 卸载）时槽位回落 null，
-  // 页面不再往面板挂任何东西。三份绑定各自 useCallback 钉稳同一份：React
-  // 对换了身份的回调 ref 会先 null 再重调， unstable 会让页面段落闪卸重挂。
+  // 面板的内容槽（票 config-popup/02，票 03 起两槽）：面板只画挂载点，连接段
+  // 与收发页的发送设置段（过渡承载）由当前页面 portal 进来——槽位 DOM 经回调
+  // ref 收进来，再作为 props 转给当前页。面板关着（ConfigPanel 卸载）时槽位
+  // 回落 null，页面不再往面板挂任何东西。两份绑定各自 useCallback 钉稳同一
+  // 份：React 对换了身份的回调 ref 会先 null 再重调，unstable 会让页面段落
+  // 闪卸重挂。
   const [panelSlots, setPanelSlots] = useState<PanelSlots>({
     conn: null,
-    receive: null,
     send: null,
   })
   const bindConn = useCallback<SlotBinder>(
     (el) => setPanelSlots((prev) => (prev.conn === el ? prev : { ...prev, conn: el })),
-    [],
-  )
-  const bindReceive = useCallback<SlotBinder>(
-    (el) => setPanelSlots((prev) => (prev.receive === el ? prev : { ...prev, receive: el })),
     [],
   )
   const bindSend = useCallback<SlotBinder>(
@@ -630,6 +626,25 @@ export default function App() {
     })
   }
 
+  // 收发计数清零（票 config-popup/03，自数据日志卡头迁状态栏）：走现有
+  // clear_counters 通路零改动，整栏（票 04 分栏后两栏）计数一起清。置灰沿用
+  // 可用性矩阵（清零属操作区，只在当前页已打开时可点）。
+  const clearCounters = () => {
+    const page = currentPage
+    const connection = connectionRef.current
+    if (page === null || connection === null) {
+      return
+    }
+    connection
+      .call('clear_counters', { page: page.id })
+      .then((answer: Response) => {
+        if (!answer.ok) {
+          notices.show(`清零没成：${answer.error ?? '核心没有说明原因'}`, undefined, 'danger')
+        }
+      })
+      .catch(() => notices.show('清零没成：和核心的连接断了', undefined, 'danger'))
+  }
+
   const renderPage = (page: PageInfo, active: boolean) => {
     // 面板内容槽只给当前页（config-popup/02）：两页都挂会把自己那几段叠进
     // 同一个槽。面板关着时槽位是 null，页面不往面板挂东西。
@@ -683,7 +698,6 @@ export default function App() {
               current={currentPage}
               onCreatePage={addPage}
               bindConn={bindConn}
-              bindReceive={bindReceive}
               bindSend={bindSend}
             />
           )}
@@ -798,6 +812,25 @@ export default function App() {
           <button className="btn-ghost" onClick={() => window.location.reload()}>
             刷新
           </button>
+        )}
+        {/* 收发计数迁状态栏（票 config-popup/03）：数据日志卡头的计数与清零
+            移除，这里紧跟核心连接药丸显示当前收发页的「收 N · 发 M」+ 清零；
+            终端页（与没有页面）时整组不渲染——不显示无意义的数字（spec
+            story 37）。计数取核心既有 rx_count/tx_count（轮询的页面清单带着
+            来，通路零改动），清零走现有 clear_counters。 */}
+        {currentPage?.plugin === 'send_receive' && (
+          <span className="counters">
+            收 <span className="rx-count">{currentPage.rx_count}</span> · 发{' '}
+            <span className="tx-count">{currentPage.tx_count}</span>
+            <button
+              className="clear-counters btn-ghost"
+              disabled={currentPage.state !== 'open'}
+              title="收发计数清零"
+              onClick={clearCounters}
+            >
+              清零
+            </button>
+          </span>
         )}
         {/* 临时提示是异步进的界面，aria-live 让屏幕阅读器也听得到
             （web-design-guidelines 审查）。 */}
