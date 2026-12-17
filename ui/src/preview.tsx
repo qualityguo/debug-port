@@ -161,7 +161,7 @@ const SendReceivePage = () => (
           </select>
           {/* 右端图标组（票 config-popup/03，弹层常开摆观感，position: static
               照面板样例的惯例）：暂停两态（⏸ 灰 / ▶ 常亮）、锁定、日志模式
-              选中常亮，「⋯」配自动换行 + 周期（收发分区显示归票 04）。 */}
+              选中常亮，「⋯」配自动换行 + 周期 + 收发分区显示（票 04 接入）。 */}
           <button className="icon-btn push-right" title="暂停显示">
             <svg viewBox="0 0 16 16" width="14" height="14">
               <rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" />
@@ -180,7 +180,7 @@ const SendReceivePage = () => (
             </svg>
           </button>
           <span className="sr-more-anchor">
-            <button className="icon-btn" title="更多接收设置：自动换行、周期">
+            <button className="icon-btn" title="更多接收设置：自动换行、收发分区显示">
               <svg viewBox="0 0 16 16" width="14" height="14">
                 <circle cx="3" cy="8" r="1.4" fill="currentColor" />
                 <circle cx="8" cy="8" r="1.4" fill="currentColor" />
@@ -194,6 +194,11 @@ const SendReceivePage = () => (
                   <input type="checkbox" defaultChecked /> 自动换行
                 </label>
                 <input className="opt-wrap-interval" defaultValue="200" />ms
+              </div>
+              <div className="sr-more-row">
+                <label>
+                  <input type="checkbox" /> 收发分区显示
+                </label>
               </div>
             </div>
           </span>

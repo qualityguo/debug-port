@@ -338,3 +338,33 @@ export function encodingToValue(hex: boolean): Encoding {
 export function encodingFromValue(value: string): boolean {
   return value === 'hex'
 }
+
+// ---- 收发分区显示的方向折算（票 config-popup/04）：显示日志条目带方向标记
+//   （日志行前缀里的 RX/TX，log_prefix 的形状），外壳按选项把增量滤进「收」
+//   「发」两栏；关 = 现状单栏混合。核心 wire 零改动。 ----
+
+/** TX 行前缀的形状（crates/dbg-core/src/log_prefix.rs：`[时:分:秒.毫秒] [TX]`，
+ *  对端在后不参与判定）。认行首——正文里出现的 RX/TX 字样不算标记。 */
+const TX_LINE = /^\[\d{2}:\d{2}:\d{2}\.\d{3}\] \[TX\]/
+
+/** 一块日志增量（page_log 事件的 text，一次一帧）落在哪一栏：带 TX 前缀归
+ *  「发」；不带前缀的块只可能是非日志模式的接收数据与补的换行（TX 补行永远
+ *  带前缀），归「收」。 */
+export function logChunkDirection(text: string): 'rx' | 'tx' {
+  return TX_LINE.test(text) ? 'tx' : 'rx'
+}
+
+/** 整段日志（log 快照，对账重来的路）按行拆两栏：逐行带换行切开，TX 行归
+ *  「发」，其余归「收」，各自保持原序、拼回原样字节。 */
+export function splitLogColumns(text: string): { rx: string; tx: string } {
+  let rx = ''
+  let tx = ''
+  for (const line of text.split(/(?<=\n)/)) {
+    if (TX_LINE.test(line)) {
+      tx += line
+    } else {
+      rx += line
+    }
+  }
+  return { rx, tx }
+}

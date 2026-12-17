@@ -539,6 +539,12 @@ pub struct UpdateOptionsParams {
     /// 暂停显示：显示、计数、记录全停。游标照常喂，字节流照常推，`recv` 照常读。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
+    /// 收发分区显示（票 config-popup/04，唯一新增选项）：数据日志并排拆
+    /// 「收」「发」两栏。核心只存这个值——日志条目的方向标记本来就在行前缀里
+    /// （`RX`/`TX`），外壳按它过滤显示；关 = 单栏混合（默认）。缺省与出键
+    /// （旧外壳）都落关。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rx_tx_split: Option<bool>,
     /// 接收字符集：`gbk` 或 `utf-8`。切换后已有内容保持原样，新字节用新字符集解码。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rx_charset: Option<String>,

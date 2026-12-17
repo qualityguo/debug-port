@@ -28,6 +28,13 @@ wrap_interval_ms?: number | null,
  */
 paused?: boolean | null, 
 /**
+ * 收发分区显示（票 config-popup/04，唯一新增选项）：数据日志并排拆
+ * 「收」「发」两栏。核心只存这个值——日志条目的方向标记本来就在行前缀里
+ * （`RX`/`TX`），外壳按它过滤显示；关 = 单栏混合（默认）。缺省与出键
+ * （旧外壳）都落关。
+ */
+rx_tx_split?: boolean | null, 
+/**
  * 接收字符集：`gbk` 或 `utf-8`。切换后已有内容保持原样，新字节用新字符集解码。
  */
 rx_charset?: string | null, 

@@ -5,7 +5,7 @@
 //! {"method":"send","params":{...}}     → {"ok":false,"error":"..."}
 //! ```
 
-use dbg_core::wire::{Request, Response};
+use dbg_core::wire::{Request, Response, UpdateOptionsParams};
 use serde_json::json;
 
 #[test]
@@ -73,4 +73,33 @@ fn a_response_parses_back() {
 
     assert_eq!(ok, Response::ok(Some(1), json!({"pong": true})));
     assert_eq!(err, Response::error(None, "x"));
+}
+
+/// `update_options` 的「收发分区显示」字段（票 config-popup/04）的双向折算
+/// 向量：JSON → Rust 给键收下、没给的键（旧外壳的请求）落 `None` 缺省关；
+/// Rust → JSON 只有给了才出键——信封保持旧形状的最小增量。
+#[test]
+fn update_options_split_field_converts_both_ways() {
+    let given: UpdateOptionsParams =
+        serde_json::from_str(r#"{"page":"gui:0","rx_tx_split":true}"#).unwrap();
+    assert_eq!(given.rx_tx_split, Some(true));
+    let off: UpdateOptionsParams =
+        serde_json::from_str(r#"{"page":"gui:0","rx_tx_split":false}"#).unwrap();
+    assert_eq!(off.rx_tx_split, Some(false));
+    let absent: UpdateOptionsParams = serde_json::from_str(r#"{"page":"gui:0"}"#).unwrap();
+    assert_eq!(absent.rx_tx_split, None, "旧外壳不带键：缺省关（None）");
+
+    let on = serde_json::to_value(&UpdateOptionsParams {
+        page: "gui:0".into(),
+        rx_tx_split: Some(true),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(on["rx_tx_split"], json!(true));
+    let none = serde_json::to_value(&UpdateOptionsParams {
+        page: "gui:0".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(none.get("rx_tx_split").is_none(), "缺省不出键");
 }

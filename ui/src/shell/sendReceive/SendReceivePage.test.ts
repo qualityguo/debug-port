@@ -380,6 +380,18 @@ describe('数据日志卡头（票 config-popup/03：图标化 + 计数/清零�
   })
 })
 
+describe('收发分区显示（票 config-popup/04：默认关 = 现状单栏，卡头仍是一个「数据日志」标题）', () => {
+  it('首帧（默认关）：单栏混合在场（.receive-text），两栏容器与弹层里的开关都不在 DOM（弹层照票 03 的条件渲染惯例，开了才有）', () => {
+    const html = renderPage()
+    expect(html).toContain('class="receive-text"')
+    expect(html).not.toContain('class="log-split"')
+    // 开关住在「⋯」弹层里（票 03 留的位）：弹层默认关，开关不在首帧 DOM。
+    expect(html).not.toContain('opt-split')
+    // 卡头不拆卡：一个「数据日志」标题。
+    expect((html.match(/>数据日志</g) ?? []).length).toBe(1)
+  })
+})
+
 describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、按钮同行；票 config-popup/03 更新数据日志半边）', () => {
   it('数据日志顶行只剩：标题 → 编码 → 字符集 → 右端图标组；计数与接收设置控件都不在本行（票 config-popup/03 的位置断言由上面新 describe 接管，这里钉发送半边不变）', () => {
     const html = renderPage()

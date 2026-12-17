@@ -20,6 +20,8 @@ import {
   SPLITTER_MIN_RECV_PX,
   SPLITTER_MIN_SEND_PX,
   splitRemote,
+  logChunkDirection,
+  splitLogColumns,
   trimDisplay,
   wrapOptionForReady,
 } from './logic'
@@ -281,6 +283,51 @@ interface Shape {
 function shape(udp: string[], wrap: string): Shape {
   return { net: { udp_remotes: udp }, input: { wrap_interval: wrap } }
 }
+
+// ---- 票 config-popup/04：收发分区显示的方向折算（外壳按选项过滤显示的
+//   纯逻辑；标记在日志行前缀里，核心 wire 零改动） ----
+
+describe('logChunkDirection（票 04：一块日志增量落在「收」栏还是「发」栏）', () => {
+  it('日志模式的行带 RX/TX 前缀，照前缀认方向（log_prefix 的形状，带对端的 TX 行也认）', () => {
+    expect(logChunkDirection('[12:00:00.000] [RX][GBK]hello')).toBe('rx')
+    expect(logChunkDirection('[09:05:03.123] [TX][UTF8][127.0.0.1:8080] hi')).toBe('tx')
+    expect(logChunkDirection('[09:05:03.123] [TX][GBK]plain')).toBe('tx')
+  })
+
+  it('不带前缀的块只可能是非日志模式的接收数据（TX 补行永远带前缀），归「收」', () => {
+    expect(logChunkDirection('hello')).toBe('rx')
+    expect(logChunkDirection('\n')).toBe('rx')
+    expect(logChunkDirection('')).toBe('rx')
+  })
+
+  it('前缀认行首：行中出现的 RX/TX 字样不是方向标记', () => {
+    expect(logChunkDirection('data [12:00:00.000] [TX][GBK]x')).toBe('rx')
+  })
+})
+
+describe('splitLogColumns（票 04：log 快照整段拆两栏，对账重来的路；逐行保序、逐行带换行）', () => {
+  it('日志模式的整段：TX 行归「发」，RX 行归「收」，各自保持原序', () => {
+    const text = [
+      '[12:00:00.000] [RX][GBK]abc',
+      '[12:00:01.000] [TX][GBK]hello',
+      '[12:00:02.000] [RX][GBK]def',
+      '',
+    ].join('\n')
+    expect(splitLogColumns(text)).toEqual({
+      rx: '[12:00:00.000] [RX][GBK]abc\n[12:00:02.000] [RX][GBK]def\n',
+      tx: '[12:00:01.000] [TX][GBK]hello\n',
+    })
+  })
+
+  it('非日志模式的整段：无前缀的行归「收」，AI 补的 TX 前缀行归「发」', () => {
+    const text = 'rx-a\n[12:00:01.000] [TX][GBK]ai-sent\nrx-b'
+    expect(splitLogColumns(text)).toEqual({ rx: 'rx-a\nrx-b', tx: '[12:00:01.000] [TX][GBK]ai-sent\n' })
+  })
+
+  it('空段两栏都空', () => {
+    expect(splitLogColumns('')).toEqual({ rx: '', tx: '' })
+  })
+})
 
 describe('createSettingsSaver（票 1：并发读改写丢更新的回归钉）', () => {
   it('并发的 save 串行排队：后一笔的 mutate 看到前一笔落盘后的全量', async () => {
