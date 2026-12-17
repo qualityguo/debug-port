@@ -395,18 +395,21 @@ test.describe('接收区六项', () => {
     await page.locator('.record-kind-cancel').click()
     await expect(page.locator('.opt-record')).not.toBeChecked()
 
-    // 暂停显示：显示与计数停住；取消后恢复（调试机持续说话的替身见 D6 场景，
-    // 这里用一发暂停后的回显缺失来钉 RX 半边：暂停期间的 RX 不上屏）。
+    // 暂停显示（数据日志卡头的两态图标，票 config-popup/03）：显示与计数停住；
+    // 取消后恢复（调试机持续说话的替身见 D6 场景，这里用一发暂停后的回显缺失
+    // 来钉 RX 半边：暂停期间的 RX 不上屏）。
     await page.locator('.send-text').fill('before-pause')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]before-pause')
-    // 计数走 500 毫秒的轮询，先等它跟上再取「冻结前」的值。（发送交互把
-    // 面板外点收起了，config-popup/01 语义——动设置前重开。）
+    // 计数走 500 毫秒的轮询，先等它跟上再取「冻结前」的值。
     await page.waitForTimeout(600)
-    await openPanel(page)
-    await panel(page).locator('.opt-paused').check()
+    const pause = page.locator('.icon-paused')
+    // 显示中：⏸ 灰（不亮）；点击后 ▶ 常亮（aria-pressed 跟随）。
+    await pause.click()
+    await expect(pause).toHaveClass(/icon-btn-lit/)
+    await expect(pause).toHaveAttribute('aria-pressed', 'true')
     const frozen = await page.locator('.receive-text').inputValue()
     const frozenRx = await page.locator('.rx-count').innerText()
     const frozenTx = await page.locator('.tx-count').innerText()
@@ -416,9 +419,11 @@ test.describe('接收区六项', () => {
     // 评审 B：暂停对 TX 也是全停——TX 计数与回显都不动（字节照常出去）。
     expect(await page.locator('.rx-count').innerText()).toBe(frozenRx)
     expect(await page.locator('.tx-count').innerText()).toBe(frozenTx)
-    // 取消恢复：暂停期间调试机回的话不会补上来，新的一帧才上屏。
-    await openPanel(page)
-    await panel(page).locator('.opt-paused').uncheck()
+    // 取消恢复（再点 ▶，图标回灰）：暂停期间调试机回的话不会补上来，新的
+    // 一帧才上屏。
+    await pause.click()
+    await expect(pause).not.toHaveClass(/icon-btn-lit/)
+    await expect(pause).toHaveAttribute('aria-pressed', 'false')
     await page.locator('.send-text').fill('after-pause')
     await page.locator('.send-button').click()
     await expect
@@ -430,9 +435,9 @@ test.describe('接收区六项', () => {
       true,
     )
 
-    // 锁定：往上翻时不被新数据拽回底部。（发送交互又收起了面板，重开。）
-    await openPanel(page)
-    await panel(page).locator('.opt-locked').check()
+    // 锁定（卡头图标常亮开关，票 config-popup/03）：往上翻时不被新数据拽回底部。
+    await page.locator('.icon-locked').click()
+    await expect(page.locator('.icon-locked')).toHaveClass(/icon-btn-lit/)
     const box = await page.locator('.receive-text').boundingBox()
     if (box === null) {
       throw new Error('接收区不在屏幕上')
@@ -451,15 +456,17 @@ test.describe('接收区六项', () => {
     await page.locator('.send-button').click()
     await page.waitForTimeout(500)
     expect(await page.locator('.receive-text').evaluate((el: HTMLElement) => el.scrollTop)).toBe(0)
-    await openPanel(page)
-    await panel(page).locator('.opt-locked').uncheck()
+    await page.locator('.icon-locked').click()
+    await expect(page.locator('.icon-locked')).not.toHaveClass(/icon-btn-lit/)
 
-    // 自动换行（日志模式关才生效）：静默超过间隔才补换行。
-    await openPanel(page)
-    await panel(page).locator('.opt-log-mode').uncheck()
-    await panel(page).locator('.opt-wrap').check()
-    await panel(page).locator('.opt-wrap-interval').fill('10')
-    await panel(page).locator('.opt-wrap-interval').blur()
+    // 自动换行（日志模式关才生效；换行控件在「⋯」弹层，票 config-popup/03）：
+    // 静默超过间隔才补换行。
+    await page.locator('.icon-log-mode').click()
+    await page.locator('.icon-more').click()
+    const pop = page.locator('.sr-more-pop')
+    await pop.locator('.opt-wrap').check()
+    await pop.locator('.opt-wrap-interval').fill('10')
+    await pop.locator('.opt-wrap-interval').blur()
     await page.locator('.send-text').fill('wrap-me')
     await page.locator('.send-button').click()
     await expect
@@ -471,10 +478,10 @@ test.describe('接收区六项', () => {
   })
 })
 
-test.describe('卡片顶行（票 sr-relayout/03）', () => {
+test.describe('卡片顶行（票 sr-relayout/03；计数/清零迁状态栏归 config-popup.spec 的票 03 场景）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('自动换行默认勾选；编码下拉选 HEX 落 update_options（核心按 HEX 显示）；计数与清零在场可用', async ({
+  test('自动换行默认勾选（「⋯」弹层里）；编码下拉选 HEX 落 update_options（核心按 HEX 显示）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -482,10 +489,6 @@ test.describe('卡片顶行（票 sr-relayout/03）', () => {
       throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
-    // 自动换行默认勾选（界面初始 state 落，页面起来同步给核心）——勾选框在
-    // 面板的接收设置段（config-popup/02）。
-    await openPanel(page)
-    await expect(panel(page).locator('.opt-wrap')).toBeChecked()
     // 编码下拉（数据日志顶行）选 HEX：发一发，回显按 HEX 显示——update_options
     // 的 hex 键真的落到了核心。
     await page.locator('.rx-encoding').selectOption('hex')
@@ -495,11 +498,10 @@ test.describe('卡片顶行（票 sr-relayout/03）', () => {
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]68 69')
-    // 计数与清零在场可用（连接开着，操作区亮）。
-    await expect(page.locator('.counters')).toBeVisible()
-    await expect(page.locator('.clear-counters')).toBeEnabled()
-    await page.locator('.clear-counters').click()
-    await expect(page.locator('.rx-count')).toHaveText('0')
+    // 自动换行默认勾选（界面初始 state 落，页面起来同步给核心）——控件在
+    // 卡头「⋯」弹层里（票 config-popup/03）。
+    await page.locator('.icon-more').click()
+    await expect(page.locator('.sr-more-pop .opt-wrap')).toBeChecked()
   })
 })
 
@@ -534,9 +536,10 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       expect(after, `${sels[i]} 应在 ${sels[i - 1]} 之后`).toBe(true)
     }
 
-    // 直迁的三段在面板里按连接 → 接收设置 → 发送设置排（挂载槽的文档序）。
+    // 直迁的两段在面板里按连接 → 发送设置排（挂载槽的文档序；接收设置的槽
+    // 已随票 config-popup/03 撤出——打散进数据日志卡头）。
     await openPanel(page)
-    const panelSels = ['.sr-conn', '.sr-opt-receive', '.sr-opt-send']
+    const panelSels = ['.sr-conn', '.sr-opt-send']
     const panelHandles: Array<ElementHandle<SVGElement | HTMLElement>> = []
     for (const sel of panelSels) {
       const el = await panel(page).locator(sel).elementHandle()
@@ -550,6 +553,7 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       )
       expect(after, `${panelSels[i]} 应在 ${panelSels[i - 1]} 之后`).toBe(true)
     }
+    await expect(panel(page).locator('.sr-opt-receive')).toHaveCount(0)
   })
 
   test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时不画意图按钮、「记录」常驻', async ({
@@ -594,30 +598,15 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     await expect(page.locator('.ai-intent-history li').first()).toContainText('核对收发意图行')
   })
 
-  test('卡片顶行结构（票 sr-side-groups/01 瘦身）：「数据日志」顶行只剩标题+编码/字符集+计数（右端）；「数据发送」顶行只剩标题+编码/字符集（模式控件挂右端）；发送按钮挪进发送框行；接收/发送设置进左栏两组', async ({
+  test('卡片顶行结构（票 sr-side-groups/01 瘦身 + 票 config-popup/03 图标化）：「数据日志」卡头=标题+编码/字符集+右端四枚图标，计数/清零不在本行；「数据发送」顶行只剩标题+编码/字符集（模式控件挂右端，票 05 打散）；发送按钮挪进发送框行；发送设置暂以面板段落承载', async ({
     shell,
   }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 接收设置组（面板承载，config-popup/02；两列网格照 Qt 参照版）：自动换行+
-    // 间隔一对在前，其后日志模式、暂停显示+锁定。次序用 DOM 位置，不钉像素。
+    // 发送设置组（面板承载，config-popup/02；两列网格照 Qt 参照版）：解析转义+
+    // 文件数据、自动回车+自动校验（保留下拉，无标签文本）、循环发送+周期框。
     await openPanel(page)
-    const rxGroup = panel(page).locator('.sr-opt-receive')
-    await expect(rxGroup.locator('.sr-group-title')).toHaveText('接收设置')
-    const rxTitle = await rxGroup.locator('.sr-group-title').elementHandle()
-    for (const sel of ['.opt-wrap', '.opt-wrap-interval', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
-      await expect(rxGroup.locator(sel)).toBeVisible()
-      const el = await rxGroup.locator(sel).elementHandle()
-      const after = await page.evaluate(
-        ([a, b]) => (a!.compareDocumentPosition(b!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-        [rxTitle, el],
-      )
-      expect(after, `${sel} 应在组标题之后`).toBe(true)
-    }
-
-    // 发送设置组（面板承载）：解析转义+文件数据、自动回车+自动校验（保留下拉，
-    // 无标签文本）、循环发送+周期框（无标签文本）。
     const txGroup = panel(page).locator('.sr-opt-send')
     await expect(txGroup.locator('.sr-group-title')).toHaveText('发送设置')
     for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval']) {
@@ -625,14 +614,22 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     }
     // 间隔框不带「ms」字样（单位挪进 input 的 title tooltip）。
     await expect(txGroup.locator('.opt-autosend-interval')).toHaveAttribute('title', /周期|毫秒/)
+    // 接收设置组不在面板（票 config-popup/03：过渡承载撤出）。
+    await expect(panel(page).locator('.sr-opt-receive')).toHaveCount(0)
 
-    // 数据日志顶行：标题 → 编码 → 字符集 → 计数（行右端）；接收设置不再在本行。
+    // 数据日志卡头（票 config-popup/03 图标化）：标题 → 编码 → 字符集 →
+    // 暂停/锁定/日志模式/⋯ 四枚图标（整组靠右）；计数/清零不在本行（迁状态栏，
+    // config-popup.spec 的票 03 场景钉状态栏），接收设置的勾选框也不在本行
+    // （换行控件进了「⋯」弹层）。
+    await page.keyboard.press('Escape')
     const logHead = page.locator('.receive-area .options-row.sr-card-head')
     await expect(logHead.locator('.sr-card-title')).toHaveText('数据日志')
     await expect(logHead.locator('.rx-encoding')).toBeVisible()
     await expect(logHead.locator('.rx-charset')).toBeVisible()
-    await expect(logHead.locator('.counters .clear-counters')).toBeVisible()
-    for (const sel of ['.opt-wrap', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
+    for (const sel of ['.icon-paused', '.icon-locked', '.icon-log-mode', '.icon-more']) {
+      await expect(logHead.locator(sel)).toBeVisible()
+    }
+    for (const sel of ['.counters', '.clear-counters', '.opt-wrap', '.opt-log-mode', '.opt-paused', '.opt-locked']) {
       await expect(logHead.locator(sel)).toHaveCount(0)
     }
 
@@ -945,13 +942,19 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
     await expect(page.locator('.send-text')).toBeEnabled()
     await expect(page.locator('.opt-record')).toBeEnabled()
 
-    // 全种类选项（HEX、自动换行、字符集）任何连接下都不置灰。
+    // 全种类选项（HEX、自动换行、字符集）任何连接下都不置灰。换行控件在
+    // 卡头「⋯」弹层里（票 config-popup/03）；动页面体先把面板收起（票 02
+    // 的交互语义：开着的高面板会盖住页面右上控件）。
     await expect(page.locator('.rx-encoding')).toBeEnabled()
-    await expect(panel(page).locator('.opt-wrap')).toBeEnabled()
+    await page.keyboard.press('Escape')
+    await page.locator('.icon-more').click()
+    await expect(page.locator('.sr-more-pop .opt-wrap')).toBeEnabled()
+    await page.keyboard.press('Escape')
     await expect(page.locator('.rx-charset')).toBeEnabled()
     await expect(page.locator('.tx-charset')).toBeEnabled()
 
     // 关闭（「修改（先断开）」同一条路，直关退场）：表单展开，恢复断开态的置灰分布。
+    await openPanel(page)
     await panel(page).locator('.conn-toggle').click()
     await expect(panel(page).locator('.conn-state')).toContainText('已关闭')
     await expect(panel(page).locator('.serial-baud')).toBeEnabled()

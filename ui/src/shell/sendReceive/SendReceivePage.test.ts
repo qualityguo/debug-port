@@ -61,14 +61,13 @@ function baudControl(html: string): string {
  *  （表单收起成摘要、操作区亮）。在这里只看首帧渲染的 disabled 属性
  *  （判定本身的矩阵归 usability.test.ts），交互归 e2e sr.spec。 */
 describe('收发页可用性接线（票 ui-availability/02）', () => {
-  it('closed：操作区（发送框/记录/循环发送/清零/发送按钮）disabled，连接参数区（类型选择/波特率）可编辑', () => {
+  it('closed：操作区（发送框/记录/循环发送/发送按钮）disabled，连接参数区（类型选择/波特率）可编辑', () => {
     const html = renderPage()
     for (const cls of [
       'send-text',
       'opt-record',
       'opt-autosend',
       'opt-send-file',
-      'clear-counters',
       'send-button',
     ]) {
       expect(controlTag(html, cls), cls).toMatch(/\sdisabled[=\s/>]/)
@@ -76,6 +75,9 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
       expect(controlTag(html, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
+    // 清零随计数迁状态栏（票 config-popup/03），置灰判定跟过去（归外壳）：
+    // 页面渲染输出里不再有这颗按钮，它的 disabled 断言由 e2e 可用性场景接管。
+    expect(html).not.toContain('clear-counters')
   })
 
   it('open：连接态折叠成摘要（票 sr-side-groups/03），操作区可编辑；connecting 保持表单态、参数置灰（票 03 追认照 spec 原文）', () => {
@@ -96,7 +98,6 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
       'opt-record',
       'opt-autosend',
       'opt-send-file',
-      'clear-counters',
       'send-button',
     ]) {
       expect(controlTag(open, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
@@ -239,11 +240,10 @@ describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板
     }
   })
 
-  it('连接段 → 接收设置 → 发送设置三段按文档序（面板槽的挂载次序；直迁不改组内结构）', () => {
+  it('连接段 → 发送设置两段按文档序（面板槽的挂载次序；接收设置已撤出——票 config-popup/03 打散进数据日志卡头）', () => {
     const html = renderPage()
     const sections: Array<[string, string]> = [
       ['连接段', 'class="sr-conn"'],
-      ['接收设置组', 'class="sr-opt-group sr-opt-receive"'],
       ['发送设置组', 'class="sr-opt-group sr-opt-send"'],
     ]
     let last = -1
@@ -253,6 +253,9 @@ describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板
       expect(at, `${name} 应在前一段之后`).toBeGreaterThan(last)
       last = at
     }
+    // 接收设置组不再有承载（票 config-popup/03：面板的过渡承载移除）。
+    expect(html).not.toContain('sr-opt-receive')
+    expect(html).not.toContain('>接收设置</div>')
   })
 })
 
@@ -277,16 +280,15 @@ describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录�
 /** 渲染输出里有没有「毫秒」字样（间隔/周期框只留数字框，票 sr-relayout/03）。 */
 const hasMillisecondText = (html: string): boolean => html.includes('毫秒')
 
-describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01 的两组直迁面板段落，过渡态）', () => {
-  /** 整页渲染输出（直迁后的三段就在文档序前部，直接全文抠）。 */
+describe('设置组的面板承载（票 config-popup/02：发送设置暂以面板段落承载，票 03 已撤走接收设置）', () => {
+  /** 整页渲染输出（直迁后的两段就在文档序前部，直接全文抠）。 */
   const pageHtml = (html: string): string => html
 
-  it('三段次序：连接 → 接收设置 → 发送设置（组标题在组首）', () => {
+  it('两段次序：连接 → 发送设置（组标题在组首）；接收设置组不在（票 config-popup/03 撤出）', () => {
     const html = renderPage()
     const aside = pageHtml(html)
     const marks = [
       'class="sr-conn"',
-      'class="sr-opt-group sr-opt-receive"',
       'class="sr-opt-group sr-opt-send"',
     ]
     let last = -1
@@ -295,34 +297,8 @@ describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01
       expect(at, `${mark} 不在面板承载的段落里`).toBeGreaterThan(last)
       last = at
     }
-    expect(aside).toContain('>接收设置</div>')
     expect(aside).toContain('>发送设置</div>')
-  })
-
-  it('接收设置组：自动换行+间隔框一对（无「间隔」文本）、日志模式、暂停显示+锁定（文档序=两列网格的摆法）', () => {
-    const html = renderPage()
-    const aside = pageHtml(html)
-    const start = aside.indexOf('class="sr-opt-group sr-opt-receive"')
-    const end = aside.indexOf('class="sr-opt-group sr-opt-send"')
-    const group = aside.slice(start, end)
-    const marks = [
-      'class="opt-wrap"',
-      'class="opt-wrap-interval"',
-      'class="opt-log-mode"',
-      'class="opt-paused"',
-      'class="opt-locked"',
-    ]
-    let last = -1
-    for (const mark of marks) {
-      const at = group.indexOf(mark)
-      expect(at, `${mark} 不在接收设置组`).toBeGreaterThan(last)
-      last = at
-    }
-    // 「间隔」文本已去（2026-12 直接指示）：右列只留数字框，单位在 title
-    // tooltip（title 里的「间隔」不算可见文本，故按文本节点起缘 >间隔 判）。
-    expect(group).not.toContain('>间隔')
-    // 「记录」不在设置组：它只在意图行（票 sr-relayout/01 起的既有语义）。
-    expect(group).not.toContain('class="opt-record"')
+    expect(aside).not.toContain('sr-opt-receive')
   })
 
   it('发送设置组：解析转义+文件数据、自动回车+自动校验下拉（无「自动校验」文本）、循环发送+周期框（无「周期」文本）（文档序=两列网格的摆法）', () => {
@@ -360,7 +336,7 @@ describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01
     expect(group).not.toContain('>周期')
   })
 
-  it('置灰规则跟着控件走（usabilityOf 判定原样套到新位置）：断开时发送设置的操作类控件 disabled，接收设置恒可用', () => {
+  it('置灰规则跟着控件走（usabilityOf 判定原样套到新位置）：断开时发送设置的操作类控件 disabled，卡头图标（全种类操作）恒可用', () => {
     const html = renderPage()
     for (const cls of [
       'opt-send-escape',
@@ -372,14 +348,82 @@ describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01
     ]) {
       expect(controlTag(html, cls), cls).toMatch(/\sdisabled[=\s/>]/)
     }
-    for (const cls of ['opt-wrap', 'opt-wrap-interval', 'opt-log-mode', 'opt-paused', 'opt-locked']) {
+    // 卡头的四枚图标（暂停/锁定/日志模式/⋯）是全种类选项（同字符集/编码的
+    // 「任何连接下都不置灰」语义），矩阵里没有它们的行。
+    for (const cls of ['icon-paused', 'icon-locked', 'icon-log-mode', 'icon-more']) {
       expect(controlTag(html, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
   })
 })
 
-describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、按钮同行）', () => {
-  it('数据日志顶行只剩：标题 → 编码 → 字符集 → 计数（右端）；接收设置不再在本行', () => {
+describe('数据日志卡头（票 config-popup/03：图标化 + 计数/清零迁状态栏）', () => {
+  /** 数据日志卡的卡头整段（从卡开头到日志文本域之前）。 */
+  const logHead = (html: string): string => {
+    const start = html.indexOf('class="receive-area')
+    const end = html.indexOf('class="receive-text"', start)
+    return html.slice(start, end)
+  }
+
+  it('首帧：标题 → 编码下拉 → 字符集下拉 → 暂停/锁定/日志模式/⋯ 四枚图标齐全（整组靠右，首个吃剩余空间），图标默认不亮', () => {
+    const html = renderPage()
+    const head = logHead(html)
+    const marks = [
+      '>数据日志<',
+      'class="rx-encoding"',
+      'class="rx-charset"',
+      'class="icon-btn push-right icon-paused"',
+      'class="icon-btn icon-locked"',
+      'class="icon-btn icon-log-mode',
+      'class="icon-btn icon-more"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = head.indexOf(mark)
+      expect(at, `${mark} 不在数据日志卡头`).toBeGreaterThan(last)
+      last = at
+    }
+    // 图标默认态（票面验收「图标默认不亮」的落点）：暂停未按、锁定未开——
+    // 不亮；日志模式默认开（分片一行，照逻辑默认值）所以首帧即亮，aria-pressed
+    // 如实报。弹层关着，⋯ 不亮不挂 lit。
+    expect(controlTag(html, 'icon-paused')).not.toMatch(/icon-btn-lit/)
+    expect(controlTag(html, 'icon-locked')).not.toMatch(/icon-btn-lit/)
+    expect(controlTag(html, 'icon-log-mode')).toMatch(/icon-btn-lit/)
+    // 开关是按钮不是勾选框，aria-pressed 如实报默认态（外部行为，e2e 点它）。
+    expect(controlTag(html, 'icon-paused')).toMatch(/aria-pressed="false"/)
+    expect(controlTag(html, 'icon-locked')).toMatch(/aria-pressed="false"/)
+    expect(controlTag(html, 'icon-log-mode')).toMatch(/aria-pressed="true"/)
+    // ⋯ 是带 aria-expanded 的开关（弹层收起机制照面板）。
+    expect(controlTag(html, 'icon-more')).toMatch(/aria-expanded="false"/)
+  })
+
+  it('下拉去文字标签，语义挪进 title（「编码」/「字符集」不再作可见文本）', () => {
+    const html = renderPage()
+    const head = logHead(html)
+    expect(controlTag(html, 'rx-encoding')).toMatch(/\stitle="编码"/)
+    expect(controlTag(html, 'rx-charset')).toMatch(/\stitle="字符集"/)
+    expect(head).not.toContain('>编码')
+    expect(head).not.toContain('>字符集')
+  })
+
+  it('图标挂现有选项的重新安家：旧勾选框类名不残留（暂停/锁定/日志模式换成图标，换行控件进「⋯」弹层——弹层默认关，首帧不在 DOM）', () => {
+    const html = renderPage()
+    for (const cls of ['opt-paused', 'opt-locked', 'opt-log-mode', 'opt-wrap', 'opt-wrap-interval']) {
+      expect(html, cls).not.toContain(`class="${cls}"`)
+    }
+    // 弹层默认关（一次只开一个、点外/Esc 收——照面板的收起机制）：弹层容器首帧不在。
+    expect(html).not.toContain('class="sr-more-pop"')
+  })
+
+  it('计数与清零不在卡头（迁状态栏，归外壳）：页面渲染输出里不再有这组缝', () => {
+    const html = renderPage()
+    for (const cls of ['counters', 'rx-count', 'tx-count', 'clear-counters']) {
+      expect(html, cls).not.toContain(`class="${cls}`)
+    }
+  })
+})
+
+describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、按钮同行；票 config-popup/03 更新数据日志半边）', () => {
+  it('数据日志顶行只剩：标题 → 编码 → 字符集 → 右端图标组；计数与接收设置控件都不在本行（票 config-popup/03 的位置断言由上面新 describe 接管，这里钉发送半边不变）', () => {
     const html = renderPage()
     // 编码下拉原样（票 sr-relayout/03 落下的形态）：ASCII/HEX 二选一。
     const encoding = html.indexOf('class="rx-encoding"')
@@ -387,29 +431,24 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     const encodingControl = html.slice(html.lastIndexOf('<select', encoding), html.indexOf('</select>', encoding))
     const options = [...encodingControl.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
     expect(options).toEqual(['ASCII', 'HEX'])
-    // 顶行次序：标题 → 编码 → 字符集 → 计数（行右端）。
+    // 顶行次序：标题 → 编码 → 字符集 → 暂停图标（右端图标组的头一个）。
     const receiveStart = html.indexOf('class="receive-area')
     const receiveEnd = html.indexOf('class="receive-text"', receiveStart)
     const head = html.slice(receiveStart, receiveEnd)
-    const marks = ['>数据日志<', 'class="rx-encoding"', 'class="rx-charset"', 'class="counters"']
+    const marks = ['>数据日志<', 'class="rx-encoding"', 'class="rx-charset"', 'class="icon-btn push-right icon-paused"']
     let last = -1
     for (const mark of marks) {
       const at = head.indexOf(mark)
       expect(at, `${mark} 不在数据日志顶行`).toBeGreaterThan(last)
       last = at
     }
-    // 接收设置已进左栏：顶行不再有它们（「记录」也只在意图行）。
+    // 接收设置已散进卡头图标与「⋯」弹层：顶行不再有勾选框（「记录」也只在意图行）。
     for (const cls of ['opt-wrap', 'opt-wrap-interval', 'opt-log-mode', 'opt-paused', 'opt-locked', 'opt-record']) {
       expect(head, cls).not.toContain(`class="${cls}"`)
     }
     // 间隔/周期框只留数字框：「毫秒」只许出现在 title 提示里，不做可见文字
     // （spec：单位在标题/tooltip 里交代）。
     expect(hasMillisecondText(html.replace(/title="[^"]*"/g, ''))).toBe(false)
-  })
-
-  it('自动换行默认勾选（界面初始 state 落，核心 wrap 键原样）', () => {
-    const html = renderPage()
-    expect(controlTag(html, 'opt-wrap')).toMatch(/checked/)
   })
 
   it('数据发送顶行只剩：标题 → 编码 → 字符集；发送设置与发送按钮都不在本行', () => {
