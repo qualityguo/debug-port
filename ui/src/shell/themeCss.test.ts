@@ -191,48 +191,30 @@ describe('左栏退役与面板段（票 config-popup/02）', () => {
     expect(readSrc('App.css')).not.toContain('.term-side')
   })
 
-  it('面板段落：接收/发送设置槽带组间细线，空槽不占位（:empty 藏起）', () => {
-    const slot = ruleBody('App.css', '.config-panel > .config-opt-slot')
-    expect(slot).toMatch(/border-top\s*:\s*1px solid var\(--border\)/)
-    // 终端页没有接收/发送设置槽；槽空着（还没被 portal）时不能留空壳。
-    expect(readSrc('App.css')).toMatch(
-      /\.config-panel > \.config-conn:empty,\s*\.config-panel > \.config-opt-slot:empty\s*\{[^}]*display\s*:\s*none/,
-    )
-  })
-
-  it('发送设置槽随票 05 撤出：面板不再有 data-panel-slot="send" 的样式钩子', () => {
+  it('面板只剩连接段：两设置槽的样式钩子随过渡承载退役（接收随票 03、发送随票 05），连接段槽空着仍不占位', () => {
+    // 面板高度随连接段内容走；两设置段的组间细线与空槽藏匿规则跟着槽一起退役。
+    expect(readSrc('App.css')).not.toContain('config-opt-slot')
     expect(readSrc('App.css')).not.toContain('data-panel-slot="send"')
+    expect(readSrc('App.css')).toMatch(
+      /\.config-panel > \.config-conn:empty\s*\{[^}]*display\s*:\s*none/,
+    )
   })
 })
 
 describe('发送卡头图标（票 config-popup/05）', () => {
-  // 机器缝同一条先例：CSS 文本钉不变量（24px 方形、悬停底、常亮 = 强调色浅底、
-  // 颜色一律主题变量），观感（深浅主题的对比度、折行表现）归人工核对。
-  it('图标按钮统一 24px 方形，悬停底走 --hover', () => {
-    const body = ruleBody('App.css', '.icon-btn')
-    expect(body).toMatch(/width\s*:\s*24px/)
-    expect(body).toMatch(/height\s*:\s*24px/)
-    expect(ruleBody('App.css', '.icon-btn:hover:not(:disabled)')).toContain('var(--hover)')
-  })
-
-  it('选中常亮 = 强调色浅底（--accent-weak）+ 强调色图形（--accent）；浅深两块都有 --accent-weak', () => {
-    const lit = ruleBody('App.css', '.icon-btn.lit')
-    expect(lit).toContain('var(--accent-weak)')
-    expect(lit).toContain('var(--accent)')
-    expect(ruleBody('App.css', ':root')).toMatch(/--accent-weak\s*:/)
-    expect(ruleBody('App.css', "[data-theme='dark']")).toMatch(/--accent-weak\s*:/)
-  })
-
-  it('置灰图标不吃悬停底（disabled 先于 hover 的可用性矩阵观感）', () => {
-    expect(ruleBody('App.css', '.icon-btn:disabled')).toContain('cursor: not-allowed')
-  })
-
+  // 机器缝同一条先例：CSS 文本钉布局不变量（弹层表面、小片截断、整组靠右），
+  // 图标钮本体与常亮档共用票 config-popup/03 落的 .icon-btn/.icon-btn-lit
+  // （上面票 03 的 describe 钉过了），观感归人工核对。
   it('定时发送弹层是浮层两级表面：菜单底 --bg-menu、描边 --border、投影 --shadow、menu-in 微过渡', () => {
     const body = ruleBody('App.css', '.autosend-pop')
     expect(body).toContain('var(--bg-menu)')
     expect(body).toContain('1px solid var(--border)')
     expect(body).toContain('var(--shadow)')
     expect(body).toMatch(/animation\s*:\s*menu-in/)
+  })
+
+  it('收起态归 hidden 属性管：display:flex 会盖掉 UA 对 [hidden] 的 display:none，[hidden] 档必须补回', () => {
+    expect(ruleBody('App.css', '.autosend-pop[hidden]')).toMatch(/display\s*:\s*none/)
   })
 
   it('文件名小片超长截断（max-width + 省略号）；「×」清除钮是文字档', () => {
@@ -247,5 +229,40 @@ describe('发送卡头图标（票 config-popup/05）', () => {
     expect(readSrc('App.css')).toMatch(
       /\.send-area \.client-bar ~ \.send-head-icons,\s*\.send-area \.sr-target ~ \.send-head-icons\s*\{[^}]*margin-left\s*:\s*0/,
     )
+  })
+})
+
+describe('卡头图标、「⋯」弹层与状态栏计数（票 config-popup/03）', () => {
+  // 机器缝同一条先例：CSS 文本钉布局与配色不变量；常亮态深浅两主题的对比度
+  // 观感归人工（票面人工观察项），这里钉「常亮 = 强调色浅底、色全走主题变量」。
+  it('图标按钮 24px 方形；选中常亮走强调色浅底（color-mix 只引主题变量，state-pill 同款手法）', () => {
+    const body = ruleBody('App.css', '.icon-btn')
+    expect(body).toMatch(/width\s*:\s*24px/)
+    expect(body).toMatch(/height\s*:\s*24px/)
+    const lit = ruleBody('App.css', '.icon-btn-lit')
+    expect(lit).toContain('color: var(--accent)')
+    expect(lit).toMatch(/color-mix\(in srgb, var\(--accent\) 14%, transparent\)/)
+    // 悬停底与图标底都走主题变量（不发明新色）。
+    expect(ruleBody('App.css', '.icon-btn:hover')).toContain('var(--hover)')
+  })
+
+  it('首个卡头图标吃掉剩余空间（整组靠右）', () => {
+    expect(ruleBody('App.css', '.push-right')).toMatch(/margin-left\s*:\s*auto/)
+  })
+
+  it('「⋯」弹层锚按钮下方、浮层皮肤走面板/右键菜单同款变量', () => {
+    const pop = ruleBody('App.css', '.sr-more-pop')
+    expect(pop).toContain('position: absolute')
+    expect(pop).toContain('var(--bg-menu)')
+    expect(pop).toContain('var(--shadow)')
+    expect(pop).toMatch(/z-index\s*:/)
+  })
+
+  it('卡头的计数/清零规则随迁出退场；状态栏计数档跟进（数字落正文色、标签 muted）', () => {
+    expect(readSrc('App.css')).not.toContain('.sr-card-head .counters')
+    expect(readSrc('App.css')).not.toContain('.sr-card-head .btn-ghost')
+    const counters = ruleBody('App.css', '.statusbar .counters')
+    expect(counters).toMatch(/display\s*:\s*inline-flex/)
+    expect(counters).toMatch(/font-variant-numeric\s*:\s*tabular-nums/)
   })
 })
