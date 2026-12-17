@@ -1,7 +1,7 @@
 # 02: 连接入口归页签栏——页签「⋯」管本页的连接，右端「＋ 新建连接」
 
 **Type:** feature
-**Status:** ready-for-agent
+**Status:** claimed
 
 Spec: `.scratch/panel-create-draft/spec.md`（职责分离的另一半：已存在页面的连接管理入口）
 预览基准: `ui/conn-entry-preview.html`（v4 草图，静态 mockup，非产品代码；只定观感与布局，交互以本票为准）
