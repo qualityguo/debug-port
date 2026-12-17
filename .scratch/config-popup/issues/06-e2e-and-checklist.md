@@ -1,7 +1,7 @@
 # 票 06：e2e 场景汇总与人工核对清单
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 02, 03, 04, 05
 
 ## 内容
@@ -35,3 +35,10 @@ Blocked by: 02, 03, 04, 05
     2. **story 43 收发页侧的「照常键入」落成键盘发送路径**：点发送按钮/页面体都会触发外点收面板，与「面板开着」互斥——fill+focus+Ctrl+Enter 是「边看数据边改配置」语义下不经 pointerdown 的唯一人手发送入口（终页面用报时流则完全不碰页面体）。这也是对「外点收层只认 pointerdown」这一实现选择的钉法：若日后收层扩到 focus/blur 类事件，本场景会红。
     3. **story 14 的「面板里输入不误关」不另加场景**：「修改（先断开）」场景里 selectOption/fill 全程面板开着已隐式钉住（fill 若触发收层后续点击会失败），票 01 的「点面板内非交互件不误关」钉容器判定；不重复建设。
     4. **过滤器实录**：`npx playwright test config-popup` 实际跑了全量（107 passed）——恰好就是验收要的全量数字，未再单独重跑；新场景单跑复验用 `-g` 完成。
+
+### 合并落点
+
+- 合并提交：`3ba3174`（integration 分支 `config-popup`，`--no-ff` 合并 config-popup-ticket-06 04214a0，无冲突）。
+- 票分支顶端：`04214a0`（领先 3 提交：5fb8082 认领 / 997f389 e2e+清单批 / 04214a0 实现记录）。
+- 合并后复验：树一致性校验 `git diff config-popup config-popup-ticket-06` 为空；按约定未重跑全量测试——tsc/eslint 干净、vitest 31 文件 276 例全绿、playwright **107 passed** 均照实现者记录（04214a0）。
+- 要点：spec 43 条 user story 覆盖盘点全落（41 条已有机钉 + 补 3 条真缺口场景——面板开着数据照常滚/键入两条、reload 后面板默认关一条）；人工核对清单 `docs/人工核对清单.md` 增 `## config-popup` 小节共 11 条。
