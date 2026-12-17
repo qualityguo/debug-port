@@ -72,6 +72,14 @@ export function escapeForCore(text: string, escapeOn: boolean): string {
 }
 
 /**
+ * 文件名小片的折算（票 config-popup/05）：数据源路径显末段（文件名），
+ * 全文由小片的 title 悬停兜底。没有斜杠（相对名）原样。
+ */
+export function fileChipName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+/**
  * 显示文本超上限裁掉前一半（附录 A.3 的 MAX_TEXT_LEN 两百万，与核心 DisplayLog
  * 同一条裁法）。核心已裁它自己那份日志，增量推送不受影响；界面攒的那份也要
  * 对齐同一条规则，长时间开着界面才不卡。

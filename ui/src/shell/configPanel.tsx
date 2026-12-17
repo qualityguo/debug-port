@@ -1,43 +1,37 @@
-// 页面设置面板（票 config-popup/01 骨架，票 02 连接段进场，票 03 接收设置
-// 槽撤出）：菜单栏「页面设置」入口弹出的非模态浮层。开合归外壳本地 state
-// （默认关、不持久化——纯视图态，配置值仍全在核心，ADR 0002）；顶部「新建
-// 页面」区是页签行加号与种类菜单退役后建页的唯一入口。
+// 页面设置面板（票 config-popup/01 骨架，票 02 连接段进场，票 03/05 两设置
+// 槽先后撤出）：菜单栏「页面设置」入口弹出的非模态浮层。开合归外壳本地
+// state（默认关、不持久化——纯视图态，配置值仍全在核心，ADR 0002）；顶部
+// 「新建页面」区是页签行加号与种类菜单退役后建页的唯一入口。
 //
-// 分隔线之下是内容槽（票 02）：面板只画挂载点，不画控件——连接段（两种页面）
-// 与收发页的发送设置段（过渡承载，票 05 再打散到数据发送卡头；票 03 起接收
-// 设置的槽已撤——自动换行 + 周期进数据日志卡头的「⋯」弹层，暂停/锁定/日志
-// 模式成卡头图标）的真实内容由当前页面经 portal 进来：槽位 DOM 经回调 ref
-// 交给外壳，外壳把它作为 props 传给当前页，页面把左栏退役后的那几段渲染进
-// 槽里。分段标题随内容走（页面那段自带分组标题），面板不重复画。
+// 分隔线之下是内容槽（票 02）：面板只画挂载点，不画控件——只剩连接段（两种
+// 页面）的真实内容由当前页面经 portal 进来（接收设置段的过渡承载随票 03 撤
+// 出：自动换行 + 周期进数据日志卡头的「⋯」弹层、暂停/锁定/日志模式成卡头
+// 图标；发送设置段的过渡承载随票 05 撤出：解析转义/自动回车/自动校验/文件/
+// 定时发送住数据发送卡头行）：槽位 DOM 经回调 ref 交给外壳，外壳把它作为
+// props 传给当前页。分段标题随内容走（页面那段自带分组标题），面板不重复画。
 import type { PageInfo } from '../generated/PageInfo'
 
 /** 面板内容槽的绑定（票 02）：槽位 DOM 生成/消失时通知外壳（回调 ref），
  *  外壳转手把元素传给当前页当 portal 容器。 */
 export type SlotBinder = (el: HTMLDivElement | null) => void
 
-/** 面板的内容槽（票 02 三槽，票 03 起两槽）：页面的连接段（两种页面）与
- *  收发页的发送设置段 portal 进对应槽。面板关着或本页不是当前页时槽位是
- *  null，页面不往面板挂东西。 */
+/** 面板的内容槽（票 02 三槽，票 03/05 后只剩连接段一槽）：两种页面的连接段
+ *  portal 进槽。面板关着或本页不是当前页时槽位是 null，页面不往面板挂东西。 */
 export interface PanelSlots {
   conn: HTMLDivElement | null
-  send: HTMLDivElement | null
 }
 
 export function ConfigPanel({
   current,
   onCreatePage,
   bindConn,
-  bindSend,
 }: {
   /** 当前选中的页面：面板内容跟着页签切换（槽里挂的就是它的段落）。 */
   current: PageInfo | null
   /** 建页走外壳的 new_page 通路：新页签自动选中、状态栏提示都在外壳这边。 */
   onCreatePage: (kind: 'send_receive' | 'terminal') => void
   bindConn: SlotBinder
-  bindSend: SlotBinder
 }) {
-  // 收发页才有发送设置的过渡承载；终端页的左栏只有连接组。
-  const isSendReceive = current?.plugin === 'send_receive'
   return (
     // 锚点与收起机制都在外壳（.config-anchor 定位、外点/Esc 收起），这里只画
     // 内容；id 给入口的 aria-controls 用。
@@ -59,11 +53,9 @@ export function ConfigPanel({
       ) : (
         <>
           {/* 连接段槽：两种页面的连接表单/摘要都挂这里（页面段自带「连接」
-              分组标题与状态药丸、主按钮）。 */}
+              分组标题与状态药丸、主按钮）。两设置段已先后归卡头行（票 03/05），
+              面板高度随连接段内容走。 */}
           <div className="config-conn" data-panel-slot="conn" ref={bindConn} />
-          {isSendReceive && (
-            <div className="config-opt-slot" data-panel-slot="send" ref={bindSend} />
-          )}
         </>
       )}
     </div>

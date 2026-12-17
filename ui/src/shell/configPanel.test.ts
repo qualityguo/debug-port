@@ -40,7 +40,6 @@ function renderPanel(current: PageInfo | null = pageOf()): string {
       current,
       onCreatePage: () => {},
       bindConn: () => {},
-      bindSend: () => {},
     }),
   )
 }
@@ -64,21 +63,13 @@ describe('页面设置面板骨架（票 config-popup/01）', () => {
     }
   })
 
-  it('收发页：连接段 + 发送设置两个内容槽（发送设置是票 05 前的过渡承载；接收设置的槽已随票 03 打散进数据日志卡头撤出）；槽是空的，内容由页面 portal 进来', () => {
+  it('收发页：只剩连接段一个内容槽（两设置段的过渡承载先后撤出——接收随票 03 进数据日志卡头图标/⋯弹层，发送随票 05 进数据发送卡头行）；槽是空的，内容由页面 portal 进来', () => {
     const html = renderPanel()
-    // 两个挂载点按文档序；分段标题随内容走（页面那段自带分组标题），面板不重复画。
-    const marks = [
-      'data-panel-slot="conn"',
-      'data-panel-slot="send"',
-    ]
-    let last = -1
-    for (const mark of marks) {
-      const at = html.indexOf(mark)
-      expect(at, `${mark} 应按文档序出现`).toBeGreaterThan(last)
-      last = at
-    }
-    // 接收设置的槽退役（票 config-popup/03）。
+    // 唯一挂载点：连接段；分段标题随内容走（页面那段自带分组标题），面板不重复画。
+    expect(html).toContain('data-panel-slot="conn"')
+    // 接收设置的槽退役（票 config-popup/03），发送设置的槽退役（票 config-popup/05）。
     expect(html).not.toContain('data-panel-slot="receive"')
+    expect(html).not.toContain('data-panel-slot="send"')
     // 面板自身不画任何连接控件与分组标题——它们由页面段自带（直迁不双写）。
     for (const cls of ['conn-type', 'conn-device', 'serial-baud', 'conn-toggle', 'state-pill', 'opt-wrap', 'opt-autosend']) {
       expect(html, `${cls} 该由页面 portal 进来，面板不双写`).not.toContain(`class="${cls}`)
@@ -88,7 +79,7 @@ describe('页面设置面板骨架（票 config-popup/01）', () => {
     expect(html).not.toContain('将出现在这里')
   })
 
-  it('终端页：只有连接段一个槽（左栏连接组直迁；接收设置票 03 已撤、发送设置是收发页专属的过渡承载，终端页都没有）', () => {
+  it('终端页：只有连接段一个槽（左栏连接组直迁；两设置槽随票 03/05 撤出，终端页本来也没有）', () => {
     const html = renderPanel(pageOf({ plugin: 'terminal', title: '终端' }))
     expect(html).toContain('data-panel-slot="conn"')
     expect(html).not.toContain('data-panel-slot="receive"')

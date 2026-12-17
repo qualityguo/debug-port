@@ -63,21 +63,8 @@ const Menubar = () => (
             </div>
           </section>
         </div>
-        <div className="config-opt-slot" data-panel-slot="send">
-          <section className="sr-opt-group sr-opt-send" aria-label="发送设置">
-            <div className="sr-group-title">发送设置</div>
-            <div className="sr-opt-grid">
-              <label>
-                <input type="checkbox" /> 解析转义
-              </label>
-              <label className="sr-opt-select">
-                <select className="opt-checksum" title="自动校验">
-                  <option>不校验</option>
-                </select>
-              </label>
-            </div>
-          </section>
-        </div>
+        {/* 两设置槽已先后撤出（票 03 → 数据日志卡头图标/⋯弹层，票 05 → 数据
+            发送卡头行），面板只剩连接段。 */}
       </div>
     </div>
   </div>
@@ -231,12 +218,46 @@ const SendReceivePage = () => (
               <option value="utf-8">UTF8</option>
             </select>
           </label>
-          <label className="opt-group">
-            <input type="checkbox" /> 循环发送
-          </label>
-          <label title="循环发送周期（毫秒）">
-            周期 <input className="opt-autosend-interval" defaultValue="1000" />
-          </label>
+          {/* 发送设置图标组（票 config-popup/05）：转义/回车常亮开关、校验紧凑
+              下拉、文件图标、定时发送闹钟，条数计数钉最右。 */}
+          <span className="send-head-icons">
+            <button type="button" className="icon-btn icon-send-escape" title="解析转义（发送前解析 \n \t \x.. 转义）" aria-pressed={false}>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <text x="1.5" y="12" fontSize="10" fontFamily="monospace" fill="currentColor">
+                  {'\n'}
+                </text>
+              </svg>
+            </button>
+            <button type="button" className="icon-btn icon-send-newline icon-btn-lit" title="自动回车（发送末尾补换行）" aria-pressed>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M7 4.5L3 8.5l4 4" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M3 8.5h6.5a3 3 0 0 0 3-3v-2" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+              </svg>
+            </button>
+            <select className="opt-checksum" title="自动校验" defaultValue="off">
+              <option value="off">不校验</option>
+              <option value="sum8">累加和</option>
+              <option value="xor">异或</option>
+              <option value="crc16-modbus">CRC16</option>
+              <option value="custom">自定义</option>
+            </select>
+            <button type="button" className="icon-btn icon-send-file" title="文件数据源（点击选择文件）" aria-pressed={false}>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M5 2.5h4l3 3V13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" stroke="currentColor" strokeWidth="1.3" fill="none" />
+                <path d="M9 2.5v3h3" stroke="currentColor" strokeWidth="1.3" fill="none" />
+              </svg>
+            </button>
+            <button type="button" className="icon-btn icon-autosend" title="定时发送（启用 + 周期）" aria-pressed={false} aria-expanded={false}>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <circle cx="8" cy="8.5" r="5.2" stroke="currentColor" strokeWidth="1.5" fill="none" />
+                <path d="M8 5.8v2.9l2 1.2" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+                <path d="M6 1.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </span>
+          <span className="counters send-counters" title="发送计数（字节）">
+            发送 <span className="send-tx-count">6</span>
+          </span>
         </div>
         <textarea className="send-text" defaultValue="ATZ\r\n" />
         <div className="options-row">

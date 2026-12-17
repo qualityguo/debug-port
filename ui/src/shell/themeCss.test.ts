@@ -191,12 +191,43 @@ describe('左栏退役与面板段（票 config-popup/02）', () => {
     expect(readSrc('App.css')).not.toContain('.term-side')
   })
 
-  it('面板段落：接收/发送设置槽带组间细线，空槽不占位（:empty 藏起）', () => {
-    const slot = ruleBody('App.css', '.config-panel > .config-opt-slot')
-    expect(slot).toMatch(/border-top\s*:\s*1px solid var\(--border\)/)
-    // 终端页没有接收/发送设置槽；槽空着（还没被 portal）时不能留空壳。
+  it('面板只剩连接段：两设置槽的样式钩子随过渡承载退役（接收随票 03、发送随票 05），连接段槽空着仍不占位', () => {
+    // 面板高度随连接段内容走；两设置段的组间细线与空槽藏匿规则跟着槽一起退役。
+    expect(readSrc('App.css')).not.toContain('config-opt-slot')
+    expect(readSrc('App.css')).not.toContain('data-panel-slot="send"')
     expect(readSrc('App.css')).toMatch(
-      /\.config-panel > \.config-conn:empty,\s*\.config-panel > \.config-opt-slot:empty\s*\{[^}]*display\s*:\s*none/,
+      /\.config-panel > \.config-conn:empty\s*\{[^}]*display\s*:\s*none/,
+    )
+  })
+})
+
+describe('发送卡头图标（票 config-popup/05）', () => {
+  // 机器缝同一条先例：CSS 文本钉布局不变量（弹层表面、小片截断、整组靠右），
+  // 图标钮本体与常亮档共用票 config-popup/03 落的 .icon-btn/.icon-btn-lit
+  // （上面票 03 的 describe 钉过了），观感归人工核对。
+  it('定时发送弹层是浮层两级表面：菜单底 --bg-menu、描边 --border、投影 --shadow、menu-in 微过渡', () => {
+    const body = ruleBody('App.css', '.autosend-pop')
+    expect(body).toContain('var(--bg-menu)')
+    expect(body).toContain('1px solid var(--border)')
+    expect(body).toContain('var(--shadow)')
+    expect(body).toMatch(/animation\s*:\s*menu-in/)
+  })
+
+  it('收起态归 hidden 属性管：display:flex 会盖掉 UA 对 [hidden] 的 display:none，[hidden] 档必须补回', () => {
+    expect(ruleBody('App.css', '.autosend-pop[hidden]')).toMatch(/display\s*:\s*none/)
+  })
+
+  it('文件名小片超长截断（max-width + 省略号）；「×」清除钮是文字档', () => {
+    const name = ruleBody('App.css', '.file-chip-name')
+    expect(name).toMatch(/max-width\s*:/)
+    expect(name).toMatch(/text-overflow\s*:\s*ellipsis/)
+    expect(ruleBody('App.css', '.file-chip-clear')).toContain('var(--text-muted)')
+  })
+
+  it('图标组整组靠右由 margin-left:auto 承担；客户端栏/远程主机栏在场时 auto 让给栏（栏在前，兄弟选择器摘掉图标组的 auto）', () => {
+    expect(ruleBody('App.css', '.send-head-icons')).toMatch(/margin-left\s*:\s*auto/)
+    expect(readSrc('App.css')).toMatch(
+      /\.send-area \.client-bar ~ \.send-head-icons,\s*\.send-area \.sr-target ~ \.send-head-icons\s*\{[^}]*margin-left\s*:\s*0/,
     )
   })
 })

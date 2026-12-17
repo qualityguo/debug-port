@@ -38,6 +38,7 @@ import {
   clampSplitter,
   DEFAULT_WRAP,
   escapeForCore,
+  fileChipName,
   intervalOr,
   parsePort,
   receiveSendText,
@@ -92,8 +93,9 @@ interface Props {
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
   /** 面板内容槽（票 config-popup/02）：undefined = 没给槽位（renderToString
    *  的单测环境，段落位内直渲染）；null = 本页不是当前页（面板挂的是别页的
-   *  段落），不渲染；对象 = portal 进对应槽（连接段 + 发送设置段；接收设置
-   *  的槽已随票 config-popup/03 撤出——打散进数据日志卡头）。 */
+   *  段落），不渲染；对象 = portal 进对应槽（只剩连接段——接收段的过渡承载
+   *  随票 config-popup/03 撤出进数据日志卡头，发送段的过渡承载随票
+   *  config-popup/05 撤出进数据发送卡头行）。 */
   panelSlots?: PanelSlots | null
 }
 
@@ -160,11 +162,17 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   const [sendText, setSendText] = useState('')
   const [sendHex, setSendHex] = useState(false)
   const [sendEscape, setSendEscape] = useState(false)
-  const [sendFile, setSendFile] = useState(false)
+  // 数据源的初始值直接取页面状态（票 config-popup/05：卡头图标与小片的首帧
+  // 就要如实——刷新后核心还开着数据源时图标得亮、小片得在场）；随后的沿上
+  // 对齐仍走下面的 effect（票 26 的语义不变）。
+  const [sendFile, setSendFile] = useState(page.send_file)
   const [sendNewline, setSendNewline] = useState(false)
   const [checksum, setChecksum] = useState<SendChecksum>('off')
   const [autosend, setAutosend] = useState(false)
   const [autosendInterval, setAutosendInterval] = useState('3000')
+  // 定时发送弹层的开合（票 config-popup/05）：纯视图态（弹层常驻 DOM、hidden
+  // 管显隐），收起机制照面板的点外/Esc。
+  const [autosendOpen, setAutosendOpen] = useState(false)
   const [txCharset, setTxCharset] = useState('gbk')
   const sendRef = useRef<HTMLTextAreaElement | null>(null)
   const sendTextRef = useRef('')
@@ -772,10 +780,11 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     return answer.result as ListDirResult
   }, [call])
 
-  // ---- 文件数据源：勾选先开对话框挑文件（票 22 的流程）；取消勾选连路径一起 ----
-  // 清（旧 on_send_file_toggled(False) 的语义，send_file_path: '' 让核心两份状态
-  // 同步清掉）。保存 = select_path 存进核心，再开数据源。勾着开对话框：保存成功
-  // 才勾上，取消就还是没勾（界面状态和实际一致）。
+  // ---- 文件数据源：图标点击先开对话框挑文件（票 22 的流程；票 config-popup/05
+  //  起入口是卡头图标、「×」小片走取消）；取消 = 连路径一起清（旧
+  //  on_send_file_toggled(False) 的语义，send_file_path: '' 让核心两份状态
+  //  同步清掉）。保存 = select_path 存进核心，再开数据源。勾着开对话框：保存
+  //  成功才点亮，取消就还是没选（界面状态和实际一致）。 ----
   const toggleSendFile = (on: boolean) => {
     if (!on) {
       setSendFile(false)
@@ -934,6 +943,32 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [intentOpen])
 
+  // ---- 定时发送弹层（票 config-popup/05）：点外/Esc 收（照页面设置面板的
+  //  收起机制）。锚点（闹钟图标 + 弹层）上的按下不算外点——开关与周期框的
+  //  输入不误关；一次只开这一个弹层（本组件唯一的卡头弹层状态）。 ----
+  useEffect(() => {
+    if (!autosendOpen) {
+      return
+    }
+    const close = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (target?.closest('.autosend-anchor') === null) {
+        setAutosendOpen(false)
+      }
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAutosendOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [autosendOpen])
+
   // ---- 记录类型弹窗：Esc 收起（ui-polish2/02） ----
   useEffect(() => {
     if (!kindDialog) {
@@ -1007,14 +1042,15 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     portOptions.unshift({ port: device, description: null })
   }
 
-  // ---- 面板承载的挂载（票 config-popup/02；票 03 起接收设置段撤出，剩连接
-  //  段与发送设置两段）不再有页面里的左栏承载，改挂菜单栏「页面设置」面板的
-  //  内容槽——状态与接线（表单、扫描、设置快照、connect）全在本组件里不动，
-  //  控件只换位置。三种挂载环境：面板开着且本页是当前页 → portal 进槽（槽位
-  //  DOM 由外壳传进）；没给槽位（panelSlots 缺省）→ 位内直渲染——renderToString
-  //  的单测环境，React 19 的服务端渲染不支持 portal（报错原话就是「Render them
-  //  conditionally」），测试因此看得见同一段 JSX；本页不是当前页（null）→
-  //  不渲染，两页的段落不叠进面板的同一个槽。 ----
+  // ---- 面板承载的挂载（票 config-popup/02；接收设置段随票 03、发送设置段
+  //  随票 05 先后撤出，只剩连接段一段）不再有页面里的左栏承载，改挂菜单栏
+  //  「页面设置」面板的内容槽——状态与接线（表单、扫描、设置快照、connect）
+  //  全在本组件里不动，控件只换位置。三种挂载环境：面板开着且本页是当前页
+  //  → portal 进槽（槽位 DOM 由外壳传进）；没给槽位（panelSlots 缺省）→
+  //  位内直渲染——renderToString 的单测环境，React 19 的服务端渲染不支持
+  //  portal（报错原话就是「Render them conditionally」），测试因此看得见
+  //  同一段 JSX；本页不是当前页（null）→ 不渲染，两页的段落不叠进面板的
+  //  同一个槽。 ----
   const mountInPanel = (which: keyof PanelSlots, section: ReactNode): ReactNode => {
     if (panelSlots === undefined) {
       return section
@@ -1322,97 +1358,11 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
           卡头图标（见下面数据日志卡）。发送设置段留面板过渡承载（票 05 再
           打散到数据发送卡头）。 ---- */}
 
-      {/* ---- 发送设置组（票 config-popup/02 直迁面板段落，过渡承载）：两列
-          网格照 Qt 参照版 _build_send_options_group 的摆法——解析转义+文件数据、
-          自动回车+自动校验、循环发送+周期框三对同行。「自动校验」与「周期」
-          文本已去（2026-12 直接指示）：下拉/数字框直接占位，语义挪进 title，
-          五个选项原样。票 03/05 再打散到卡头行。控件 class 钩子原样；循环发送
-          与周期的从属分组（.opt-group）随拆格退场，成对关系由同行相邻交代。
-          ---- */}
-      {mountInPanel(
-        'send',
-        <section className="sr-opt-group sr-opt-send" aria-label="发送设置">
-          <div className="sr-group-title">发送设置</div>
-          <div className="sr-opt-grid">
-            <label>
-              <input
-                type="checkbox"
-                className="opt-send-escape"
-                checked={sendEscape}
-                disabled={!usability.actions}
-                onChange={(event) => {
-                  setSendEscape(event.target.checked)
-                  void updateOptions({ send_escape: event.target.checked })
-                }}
-              />
-              解析转义
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                className="opt-send-file"
-                checked={sendFile}
-                disabled={!usability.actions}
-                onChange={(event) => toggleSendFile(event.target.checked)}
-              />
-              文件数据
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                className="opt-send-newline"
-                checked={sendNewline}
-                disabled={!usability.actions}
-                onChange={(event) => {
-                  setSendNewline(event.target.checked)
-                  void updateOptions({ send_newline: event.target.checked })
-                }}
-              />
-              自动回车
-            </label>
-            <label className="sr-opt-select">
-              <select
-                className="opt-checksum"
-                title="自动校验"
-                value={checksum}
-                disabled={!usability.actions}
-                onChange={(event) => {
-                  const value = event.target.value as SendChecksum
-                  setChecksum(value)
-                  void updateOptions({ send_checksum: value })
-                }}
-              >
-                <option value="off">不校验</option>
-                <option value="sum8">累加和</option>
-                <option value="xor">异或</option>
-                <option value="crc16-modbus">CRC16</option>
-                <option value="custom">自定义</option>
-              </select>
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                className="opt-autosend"
-                checked={autosend}
-                disabled={!usability.actions}
-                onChange={(event) => void toggleAutosend(event.target.checked)}
-              />
-              循环发送
-            </label>
-            <label>
-              <input
-                className="opt-autosend-interval"
-                value={autosendInterval}
-                inputMode="numeric"
-                disabled={!usability.actions}
-                title="循环发送周期（毫秒）"
-                onChange={(event) => setAutosendInterval(event.target.value)}
-                onBlur={() => settleInterval('loop')}
-              />
-            </label>
-          </div>
-        </section>,
-      )}
+      {/* ---- 发送设置组（票 config-popup/05 撤出面板）：原票 02 的过渡承载
+          （两列网格照 Qt 参照版 _build_send_options_group 的摆法）整体退役，
+          五个选项打散进数据发送卡头行——解析转义/自动回车是常亮图标开关、
+          自动校验是紧凑下拉、文件数据是图标 + 选中后的文件名小片、循环发送
+          + 周期进闹钟图标的定时弹层。通路零改动，控件只换位置。 ---- */}
 
       {/* ---- 右收发面板（票 sr-relayout/01）：AI 意图行 →「数据日志」卡 →
           分隔条 →「数据发送」卡，纵向三段；三段不带边框线，靠底色与间距
@@ -1679,10 +1629,12 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
               <option value="utf-8">UTF8</option>
             </select>
           </label>
-          {/* 发送设置已进左栏、发送按钮挪进发送框行（票 sr-side-groups/01）：
-              顶行瘦身成标题 + 编码 + 字符集 + 模式控件（右端）。 */}
+          {/* 发送设置已进卡头行（票 sr-side-groups/01 撤出顶行 → 票 config-popup/05
+              图标化回来）：顶行 = 标题 + 编码 + 字符集 + 连接栏（TCP Server/
+              UDP 的现有挂点）+ 图标组 + 文件名小片 + 条数计数（最右）。 */}
           {/* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 的客户端
-              栏、UDP 的远程主机栏挂行最右（margin-left: auto 钉右端）。 */}
+              栏、UDP 的远程主机栏挂顶行（margin-left: auto 钉右端）；与本组
+              图标共存时栏在前（票 config-popup/05，图标组的 auto 让给栏）。 */}
           {connType === 'tcp-server' && (
             <span className="client-bar">
               客户端{' '}
@@ -1729,6 +1681,152 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
               </span>
             </span>
           )}
+          {/* ---- 发送设置图标组（票 config-popup/05，面板过渡承载的撤出落点）：
+              转义/回车常亮开关（24px 方形、选中 = 强调色浅底，同数据日志卡头
+              的图标语言）、自动校验紧凑下拉（选项表不变）、文件数据源图标
+              （点击走 ADR 0005 的 FileDialog）、定时发送闹钟（开「启用定时
+              发送 + 周期」弹层）。全是现有选项/通路的重新安家，通路零改动；
+              置灰沿用 usability.actions。 ---- */}
+          <span className="send-head-icons">
+            <button
+              type="button"
+              className={`icon-btn icon-send-escape${sendEscape ? ' icon-btn-lit' : ''}`}
+              title="解析转义（发送前解析 \n \t \x.. 转义）"
+              aria-pressed={sendEscape}
+              disabled={!usability.actions}
+              onClick={() => {
+                const on = !sendEscape
+                setSendEscape(on)
+                void updateOptions({ send_escape: on })
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <text x="1.5" y="12" fontSize="10" fontFamily="monospace" fill="currentColor">
+                  {'\n'}
+                </text>
+              </svg>
+            </button>
+            <button
+              type="button"
+              className={`icon-btn icon-send-newline${sendNewline ? ' icon-btn-lit' : ''}`}
+              title="自动回车（发送末尾补换行）"
+              aria-pressed={sendNewline}
+              disabled={!usability.actions}
+              onClick={() => {
+                const on = !sendNewline
+                setSendNewline(on)
+                void updateOptions({ send_newline: on })
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M7 4.5L3 8.5l4 4" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M3 8.5h6.5a3 3 0 0 0 3-3v-2" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+              </svg>
+            </button>
+            <select
+              className="opt-checksum"
+              title="自动校验"
+              value={checksum}
+              disabled={!usability.actions}
+              onChange={(event) => {
+                const value = event.target.value as SendChecksum
+                setChecksum(value)
+                void updateOptions({ send_checksum: value })
+              }}
+            >
+              <option value="off">不校验</option>
+              <option value="sum8">累加和</option>
+              <option value="xor">异或</option>
+              <option value="crc16-modbus">CRC16</option>
+              <option value="custom">自定义</option>
+            </select>
+            <button
+              type="button"
+              className={`icon-btn icon-send-file${sendFile ? ' icon-btn-lit' : ''}`}
+              title="文件数据源（点击选择文件）"
+              aria-pressed={sendFile}
+              disabled={!usability.actions}
+              onClick={() => setFileDialog('source')}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M5 2.5h4l3 3V13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" stroke="currentColor" strokeWidth="1.3" fill="none" />
+                <path d="M9 2.5v3h3" stroke="currentColor" strokeWidth="1.3" fill="none" />
+              </svg>
+            </button>
+            {/* 定时发送（票 config-popup/05）：闹钟图标开弹层——启用定时发送
+                开关 + 周期框，即现有循环发送 + 周期的重新安家（update_options
+                的 autosend/autosend_interval_ms 通路原样）。弹层常驻 DOM、
+                hidden 管显隐；一次只开这一个弹层，点外/Esc 收（effects 里）。 */}
+            <span className="autosend-anchor">
+              <button
+                type="button"
+                className={`icon-btn icon-autosend${autosend ? ' icon-btn-lit' : ''}`}
+                title="定时发送（启用 + 周期）"
+                aria-pressed={autosend}
+                aria-expanded={autosendOpen}
+                disabled={!usability.actions}
+                onClick={() => setAutosendOpen(!autosendOpen)}
+              >
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <circle cx="8" cy="8.5" r="5.2" stroke="currentColor" strokeWidth="1.5" fill="none" />
+                  <path d="M8 5.8v2.9l2 1.2" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+                  <path d="M6 1.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
+              <div className="autosend-pop" role="group" aria-label="定时发送" hidden={!autosendOpen}>
+                <div className="autosend-pop-title">定时发送</div>
+                <label className="autosend-pop-row">
+                  <input
+                    type="checkbox"
+                    className="opt-autosend"
+                    checked={autosend}
+                    disabled={!usability.actions}
+                    onChange={(event) => void toggleAutosend(event.target.checked)}
+                  />
+                  启用定时发送
+                </label>
+                <label className="autosend-pop-row">
+                  周期{' '}
+                  <input
+                    className="opt-autosend-interval"
+                    value={autosendInterval}
+                    inputMode="numeric"
+                    disabled={!usability.actions}
+                    title="循环发送周期（毫秒）"
+                    onChange={(event) => setAutosendInterval(event.target.value)}
+                    onBlur={() => settleInterval('loop')}
+                  />
+                  ms
+                </label>
+              </div>
+            </span>
+          </span>
+          {/* 文件名小片（票 config-popup/05）：数据源开着才在场——图标亮 +
+              小片是一组状态。小片显文件名末段（fileChipName），悬停 title
+              看全文；「×」= 取消文件数据源（toggleSendFile(false)，连路径
+              一起清的旧语义）。 */}
+          {sendFile && page.selected_path != null && page.selected_path !== '' && (
+            <span className="file-chip">
+              <span className="file-chip-name" title={page.selected_path}>
+                {fileChipName(page.selected_path)}
+              </span>
+              <button
+                type="button"
+                className="file-chip-clear"
+                title="取消文件数据源"
+                aria-label="取消文件数据源"
+                onClick={() => toggleSendFile(false)}
+              >
+                ×
+              </button>
+            </span>
+          )}
+          {/* 条数计数（票 config-popup/05）钉顶行最右：发送字节计数（page.tx_count
+              的现有通路；「收 N · 发 M」的权威对在状态栏——票 config-popup/03，
+              这里是发送卡头的就近反馈，定时发送时看得见增长）。 */}
+          <span className="counters send-counters" title="发送计数（字节）">
+            发送 <span className="send-tx-count">{page.tx_count}</span>
+          </span>
         </div>
         {/* 发送框行（票 sr-side-groups/01）：发送框与发送按钮同行——按钮钉行
             最右，与发送框同高（Qt 原版竖排发送按钮：固定宽、高度随框伸缩）。

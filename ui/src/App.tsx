@@ -61,22 +61,17 @@ export default function App() {
   // 页面设置面板（票 config-popup/01）：非模态浮层的开合是纯视图态，归外壳
   // 本地 state——默认关、开关不持久化（配置值仍全在核心，ADR 0002）。
   const [panelOpen, setPanelOpen] = useState(false)
-  // 面板的内容槽（票 config-popup/02，票 03 起两槽）：面板只画挂载点，连接段
-  // 与收发页的发送设置段（过渡承载）由当前页面 portal 进来——槽位 DOM 经回调
-  // ref 收进来，再作为 props 转给当前页。面板关着（ConfigPanel 卸载）时槽位
-  // 回落 null，页面不再往面板挂任何东西。两份绑定各自 useCallback 钉稳同一
-  // 份：React 对换了身份的回调 ref 会先 null 再重调，unstable 会让页面段落
-  // 闪卸重挂。
+  // 面板的内容槽（票 config-popup/02；接收槽随票 03、发送槽随票 05 先后撤出，
+  // 面板只剩连接段一槽）：面板只画挂载点，连接段由当前页面 portal 进来——
+  // 槽位 DOM 经回调 ref 收进来，再作为 props 转给当前页。面板关着（ConfigPanel
+  // 卸载）时槽位回落 null，页面不再往面板挂任何东西。绑定 useCallback 钉稳
+  // 同一份：React 对换了身份的回调 ref 会先 null 再重调，unstable 会让页面
+  // 段落闪卸重挂。
   const [panelSlots, setPanelSlots] = useState<PanelSlots>({
     conn: null,
-    send: null,
   })
   const bindConn = useCallback<SlotBinder>(
     (el) => setPanelSlots((prev) => (prev.conn === el ? prev : { ...prev, conn: el })),
-    [],
-  )
-  const bindSend = useCallback<SlotBinder>(
-    (el) => setPanelSlots((prev) => (prev.send === el ? prev : { ...prev, send: el })),
     [],
   )
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
@@ -694,12 +689,7 @@ export default function App() {
             页面设置
           </button>
           {panelOpen && (
-            <ConfigPanel
-              current={currentPage}
-              onCreatePage={addPage}
-              bindConn={bindConn}
-              bindSend={bindSend}
-            />
+            <ConfigPanel current={currentPage} onCreatePage={addPage} bindConn={bindConn} />
           )}
         </div>
       </div>
