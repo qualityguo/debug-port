@@ -12,7 +12,7 @@
 // 拆「收」「发」两栏（各带小标题与计数，计数与状态栏同源）、关 = 单栏恢复；
 // 清零两栏与状态栏计数同清；暂停两栏都停。
 // 票 06 追加（收口票）：盘点 spec 43 条 user story 的覆盖后补真缺口——面板开着
-// 数据照常到（story 43 非模态的硬要求：收发页走键盘发送、终端页吃假板子报时流
+// 数据照常到（story 43 非模态的硬要求：收发页走键盘发送、终端页吃假调试机的报时流
 // 两条）、刷新后面板默认关（story 15 的「不持久化」半边）。UDP / TCP Server 的
 // 面板连接路径已在 sr.spec（连接区四类型、TCP Server 端到端），不重建。
 
@@ -163,7 +163,7 @@ test.describe('入口状态点跟随当前页的连接三态', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // SSH 启动页一上来就连（板子是假板子）：当前页已打开，状态点是绿的。
+    // SSH 启动页一上来就连（调试机是假件）：当前页已打开，状态点是绿的。
     const dot = page.locator('.entry-dot')
     await expect(dot).toHaveClass(/entry-dot-open/, { timeout: 15_000 })
     const dotColor = () => dot.evaluate((el) => getComputedStyle(el).backgroundColor)
@@ -478,7 +478,7 @@ test.describe('面板连接段：终端页断开重连（票 config-popup/02）'
     const { page, ssh } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // SSH 启动页一上来就连（板子是假板子）：面板开着就是摘要态。
+    // SSH 启动页一上来就连（调试机是假件）：面板开着就是摘要态。
     const dot = page.locator('.entry-dot')
     await expect(dot).toHaveClass(/entry-dot-open/, { timeout: 15_000 })
     await openPanel(page)
@@ -490,7 +490,7 @@ test.describe('面板连接段：终端页断开重连（票 config-popup/02）'
     await expect(panel.locator('[data-panel-slot="send"]')).toHaveCount(0)
 
     // 键入回显照常（M0 路径零改动）：点终端把焦点拿回来（顺带把面板外点收起
-    // ——config-popup/01 的语义），敲一行拿到板子的回声。假板子的输出通道只接
+    // ——config-popup/01 的语义），敲一行拿到调试机的回声。假调试机的输出通道只接
     // 第一条 SSH 会话（harness 注记），回声断言放在断开之前的这条会话里。
     await page.locator('.terminal-wrap').click()
     await page.keyboard.type('panel-typed')
@@ -662,7 +662,7 @@ test.describe('面板开着时数据照常到（spec story 43，非模态的硬�
 test.describe('面板开着时终端照常滚（spec story 43——票 config-popup/06）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('终端页面板开着：假板子每两秒报时照常进画面，面板全程不收', async ({ shell }) => {
+  test('终端页面板开着：假调试机每两秒报时照常进画面，面板全程不收', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
     await expect(page.locator('.entry-dot')).toHaveClass(/entry-dot-open/, { timeout: 15_000 })

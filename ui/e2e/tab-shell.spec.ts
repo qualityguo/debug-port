@@ -12,8 +12,8 @@ import { callMethod, createPage, startServe, test, waitPageState } from './harne
 const tabOf = (page: Page, title: string) =>
   page.locator(`.tab:has(.tab-title:text-is("${title}"))`)
 
-test.describe('面板建页，标签按核心命名出现（config-popup/01：加号种类菜单退役）', () => {
-  test('「页面设置」面板建页，点选后标签按核心命名出现、新页签自动选中', async ({ shell }) => {
+test.describe('面板建页，页签按核心命名出现（config-popup/01：加号种类菜单退役）', () => {
+  test('「页面设置」面板建页，点选后页签按核心命名出现、新页签自动选中', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -107,7 +107,7 @@ test.describe('标签可拖动排序', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 默认两页 + 面板加开一条收发页：三张标签。
+    // 默认两页 + 面板加开一条收发页：三张页签。
     await createPage(page, '收发页')
     await expect(tabOf(page, '收发 2')).toBeVisible()
     await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端', '收发 2'])

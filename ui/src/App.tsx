@@ -1,8 +1,8 @@
-// 外壳骨架（票 18）：菜单栏、标签栏、页面区（按页面种类挂组件的插槽）、状态栏。
+// 外壳骨架（票 18）：菜单栏、页签栏、页面区（按页面种类挂组件的插槽）、状态栏。
 // 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice）
 // 「AI 写」toggle（票 ai-input-visibility/05，机制在 shell/aiWrite）
 // 和「退出」入口（调 exit，核心收尾退出）。
-// 标签的交互语义是票 19 的：关闭确认、拖动排序、写回设置；建页走菜单栏的
+// 页签的交互语义是票 19 的：关闭确认、拖动排序、写回设置；建页走菜单栏的
 // 「页面设置」面板（config-popup/01，页签行的加号与种类菜单退役）；
 // 页面清单跟着核心的 pages_changed 事件走。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -568,7 +568,7 @@ export default function App() {
   }
 
   // 面板建页（原页签行加号的种类菜单迁进面板顶部，config-popup/01）：点选
-  // 种类就 new_page，标签出现（pages_changed 事件带着来），新页面成为当前页，
+  // 种类就 new_page，页签出现（pages_changed 事件带着来），新页面成为当前页，
   // 状态栏提示一声；面板随手收起——建完即用，别让面板挡着内容（预览基准 v3）。
   const addPage = (kind: 'send_receive' | 'terminal') => {
     setPanelOpen(false)

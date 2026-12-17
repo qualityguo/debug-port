@@ -1384,7 +1384,8 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
         )}
         {/* 状态药丸与「打开/修改（先断开）」随表单（终端页 .term-conn 的位置，
             2026-12 直接指示撤钉底）：排在整个表单/摘要之后顺序进流，参数行数
-            变化时跟着走；组高仍由 .sr-conn 的 min-height 锁住，下方两组不动。 */}
+            变化时跟着走；组高锁随左栏一并退役（spec 72 的「最小高度锁随左栏
+            退役」，themeCss 钉着），footer 现随内容走。 */}
         <div className="sr-conn-footer">
           <span className={`conn-state state-pill state-pill-${page.state}`}>
             {STATE_TEXT[page.state] ?? page.state}
