@@ -11,6 +11,10 @@
 // 票 04 追加：收发分区显示——「⋯」里的开关接 rx_tx_split，开 = 数据日志并排
 // 拆「收」「发」两栏（各带小标题与计数，计数与状态栏同源）、关 = 单栏恢复；
 // 清零两栏与状态栏计数同清；暂停两栏都停。
+// 票 06 追加（收口票）：盘点 spec 43 条 user story 的覆盖后补真缺口——面板开着
+// 数据照常到（story 43 非模态的硬要求：收发页走键盘发送、终端页吃假板子报时流
+// 两条）、刷新后面板默认关（story 15 的「不持久化」半边）。UDP / TCP Server 的
+// 面板连接路径已在 sr.spec（连接区四类型、TCP Server 端到端），不重建。
 
 import { expect, type Page } from '@playwright/test'
 import net from 'node:net'
@@ -92,6 +96,21 @@ test.describe('入口开面板，Esc/外点收起，面板内不误关', () => {
     await expect(panel).toBeVisible()
     await page.locator('.statusbar').click()
     await expect(panel).toHaveCount(0)
+  })
+
+  test('面板默认关、刷新后也默认关：开关不持久化（story 15），刷新后入口照常能开', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 开着刷新：回来默认关——面板开关是外壳本地的纯视图态，不落任何存储。
+    await openPanel(page)
+    await expect(page.locator('.config-panel')).toBeVisible()
+    await page.reload()
+    await expect(page.locator('.config-panel')).toHaveCount(0)
+
+    // 不持久化 ≠ 开不了：刷新后的外壳点入口照常能开。
+    await openPanel(page)
+    await expect(page.locator('.config-panel')).toBeVisible()
   })
 })
 
@@ -606,5 +625,60 @@ test.describe('收发分区显示（票 config-popup/04）', () => {
     await expect
       .poll(() => pane(page, '收').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]resumed-split')
+  })
+})
+
+test.describe('面板开着时数据照常到（spec story 43，非模态的硬要求——票 config-popup/06）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('收发页面板开着发送：Ctrl+Enter 键盘路径发出、帧日志照常进页，面板全程不收', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    // 重开面板（connectSerial 连完随手收起）：连接段是摘要态。
+    await openPanel(page)
+    const panel = page.locator('#config-panel')
+    await expect(panel).toBeVisible()
+    await expect(panel.locator('.term-summary')).toContainText(`串口 · ${board.path}`)
+
+    // 全程不碰页面体的 pointerdown：fill/focus/Ctrl+Enter 都是键盘路径，
+    // 外点收层只认 pointerdown——边看数据边改配置的直接动机（spec Further
+    // Notes），数据照常发、照常到。
+    await page.locator('.send-text').fill('panel-open-tick')
+    await page.locator('.send-text').focus()
+    await page.keyboard.press('Control+Enter')
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[TX][GBK]panel-open-tick')
+    // 数据到齐时面板还在：外点收起从未被触发。
+    await expect(panel).toBeVisible()
+  })
+})
+
+test.describe('面板开着时终端照常滚（spec story 43——票 config-popup/06）', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('终端页面板开着：假板子每两秒报时照常进画面，面板全程不收', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await expect(page.locator('.entry-dot')).toHaveClass(/entry-dot-open/, { timeout: 15_000 })
+
+    // 先等第一报落进画面、数出基准条数；再开面板等下一报——「报时」条数在
+    // 面板开着期间增长，证明的是开面板后数据照常到，不是开面板前的旧账。
+    await expect.poll(async () => termRows(page), { timeout: 20_000 }).toContain('报时')
+    const beforeCount = ((await termRows(page)).match(/报时/g) ?? []).length
+
+    await openPanel(page)
+    const panel = page.locator('#config-panel')
+    await expect(panel).toBeVisible()
+    await expect
+      .poll(async () => ((await termRows(page)).match(/报时/g) ?? []).length, { timeout: 20_000 })
+      .toBeGreaterThan(beforeCount)
+    // 下一报进画面时面板还在：全程没被收起（画面自己长，无人碰页面体）。
+    await expect(panel).toBeVisible()
   })
 })
