@@ -285,3 +285,13 @@ describe('卡头图标、「⋯」弹层与状态栏计数（票 config-popup/03
     expect(counters).toMatch(/font-variant-numeric\s*:\s*tabular-nums/)
   })
 })
+
+describe('设备下拉触发钮（票 device-pop-cap/01）', () => {
+  // 机器缝同一条先例：CSS 文本钉不变量。触发钮复刻 select 皮肤，而 button 的
+  // UA 样式把文案居中、select 的靠左——text-align 不显式写就是居中的设备
+  // 路径（2026-12-17 用户截图复核）。触发钮与候选行都必须显式靠左。
+  it('触发钮与候选行的文案靠左（压过 button 的 UA 居中）', () => {
+    expect(ruleBody('App.css', '.device-trigger')).toMatch(/text-align\s*:\s*left/)
+    expect(ruleBody('App.css', '.device-option')).toMatch(/text-align\s*:\s*left/)
+  })
+})

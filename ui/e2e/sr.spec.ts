@@ -1312,7 +1312,11 @@ test.describe('设备下拉候选层限高（票 device-pop-cap/01）', () => {
     await page.reload()
     await expect(page.locator('.status')).toHaveText('已连接')
     await openSrDraft(page)
-    await panel(page).locator('.conn-device').click()
+    const trigger = panel(page).locator('.conn-device')
+    // 触发钮文案靠左（2026-12-17 用户截图复核）：button 的 UA 样式居中，
+    // 复刻 select 皮肤得显式压回靠左——设备路径不许缩在框正中。
+    await expect(trigger).toHaveCSS('text-align', 'left')
+    await trigger.click()
     const pop = panel(page).locator('.device-pop')
     await expect(pop).toBeVisible()
     await expect(pop.locator('.device-option')).toHaveCount(12)

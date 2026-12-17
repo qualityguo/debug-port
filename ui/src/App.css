@@ -973,7 +973,9 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
    本机回退扫描把 32 个 8250 占位全端上来时一展开就近乎占满视口，CSS 够
    不着——DeviceSelect 换触发钮 + 限高弹层。触发钮复刻上面这条 select 皮肤
    （24px 高、5px 圆角、自绘箭头；select 是元素选择器，button 得自报家门，
-   字色也要显式 inherit——button 的 UA 色不像 select 那样自动继承）。 */
+   字色也要显式 inherit——button 的 UA 色不像 select 那样自动继承；文案
+   靠左同理要显式写——button 的 UA 样式居中、select 的靠左，不写设备路径
+   就缩在框正中，2026-12-17 用户截图复核）。 */
 .term-row > .device-wrap {
   flex: 1;
   min-width: 0;
@@ -995,6 +997,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   background-size: 9px;
   font-size: 0.8rem;
   color: inherit;
+  text-align: left;
 }
 
 .device-trigger:hover:not(:disabled) {
