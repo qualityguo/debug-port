@@ -1,7 +1,7 @@
 # 票 05：数据发送卡头行图标化
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 02
 
 ## 内容
