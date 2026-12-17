@@ -1007,12 +1007,12 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     portOptions.unshift({ port: device, description: null })
   }
 
-  // ---- 面板承载的挂载（票 config-popup/02）：连接段与接收/发送设置三段不再
-  //  有页面里的左栏承载，改挂菜单栏「页面设置」面板的内容槽——状态与接线
-  //  （表单、扫描、设置快照、connect）全在本组件里不动，控件只换位置。三种
-  //  挂载环境：面板开着且本页是当前页 → portal 进槽（槽位 DOM 由外壳传进）；
-  //  没给槽位（panelSlots 缺省）→ 位内直渲染——renderToString 的单测环境，
-  //  React 19 的服务端渲染不支持 portal（报错原话就是「Render them
+  // ---- 面板承载的挂载（票 config-popup/02；票 03 起接收设置段撤出，剩连接
+  //  段与发送设置两段）不再有页面里的左栏承载，改挂菜单栏「页面设置」面板的
+  //  内容槽——状态与接线（表单、扫描、设置快照、connect）全在本组件里不动，
+  //  控件只换位置。三种挂载环境：面板开着且本页是当前页 → portal 进槽（槽位
+  //  DOM 由外壳传进）；没给槽位（panelSlots 缺省）→ 位内直渲染——renderToString
+  //  的单测环境，React 19 的服务端渲染不支持 portal（报错原话就是「Render them
   //  conditionally」），测试因此看得见同一段 JSX；本页不是当前页（null）→
   //  不渲染，两页的段落不叠进面板的同一个槽。 ----
   const mountInPanel = (which: keyof PanelSlots, section: ReactNode): ReactNode => {
