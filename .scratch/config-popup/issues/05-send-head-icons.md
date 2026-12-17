@@ -1,7 +1,7 @@
 # 票 05：数据发送卡头行图标化
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 02
 
 ## 内容
@@ -44,3 +44,12 @@ Blocked by: 02
   - 死皮清理：`.config-opt-slot` 组间细线与 :empty、`sr-opt-group`/`sr-opt-grid` 两列网格皮、全局 opt-wrap-interval 宽度钉随两票的撤承载一起退役（`.config-conn:empty` 保留）。
   - 测试汇合：SendReceivePage.test 的「计数不在页面输出」按票 03 本意收窄到数据日志卡头（发送卡头的条数计数是票 05 的另一份，页面输出里合法在场）；面板承载 describe 合并为「面板承载收尾」（日志卡头四枚恒可用 + 网格皮退役）；themeCss 的面板段断言翻转成「两槽样式钩子退役」、票 05 describe 收窄为弹层表面/[hidden] 档/小片/图标组四条；sr.spec 顶行结构/各项记忆/循环发送等场景按两票语义重排（换行间隔走「⋯」弹层、周期回读在 hidden 闹钟弹层直读、状态栏计数在场断言收窄到 `.statusbar`）。
   - 合并后复验（本分支 = 票 03 + 票 05）：`npx tsc -b` 干净；eslint 干净；`npx vitest run` 30 文件 264 例全绿；全量 playwright **101 passed**（4.0m，workers=1 = 票 03 的 99 + 本票净增 2）；dist 内嵌校验 `index-CHlExIlv.css` 在二进制里计 2。
+
+### 合并落点
+
+- 合并提交：`7baffb0`（integration 分支 `config-popup`，`--no-ff` 合并 config-popup-ticket-05 c8ffc13，无冲突）。
+- 票分支顶端：`c8ffc13`（领先 6 提交：b552f41 认领 / 643eb46 实现·单测批 / 9478fe2 e2e 批 / 8d29e7e 实现记录 / fba3824 合并票 03 进本分支（面板收成连接段单槽、图标语言统一到票 03 的 `.icon-btn-lit`） / c8ffc13 合并落点）。票 05 分支已含合并时 integration 顶端 a4c8542，integration 未动，合并零冲突。
+- 合并后复验：树一致性校验 `git diff config-popup config-popup-ticket-05` 为空（内容级 fast-forward 等价）；按约定未重跑全量测试——tsc/eslint 干净、vitest 30 文件 264 例全绿、playwright **101 passed** 均照实现者记录（c8ffc13）。
+- 协调者裁决（对实现记录偏离 1/2 两条待裁决项）：
+  1. **裁决 1（接受）**：tx-encoding/tx-charset 下拉原样留在发送卡头——send_hex/tx_charset 唯一人类入口，票面未裁决收走即不动；若最终形态要收走（进弹层或砍掉），另开小票。
+  2. **裁决 2（接受）**：「条数计数」落为发送字节计数（`page.tx_count`）——现有通路唯一发送计数数据源，承接验收「定时启用后发送计数增长」；与状态栏「收 N · 发 M」并存是 spec 76 行本意。
