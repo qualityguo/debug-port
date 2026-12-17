@@ -1,7 +1,7 @@
 # 票 03：数据日志卡头行图标化 + 计数/清零迁状态栏
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 02
 
 ## 内容
@@ -36,3 +36,9 @@ Blocked by: 02
     5. **「⋯」按钮不随弹层开合点亮**：面板入口的先例是开合不加常亮态，本票不发明新态；锁定/日志模式/暂停三枚的常亮严格跟选项值。
     6. **App.tsx 的清零错误提示**：照外壳既有路（notices，danger 档），与页面侧 updateOptions 的错误路径同款式；成功不弹提示（归零本身可见）。
   - 人工观察项（待人工核对，照票面）：图标常亮态在深浅主题下的对比度（`.icon-btn-lit` = accent 字 + 14% accent 浅底，深色 accent #0e639c 下请重点看）；行窄时的折行表现（卡头 `flex-wrap: wrap` 仍在，图标组换行后 push-right 的表现）；状态栏计数字号/间距与药丸的协调（计数落 muted 标签 + 正文色数字，清零照状态栏按钮淡字档；间隔/周期框的 ms 后缀只在弹层可见文本里出现了一次，与发送段的 title 惯例不完全一致，请一并看）。
+
+### 合并落点
+
+- 合并提交：`b390705`（integration 分支 `config-popup`，`--no-ff` 合并 config-popup-ticket-03 020d045，无冲突）
+- 票分支顶端：`020d045`（领先 5 提交：60f7a01 认领 / cd06e76 实现 / c312b6b e2e 修正 / 94606f6 注释对齐 / 020d045 实现记录）
+- 合并后复验：树一致性校验 `git diff config-popup config-popup-ticket-03` 为空（内容级 fast-forward 等价）；按约定未重跑全量测试——tsc/eslint 干净、vitest 30 文件 254 例全绿、playwright **99 passed** 均照实现者记录（020d045）。
