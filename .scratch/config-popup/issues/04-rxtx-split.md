@@ -1,7 +1,7 @@
 # 票 04：收发分区显示（唯一新增选项）
 
 Type: task
-Status: claimed
+Status: resolved
 Blocked by: 03
 
 ## 内容
@@ -31,3 +31,10 @@ Blocked by: 03
     4. **分栏 DOM 条件渲染**（照票 03 弹层的既有惯例，非 hidden 常驻）：关 = DOM 与现状一致（不照搬预览 HTML 的 `.log-wrap` 包裹层——静态 mock 需要它做双形态，真组件用三元切换）；开 = SplitLog 进场。单栏混合的内容始终维护，两栏是它按方向滤出来的两份，开关即时生效。
     5. **右键菜单全选认点中的那一栏**：menu state 加 `el`（点出菜单的那块文本域）——分栏后菜单可开在任意一栏，原「selectAllReceive 固定选混合栏」在分栏态会选到隐藏元素；清空照整栏语义三份一起清，两态行为一致。
   - 人工观察项（待人工核对，照票面与 spec）：分栏在窄卡下的观感（分隔条拖矮、窗口压窄时两栏 `min-width: 0` 的收缩表现）；深浅主题下两栏小标题（muted）与虚线分隔（`--border` dashed）的层次（themeCss 只钉了变量，观感归人工，票面点名）；非日志模式 + 自动换行开着时的分栏观感（见偏离 2）；开关切换瞬间的滚动位置（切回单栏滚底、切分栏两栏各自滚底，是否顺眼）。
+
+### 合并落点
+
+- 合并提交：`e6cdf5a`（integration 分支 `config-popup`，`--no-ff` 合并 config-popup-ticket-04 974e3d5，无冲突）。
+- 票分支顶端：`974e3d5`（领先 8 提交：dc222b6 认领 / 6cb8d06 协议层 / dce39d4 纯逻辑 / ae6dca2 外壳 / 63f5358 修正 / a889948 合并票 05 进本分支 / 89b7721 合并适配 / 974e3d5 实现记录）。票 04 分支已含 7baffb0（票 05 合并提交），integration 仅多出票 05 关票提交 7842131（只动票 05 文件），票 04 未动该文件，合并零冲突。
+- 合并后复验：树一致性校验 `git diff config-popup config-popup-ticket-04` 唯一差异即 7842131 的票 05 关票注记（预期内），代码树一致；按约定未重跑全量测试——tsc/eslint 干净、vitest 31 文件 276 例全绿、cargo test --workspace 全绿、playwright **104 passed** 均照实现者记录（974e3d5）。
+- 要点：`rx_tx_split` 协议字段双向折算（serde default、缺省不出键，旧外壳请求原样解析）；外壳 SplitLog 并排「收」「发」两栏（小标题 + 计数与状态栏同源）；方向折算落行前缀文本层——核心 wire 零改动，按 `[RX]`/`[TX]` 前缀归栏。
