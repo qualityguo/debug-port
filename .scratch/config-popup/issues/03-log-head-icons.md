@@ -1,7 +1,7 @@
 # 票 03：数据日志卡头行图标化 + 计数/清零迁状态栏
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 02
 
 ## 内容
