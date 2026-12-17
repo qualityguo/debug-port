@@ -1,7 +1,7 @@
 # 票 04：收发分区显示（唯一新增选项）
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 03
 
 ## 内容
