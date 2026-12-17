@@ -1568,7 +1568,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
             <button
               type="button"
               className="icon-btn icon-more"
-              title="更多接收设置：自动换行、周期"
+              title="更多接收设置：自动换行、收发分区显示"
               aria-expanded={moreOpen}
               aria-haspopup="true"
               onClick={() => setMoreOpen((open) => !open)}
