@@ -1,3 +1,6 @@
+/* eslint-disable react-refresh/only-export-components -- mountInPanel 是面板
+   承载的三态折算（认的就是本文件的 PanelSlots，评审修复收口在此），随组件
+   同文件导出；快刷新不适用，同 qtPreview 的豁免先例。 */
 // 页面设置面板（票 config-popup/01 骨架，票 02 连接段进场，票 03/05 两设置
 // 槽先后撤出）：菜单栏「页面设置」入口弹出的非模态浮层。开合归外壳本地
 // state（默认关、不持久化——纯视图态，配置值仍全在核心，ADR 0002）；顶部
@@ -9,6 +12,8 @@
 // 图标；发送设置段的过渡承载随票 05 撤出：解析转义/自动回车/自动校验/文件/
 // 定时发送住数据发送卡头行）：槽位 DOM 经回调 ref 交给外壳，外壳把它作为
 // props 传给当前页。分段标题随内容走（页面那段自带分组标题），面板不重复画。
+import { createPortal } from 'react-dom'
+import type { ReactNode } from 'react'
 import type { PageInfo } from '../generated/PageInfo'
 
 /** 面板内容槽的绑定（票 02）：槽位 DOM 生成/消失时通知外壳（回调 ref），
@@ -19,6 +24,27 @@ export type SlotBinder = (el: HTMLDivElement | null) => void
  *  portal 进槽。面板关着或本页不是当前页时槽位是 null，页面不往面板挂东西。 */
 export interface PanelSlots {
   conn: HTMLDivElement | null
+}
+
+/** 面板承载的三态折算（票 config-popup/02；评审修复收口：终端页与收发页各抄
+ *  一份的三态折算收到这里——按 Feature Envy，它折算的就是 PanelSlots）：
+ *  panelSlots 缺省 = 没给槽位（renderToString 的单测环境，React 19 的服务端
+ *  渲染不支持 portal，报错原话就是「Render them conditionally」），段落位内
+ *  直渲染，测试看得见同一段 JSX；null = 本页不是当前页（面板挂的是别页的
+ *  段落），不渲染，两页的段落不叠进面板的同一个槽；对象 = 段落 portal 进
+ *  面板的 conn 槽（槽位 DOM 由外壳经回调 ref 收进来再传给当前页）。 */
+export function mountInPanel(
+  panelSlots: PanelSlots | null | undefined,
+  section: ReactNode,
+): ReactNode {
+  if (panelSlots === undefined) {
+    return section
+  }
+  if (panelSlots === null) {
+    return null
+  }
+  const slot = panelSlots.conn
+  return slot !== null && createPortal(section, slot)
 }
 
 export function ConfigPanel({
