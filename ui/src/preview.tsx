@@ -12,11 +12,10 @@ import './App.css'
 
 type PageKind = 'terminal' | 'send_receive'
 
-// 菜单栏与页面设置面板的样例（config-popup/01 骨架 + 票 02 连接段，dev-only）：
-// 面板常开摆出来看观感（position: static 照 exemptions-popover 样例的惯例）。
-// 连接段与收发页的发送设置段（过渡承载）照票 02/03 的承载——面板只画槽，
-// 内容由页面的段落 portal 进来；这里用静态样例段直接放进槽里（看观感，不
-// 接线）。票 03 起接收设置不再有槽（打散进数据日志卡头，见下面卡头样例）。
+// 菜单栏与新建页面面板的样例（config-popup/01 骨架 + 票 panel-create-draft/01
+// 草稿流，dev-only）：面板常开摆出来看观感（position: static 照 exemptions-popover
+// 样例的惯例）。面板只管新建（职责分离）：上面两枚种类 TAB，下面是新建终端页
+// 的草稿样例（静态，不接线）。
 const Menubar = () => (
   <div className="menubar">
     <div className="config-anchor">
@@ -28,43 +27,35 @@ const Menubar = () => (
         <div className="config-create">
           <div className="panel-title">新建页面</div>
           <div className="create-grid">
-            <button className="btn-secondary">＋ 收发页</button>
-            <button className="btn-secondary">＋ 终端页</button>
+            <button className="btn-secondary" aria-pressed={false}>收发页</button>
+            <button className="btn-secondary" aria-pressed>终端页</button>
           </div>
         </div>
         <div className="panel-sep" />
-        <div className="config-conn" data-panel-slot="conn">
-          <section className="sr-conn" aria-label="连接区">
-            <div className="sr-group-title">连接</div>
-            <label className="term-row">
-              <span>类型</span>
-              <select className="conn-type" defaultValue="serial">
-                <option value="serial">串口</option>
-                <option value="tcp-client">TCP Client</option>
-              </select>
-            </label>
-            <div className="conn-form" data-conn-form="serial">
-              <label className="term-row">
-                <span>设备</span>
-                <select className="conn-device" defaultValue="/dev/ttyUSB0">
-                  <option>/dev/ttyUSB0</option>
-                </select>
-              </label>
-              <label className="term-row">
-                <span>波特率</span>
-                <select className="serial-baud" defaultValue="115200">
-                  <option>115200</option>
-                </select>
-              </label>
-            </div>
-            <div className="sr-conn-footer">
-              <span className="conn-state state-pill state-pill-connecting">连接中</span>
-              <button className="conn-toggle btn-primary">打开连接</button>
-            </div>
-          </section>
+        <div className="config-draft">
+          <div className="config-draft-head">
+            <div className="panel-title">新建终端页</div>
+            <button className="btn-ghost config-draft-back">返回</button>
+          </div>
+          <label className="term-row">
+            <span>连接</span>
+            <select className="term-mode" defaultValue="ssh">
+              <option value="serial">串口</option>
+              <option value="ssh">SSH</option>
+            </select>
+          </label>
+          <label className="term-row">
+            <span>主机</span>
+            <input name="ssh-host" defaultValue="127.0.0.1" />
+          </label>
+          <label className="term-row">
+            <span>端口</span>
+            <input name="ssh-port" defaultValue="22" />
+          </label>
+          <div className="config-draft-foot">
+            <button className="draft-confirm btn-primary">新建并连接</button>
+          </div>
         </div>
-        {/* 两设置槽已先后撤出（票 03 → 数据日志卡头图标/⋯弹层，票 05 → 数据
-            发送卡头行），面板只剩连接段。 */}
       </div>
     </div>
   </div>
@@ -106,7 +97,8 @@ const Tabbar = ({
 )
 
 const TerminalPage = () => (
-  // 票 config-popup/02：连接段迁面板（见 Menubar 样例），页面正文只剩终端区。
+  // 连接段原迁面板承载（票 config-popup/02）；票 panel-create-draft/01 起面板
+  // 只管新建，页面正文只剩终端区（连接段等连接管理入口落座，见 Menubar 注）。
   <div className="term-page">
     <div className="term-main">
       <div className="ai-intent">
@@ -139,8 +131,7 @@ const TerminalPage = () => (
 )
 
 const SendReceivePage = () => (
-  // 票 config-popup/02：连接段与两设置组迁面板（见 Menubar 样例），页面正文
-  // 只剩右双卡片，占满整行。
+  // 连接段与两设置组同上：正文只剩右双卡片，占满整行。
   <div className="send-receive">
     <div className="sr-panes">
       <div className="ai-intent">

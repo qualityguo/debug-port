@@ -1,10 +1,11 @@
 // 票 config-popup/01 的场景。菜单栏与「页面设置」面板的骨架行为（spec
 // Testing Decisions：新行为汇总一个场景文件；既有 e2e 只更新位置类断言）：
-// 菜单栏在最顶、入口开关面板、Esc/外点收起、面板内点击不误关、面板开着切
-// 页签内容跟随、建页出页签并选中、页签行无「+」、状态点跟随当前页连接三态。
-// 票 02 追加：连接段进面板的真实表单场景——面板里串口连接收发页收到帧日志/
-// 终端回显、连接后面板折叠摘要、页签变「类型 · 目标」、「修改（先断开）」换
-// 目标页签跟着变、两页面正文无左栏。
+// 菜单栏在最顶、入口开关面板、Esc/外点收起、面板内点击不误关、建页出页签并
+// 选中、页签行无「+」、状态点跟随当前页连接三态。
+// 票 panel-create-draft/01 职责分离（评审纠正）：面板只管新建——点种类 TAB 进
+// 草稿、确认「新建并连接」出页签；已存在页面的连接段不再进面板（断开/改配置
+// 归后续的连接管理菜单按钮，票 02），点页签面板不跟着换（story 13 的「内容
+// 跟着切」按新模型读：面板不关、内容不跟）。
 // 票 03 追加：数据日志卡头图标化——暂停两态（⏸/▶）、锁定/日志模式常亮开关、
 // 「⋯」弹层（自动换行 + 周期，开收照面板机制）、收发计数/清零迁状态栏（终端
 // 页整组隐藏）。
@@ -14,12 +15,11 @@
 // 票 06 追加（收口票）：盘点 spec 43 条 user story 的覆盖后补真缺口——面板开着
 // 数据照常到（story 43 非模态的硬要求：收发页走键盘发送、终端页吃假调试机的报时流
 // 两条）、刷新后面板默认关（story 15 的「不持久化」半边）。UDP / TCP Server 的
-// 面板连接路径已在 sr.spec（连接区四类型、TCP Server 端到端），不重建。
+// 连接建立路径随职责分离归草稿（sr.spec 的四类型场景改走草稿），不在此重建。
 
 import { expect, type Page } from '@playwright/test'
-import net from 'node:net'
 import { test } from './harness'
-import { connectSerial, openPanel } from './harness'
+import { connectSerial, openPanel, waitPageState } from './harness'
 
 /** 等弹出微过渡播完再量几何（ui-polish2/04 的 100ms menu-in，tab-shell 先例）。 */
 const settleAnimations = (page: Page) =>
@@ -114,28 +114,31 @@ test.describe('入口开面板，Esc/外点收起，面板内不误关', () => {
   })
 })
 
-test.describe('面板开着时切页签，内容跟着切', () => {
-  test('面板开着切页签：面板不关，连接段跟着换到新页面的表单（story 13）', async ({ shell }) => {
+test.describe('面板只管新建：开着切页签，面板不关、内容不跟（story 13 按职责分离读）', () => {
+  test('面板开着切页签：面板不关，草稿原地不动、不冒出那页的连接段', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
     await openPanel(page)
     const panel = page.locator('.config-panel')
     await expect(panel).toBeVisible()
-    // 当前页是收发页（未连接，配置态）：面板里是收发页的类型下拉四格表单。
-    await expect(panel.locator('.conn-type')).toBeVisible()
+    // 面板打开默认就是展开的收发页草稿（票 device-pop-cap/01）：当前收发页
+    // （未连接）的连接表单不在面板里——已存在页面的连接归连接管理入口（票 02）。
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.locator('.conn-state')).toHaveCount(0)
 
-    // 切到终端页：外点收起豁免页签行——面板开着，内容跟着换（不用反复开关）：
-    // 收发页的类型下拉退场，终端页的串口/SSH 模式下拉进场。
+    // 切到终端页：外点收起豁免页签行——面板开着不关，内容也不跟页签换
+    // （草稿不跟页签走，panel-create-draft/01）：还是收发页草稿，没有终端页
+    // 的连接段。
     await page.locator('.tabbar .tab', { hasText: '终端' }).click()
     await expect(panel).toBeVisible()
-    await expect(panel.locator('.term-mode')).toBeVisible()
-    await expect(panel.locator('.conn-type')).toHaveCount(0)
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.locator('.term-mode')).toHaveCount(0)
   })
 })
 
 test.describe('面板建页出页签并选中；页签行无「+」', () => {
-  test('＋收发页出新页签并自动选中，序号接着核心命名走；建完面板收起', async ({ shell }) => {
+  test('点「收发页」进草稿不建页；草稿参数确认「新建并连接」出新页签并自动选中，序号接着核心命名走；建完面板收起', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -143,16 +146,48 @@ test.describe('面板建页出页签并选中；页签行无「+」', () => {
     await expect(page.locator('.tabbar .tab-add')).toHaveCount(0)
     await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
 
-    // ＋ 收发页：新页签「收发 2」出现并自动选中。
+    // 开面板默认就是展开的收发页草稿（票 device-pop-cap/01）；页签还是两条。
     await openPanel(page)
-    await page.locator('.config-panel').getByRole('button', { name: '＋ 收发页' }).click()
-    const created = page.locator('.tabbar .tab', { hasText: '收发 2' })
+    const panel = page.locator('.config-panel')
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+
+    // 上面的 TAB 原地不动（选中的按压态亮出），下面的连接栏就是新建收发页
+    // 的草稿表单（类型下拉四格在场——与页面连接段同源的皮，panel-create-draft/01）。
+    await expect(page.locator('.tabbar .tab')).toHaveCount(2)
+    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByRole('button', { name: '终端页' })).toHaveAttribute('aria-pressed', 'false')
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.locator('.conn-type')).toBeVisible()
+
+    // 换种类走 TAB、丢弃走 Esc/点外收面板（返回按钮撤了——票 device-pop-cap/01）：
+    // 切到终端页再切回，草稿跟着换、面板不关。
+    await panel.getByRole('button', { name: '终端页' }).click()
+    await expect(panel.locator('[data-draft-kind="terminal"]')).toBeVisible()
+    await panel.getByRole('button', { name: '收发页' }).click()
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+
+    // TCP Server 本机监听：绑定即建立，不依赖任何调试机——草稿确认路径里
+    // 机器无关的可靠连接。填端口、点「新建并连接」。
+    await panel.locator('.conn-type').selectOption('tcp-server')
+    await panel.locator('[name="draft-tcp-listen-port"]').fill('25600')
+    await panel.getByRole('button', { name: '新建并连接' }).click()
+
+    // 新页签自动选中；建完即用：面板随手收起（预览基准 v3）。草稿确认是
+    // 「建页并连接」一拍——绑定立刻建立，页签文本随即换成摘要
+    // （config-popup/02），「收发 2」这个名字在页签上只留一瞬间，按摘要
+    // 落定断言；新建接在后面的次序照旧。
+    const titles = page.locator('.tabbar .tab .tab-title')
+    const created = page.locator('.tabbar .tab', { hasText: 'TCP Server · ' })
     await expect(created).toBeVisible()
     await expect(created).toHaveClass(/tab-current/)
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端', '收发 2'])
-
-    // 建完即用：面板随手收起（预览基准 v3 的行为）。
     await expect(page.locator('.config-panel')).toHaveCount(0)
+    await expect(titles).toHaveCount(3)
+    await expect(titles.nth(0)).toHaveText('收发')
+    await expect(titles.nth(1)).toHaveText('终端')
+    await expect(titles.nth(2)).toContainText('TCP Server · ')
+
+    // 连接照草稿参数建立：绑定成功落到已打开（开连接是异步的）。
+    await waitPageState(page, 'gui:2', 'open')
   })
 })
 
@@ -171,10 +206,18 @@ test.describe('入口状态点跟随当前页的连接三态', () => {
     await expect.poll(dotColor).toBe('rgb(26, 127, 55)')
     const openColor = await dotColor()
 
-    // 面板建一条新终端页（不连）：自动选中后状态点跟着当前页翻灰。
+    // 面板建一条新终端页（草稿确认必带一次连接尝试，panel-create-draft/01）：
+    // SSH 指到一个必然拒连的端口——建出的页面留在未连接态，自动选中后
+    // 状态点跟着当前页翻灰。
     await openPanel(page)
-    await page.locator('.config-panel').getByRole('button', { name: '＋ 终端页' }).click()
+    const panel = page.locator('.config-panel')
+    await panel.getByRole('button', { name: '终端页' }).click()
+    await panel.locator('.term-mode').selectOption('ssh')
+    await panel.locator('[name="ssh-host"]').fill('127.0.0.1')
+    await panel.locator('[name="ssh-port"]').fill('1')
+    await panel.getByRole('button', { name: '新建并连接' }).click()
     await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toHaveClass(/tab-current/)
+    await waitPageState(page, 'gui:1', 'closed')
     await expect(dot).toHaveClass(/entry-dot-closed/)
     // 浅色基准的主题值：--text-faint #8b939e；两态颜色确实不同。
     await expect.poll(dotColor).toBe('rgb(139, 147, 158)')
@@ -182,10 +225,10 @@ test.describe('入口状态点跟随当前页的连接三态', () => {
   })
 })
 
-test.describe('面板连接段：收发页串口连接（票 config-popup/02）', () => {
+test.describe('已存在页面的连接不进面板（职责分离），页签摘要照走（config-popup/02 的页签半边）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('面板里串口连接：帧日志进页、面板折叠成摘要、页签变「串口 · 目标」；两页正文无左栏、占满整行', async ({ shell }) => {
+  test('夹具连串口（面板只管新建，页面连接归连接管理入口/接口）：页签变「串口 · 目标」、帧日志进页；面板里没有这页的连接表单；两页正文无左栏、占满整行', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
@@ -202,20 +245,11 @@ test.describe('面板连接段：收发页串口连接（票 config-popup/02）'
     expect(panes, '收发正文量不到').not.toBeNull()
     expect(panes!.width).toBeGreaterThan(viewport!.width - 60)
 
-    // 面板里连串口：默认表单就是串口，选调试机、点「打开连接」。
-    await openPanel(page)
-    const panel = page.locator('#config-panel')
-    await panel.locator(`.conn-device option[value="${board.path}"]`).waitFor({ state: 'attached' })
-    await panel.locator('.conn-device').selectOption(board.path)
-    await panel.locator('.conn-toggle').click()
-    await expect(panel.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
+    // 连上（夹具走接口——面板只管新建，已存在页面的连接段不在面板里）。
+    await connectSerial(page, board.path)
 
-    // 面板折叠成摘要（类型 · 目标 + 「修改（先断开）」），表单收起。
-    await expect(panel.locator('.term-summary')).toContainText(`串口 · ${board.path}`)
-    await expect(panel.locator('.conn-toggle')).toHaveText('修改（先断开）')
-    await expect(panel.locator('.conn-type')).toHaveCount(0)
-
-    // 页签变摘要（等宽类挂上、title 给全文）；未连接的页签维持页名。
+    // 页签变摘要（等宽类挂上、title 给全文）；面板里没有这页的连接表单、
+    // 没有摘要——面板只管新建（panel-create-draft/01 职责分离）。
     const tab = page.locator('.tabbar .tab', { hasText: '串口 ·' })
     await expect(tab).toBeVisible()
     await expect(tab.locator('.tab-title')).toContainText(`串口 · ${board.path}`)
@@ -225,6 +259,14 @@ test.describe('面板连接段：收发页串口连接（票 config-popup/02）'
       .evaluate((el) => getComputedStyle(el).fontFamily)
     expect(mono).toContain('ui-monospace')
     await expect(tab.locator('.tab-title')).toHaveAttribute('title', `串口 · ${board.path}`)
+    await openPanel(page)
+    const panel = page.locator('#config-panel')
+    // 面板打开默认是展开的新建草稿（票 device-pop-cap/01）——这页的连接段
+    // （摘要/表单）不在面板里，面板里只有草稿自己的设备下拉。
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.locator('.term-summary')).toHaveCount(0)
+    await expect(panel.locator('.conn-toggle')).toHaveCount(0)
+    await page.keyboard.press('Escape')
 
     // 帧日志照常进页面（通路零改动）：发送的字经 PTY 回声调试机回来。
     await page.locator('.send-text').fill('panel-conn')
@@ -232,56 +274,6 @@ test.describe('面板连接段：收发页串口连接（票 config-popup/02）'
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[TX][GBK]panel-conn')
-  })
-})
-
-test.describe('面板连接段：「修改（先断开）」换目标（票 config-popup/02）', () => {
-  test.use({ startup: { kind: 'send-receive' } })
-
-  test('连接后面板折叠摘要、页签变摘要；「修改（先断开）」断开并展开表单，换目标重连页签跟着换', async ({ shell }) => {
-    const { page } = shell
-    await expect(page.locator('.status')).toHaveText('已连接')
-
-    // 两台本机回声服务当目标 A、B（真的挂着听：TCP Client 连得上才算开）。
-    const servers: net.Server[] = []
-    const listen = async (): Promise<string> => {
-      const server = net.createServer((socket) => socket.resume())
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-      servers.push(server)
-      return String((server.address() as net.AddressInfo).port)
-    }
-    const portA = await listen()
-    const portB = await listen()
-
-    await openPanel(page)
-    const panel = page.locator('#config-panel')
-    await panel.locator('.conn-type').selectOption('tcp-client')
-    await panel.locator('.conn-host').fill('127.0.0.1')
-    await panel.locator('.conn-port').fill(portA)
-    await panel.locator('.conn-toggle').click()
-    await expect(panel.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
-    // 连接后：面板折叠摘要、页签变摘要。
-    await expect(panel.locator('.term-summary')).toContainText(`TCP Client · 127.0.0.1:${portA}`)
-    const tab = page.locator('.tabbar .tab', { hasText: 'TCP Client ·' })
-    await expect(tab).toContainText(`TCP Client · 127.0.0.1:${portA}`)
-
-    // 「修改（先断开）」：断开并展开表单（页签回页名），换目标重连。
-    await panel.locator('.conn-toggle').click()
-    await expect(panel.locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
-    await expect(panel.locator('.term-summary')).toHaveCount(0)
-    await expect(panel.locator('.conn-type')).toBeVisible()
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发'])
-
-    await panel.locator('.conn-port').fill(portB)
-    await panel.locator('.conn-toggle').click()
-    await expect(panel.locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
-    // 换目标后页签摘要跟着换。
-    await expect(page.locator('.tabbar .tab', { hasText: 'TCP Client ·' })).toContainText(
-      `TCP Client · 127.0.0.1:${portB}`,
-    )
-    for (const server of servers) {
-      server.close()
-    }
   })
 })
 
@@ -483,46 +475,35 @@ test.describe('终端页计数隐藏（票 config-popup/03）', () => {
   })
 })
 
-test.describe('面板连接段：终端页断开重连（票 config-popup/02）', () => {
+test.describe('面板不承载终端页的连接段（职责分离）；键入回显照常（M0）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('终端页经面板断开重连：摘要/表单随三态折叠展开、页签摘要随连接走、键入回显照常', async ({ shell }) => {
-    const { page, ssh } = shell
+  test('SSH 启动页连着：面板里没有这页的连接段（摘要/表单都不在），键入回显照常；断开重连归连接管理入口（票 02）', async ({ shell }) => {
+    const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // SSH 启动页一上来就连（调试机是假件）：面板开着就是摘要态。
+    // SSH 启动页一上来就连（调试机是假件）：入口状态点是绿的。
     const dot = page.locator('.entry-dot')
     await expect(dot).toHaveClass(/entry-dot-open/, { timeout: 15_000 })
+
+    // 面板只管新建：这页的连接段（摘要/「修改（先断开）」）不在面板里——
+    // 断开/改配置归后续的连接管理菜单按钮（票 02）。面板打开默认是展开的
+    // 新建草稿（票 device-pop-cap/01）。
     await openPanel(page)
     const panel = page.locator('#config-panel')
-    await expect(panel.locator('.term-summary')).toContainText('SSH · ssh://root@')
-    await expect(panel.locator('.term-open')).toHaveText('修改（先断开）')
-    // 终端页没有收发设置段（那是收发页的过渡承载）：专属的槽不渲染。
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.locator('.term-summary')).toHaveCount(0)
+    await expect(panel.locator('.term-open')).toHaveCount(0)
     await expect(panel.locator('[data-panel-slot="receive"]')).toHaveCount(0)
     await expect(panel.locator('[data-panel-slot="send"]')).toHaveCount(0)
+    await page.keyboard.press('Escape')
 
-    // 键入回显照常（M0 路径零改动）：点终端把焦点拿回来（顺带把面板外点收起
-    // ——config-popup/01 的语义），敲一行拿到调试机的回声。假调试机的输出通道只接
-    // 第一条 SSH 会话（harness 注记），回声断言放在断开之前的这条会话里。
+    // 键入回显照常（M0 路径零改动）：点终端把焦点拿回来，敲一行拿到调试机
+    // 的回声。假调试机的输出通道只接第一条 SSH 会话（harness 注记）。
     await page.locator('.terminal-wrap').click()
     await page.keyboard.type('panel-typed')
     await page.keyboard.press('Enter')
     await expect.poll(async () => termRows(page), { timeout: 10_000 }).toContain('you typed it')
-
-    // 修改（先断开）：断开并展开表单（凭据记忆在场，密码不落盘要补）。
-    await openPanel(page)
-    await panel.locator('.term-open').click()
-    await expect(panel.locator('.term-state')).toHaveText('已关闭', { timeout: 10_000 })
-    await expect(panel.locator('.term-mode')).toBeEnabled()
-    // 未连接：页签回页名。
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['终端'])
-
-    await panel.locator('label.term-row', { hasText: '密码' }).locator('input').fill(ssh?.password ?? '')
-    await panel.locator('.term-open').click()
-    await expect(panel.locator('.term-state')).toHaveText('已打开', { timeout: 15_000 })
-    await expect(panel.locator('.term-summary')).toContainText('SSH · ssh://root@')
-    // 页签变摘要。
-    await expect(page.locator('.tabbar .tab', { hasText: 'SSH ·' })).toBeVisible()
   })
 })
 
@@ -651,11 +632,12 @@ test.describe('面板开着时数据照常到（spec story 43，非模态的硬�
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
 
-    // 重开面板（connectSerial 连完随手收起）：连接段是摘要态。
+    // 重开面板（夹具连接走接口，面板全程没开过）：面板打开默认是展开的新建
+    // 草稿（票 device-pop-cap/01）、开着不碍事——发送交互全程不碰面板。
     await openPanel(page)
     const panel = page.locator('#config-panel')
     await expect(panel).toBeVisible()
-    await expect(panel.locator('.term-summary')).toContainText(`串口 · ${board.path}`)
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
 
     // 全程不碰页面体的 pointerdown：fill/focus/Ctrl+Enter 都是键盘路径，
     // 外点收层只认 pointerdown——边看数据边改配置的直接动机（spec Further

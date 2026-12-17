@@ -24,7 +24,7 @@
 import net from 'node:net'
 import type { ChildProcess } from 'node:child_process'
 import { expect, type Page } from '@playwright/test'
-import { callMethod, connectSerial, createPage, openPanel, startFakeBoard, test, waitPageState, type Shell } from './harness'
+import { callMethod, connectSerial, createPage, startFakeBoard, test, waitPageState, type Shell } from './harness'
 
 /** 标题恰好是这几个字的标签（tab-shell 同款）：标签块里还有个 ×，整块文本不是纯标题。
  *  只对未连接的页成立——连接后的页签文本是「类型 · 目标」摘要（config-popup/02），
@@ -35,8 +35,9 @@ const tabOf = (page: Page, title: string) =>
 /** 位置认标签：连接中的页面（页签已变摘要）按次序取。 */
 const tabAt = (page: Page, index: number) => page.locator('.tabbar .tab').nth(index)
 
-/** 面板里的控件（config-popup/02）：连接段挂「页面设置」面板，跟当前页走。 */
-const panelOf = (page: Page) => page.locator('#config-panel')
+/** 页面的连接段已不进面板（panel-create-draft/01 职责分离：面板只管新建，
+ *  已存在页面的断开/改配置归票 02 的连接管理入口）——场景断言页签摘要与
+ *  接口清单，不再有面板控件可摸。 */
 
 /** 页签文本断言走 title 属性全文（App 挂的就是最终文本：连接=摘要、断开=页名），
  *  文本本体的限宽省略不影响比对。 */
@@ -131,15 +132,18 @@ async function typeLine(page: Page, text: string): Promise<void> {
 }
 
 /** 收发页连 TCP 回声服务、发一条、等回声落地（连串口走夹具的 connectSerial：
- *  PTY 回声调试机的从端，原生下拉选夹具路由补进扫描清单的调试机）。连接段
- *  在面板里（config-popup/02），只挂当前页的段落。 */
-async function connectTcpClient(page: Page, host: string, port: string): Promise<void> {
-  await openPanel(page)
-  await panelOf(page).locator('.conn-type').selectOption('tcp-client')
-  await panelOf(page).locator('.conn-host').fill(host)
-  await panelOf(page).locator('.conn-port').fill(port)
-  await panelOf(page).locator('.conn-toggle').click()
-  await expect(panelOf(page).locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
+ *  PTY 回声调试机的从端。TCP 的连接走本地接口——面板只管新建，
+ *  panel-create-draft/01 职责分离，已有页面的连接归夹具/票 02 的入口）。
+ *  pageRef 是这条页面的位置引用（gui:N，场景次序里已知）。 */
+async function connectTcpClient(page: Page, pageRef: string, host: string, port: string): Promise<void> {
+  await callMethod(page, 'connect', {
+    page: pageRef,
+    conn_type: 'tcp-client',
+    open: true,
+    host,
+    port: Number(port),
+  })
+  await waitPageState(page, pageRef, 'open')
 }
 async function sendSr(page: Page, text: string): Promise<void> {
   await vis(page, '.send-text').fill(text)
@@ -260,14 +264,12 @@ test.describe('拖拽换位后内容归属：两个收发页', () => {
     try {
       await expect(page.locator('.status')).toHaveText('已连接')
 
-      // 加开收发 2（新建后它被选中），再点回收发连 PTY 回声调试机。
-      // 连接摘要归面板（config-popup/02）：connectSerial 开着面板，状态看面板。
+      // 加开收发 2（接口建页，不连的页；票 panel-create-draft/01），再点回收发连
+      // PTY 回声调试机（夹具走接口——面板只管新建，panel-create-draft/01）。
       await createPage(page, '收发页')
       await expect(tabOf(page, '收发 2')).toBeVisible()
       await tabOf(page, '收发').click()
       await connectSerial(page, board.path)
-      await openPanel(page)
-      await expect(panelOf(page).locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
 
       // 收发打标记 A：TX 与回声 RX 都落在自己的日志里。
       await sendSr(page, 'sr-mark-A')
@@ -280,7 +282,7 @@ test.describe('拖拽换位后内容归属：两个收发页', () => {
 
       // 收发 2 连本机 TCP 回声服务，打标记 B。
       await tabOf(page, '收发 2').click()
-      await connectTcpClient(page, '127.0.0.1', echo.port)
+      await connectTcpClient(page, 'gui:1', '127.0.0.1', echo.port)
       await sendSr(page, 'sr-mark-B')
       await expect
         .poll(async () => srText(page), { timeout: 15_000 })
@@ -339,12 +341,12 @@ test.describe('拖拽换位后内容归属：混合排布', () => {
     try {
       await expect(page.locator('.status')).toHaveText('已连接')
 
-      // ssh 启动页只有「终端」一条：加开收发页（新建后它被选中），
-      // 连本机 TCP 回声服务，打标记 B。
+      // ssh 启动页只有「终端」一条：接口加开收发页（不连的页，票
+      // panel-create-draft/01），连本机 TCP 回声服务，打标记 B。
       await createPage(page, '收发页')
       await expect(tabOf(page, '收发')).toBeVisible()
       await tabOf(page, '收发').click()
-      await connectTcpClient(page, '127.0.0.1', echo.port)
+      await connectTcpClient(page, 'gui:1', '127.0.0.1', echo.port)
       await sendSr(page, 'mix-sr-B')
       await expect
         .poll(async () => srText(page), { timeout: 15_000 })
@@ -446,15 +448,12 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 加开终端页（一直不连，断开态）；收发页连 PTY 回声调试机并打一个标记。
+    // 加开终端页（一直不连，断开态）；收发页连 PTY 回声调试机并打一个标记
+    // （夹具走接口——面板只管新建，panel-create-draft/01）。
     await createPage(page, '终端页')
     await expect(tabOf(page, '终端')).toBeVisible()
     await tabOf(page, '收发').click()
     await connectSerial(page, board.path)
-    // 连接摘要归面板（config-popup/02）：状态看面板的药丸（connectSerial
-    // 连上后把面板收起了——建完即用同款——先重开）。
-    await openPanel(page)
-    await expect(panelOf(page).locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
     await sendSr(page, 'dc-mark')
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
 
@@ -462,30 +461,38 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     await tabAt(page, 0).dragTo(tabAt(page, 1))
     await expectTabTexts(page, ['终端', `串口 · ${board.path}`])
 
-    // 连接状态跟对页面：终端标签下是已关闭（连接段在面板里，跟当前页走），
-    // 收发标签下是已打开且标记还在。
+    // 连接状态跟对页面：终端标签下是已关闭（页签维持页名），收发标签下是
+    // 已打开（页签是摘要）且标记还在。
     await tabOf(page, '终端').click()
-    await openPanel(page)
-    await expect(panelOf(page).locator('.term-state')).toHaveText('已关闭')
+    await expect(tabOf(page, '终端')).toBeVisible()
     await tabAt(page, 1).click()
-    await expect(panelOf(page).locator('.conn-state')).toContainText('已打开', { timeout: 10_000 })
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
 
-    // 拔出调试机：收发页的连接断开（带原因，面板里可见）。断开状态下再换位。
+    // 拔出调试机：收发页的连接断开（带原因——接口清单里看得见）。接口的
+    // 页面 id 按位编（page_ref(index)），刚换过位别按 gui:0 认页面——按
+    // 「清单里出现带 reason 的页」认（场景里只有拔出的串口页会有）。断开
+    // 状态下再换位。
     board.unplug()
-    await expect(panelOf(page).locator('.conn-state')).toContainText('已关闭', { timeout: 15_000 })
-    await expect(panelOf(page).locator('.conn-reason')).not.toBeEmpty()
+    await expectTabTexts(page, ['终端', '收发'])
+    await expect
+      .poll(
+        async () =>
+          (await callMethod<{ pages: { reason: string | null }[] }>(page, 'pages', {})).result?.pages.some(
+            (p) => p.reason !== null,
+          ),
+        { timeout: 15_000 },
+      )
+      .toBe(true)
     await tabOf(page, '终端').dragTo(tabOf(page, '收发'))
     await expect(tabTitles(page)).toHaveText(['收发', '终端'])
 
-    // 状态仍跟对页面：收发标签下是断开（原因还在、标记的画面也还在），
+    // 状态仍跟对页面：收发标签下是断开（页签是页名、标记的画面也还在），
     // 终端标签下还是它自己的已关闭。
     await tabOf(page, '收发').click()
-    await expect(panelOf(page).locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
-    await expect(panelOf(page).locator('.conn-reason')).not.toBeEmpty()
+    await expect(tabOf(page, '收发')).toBeVisible()
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
     await tabOf(page, '终端').click()
-    await expect(panelOf(page).locator('.term-state')).toHaveText('已关闭')
+    await expect(tabOf(page, '终端')).toBeVisible()
   })
 })
 

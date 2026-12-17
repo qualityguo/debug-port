@@ -208,13 +208,15 @@ describe('左栏退役与面板段（票 config-popup/02）', () => {
     expect(readSrc('App.css')).not.toContain('.term-side')
   })
 
-  it('面板只剩连接段：两设置槽的样式钩子随过渡承载退役（接收随票 03、发送随票 05），连接段槽空着仍不占位', () => {
-    // 面板高度随连接段内容走；两设置段的组间细线与空槽藏匿规则跟着槽一起退役。
+  it('面板只剩草稿：两设置槽的样式钩子随过渡承载退役（接收随票 03、发送随票 05）；连接段槽随职责分离一起退役（票 panel-create-draft/01：面板只管新建，页面连接段等连接管理入口——票 02——另立宿主再落样式），草稿的样式在场；中性提示随返回按钮退役（票 device-pop-cap/01，打开默认展开草稿）', () => {
+    // 面板高度随内容走；槽位（portal 挂载点）的组间细线与空槽藏匿规则跟着退役。
     expect(readSrc('App.css')).not.toContain('config-opt-slot')
     expect(readSrc('App.css')).not.toContain('data-panel-slot="send"')
-    expect(readSrc('App.css')).toMatch(
-      /\.config-panel > \.config-conn:empty\s*\{[^}]*display\s*:\s*none/,
-    )
+    expect(readSrc('App.css')).not.toMatch(/\.config-conn\s*\{/)
+    expect(readSrc('App.css')).not.toMatch(/\.config-conn:empty/)
+    expect(readSrc('App.css')).not.toContain('.config-conn-empty')
+    expect(readSrc('App.css')).not.toContain('.config-draft-back')
+    expect(readSrc('App.css')).toContain('.config-draft')
   })
 })
 

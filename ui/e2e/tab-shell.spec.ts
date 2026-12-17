@@ -12,33 +12,80 @@ import { callMethod, createPage, startServe, test, waitPageState } from './harne
 const tabOf = (page: Page, title: string) =>
   page.locator(`.tab:has(.tab-title:text-is("${title}"))`)
 
-test.describe('面板建页，页签按核心命名出现（config-popup/01：加号种类菜单退役）', () => {
-  test('「页面设置」面板建页，点选后页签按核心命名出现、新页签自动选中', async ({ shell }) => {
-    const { page } = shell
+test.describe('面板建页：选种类进草稿，参数确认才建页（panel-create-draft/01）', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  test('面板只管新建：打开默认展开收发页草稿（票 device-pop-cap/01），两枚种类 TAB 一换、下面的连接栏跟着刷新；点页签面板不跟；确认「新建并连接」建页并按参数连上', async ({ shell }) => {
+    const { page, ssh } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 面板新建区两项：＋ 收发页、＋ 终端页；指令页不在迁移范围。
+    // ssh 启动页只有「终端」一条；面板新建区两枚按钮去加号——读作页面
+    // 设置入口（"就是收发页，而不是加号加一个收发页"）。
     await page.locator('.menubar-entry').click()
     const panel = page.locator('.config-panel')
     await expect(panel).toBeVisible()
-    await expect(panel.getByRole('button', { name: '＋ 收发页' })).toBeVisible()
-    await expect(panel.getByRole('button', { name: '＋ 终端页' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: '收发页' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: '终端页' })).toBeVisible()
+    await expect(page.locator('.tabbar .tab')).toHaveCount(1)
 
-    // 点选就新建：首次默认两页占了「收发」「终端」，新终端页叫终端 2，自动选中。
-    await panel.getByRole('button', { name: '＋ 终端页' }).click()
-    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toHaveClass(/tab-current/)
+    // 打开默认就是展开的收发页草稿（票 device-pop-cap/01：返回按钮与中性
+    // 提示撤场；面板只管新建，不冒当前页的连接段——职责分离，草稿不跟页签走）。
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.locator('.term-summary')).toHaveCount(0)
+    await expect(panel.locator('.conn-type')).toBeVisible()
 
-    // 同种类再开一条：叫收发 2（票 18 的冒烟场景借接口开过收发页，那是没有
-    // 面板建页时的办法；这里走的是面板本身）。
-    await createPage(page, '收发页')
-    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toHaveClass(/tab-current/)
-    // 标签的次序就是页面的次序：新建的接在后面。
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText([
-      '收发',
-      '终端',
-      '终端 2',
-      '收发 2',
-    ])
+    // 点「终端页」不建页：页签还是一条，两枚 TAB 原地不动（选中的按压态
+    // 亮出、另一枚不亮），下面的连接栏换成新建终端页的草稿。串口默认
+    // 没选设备：确认按钮置灰。
+    await panel.getByRole('button', { name: '终端页' }).click()
+    await expect(page.locator('.tabbar .tab')).toHaveCount(1)
+    await expect(panel.locator('[data-draft-kind="terminal"]')).toBeVisible()
+    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'false')
+    await expect(panel.getByRole('button', { name: '终端页' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.locator('.term-mode')).toBeVisible()
+    await expect(panel.getByRole('button', { name: '新建并连接' })).toBeDisabled()
+
+    // 换一枚（双页 TAB）：连接栏跟着刷新——草稿换成新建收发页的（类型下拉
+    // 四格在场），按压态跟着换，上面原地不动。
+    await panel.getByRole('button', { name: '收发页' }).click()
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.locator('.conn-type')).toBeVisible()
+    await expect(panel.locator('[data-draft-kind="terminal"]')).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByRole('button', { name: '终端页' })).toHaveAttribute('aria-pressed', 'false')
+
+    // 点页签，面板不跟（职责分离）：草稿原地留着，页签选中照常换（ssh 启动
+    // 页只有一条终端——借接口加一条不连的收发页来点）。
+    await callMethod(page, 'new_page', { plugin: 'send_receive' })
+    await expect(page.locator('.tabbar .tab', { hasText: '收发' })).toBeVisible()
+    await page.locator('.tabbar .tab', { hasText: '收发' }).click()
+    await expect(page.locator('.tabbar .tab', { hasText: '收发' })).toHaveClass(/tab-current/)
+    await expect(panel).toBeVisible()
+    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'true')
+
+    // 草稿确认：SSH 到假调试机——填凭据点「新建并连接」，新页签「终端 2」
+    // 出现并自动选中，面板随手收起（建完即用），连接照草稿参数建立。
+    await panel.getByRole('button', { name: '终端页' }).click()
+    await panel.locator('.term-mode').selectOption('ssh')
+    const [host = '', port = ''] = ssh!.target.split(':')
+    await panel.locator('[name="ssh-host"]').fill(host)
+    await panel.locator('[name="ssh-port"]').fill(port)
+    await panel.locator('[name="ssh-user"]').fill('root')
+    await panel.locator('[name="ssh-password"]').fill(ssh!.password)
+    await panel.getByRole('button', { name: '新建并连接' }).click()
+    const created = page.locator('.tabbar .tab', { hasText: '终端 2' })
+    await expect(created).toBeVisible()
+    await expect(created).toHaveClass(/tab-current/)
+    await expect(page.locator('.config-panel')).toHaveCount(0)
+
+    // 连接照参数建立（开连接是异步的）；连上后页签文本直接换成「类型 · 目标」
+    // 摘要（config-popup/02），不再是「终端 2」。不认 id——场景里借接口加过
+    // 一条页签，新页的 gui:N 顺着核心的清单走。
+    await expect(page.locator('.tabbar .tab.tab-current .tab-title')).toContainText('SSH ·', {
+      timeout: 15_000,
+    })
   })
 })
 
@@ -189,11 +236,12 @@ test.describe('状态栏临时提示', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 新建一条收发页（默认两页占了收发，新的是收发 2）：提示报出来。
-    await createPage(page, '收发页')
+    // 关一条没连的标签：提示报出来（操作有反馈；建页的「已新建」提示随
+    // 草稿流归 config-popup 的确认场景，这里只钉提示槽的机制）。
+    await tabOf(page, '终端').locator('.tab-close').click()
     const notice = page.locator('.notice')
     await expect(notice).toBeVisible()
-    await expect(notice).toContainText('收发 2')
+    await expect(notice).toContainText('已关闭')
 
     // 到点自己消失（提示槽默认 3000 毫秒），不挡视线。
     await expect(notice).toBeHidden({ timeout: 6000 })
@@ -240,6 +288,11 @@ test.describe('同一种页面种类可以开多个，每个标签一套独立�
     // 启动页，一上来就连：页签文本是「SSH · …」摘要，config-popup/02。）
     await page.locator('.tabbar .tab', { hasText: 'SSH ·' }).click()
     await waitText('slot0-报时', firstScreen, '报时')
+    // 点进终端画面再键入：点页签聚焦的是页签块（panel-create-draft/01 起夹具
+    // 建页不换选中——旧流程「建页自动选中」顺带替这条场景触发了终端重聚焦，
+    // 那是夹具的白捡，不是外壳的承诺；照人的动作点进画面，焦点才回终端）。
+    // .terminal 是页面自己的宿主类，xterm 渲染层同名——按 xterm 根元素点。
+    await page.locator('.page-slot').nth(0).locator('.terminal.xterm').click()
     await page.keyboard.type('hi')
     await page.keyboard.press('Enter')
     await waitText('slot0-回显', firstScreen, 'you typed it')

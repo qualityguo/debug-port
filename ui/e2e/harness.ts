@@ -275,12 +275,12 @@ export async function waitPageState(page: Page, pageRef: string, want: string): 
     .toBe(want)
 }
 
-/** 经菜单栏「页面设置」面板新建页面（config-popup/01 起：页签行的加号与种类
- *  菜单退役，面板顶部的新建区是唯一建页路径）。点「＋ 收发页」/「＋ 终端页」
- *  后面板随手收起，新页签由 pages_changed 事件带着出现并自动选中。 */
+/** 新建一条不连的页面（票 panel-create-draft/01 起）：面板建页改草稿流——
+ *  确认「新建并连接」必带一次连接尝试，夹具要的「不连的页」改走本地接口
+ *  （票 18 借接口开页的先例）。新页签随 pages_changed 事件出现在界面上；
+ *  面板的草稿流本身归 tab-shell/config-popup 的专属场景钉，这里不碰面板。 */
 export async function createPage(page: Page, kind: '收发页' | '终端页'): Promise<void> {
-  await page.locator('.menubar-entry').click()
-  await page.locator('.config-panel').getByRole('button', { name: `＋ ${kind}` }).click()
+  await callMethod(page, 'new_page', { plugin: kind === '收发页' ? 'send_receive' : 'terminal' })
 }
 
 /** 经菜单栏入口开「页面设置」面板；已开着就不再点——入口是开关，再点会收起
@@ -291,26 +291,15 @@ export async function openPanel(page: Page): Promise<void> {
   }
 }
 
-/** 收发页连串口：经「页面设置」面板的原生设备下拉选调试机、点「打开连接」，
- *  等到状态药丸报「已打开」（开连接是异步的），随后把面板收起——建完即用的
- *  同款精神（config-popup/01 的 addPage 先例）：面板开着会盖住页面右上角的
- *  内容（过渡态里收发设置段还在面板上，票 03/05 才打散），连接后要看的是
- *  数据；要再看摘要/动连接的断言用 openPanel 重开。
- *  连接控件在面板里且只挂当前页的段落（config-popup/02）——两页同挂时不会
- *  误中隐藏那份，不用再按页面槽限定。原生下拉只能选清单里有的路径：PTY 调试
- *  机由 routeSerialScanWithBoard 补进扫描回答（票 sr-side-groups/02）。
- *  三份场景（sr/record/reorder-ownership）各自手搓的同名版收拢到这里
- *  （评审修复），按 record 版收最严：落定时药丸已报「已打开」——其余两份的
- *  调用点本就紧跟同款断言或依赖已打开态，场景结局零变化。 */
+/** 收发页连串口：走本地接口直接 connect（面板只管新建——票 panel-create-draft/01
+ *  职责分离后，面板里已存在页面的连接表单随承载撤出，夹具的「连上再断言数据」
+ *  与界面路径解耦；connect 的界面语义归 tab-shell/config-popup 的草稿场景钉）。
+ *  页面认启动页 gui:0（send-receive* 启动的唯一一条），开连接是异步的，等轮询
+ *  落到已打开再回来。设备路径要进扫描清单（连接段的下拉与草稿下拉都吃扫描）：
+ *  PTY 调试机由 routeSerialScanWithBoard 补进扫描回答（票 sr-side-groups/02）。 */
 export async function connectSerial(page: Page, device: string): Promise<void> {
-  await openPanel(page)
-  const panel = page.locator('#config-panel')
-  await panel.locator(`.conn-device option[value="${device}"]`).waitFor({ state: 'attached' })
-  await panel.locator('.conn-device').selectOption(device)
-  await panel.locator('.conn-toggle').click()
-  await expect(panel.locator('.conn-state')).toContainText('已打开')
-  await page.keyboard.press('Escape')
-  await expect(panel).toHaveCount(0)
+  await callMethod(page, 'connect', { page: 'gui:0', conn_type: 'serial', open: true, device })
+  await waitPageState(page, 'gui:0', 'open')
 }
 
 /**

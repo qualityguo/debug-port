@@ -145,7 +145,7 @@ const classAt = (html: string, className: string): number => {
   return -1
 }
 
-describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设备下拉、状态/按钮随表单）', () => {
+describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下拉、状态/按钮随表单）', () => {
   /** 「连接」一组的整段：从连接分组开头到 aside 收尾。 */
   const connGroup = (html: string): string => {
     const start = html.indexOf('<section class="sr-conn"')
@@ -164,12 +164,17 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
     // 标签在左（span）、控件在后。标签文字照终端页：校验位（不是校验）。
     const formStart = group.indexOf('data-conn-form="serial"')
     expect(formStart, '串口表单缺了').toBeGreaterThan(0)
-    const form = group.slice(formStart, group.indexOf('</div>', formStart))
+    // 切到 footer 为止：设备行里有嵌套 div（票 device-pop-cap/01 的
+    // device-wrap），按第一个 </div> 切会把五参数行全切掉。
+    const form = group.slice(formStart, group.indexOf('class="sr-conn-footer"', formStart))
     for (const cls of ['conn-device', 'serial-baud', 'serial-data-bits', 'serial-stop-bits', 'serial-parity', 'serial-flow-control']) {
-      expect(form, cls).toContain(`class="${cls}"`)
+      // 触发钮挂 device-trigger 皮肤类，e2e 缝类名排后面（票 device-pop-cap/01）。
+      const needle = cls === 'conn-device' ? 'class="device-trigger conn-device"' : `class="${cls}"`
+      expect(form, cls).toContain(needle)
     }
     for (const cls of ['conn-device', 'serial-baud']) {
-      const rowStart = form.lastIndexOf('class="term-row"', form.indexOf(`class="${cls}"`))
+      const needle = cls === 'conn-device' ? 'class="device-trigger conn-device"' : `class="${cls}"`
+      const rowStart = form.lastIndexOf('class="term-row"', form.indexOf(needle))
       expect(rowStart, `${cls} 不在行式行里`).toBeGreaterThan(0)
     }
     expect(form).toContain('<span>校验位</span>')
@@ -177,20 +182,21 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设�
     expect(form).not.toContain('conn-field')
   })
 
-  it('设备是终端页同款原生下拉：首帧扫描未回时空态选项「(未检测到串口设备)」，自绘候选层退场', () => {
+  it('设备是自绘候选层（票 device-pop-cap/01）：触发钮形态，首帧扫描未回时空态文案在场、弹层收起，旧自绘候选层不复活', () => {
     const html = renderPage()
     const group = connGroup(html)
-    // 自绘候选（ui-polish3 票 04）在收发页退役：弹层与锚点都不许在。
+    // 旧自绘候选（ui-polish3 票 04 退役）与裸 button 形态都不回来——触发钮
+    // 挂 device-trigger 皮肤（票 device-pop-cap/01：与 select 同款选项框）。
     expect(group).not.toContain('device-suggest')
     expect(group).not.toContain('conn-device-wrap')
-    // conn-device 现在是 select（e2e 的缝同名换了控制形态）。
+    expect(group).not.toContain('<select class="conn-device"')
+    // conn-device 是触发钮（button），listbox 语义在（限高弹层的开合锚点）。
     const tag = controlTag(html, 'conn-device')
-    expect(tag.startsWith('<select')).toBe(true)
-    // 首帧 serialPorts 还是空的：空态选项在场（终端页同款文案）。
-    const at = html.indexOf('class="conn-device"')
-    const select = html.slice(html.lastIndexOf('<select', at), html.indexOf('</select>', at))
-    const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
-    expect(options).toEqual(['(未检测到串口设备)'])
+    expect(tag.startsWith('<button')).toBe(true)
+    expect(tag).toContain('aria-haspopup="listbox"')
+    // 首帧 serialPorts 还是空的：空态文案在场（终端页同款文案）；弹层收起。
+    expect(html).toContain('>(未检测到串口设备)</span>')
+    expect(html).not.toContain('device-pop')
   })
 
   it('状态药丸与打开/关闭按钮在 footer 里、排在整个表单之后（随表单，终端页位置）', () => {
@@ -240,9 +246,11 @@ describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板
     // 左栏 aside 退役（e2e 同款断言钉两页）：sr-side 不许回来。
     expect(html).not.toContain('<aside')
     expect(html).not.toContain('sr-side')
-    // 连接控件原样（通路零改动，控件只换位置）。
+    // 连接控件原样（通路零改动，控件只换位置）。触发钮挂 device-trigger
+    // 皮肤类，e2e 缝类名排后面（票 device-pop-cap/01）。
     for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
-      expect(html, cls).toContain(`class="${cls}"`)
+      const needle = cls === 'conn-device' ? 'class="device-trigger conn-device"' : `class="${cls}"`
+      expect(html, cls).toContain(needle)
     }
     // 右面板纵向三段：意图行 → 数据日志卡 → 分隔条 → 数据发送卡，按这个顺序。
     const panesStart = html.indexOf('<div class="sr-panes"')

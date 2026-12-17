@@ -21,17 +21,14 @@ import type { NoticeTone } from '../notice'
 import { mountInPanel, type PanelSlots } from '../configPanel'
 import { useOutsideDismiss } from '../useOutsideDismiss'
 import { tabSummaryText, connTypeLabel } from '../tabSummary'
+import { DeviceSelect, SerialParamRows } from '../connFields'
 import {
-  BAUD_RATES,
-  DATA_BITS,
+  deviceOptions,
   DEFAULT_BAUD,
   DEFAULT_DATA_BITS,
   DEFAULT_FLOW_CONTROL,
   DEFAULT_PARITY,
   DEFAULT_STOP_BITS,
-  FLOW_CONTROL,
-  PARITY,
-  STOP_BITS,
 } from '../serialOptions'
 import {
   clampSplitter,
@@ -93,12 +90,11 @@ interface Props {
   active: boolean
   /** 状态栏的临时提示（App 的 NoticeSlot，新提示顶掉旧的）。 */
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
-  /** 面板内容槽（票 config-popup/02）：undefined = 没给槽位（renderToString
-   *  的单测环境，段落位内直渲染）；null = 本页不是当前页（面板挂的是别页的
-   *  段落），不渲染；对象 = portal 进对应槽（只剩连接段——接收段的过渡承载
-   *  随票 config-popup/03 撤出进数据日志卡头，发送段的过渡承载随票
-   *  config-popup/05 撤出进数据发送卡头行）。三态折算收口在 configPanel 的
-   *  mountInPanel（评审修复，两页面共用一份）。 */
+  /** 面板内容槽（票 config-popup/02 立的承载）：undefined = 没给槽位（renderToString
+   *  的单测环境，段落位内直渲染）；null = 没有宿主，不渲染；对象 = portal 进
+   *  对应槽。三态折算收口在 configPanel 的 mountInPanel（评审修复，两页面共用
+   *  一份）。票 panel-create-draft/01 职责分离后面板只管新建，外壳恒传 null——
+   *  段落与折算留在原地，等连接管理菜单按钮（票 02）落座。 */
   panelSlots?: PanelSlots | null
 }
 
@@ -119,6 +115,24 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
 
   // ---- 连接区的表单状态 ----
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
+  // 表单类型跟着页面走（panel-create-draft/01 起的真实缺口）：草稿确认是
+  // 「建页并连接」一拍——页面体的 connType 挂载时从 page.conn_type 播种，可
+  // 那一刻 connect 还没落（轮询 500ms 才到），核心按草稿换型后表单态不知道，
+  // 页面体按类型折算的挂点（TCP Server 的客户端栏、UDP 的远程主机栏）就不
+  // 出现。只在核心报告的类型「变了且非空」的沿上采纳（空 = 还没连过，别盖
+  // 表单的默认）；自己表单驱动的 connect 回报同值，天然是空转。setState 挪
+  // 微任务（效果里同步 setState 会级联渲染，lint 也拦；沿上对齐的同款写法）。
+  const lastCoreConnType = useRef(page.conn_type)
+  useEffect(() => {
+    if (lastCoreConnType.current === page.conn_type) {
+      return
+    }
+    lastCoreConnType.current = page.conn_type
+    if (page.conn_type === '') {
+      return
+    }
+    void Promise.resolve().then(() => setConnType(asConnType(page.conn_type)))
+  }, [page.conn_type])
   // 可用性（票 ui-availability/02）：判定收口在 usabilityOf（票 01 的纯函数模块），
   // 页面只消费判定结果挂 disabled，不在组件里手写条件。
   const usability = usabilityOf(page.state, asUsabilityConnType(connType))
@@ -518,9 +532,11 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
 
   const saveSettings = useCallback(
     (mutate: (value: SettingsShape) => void) =>
-      // 票 1：读改写收口到 saver——并发写串行排队，快照缺席现读现写（不再跳过）。
-      // 失败静默吞掉与旧实现一致（save 不弹错，历史下次改动再带上）。
-      settings.save(mutate).catch(() => {}),
+      // 票 1：读改写收口到 saver——并发写串行排队。现读现写（saveFresh）：
+      // 这些键是全局共享的（net.*、input.*），草稿（panel-create-draft/01）、
+      // 别的页面、外壳都会写全量，缓存快照会把别人的键顶回去——同
+      // saveSplitter 的票 23 规则。失败静默吞掉与旧实现一致。
+      settings.saveFresh(mutate).catch(() => {}),
     [settings],
   )
 
@@ -1049,18 +1065,15 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     )
   }
 
-  // 串口下拉的选项清单（终端页 portOptions 同款）：扫描结果之外，已选的设备
-  // 路径总在列表里——页面已带着的目标（重连、回显）不因扫描够不到而消失。
-  const portOptions = [...serialPorts]
-  if (device !== '' && !serialPorts.some((info) => info.port === device)) {
-    portOptions.unshift({ port: device, description: null })
-  }
+  // 串口下拉的选项清单收口在 connFields 的 deviceOptions（票 panel-create-draft/01，
+  // 终端页同款兜底共享）：扫描结果之外，已选的设备路径总在列表里。
 
   // ---- 面板承载的挂载（票 config-popup/02；接收设置段随票 03、发送设置段
-  //  随票 05 先后撤出，只剩连接段一段）不再有页面里的左栏承载，改挂菜单栏
-  //  「页面设置」面板的内容槽——状态与接线（表单、扫描、设置快照、connect）
-  //  全在本组件里不动，控件只换位置；三态折算归 configPanel 的 mountInPanel
-  //  （评审修复收口，注释与细节在那边）。 ----
+  //  随票 05 先后撤出，只剩连接段一段）不再有页面里的左栏承载，原挂菜单栏
+  //  「页面设置」面板的内容槽——票 panel-create-draft/01 职责分离后该承载
+  //  撤出（面板只管新建页面，断开/改配置等连接管理归后续的独立菜单按钮，
+  //  票 02），外壳恒传 null：连接段暂不渲染，状态与接线（表单、扫描、设置
+  //  快照、connect）留在本组件不动，等新入口落座原样接回。 ----
 
   return (
     <div
@@ -1119,112 +1132,32 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
 
         {connType === 'serial' && (
           <div className="conn-form" data-conn-form="serial">
-            {/* 设备用终端页同款原生下拉（票 sr-side-groups/02）：空态、
-                「端口  描述」选项文案逐字段一致。扫描照旧喂它（定时轮询，
-                SERIAL_SCAN_MS 节奏）；已选的设备路径总在清单里，扫描够不到的
-                路径也回显得出来（终端页 portOptions 的同款兜底）。 */}
-            <label className="term-row">
+            {/* 设备用终端页同款设备下拉（票 sr-side-groups/02 起三处共用；
+                票 device-pop-cap/01 起是自绘候选层的触发钮——原生 select 的
+                候选高度归浏览器，本票换限高弹层）：扫描照旧喂它（定时轮询，
+                SERIAL_SCAN_MS 节奏）；已选的设备路径总在清单里，扫描够不到
+                的路径也回显得出来。行标签降级 div（label 会把候选行按钮的
+                点击转投给触发钮，开层即关）。 */}
+            <div className="term-row">
               <span>设备</span>
-              <select
+              <DeviceSelect
                 className="conn-device"
                 value={device}
+                options={deviceOptions(serialPorts, device)}
                 disabled={!usability.serialParams}
-                onChange={(event) => setDevice(event.target.value)}
-              >
-                {portOptions.length === 0 && <option value="">(未检测到串口设备)</option>}
-                {portOptions.map((info) => (
-                  <option key={info.port} value={info.port}>
-                    {info.description === null
-                      ? info.port
-                      : `${info.port}  ${info.description}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。
-                默认 115200 8N1 无流控（旧版界面的默认值）。波特率与终端页
-                同源（BAUD_RATES，票 03）——自由文本的界外值不再支持
-                （spec 决定 3 的有意收窄），选项表本就全合法。行式与标签
-                文字照终端页（票 sr-side-groups/02）。 */}
-            <label className="term-row">
-              <span>波特率</span>
-              <select
-                className="serial-baud"
-                value={serialParams.baud}
-                disabled={!usability.serialParams}
-                onChange={(event) =>
-                  setSerialParams((prev) => ({ ...prev, baud: event.target.value }))
-                }
-              >
-                {BAUD_RATES.map((rate) => (
-                  <option key={rate}>{rate}</option>
-                ))}
-              </select>
-            </label>
-            <label className="term-row">
-              <span>数据位</span>
-              <select
-                className="serial-data-bits"
-                value={serialParams.dataBits}
-                disabled={!usability.serialParams}
-                onChange={(event) =>
-                  setSerialParams((prev) => ({ ...prev, dataBits: event.target.value }))
-                }
-              >
-                {DATA_BITS.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-            </label>
-            <label className="term-row">
-              <span>停止位</span>
-              <select
-                className="serial-stop-bits"
-                value={serialParams.stopBits}
-                disabled={!usability.serialParams}
-                onChange={(event) =>
-                  setSerialParams((prev) => ({ ...prev, stopBits: event.target.value }))
-                }
-              >
-                {STOP_BITS.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-            </label>
-            <label className="term-row">
-              <span>校验位</span>
-              <select
-                className="serial-parity"
-                value={serialParams.parity}
-                disabled={!usability.serialParams}
-                onChange={(event) =>
-                  setSerialParams((prev) => ({ ...prev, parity: event.target.value }))
-                }
-              >
-                {PARITY.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="term-row">
-              <span>流控</span>
-              <select
-                className="serial-flow-control"
-                value={serialParams.flowControl}
-                disabled={!usability.serialParams}
-                onChange={(event) =>
-                  setSerialParams((prev) => ({ ...prev, flowControl: event.target.value }))
-                }
-              >
-                {FLOW_CONTROL.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={setDevice}
+              />
+            </div>
+            {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。默认
+                115200 8N1 无流控（旧版界面的默认值）。五参数行收口在
+                connFields 的 SerialParamRows（票 panel-create-draft/01）——
+                收发页/终端页/新建草稿三处同一份 JSX，选项表归 serialOptions
+                的一份。 */}
+            <SerialParamRows
+              value={serialParams}
+              disabled={!usability.serialParams}
+              onChange={(patch) => setSerialParams((prev) => ({ ...prev, ...patch }))}
+            />
           </div>
         )}
         {/* 网络两式的行式（票 sr-side-groups/02）。标签是两字「远程」/「本机」

@@ -55,13 +55,13 @@ test.describe('冒烟：收发页占位', () => {
     await callMethod(shell.page, 'new_page', { plugin: 'send_receive' })
     await shell.page.reload()
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 连接区亮出三态与类型，标签栏可见收发页。
-    // 首次默认两页在（票 19：收发、终端），经接口开的这条叫收发 2，认准它那份。
-    // 连接段在面板里且只挂当前页（config-popup/02）：选中收发 2 再开面板看。
+    // 标签栏可见收发页；面板只管新建（panel-create-draft/01 职责分离）——
+    // 选中收发 2 开面板，里面默认是展开的新建收发页草稿（票 device-pop-cap/01），
+    // 没有这页的连接段（已存在页面的连接归票 02 的连接管理入口）。
     await shell.page.locator('.tabbar .tab', { hasText: '收发 2' }).click()
     await openPanel(shell.page)
-    await expect(shell.page.locator('#config-panel .conn-state')).toContainText('已关闭')
-    await expect(shell.page.locator('#config-panel .conn-type')).toHaveValue('serial')
+    await expect(shell.page.locator('#config-panel [data-draft-kind="send_receive"]')).toBeVisible()
+    await expect(shell.page.locator('#config-panel .conn-state')).toHaveCount(0)
     await expect(shell.page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
   })
 })

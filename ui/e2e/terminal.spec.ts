@@ -9,7 +9,7 @@
 import { expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openPanel, test } from './harness'
+import { callMethod, openPanel, test, waitPageState } from './harness'
 import type { Shell } from './harness'
 
 const rowsText = async (shell: Shell): Promise<string> =>
@@ -17,20 +17,17 @@ const rowsText = async (shell: Shell): Promise<string> =>
 
 const count = (text: string, needle: string): number => text.split(needle).length - 1
 
-/** 面板里的控件（config-popup/02）：连接段挂「页面设置」面板，跟当前页走。 */
-const panel = (page: Page) => page.locator('#config-panel')
-
 /** 等流帧在进：报时行每两秒来一条，看见它才知道终端是活的。 */
 async function waitLive(shell: Shell): Promise<void> {
   await expect(shell.page.locator('.status')).toHaveText('已连接')
   await expect.poll(async () => rowsText(shell), { timeout: 20_000 }).toContain('报时')
 }
 
-/** 等页面连接到「已打开」（连接摘要的药丸在面板里，config-popup/02）。 */
+/** 等页面连接到「已打开」（面板只管新建——panel-create-draft/01 职责分离，
+ *  连接状态看页签摘要与接口清单，不再看面板里的药丸）。 */
 async function waitOpen(shell: Shell): Promise<void> {
   await expect(shell.page.locator('.status')).toHaveText('已连接')
-  await openPanel(shell.page)
-  await expect(panel(shell.page).locator('.term-state')).toHaveText('已打开', { timeout: 20_000 })
+  await waitPageState(shell.page, 'gui:0', 'open')
 }
 
 /** 敲一行命令（换行用回车发）。 */
@@ -115,26 +112,30 @@ function autoApprove(url: string) {
 test.describe('终端页：连接表单双模式', () => {
   test.use({ startup: { kind: 'serial' } })
 
-  test('连接表单双模式：串口模式（参数与收发页一致）与 SSH 模式（主机/端口/用户/密码，密码密文显示，默认 127.0.0.1 / 22 / root / 空）', async ({
+  test('连接表单双模式：串口模式（参数与收发页一致）与 SSH 模式（主机/端口/用户/密码，密码密文显示，默认 127.0.0.1 / 22 / root / 空）——面板的新建终端页草稿同款', async ({
     shell,
   }) => {
-    await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 连接段在面板里（config-popup/02）：串口模式——端口下拉（枚举来自本机
-    // 串口列表，空机器上是占位项）加五参数行。
-    await openPanel(shell.page)
-    await expect(panel(shell.page).locator('.term-mode')).toHaveValue('serial')
-    await expect(panel(shell.page).locator('.term-port')).toBeVisible()
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '波特率' }).locator('select')).toHaveValue('115200')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '数据位' }).locator('select')).toHaveValue('8')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '停止位' }).locator('select')).toHaveValue('1')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '校验位' }).locator('select')).toHaveValue('none')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '流控' }).locator('select')).toHaveValue('none')
+    const page = shell.page
+    await expect(page.locator('.status')).toHaveText('已连接')
+    // 页面自己的连接段暂无宿主（panel-create-draft/01 职责分离：面板只管新建，
+    // 断开/改配置归连接管理入口，票 02）——表单语义在面板的「新建终端页」草稿
+    // 里钉（同一份皮与默认值）。
+    await openPanel(page)
+    const panel = page.locator('#config-panel')
+    await panel.getByRole('button', { name: '终端页' }).click()
+    await expect(panel.locator('.term-mode')).toHaveValue('serial')
+    await expect(panel.locator('.term-port')).toBeVisible()
+    await expect(panel.locator('label.term-row', { hasText: '波特率' }).locator('select')).toHaveValue('115200')
+    await expect(panel.locator('label.term-row', { hasText: '数据位' }).locator('select')).toHaveValue('8')
+    await expect(panel.locator('label.term-row', { hasText: '停止位' }).locator('select')).toHaveValue('1')
+    await expect(panel.locator('label.term-row', { hasText: '校验位' }).locator('select')).toHaveValue('none')
+    await expect(panel.locator('label.term-row', { hasText: '流控' }).locator('select')).toHaveValue('none')
     // 切到 SSH：四行凭据，密码密文。
-    await panel(shell.page).locator('.term-mode').selectOption('ssh')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '主机' }).locator('input')).toHaveValue('127.0.0.1')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '端口' }).locator('input')).toHaveValue('22')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '用户' }).locator('input')).toHaveValue('root')
-    const password = panel(shell.page).locator('label.term-row', { hasText: '密码' }).locator('input')
+    await panel.locator('.term-mode').selectOption('ssh')
+    await expect(panel.locator('label.term-row', { hasText: '主机' }).locator('input')).toHaveValue('127.0.0.1')
+    await expect(panel.locator('label.term-row', { hasText: '端口' }).locator('input')).toHaveValue('22')
+    await expect(panel.locator('label.term-row', { hasText: '用户' }).locator('input')).toHaveValue('root')
+    const password = panel.locator('label.term-row', { hasText: '密码' }).locator('input')
     await expect(password).toHaveValue('')
     expect(await password.getAttribute('type')).toBe('password')
   })
@@ -152,17 +153,10 @@ test.describe('终端页：SSH 记忆', () => {
   test.use({ startup: { kind: 'ssh' } })
 
   test('SSH 记忆：记住主机、端口、用户，密码不落盘', async ({ shell }) => {
-    // 启动页带着凭据连上了：记忆已经写回设置。连接态表单收起成摘要
-    // （ui-polish2/03），点「修改（先断开）」展开表单再看记忆值。
+    // 启动页带着凭据连上了：记忆已经写回设置。断开/改配置的表单路径随面板
+    // 职责分离撤出（票 panel-create-draft/01，归票 02）——记忆与不落盘看落盘
+    // 的最终事实（设置文件），刷新后的外壳如实读回。
     await waitOpen(shell)
-    await panel(shell.page).locator('.term-open').click()
-    await expect(panel(shell.page).locator('.term-state')).toHaveText('已关闭', { timeout: 10_000 })
-    const host = panel(shell.page).locator('label.term-row', { hasText: '主机' }).locator('input')
-    const user = panel(shell.page).locator('label.term-row', { hasText: '用户' }).locator('input')
-    await expect(host).toHaveValue('127.0.0.1')
-    await expect(user).toHaveValue('root')
-
-    // 设置文件里是这套凭据，端口号是板子那个端口，密码一个字都不在。
     const path = join(shell.configDir, 'debug-port', 'settings.json')
     const settings = JSON.parse(readFileSync(path, 'utf8')) as {
       terminal: { ssh_host: string; ssh_port: number; ssh_user: string }
@@ -171,19 +165,13 @@ test.describe('终端页：SSH 记忆', () => {
     expect(settings.terminal.ssh_port).toBe(Number(shell.boardAddr?.split(':').at(-1)))
     expect(settings.terminal.ssh_user).toBe('root')
 
-    // 刷新（一个新外壳）：读回设置，表单还是这套。密码不在文件里，「secret」
-    // 全文都搜不到。
+    // 设置文件里密码一个字都不在。
     const raw = readFileSync(path, 'utf8')
     expect(raw).not.toContain('secret')
     await shell.page.reload()
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 面板默认关（config-popup/02），reload 后重开再读凭据行。
-    await openPanel(shell.page)
-    await expect(host).toHaveValue('127.0.0.1')
-    await expect(panel(shell.page).locator('label.term-row', { hasText: '端口' }).locator('input')).toHaveValue(
-      String(settings.terminal.ssh_port),
-    )
-    await expect(user).toHaveValue('root')
+    // 刷新后凭据还在（核心按存档重连成功——页签回到「SSH · …」摘要）。
+    await waitOpen(shell)
   })
 })
 
@@ -193,19 +181,23 @@ test.describe('终端页：连接语义', () => {
 
   test('认证失败得到提示并回已关闭', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 拒收密码的板子在临时端口上：把主机端口填成它，密码故意填错（连接段
-    // 在面板里，config-popup/02）。
+    // 草稿新建一条终端页对拒收密码的板子（面板只管新建——panel-create-draft/01；
+    // 已有页面的重连归连接管理入口，票 02）：确认「新建并连接」必带一次连接
+    // 尝试，握不上手——建出的页面留在已关闭、页签保留不回滚。
     await openPanel(shell.page)
-    await panel(shell.page)
-      .locator('label.term-row', { hasText: '端口' })
-      .locator('input')
-      .fill(String(shell.boardAddr?.split(':').at(-1)))
-    await panel(shell.page).locator('label.term-row', { hasText: '密码' }).locator('input').fill('nope')
-    await panel(shell.page).locator('.term-open').click()
-    // 错误提示先到（3 秒后自动消失），页面回已关闭、原因如实亮出来。
+    const panel = shell.page.locator('#config-panel')
+    await panel.getByRole('button', { name: '终端页' }).click()
+    await panel.locator('.term-mode').selectOption('ssh')
+    await panel.locator('[name="ssh-host"]').fill(shell.boardAddr?.split(':')[0] ?? '')
+    await panel.locator('[name="ssh-port"]').fill(shell.boardAddr?.split(':')[1] ?? '')
+    await panel.locator('[name="ssh-user"]').fill('root')
+    await panel.locator('[name="ssh-password"]').fill('nope')
+    await panel.getByRole('button', { name: '新建并连接' }).click()
+    await expect(shell.page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
+    await waitPageState(shell.page, 'gui:1', 'closed')
+    // 错误提示先到（3 秒后自动消失），页面如实回已关闭、页签保留。
     await expect(shell.page.locator('.notice')).toContainText('认证失败', { timeout: 10_000 })
-    await expect(panel(shell.page).locator('.term-state')).toHaveText('已关闭')
-    await expect(panel(shell.page).locator('.term-reason')).toContainText('认证失败')
+    await expect(shell.page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
   })
 })
 
@@ -215,9 +207,11 @@ test.describe('终端页：连接语义（远端断开）', () => {
   test('远端断开得到提示并回已关闭', async ({ shell }) => {
     await waitOpen(shell)
     shell.killBoard()
-    // 核心发现远端断了，页面回已关闭；状态栏提示说清原因（按秒轮询看见）。
+    // 核心发现远端断了，页面回已关闭；状态栏提示说清原因（按秒轮询看见），
+    // 页签摘要退回页名。
     await expect(shell.page.locator('.notice')).toContainText('远程主机关闭了连接', { timeout: 10_000 })
-    await expect(panel(shell.page).locator('.term-state')).toHaveText('已关闭')
+    await expect(shell.page.locator('.tabbar .tab .tab-title')).toHaveText('终端')
+    await waitPageState(shell.page, 'gui:0', 'closed')
   })
 })
 
@@ -335,29 +329,36 @@ test.describe('终端页：行列同步', () => {
 test.describe('终端页：重连保留画面', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('重连保留画面：重连同目标不清屏，换目标才清屏', async ({ shell }) => {
+  test('重连保留画面：重连同目标不清屏，换目标才清屏（断开/重连走接口触发——面板只管新建，panel-create-draft/01）', async ({ shell }) => {
     await waitLive(shell)
     await typeLine(shell, 'marker-77')
     await expect.poll(async () => rowsText(shell), { timeout: 10_000 }).toContain('marker-77')
-    // 连接段在面板里（config-popup/02）：开着不改面板开合。
-    await openPanel(shell.page)
 
-    // 关闭：画面保留。
-    await panel(shell.page).locator('.term-open').click()
-    await expect(panel(shell.page).locator('.term-state')).toHaveText('已关闭')
+    // 关闭（接口触发，界面照实回已关闭）：画面保留。
+    await callMethod(shell.page, 'connect', { page: 'gui:0', open: false })
+    await waitPageState(shell.page, 'gui:0', 'closed')
     expect(await rowsText(shell)).toContain('marker-77')
 
     // 同目标重开：画面还在（重连不清屏）。
-    await panel(shell.page).locator('.term-open').click()
-    await expect(panel(shell.page).locator('.term-state')).toHaveText('已打开', { timeout: 10_000 })
+    const [host = '', port = ''] = (shell.ssh?.target ?? ':').split(':')
+    const connect = (user: string) =>
+      callMethod(shell.page, 'connect', {
+        page: 'gui:0',
+        conn_type: 'ssh',
+        host,
+        port: Number(port),
+        user,
+        password: shell.ssh?.password,
+      })
+    await connect('root')
+    await waitPageState(shell.page, 'gui:0', 'open')
     expect(await rowsText(shell)).toContain('marker-77')
 
     // 换目标（换个用户名，目标串就变了）：清屏重来。
-    await panel(shell.page).locator('.term-open').click()
-    await expect(panel(shell.page).locator('.term-state')).toHaveText('已关闭')
-    await panel(shell.page).locator('label.term-row', { hasText: '用户' }).locator('input').fill('root2')
-    await panel(shell.page).locator('.term-open').click()
-    await expect(panel(shell.page).locator('.term-state')).toHaveText('已打开', { timeout: 10_000 })
+    await callMethod(shell.page, 'connect', { page: 'gui:0', open: false })
+    await waitPageState(shell.page, 'gui:0', 'closed')
+    await connect('root2')
+    await waitPageState(shell.page, 'gui:0', 'open')
     await expect.poll(async () => rowsText(shell), { timeout: 10_000 }).not.toContain('marker-77')
   })
 })
@@ -477,45 +478,39 @@ test.describe('终端页：滚动', () => {
 test.describe('可用性置灰（票 ui-availability/03）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('连接两态（ui-polish2/03 折叠摘要 + 票 ui-availability/03 置灰）：连接后表单收起成摘要、记录可用；断开表单展开可编辑、记录真 disabled（遮罩药丸照旧）', async ({
+  test('「记录」可用性跟随连接两态：连接后可用、断开真 disabled（遮罩药丸照旧）；连接表单半边随面板职责分离归票 02', async ({
     shell,
   }) => {
     const { page } = shell
     await waitOpen(shell)
-    // 连接段在面板里（config-popup/02）：waitOpen 已把面板开着。
-    const host = panel(page).locator('label.term-row', { hasText: '主机' }).locator('input')
-    const serialBaud = panel(page).locator('label.term-row', { hasText: '波特率' }).locator('select')
 
-    // 已连接：连接栏折叠成摘要（目标 + 状态 + 「修改（先断开）」），没有表单
-    // 可置灰——「表单灰」由「表单收起」替代，连接中途改参数不再可能；「记录」
-    // 开关可用。
-    await expect(panel(page).locator('.term-mode')).toHaveCount(0)
-    await expect(panel(page).locator('.term-summary')).toBeVisible()
-    await expect(panel(page).locator('.term-open')).toHaveText(/修改/)
+    // 已连接：「记录」开关可用，断开遮罩退场。
     await expect(page.locator('.term-record-toggle')).toBeEnabled()
+    await expect(page.locator('.terminal-offline')).toHaveCount(0)
 
-    // 点修改先断开：表单展开恢复可编辑（配置连接的路不挡），「记录」开关真
-    // disabled——不会误开一个不存在的记录文件；断开遮罩与「未连接」药丸照旧在。
-    await panel(page).locator('.term-open').click()
-    await expect(panel(page).locator('.term-state')).toHaveText('已关闭', { timeout: 10_000 })
+    // 断开（接口触发——面板只管新建，panel-create-draft/01；断开/改配置归
+    // 连接管理入口，票 02）：「记录」真 disabled——不会误开一个不存在的记录
+    // 文件；断开遮罩与「未连接」药丸照旧在。
+    await callMethod(page, 'connect', { page: 'gui:0', open: false })
+    await waitPageState(page, 'gui:0', 'closed')
     await expect(page.locator('.terminal-offline-pill')).toBeVisible()
-    await expect(panel(page).locator('.term-mode')).toBeEnabled()
-    await expect(host).toBeEnabled()
     await expect(page.locator('.term-record-toggle')).toBeDisabled()
     // 真不可点：点了记录开关，记录状态不变（状态栏不弹提示、勾不上去）。
     await page.locator('.term-record-toggle').click({ force: true })
     await expect(page.locator('.notice')).toHaveCount(0)
-    // 断开时切到串口模式：串口参数一样可编辑（配置连接的路不挡）。
-    await panel(page).locator('.term-mode').selectOption('serial')
-    await expect(serialBaud).toBeEnabled()
 
-    // 切回 SSH 同目标重开：表单又收起成摘要、记录又亮，遮罩退场。
-    await panel(page).locator('.term-mode').selectOption('ssh')
-    await panel(page).locator('.term-open').click()
-    await expect(panel(page).locator('.term-state')).toHaveText('已打开', { timeout: 10_000 })
+    // 重开（接口）：遮罩退场，「记录」又亮。
+    const [host = '', port = ''] = (shell.ssh?.target ?? ':').split(':')
+    await callMethod(page, 'connect', {
+      page: 'gui:0',
+      conn_type: 'ssh',
+      host,
+      port: Number(port),
+      user: 'root',
+      password: shell.ssh?.password,
+    })
+    await waitPageState(page, 'gui:0', 'open')
     await expect(page.locator('.terminal-offline')).toHaveCount(0)
-    await expect(panel(page).locator('.term-mode')).toHaveCount(0)
-    await expect(panel(page).locator('.term-summary')).toBeVisible()
     await expect(page.locator('.term-record-toggle')).toBeEnabled()
   })
 })

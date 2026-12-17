@@ -23,9 +23,11 @@ import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { pageOfKey } from './shell/pagePos'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { applyTheme, resolveTheme, type ThemePreference } from './shell/theme'
-import { ConfigPanel, type PanelSlots, type SlotBinder } from './shell/configPanel'
+import { ConfigPanel } from './shell/configPanel'
+import { DraftCreate, type DraftKind } from './shell/draftCreate'
 import { useOutsideDismiss } from './shell/useOutsideDismiss'
 import { tabSummaryText } from './shell/tabSummary'
+import { serializeSettingsWrite } from './shell/sendReceive/logic'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
@@ -59,22 +61,17 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; tone: NoticeTone } | null>(null)
-  // 页面设置面板（票 config-popup/01）：非模态浮层的开合是纯视图态，归外壳
-  // 本地 state——默认关、开关不持久化（配置值仍全在核心，ADR 0002）。
+  // 新建页面面板（票 config-popup/01 立骨架，票 panel-create-draft/01 起只管
+  // 新建）：非模态浮层的开合是纯视图态，归外壳本地 state——默认关、开关不
+  // 持久化（配置值仍全在核心，ADR 0002）。
   const [panelOpen, setPanelOpen] = useState(false)
-  // 面板的内容槽（票 config-popup/02；接收槽随票 03、发送槽随票 05 先后撤出，
-  // 面板只剩连接段一槽）：面板只画挂载点，连接段由当前页面 portal 进来——
-  // 槽位 DOM 经回调 ref 收进来，再作为 props 转给当前页。面板关着（ConfigPanel
-  // 卸载）时槽位回落 null，页面不再往面板挂任何东西。绑定 useCallback 钉稳
-  // 同一份：React 对换了身份的回调 ref 会先 null 再重调，unstable 会让页面
-  // 段落闪卸重挂。
-  const [panelSlots, setPanelSlots] = useState<PanelSlots>({
-    conn: null,
-  })
-  const bindConn = useCallback<SlotBinder>(
-    (el) => setPanelSlots((prev) => (prev.conn === el ? prev : { ...prev, conn: el })),
-    [],
-  )
+  // 新建草稿（票 panel-create-draft/01）：面板里点「收发页」/「终端页」立起
+  // 该种类的新建草稿（点选不建页），「新建并连接」确认才建页。草稿与面板
+  // 开合同类——纯视图态：参数确认前不进核心、不持久化；面板收起（Esc/外点/
+  // 入口开关）草稿一并丢弃，返回按钮只收草稿不收面板。职责分离（同票评审
+  // 纠正）：草稿不跟页签走——面板只管新建，已存在页面的连接是连接管理入口
+  // （票 02）的事。
+  const [draft, setDraft] = useState<DraftKind>('send_receive')
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
   const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
   /** 「退出」是杀核心的全局操作（所有页、所有连接、记录文件），弹一次确认
@@ -250,12 +247,30 @@ export default function App() {
 
   // 面板开着时点别处收起、Esc 收起（收层机制收拢在 shell/useOutsideDismiss，
   // 评审修复；语义照退役的种类菜单）：面板内与入口上的按下不算外点——面板里
-  // 的输入、下拉不误关（票 02 的表单靠这条）。页签行也豁免：面板开着切页签
-  // 内容跟着换，不反复开关（票面验收；预览基准在这一点上点页签会连带关面板，
-  // 按验收改判）。Esc 那半边原先与两个确认框合用一条 effect，行为等价地归了
+  // 的输入、下拉不误关（草稿表单靠这条）。页签行也豁免：面板只管新建、不跟
+  // 页签走（panel-create-draft/01 职责分离），开着面板切页签不必反复开关。
+  // Esc 那半边原先与两个确认框合用一条 effect，行为等价地归了
   // 钩子——同一拍 Esc 面板与确认框照旧一起收。
-  const closePanel = useCallback(() => setPanelOpen(false), [])
+  const closePanel = useCallback(() => {
+    setPanelOpen(false)
+    // 下次打开从默认形态起（收发页草稿；草稿不跨开关保留——纯视图态）。
+    setDraft('send_receive')
+  }, [])
   useOutsideDismiss(panelOpen, '.config-panel, .config-anchor, .tabbar', closePanel)
+
+  // 草稿的供线（panel-create-draft/01）：外壳自己的连接包一份给 DraftCreate
+  // （扫描、地址枚举、历史读改写都走它——草稿还没有自己的页面）。形状照
+  // SendReceivePage 的 call 包法：连接断了合成为不 ok 的回答，草稿如实静默。
+  const shellCall = useCallback(
+    async (method: string, params: unknown): Promise<Response> => {
+      const connection = connectionRef.current
+      if (connection === null) {
+        return { id: null, ok: false, result: null, error: '和核心的连接断了' }
+      }
+      return connection.call(method, params as never)
+    },
+    [],
+  )
 
   // 确认框开着时 Esc 收起（ui-polish2/02）：模态框 Esc 取消是桌面软件的肌肉记忆。
   // 页面设置面板的 Esc 收起归 useOutsideDismiss（上一条）。
@@ -318,9 +333,10 @@ export default function App() {
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
   const current = resolveSelection(pages, selected)
   const selectedIndex = pages.findIndex((page) => page.key === current)
-  // 面板内容与入口状态点的「当前页」（config-popup/01）：面板跟着页签切换；
-  // 状态点与状态药丸同源同义——取当前选中页面的连接三态，不发明新状态，
-  // 没有页面就按已关闭画灰点。
+  // 入口状态点与状态栏计数的「当前页」（config-popup/01）：状态点与状态药丸
+  // 同源同义——取当前选中页面的连接三态，不发明新状态，没有页面就按已关闭
+  // 画灰点。（面板不再跟页签切换——panel-create-draft/01 职责分离，它只管
+  // 新建；currentPage 现在只剩入口状态点与状态栏计数两个读者。）
   const currentPage = pages.find((page) => page.key === current) ?? null
   const dotState = currentPage?.state ?? 'closed'
 
@@ -371,7 +387,9 @@ export default function App() {
         settings: { ...settings, tabs: tabsFor(pages, selectedIndex) },
       })
     }
-    write().catch(() => {})
+    // 过跨写者串行队列（票 panel-create-draft/03）：与草稿/页面的 saver 写同
+    // 一条全序，读/写两拍不再被别的写者从中间插进去。
+    void serializeSettingsWrite(write).catch(() => {})
   }, [ready, status, pages, selectedIndex])
 
   // 有新单据：框自动弹出（一键化）。收起过的框别抢着再开——只在新单据来到时弹。
@@ -555,19 +573,44 @@ export default function App() {
       .catch(() => notices.show(`${label}：和核心的连接断了`, undefined, 'danger'))
   }
 
-  // 面板建页（原页签行加号的种类菜单迁进面板顶部，config-popup/01）：点选
-  // 种类就 new_page，页签出现（pages_changed 事件带着来），新页面成为当前页，
-  // 状态栏提示一声；面板随手收起——建完即用，别让面板挡着内容（预览基准 v3）。
-  const addPage = (kind: 'send_receive' | 'terminal') => {
-    setPanelOpen(false)
-    callNotifying('new_page', { plugin: kind }, '新建失败', (answer: Response) => {
-      const created = answer.result as { key?: number; title?: string } | null
+  // 面板建页（票 panel-create-draft/01 草稿流，原「点选就新建」退役）：
+  // 点种类按钮立起新建草稿，「新建并连接」确认才 new_page——新页签自动选中、
+  // 面板随手收起（建完即用，预览基准 v3）——再按草稿参数 connect。连接失败
+  // 不回滚建页：页签保留（未连接态）、报错照常提示；重连入口归连接管理菜单
+  // （票 02，未落地前重开面板重新走草稿）。返回/Esc/外点丢弃草稿，什么都不建。
+  const confirmDraft = (connect: Record<string, unknown>) => {
+    const kind = draft
+    if (kind === null) {
+      return
+    }
+    callNotifying('new_page', { plugin: kind }, '新建失败', (answer) => {
+      const created = answer.result as
+        | { id?: string; key?: number; title?: string }
+        | null
       if (created?.key !== undefined) {
         setSelected(created.key)
       }
       if (created?.title !== undefined) {
         notices.show(`已新建「${created.title}」`, undefined, 'ok')
       }
+      setPanelOpen(false)
+      setDraft('send_receive')
+      const connection = connectionRef.current
+      if (connection === null || created?.id === undefined) {
+        return
+      }
+      connection
+        .call('connect', { page: created.id, ...connect } as never)
+        .then((answer: Response) => {
+          if (!answer.ok) {
+            notices.show(
+              `连接没成：${answer.error ?? '核心没有说明原因'}`,
+              undefined,
+              'danger',
+            )
+          }
+        })
+        .catch(() => notices.show('连接没成：和核心的连接断了', undefined, 'danger'))
     })
   }
 
@@ -629,9 +672,10 @@ export default function App() {
   }
 
   const renderPage = (page: PageInfo, active: boolean) => {
-    // 面板内容槽只给当前页（config-popup/02）：两页都挂会把自己那几段叠进
-    // 同一个槽。面板关着时槽位是 null，页面不往面板挂东西。
-    const slots = page.key === current ? panelSlots : null
+    // 页面连接段不再有面板宿主（票 panel-create-draft/01 职责分离：面板只管
+    // 新建，已存在页面的断开/改配置归后续的连接管理菜单按钮，票 02）——外壳
+    // 恒传 null，两页的连接段不渲染；段落与 mountInPanel 折算留在页面里，就
+    // 是给那个入口留的座位。
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
         return (
@@ -639,7 +683,7 @@ export default function App() {
             page={page}
             token={token}
             active={active}
-            panelSlots={slots === null ? null : { conn: slots.conn }}
+            panelSlots={null}
             notify={(text, durationMs, tone) => notices.show(text, durationMs, tone)}
           />
         )
@@ -649,7 +693,7 @@ export default function App() {
             page={page}
             token={token}
             active={active}
-            panelSlots={slots}
+            panelSlots={null}
             notify={notify}
           />
         )
@@ -669,7 +713,12 @@ export default function App() {
         <div className="config-anchor">
           <button
             className="menubar-entry"
-            onClick={() => setPanelOpen((open) => !open)}
+            onClick={() => {
+              setPanelOpen((open) => !open)
+              // 入口是开关：重开/收起都从默认形态起（收发页草稿，展开态——
+              // 草稿不跨开关保留，纯视图态；票 device-pop-cap/01 起默认展开）。
+              setDraft('send_receive')
+            }}
             aria-expanded={panelOpen}
             aria-controls="config-panel"
           >
@@ -677,7 +726,20 @@ export default function App() {
             页面设置
           </button>
           {panelOpen && (
-            <ConfigPanel current={currentPage} onCreatePage={addPage} bindConn={bindConn} />
+            <ConfigPanel
+              draftKind={draft}
+              draft={
+                /* key=种类：换种类重挂，两套表单状态互不串。 */
+                <DraftCreate
+                  key={draft}
+                  kind={draft}
+                  call={shellCall}
+                  notify={notify}
+                  onConfirm={confirmDraft}
+                />
+              }
+              onPickKind={setDraft}
+            />
           )}
         </div>
       </div>

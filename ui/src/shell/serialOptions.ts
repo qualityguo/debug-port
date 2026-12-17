@@ -59,3 +59,26 @@ export const DEFAULT_DATA_BITS = '8'
 export const DEFAULT_STOP_BITS = '1'
 export const DEFAULT_PARITY = 'none'
 export const DEFAULT_FLOW_CONTROL = 'none'
+
+/** 串口设备下拉的一个选项（收发页自扫的 SerialPort 与终端页用的生成型
+ *  SerialPortInfo 都是这个形状，结构化兼容）。 */
+export interface DeviceOption {
+  port: string
+  description: string | null
+}
+
+/**
+ * 设备下拉的选项清单：扫描结果之外，已选的设备路径总在列表里——页面已带着
+ * 的目标（重连、回显）与草稿里刚选过的路径不因扫描够不到而消失（收发页与
+ * 终端页各自的同款兜底收拢成一份，新建草稿同享；票 panel-create-draft/01）。
+ */
+export function deviceOptions(
+  ports: ReadonlyArray<DeviceOption>,
+  device: string,
+): DeviceOption[] {
+  const options = [...ports]
+  if (device !== '' && !ports.some((info) => info.port === device)) {
+    options.unshift({ port: device, description: null })
+  }
+  return options
+}

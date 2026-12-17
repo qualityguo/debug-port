@@ -1,59 +1,83 @@
-// 页面设置面板的首帧渲染（票 config-popup/01 骨架、票 02 连接段进场）：照
+// 新建页面面板的首帧渲染（票 config-popup/01 骨架、票 panel-create-draft/01
+// 建页改草稿 + 职责分离收窄，票 device-pop-cap/01 打开默认展开草稿）：照
 // SendReceivePage.test.ts 的 renderToString 先例——vitest 环境是 node，只看
-// 首帧的渲染输出，不碰 WebSocket 与交互（面板开合、建页、外点收起、连接段
-// 内容跟随这些交互归 e2e config-popup.spec）。
-// 票 02 起连接段不再是占位：面板只画「挂载点」（三个内容槽），连接段与收发
-// 设置段的真实内容由当前页面 portal 进来（槽位经回调 ref 交给外壳再传页面）
-// ——所以首帧输出里是空槽，控件在场与否归页面侧的渲染测试与 e2e。
+// 首帧的渲染输出，不碰 WebSocket 与交互（面板开合、草稿确认、外点收起这些
+// 交互归 e2e config-popup/tab-shell）。
+// 面板只管新建（职责分离）：上面两枚种类 TAB 常驻，分隔线之下恒是草稿（由
+// 外壳组装传进来，这里以占位节点代理）——打开默认收发页展开，中性提示随
+// 返回按钮一起退役；已存在页面的连接段不再进面板——没有 data-panel-slot，
+// 也没有任何页面连接控件。
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { PageInfo } from '../generated/PageInfo'
 import { ConfigPanel } from './configPanel'
 
-/** 首帧渲染要用的最小页面信息（字段形状照 SendReceivePage.test.ts 的先例）。 */
-const pageOf = (overrides?: Partial<PageInfo>): PageInfo => ({
-  id: 'gui:0',
-  key: 1,
-  title: '收发',
-  plugin: 'send_receive',
-  connected: false,
-  conn_type: 'serial',
-  target: '',
-  charset: 'gbk',
-  supported: [],
-  state: 'closed',
-  reason: null,
-  clients: [],
-  rx_count: 0,
-  tx_count: 0,
-  selected_path: null,
-  send_text: '',
-  recording: false,
-  send_file: false,
-  ...overrides,
-})
-
-function renderPanel(current: PageInfo | null = pageOf()): string {
+function renderPanel(draftKind: 'send_receive' | 'terminal' = 'send_receive'): string {
   return renderToString(
     createElement(ConfigPanel, {
-      current,
-      onCreatePage: () => {},
-      bindConn: () => {},
+      draftKind,
+      // 草稿本体由外壳组装传进来，这里以最小的占位节点代理（面板只画不组装）。
+      draft: createElement('div', { 'data-draft': draftKind }),
+      onPickKind: () => {},
     }),
   )
 }
 
-describe('页面设置面板骨架（票 config-popup/01）', () => {
-  it('顶部「新建页面」区在前：标题 + 两枚按钮；分隔线之下是连接段', () => {
+describe('新建页面面板骨架（票 config-popup/01，panel-create-draft/01 职责分离收窄）', () => {
+  it('顶部「新建页面」区在前：标题 + 两枚 TAB；分隔线之下就是草稿（默认收发页展开——票 device-pop-cap/01，中性提示退场）', () => {
     const html = renderPanel()
     const marks = [
       '>新建页面</',
       'class="create-grid"',
-      '＋ 收发页',
-      '＋ 终端页',
+      '>收发页<',
+      '>终端页<',
       'class="panel-sep"',
-      'data-panel-slot="conn"',
+      'data-draft="send_receive"',
+    ]
+    let last = -1
+    for (const mark of marks) {
+      const at = html.indexOf(mark)
+      expect(at, `${mark} 应按文档序出现`).toBeGreaterThan(last)
+      last = at
+    }
+    // 打开默认展开收发页草稿：选中的 TAB 按压态亮出，另一枚抬起。
+    expect(html).toContain('aria-pressed="true">收发页<')
+    expect(html).toContain('aria-pressed="false">终端页<')
+    // 中性提示随返回按钮一起退役（票 device-pop-cap/01）。
+    expect(html).not.toContain('在上方选择要新建的页面种类')
+  })
+
+  it('建页按钮去加号（票 panel-create-draft/01）：读作页面 TAB，不再读作「加一个」', () => {
+    const html = renderPanel()
+    expect(html).toContain('>收发页<')
+    expect(html).toContain('>终端页<')
+    expect(html).not.toContain('＋ 收发页')
+    expect(html).not.toContain('＋ 终端页')
+  })
+
+  it('面板只管新建（职责分离）：已存在页面的连接段不进面板——没有槽位，也没有页面连接控件', () => {
+    const html = renderPanel()
+    // config-popup/02 立的 portal 槽随承载撤出（连接管理归票 02 的新入口）。
+    expect(html).not.toContain('data-panel-slot')
+    // 面板自身不画任何连接控件与分组标题——草稿表单由外壳组装传进来（这里
+    // 是占位节点），页面的连接段另有其路。
+    for (const cls of ['conn-type', 'conn-device', 'serial-baud', 'conn-toggle', 'conn-state', 'term-mode', 'term-summary', 'state-pill']) {
+      expect(html, `${cls} 不该在只管新建的面板里`).not.toContain(`class="${cls}`)
+    }
+    expect(html).not.toContain('>连接</div>')
+  })
+})
+
+describe('草稿形态（票 panel-create-draft/01：种类 TAB 常驻，连接栏就是草稿）', () => {
+  it('换种类：上面的两枚 TAB 原地不动（选中那枚按压态亮出），分隔线之下换成该种类的草稿', () => {
+    const html = renderPanel('terminal')
+    const marks = [
+      '>新建页面</',
+      'class="create-grid"',
+      'aria-pressed="false">收发页<',
+      'aria-pressed="true">终端页<',
+      'class="panel-sep"',
+      'data-draft="terminal"',
     ]
     let last = -1
     for (const mark of marks) {
@@ -63,34 +87,11 @@ describe('页面设置面板骨架（票 config-popup/01）', () => {
     }
   })
 
-  it('收发页：只剩连接段一个内容槽（两设置段的过渡承载先后撤出——接收随票 03 进数据日志卡头图标/⋯弹层，发送随票 05 进数据发送卡头行）；槽是空的，内容由页面 portal 进来', () => {
-    const html = renderPanel()
-    // 唯一挂载点：连接段；分段标题随内容走（页面那段自带分组标题），面板不重复画。
-    expect(html).toContain('data-panel-slot="conn"')
-    // 接收设置的槽退役（票 config-popup/03），发送设置的槽退役（票 config-popup/05）。
-    expect(html).not.toContain('data-panel-slot="receive"')
-    expect(html).not.toContain('data-panel-slot="send"')
-    // 面板自身不画任何连接控件与分组标题——它们由页面段自带（直迁不双写）。
-    for (const cls of ['conn-type', 'conn-device', 'serial-baud', 'conn-toggle', 'state-pill', 'opt-wrap', 'opt-autosend']) {
-      expect(html, `${cls} 该由页面 portal 进来，面板不双写`).not.toContain(`class="${cls}`)
-    }
-    expect(html).not.toContain('>连接</div>')
-    // 票 01 的占位文案退役：真实内容进场后不再「将出现在这里」。
-    expect(html).not.toContain('将出现在这里')
-  })
-
-  it('终端页：只有连接段一个槽（左栏连接组直迁；两设置槽随票 03/05 撤出，终端页本来也没有）', () => {
-    const html = renderPanel(pageOf({ plugin: 'terminal', title: '终端' }))
-    expect(html).toContain('data-panel-slot="conn"')
-    expect(html).not.toContain('data-panel-slot="receive"')
-    expect(html).not.toContain('data-panel-slot="send"')
-  })
-
-  it('没有页面时照实说，不冒出页面名', () => {
-    const html = renderPanel(null)
-    expect(html).toContain('没有页面')
-    expect(html).not.toContain('「收发」')
-    // 没有页面就没有槽：portal 无处可挂。
-    expect(html).not.toContain('data-panel-slot')
+  it('没有页面时草稿照样在场（第一条页面就从草稿建出来）：面板不依赖任何页面状态', () => {
+    const html = renderPanel('send_receive')
+    expect(html).toContain('aria-pressed="true">收发页<')
+    expect(html).toContain('data-draft="send_receive"')
+    // 「没有页面」的占位文案退役：面板与页面清单无关。
+    expect(html).not.toContain('没有页面')
   })
 })

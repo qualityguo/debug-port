@@ -10,19 +10,17 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { connectSerial, openPanel, test, type Shell } from './harness'
+import { connectSerial, test, waitPageState, type Shell } from './harness'
 
 /** 终端画面的文本（xterm 各行的并排，照 terminal.spec.ts 的取法）。 */
 const rowsText = async (shell: Shell): Promise<string> =>
   (await shell.page.locator('.xterm-rows').textContent()) ?? ''
 
-/** 等页面连接到「已打开」（连接摘要的药丸在面板里，config-popup/02）。 */
+/** 等页面连接到「已打开」（面板只管新建——panel-create-draft/01 职责分离，
+ *  连接状态看接口清单）。 */
 async function waitOpen(shell: Shell): Promise<void> {
   await expect(shell.page.locator('.status')).toHaveText('已连接')
-  await openPanel(shell.page)
-  await expect(shell.page.locator('#config-panel .term-state')).toHaveText('已打开', {
-    timeout: 20_000,
-  })
+  await waitPageState(shell.page, 'gui:0', 'open')
 }
 
 /** 造一个装测试文件的临时目录，跑完收掉（场景体在里面跑）。 */

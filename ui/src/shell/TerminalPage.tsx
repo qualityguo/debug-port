@@ -21,18 +21,16 @@ import { IntentStatus, type IntentEntry } from './intentStatus'
 import { usePageShell } from './usePageShell'
 import { mountInPanel, type PanelSlots } from './configPanel'
 import { tabSummaryText } from './tabSummary'
+import { DeviceSelect, SerialParamRows } from './connFields'
 import {
-  BAUD_RATES,
-  DATA_BITS,
+  deviceOptions,
   DEFAULT_BAUD,
   DEFAULT_DATA_BITS,
   DEFAULT_FLOW_CONTROL,
   DEFAULT_PARITY,
   DEFAULT_STOP_BITS,
-  FLOW_CONTROL,
-  PARITY,
-  STOP_BITS,
 } from './serialOptions'
+import type { SerialConnectForm } from './sendReceive/logic'
 import { parseSshPort, unifyNewlines } from './terminalForm'
 import { usabilityOf } from './usability'
 import { gridFromContentBox, xtermCellHeight } from './termGrid'
@@ -75,10 +73,11 @@ interface Props {
   active: boolean
   /** 状态栏的临时提示（旧版 status_message 信号，槽在外壳）。 */
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
-  /** 面板内容槽（票 config-popup/02）：undefined = 没给槽位（renderToString
-   *  的单测环境，连接段落内直渲染）；null = 本页不是当前页（面板挂的是别页
-   *  的段落），不渲染；对象 = 连接段 portal 进面板的 conn 槽。三态折算收口在
-   *  configPanel 的 mountInPanel（评审修复，两页面共用一份）。 */
+  /** 面板内容槽（票 config-popup/02 立的承载）：undefined = 没给槽位（renderToString
+   *  的单测环境，连接段落内直渲染）；null = 没有宿主，不渲染；对象 = 连接段
+   *  portal 进槽。三态折算收口在 configPanel 的 mountInPanel（评审修复，两页面
+   *  共用一份）。票 panel-create-draft/01 职责分离后面板只管新建，外壳恒传
+   *  null——段落与折算留在原地，等连接管理菜单按钮（票 02）落座。 */
   panelSlots?: PanelSlots | null
 }
 
@@ -381,11 +380,17 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   const [mode, setMode] = useState<'serial' | 'ssh'>(page.conn_type === 'ssh' ? 'ssh' : 'serial')
   const [ports, setPorts] = useState<SerialPortInfo[]>([])
   const [device, setDevice] = useState(page.conn_type === 'serial' ? page.target : '')
-  const [baud, setBaud] = useState(DEFAULT_BAUD)
-  const [dataBits, setDataBits] = useState(DEFAULT_DATA_BITS)
-  const [stopBits, setStopBits] = useState(DEFAULT_STOP_BITS)
-  const [parity, setParity] = useState(DEFAULT_PARITY)
-  const [flow, setFlow] = useState(DEFAULT_FLOW_CONTROL)
+  // 串口五参数收成一个表单对象（票 panel-create-draft/01：与收发页/新建草稿
+  // 共用 SerialParamRows 的形状，serialConnectParams 的形参也是它）；本页的
+  // 串口连接只发设备（参数由核心按默认建立，页面的既有语义不变），五样照旧
+  // 只作表单态展示。
+  const [serialParams, setSerialParams] = useState<SerialConnectForm>({
+    baud: DEFAULT_BAUD,
+    dataBits: DEFAULT_DATA_BITS,
+    stopBits: DEFAULT_STOP_BITS,
+    parity: DEFAULT_PARITY,
+    flowControl: DEFAULT_FLOW_CONTROL,
+  })
   // SSH 凭据：默认 127.0.0.1 / 22 / root / 空（旧版输入框的缺省），等设置读回来覆盖前三样。
   const [sshHost, setSshHost] = useState('127.0.0.1')
   const [sshPort, setSshPort] = useState('22')
@@ -631,19 +636,16 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     return answer.result as ListDirResult
   }
 
-  // 串口下拉：设备名加描述（旧版 f"{device}  {description}"）；
-  // 页面已经带着的目标（启动页）总在列表里。
-  const portOptions = [...ports]
-  if (device !== '' && !ports.some((candidate) => candidate.port === device)) {
-    portOptions.unshift({ port: device, description: null })
-  }
+  // 串口下拉的选项清单收口在 connFields 的 deviceOptions（票 panel-create-draft/01，
+  // 收发页同款兜底共享）：页面已经带着的目标（启动页）总在列表里。
 
   const reason = info.reason !== null && info.reason !== undefined ? info.reason : null
 
-  // ---- 连接段的挂载（票 config-popup/02）：左栏 .term-side 退役，连接段改挂
-  //  菜单栏「页面设置」面板的 conn 槽——状态与接线（表单、串口枚举、SSH 凭据
-  //  记忆、connect）全在本组件里不动，控件只换位置；三态折算归 configPanel
-  //  的 mountInPanel（评审修复收口，注释与细节在那边）。 ----
+  // ---- 连接段的挂载（票 config-popup/02）：左栏 .term-side 退役，连接段原挂
+  //  菜单栏「页面设置」面板的 conn 槽——票 panel-create-draft/01 职责分离后
+  //  该承载撤出（面板只管新建页面，断开/改配置等连接管理归后续的独立菜单
+  //  按钮，票 02），外壳恒传 null：连接段暂不渲染，状态与接线（表单、串口
+  //  枚举、SSH 凭据记忆、connect）留在本组件不动，等新入口落座原样接回。 ----
 
   return (
     <div className="term-page">
@@ -671,85 +673,28 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
           </label>
           {mode === 'serial' ? (
             <>
-              <label className="term-row">
+              {/* 行标签降级 div：候选弹层进 label 会把候选行按钮的点击转投
+                  给触发钮（票 device-pop-cap/01 的自绘候选层）。 */}
+              <div className="term-row">
                 <span>设备</span>
-                <select
+                <DeviceSelect
                   className="term-port"
                   value={device}
+                  options={deviceOptions(ports, device)}
                   disabled={!usability.params}
                   onFocus={() => void refreshPorts()}
-                  onChange={(event) => setDevice(event.target.value)}
-                >
-                  {portOptions.length === 0 && <option value="">(未检测到串口设备)</option>}
-                  {portOptions.map((candidate) => (
-                    <option key={candidate.port} value={candidate.port}>
-                      {candidate.description === null
-                        ? candidate.port
-                        : `${candidate.port}  ${candidate.description}`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="term-row">
-                <span>波特率</span>
-                <select value={baud} disabled={!usability.params} onChange={(event) => setBaud(event.target.value)}>
-                  {BAUD_RATES.map((rate) => (
-                    <option key={rate}>{rate}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="term-row">
-                <span>数据位</span>
-                <select
-                  value={dataBits}
-                  disabled={!usability.params}
-                  onChange={(event) => setDataBits(event.target.value)}
-                >
-                  {DATA_BITS.map((bits) => (
-                    <option key={bits}>{bits}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="term-row">
-                <span>停止位</span>
-                <select
-                  value={stopBits}
-                  disabled={!usability.params}
-                  onChange={(event) => setStopBits(event.target.value)}
-                >
-                  {STOP_BITS.map((bits) => (
-                    <option key={bits}>{bits}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="term-row">
-                <span>校验位</span>
-                <select
-                  value={parity}
-                  disabled={!usability.params}
-                  onChange={(event) => setParity(event.target.value)}
-                >
-                  {PARITY.map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="term-row">
-                <span>流控</span>
-                <select
-                  value={flow}
-                  disabled={!usability.params}
-                  onChange={(event) => setFlow(event.target.value)}
-                >
-                  {FLOW_CONTROL.map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={setDevice}
+                />
+              </div>
+              {/* 五参数行收口在 connFields 的 SerialParamRows（票
+                  panel-create-draft/01：与收发页/新建草稿同一份 JSX，选项表
+                  归 serialOptions 的一份）；本页的串口连接只发设备，五样照旧
+                  只作表单态展示（上面 state 处的注释）。 */}
+              <SerialParamRows
+                value={serialParams}
+                disabled={!usability.params}
+                onChange={(patch) => setSerialParams((prev) => ({ ...prev, ...patch }))}
+              />
             </>
           ) : (
             <>

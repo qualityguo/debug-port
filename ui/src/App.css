@@ -293,24 +293,41 @@
   font-size: 0.8rem;
 }
 
-/* 分隔线：新建页面区与连接段之间（spec：分隔线之下是连接段）。 */
+/* 种类选择器的按压态（票 panel-create-draft/01 评审纠正）：两枚按钮是常驻
+   选择器，选中的那枚亮出强调色浅底（照 .icon-btn-lit 的同款语言）——
+   「上面不改变」不等于「看不出谁被选中」，草稿在下面连接栏的时候得有出处。 */
+.create-grid .btn-secondary[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* 分隔线：新建页面区与草稿之间。 */
 .panel-sep {
   border-top: 1px solid var(--border);
 }
 
-/* 连接段占位（票 config-popup/01 只留骨架）：真实连接表单由票 02 迁进来；
-   占位报当前页名，面板内容跟随页签切换。 */
-.config-conn {
+/* 新建草稿（票 panel-create-draft/01）：面板打开默认就是这份表单（票
+   device-pop-cap/01：返回按钮与中性提示撤场，上面的种类 TAB 常驻切换）。
+   行式控件与主按钮全走两页面连接段的既有类（term-row/conn-form/btn-primary），
+   这里只补草稿自己的三样：根的纵排节奏照 .term-conn，头一行（标题）与
+   脚一行（「新建并连接」钉右）。 */
+.config-draft {
   display: flex;
   flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+}
+
+.config-draft-head {
+  display: flex;
+  align-items: center;
   gap: 6px;
 }
 
-.config-conn-empty {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.8rem;
-  line-height: 1.55;
+.config-draft-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
 }
 
 /* 标签栏：一个标签一个页面，行内只放页签本体（建页已并进菜单栏的页面设置
@@ -840,17 +857,11 @@
 }
 
 /* 左栏退役（票 config-popup/02）：两页侧栏的外框规则随 aside 一起删——正文
-   占满整行，连接段改由「页面设置」面板承载（两设置段的过渡承载已先后归
-   卡头行，票 config-popup/03/05）。 */
+   占满整行，连接段原由「页面设置」面板承载。 */
 
-/* 面板段落（票 config-popup/02）：连接段的 portal 挂载点——面板只画槽，
-   内容由页面段自带（分组标题、控件、药丸、主按钮）。两设置槽的过渡承载
-   已先后撤出（接收随票 config-popup/03 进数据日志卡头，发送随票 05 进数
-   据发送卡头行），组间细线与网格皮随之退役；槽空着（终端页没有连接段
-   内容、或面板还没挂上）时不留空壳。 */
-.config-panel > .config-conn:empty {
-  display: none;
-}
+/* 连接段的槽位规则（.config-conn 与空槽藏匿）随承载一起退役（票
+   panel-create-draft/01 职责分离：面板只管新建，页面连接段等连接管理菜单
+   按钮——票 02——另立宿主时再按新宿主的皮落样式）。 */
 
 .term-conn {
   /* 连接栏紧凑一档（2026-12 直接指示：文本与输入框收紧）：字号收半档——
@@ -957,6 +968,108 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 .config-panel input[type='password'] {
   appearance: none;
 }
+
+/* 设备下拉（票 device-pop-cap/01）：原生 select 的候选高度归浏览器管，
+   本机回退扫描把 32 个 8250 占位全端上来时一展开就近乎占满视口，CSS 够
+   不着——DeviceSelect 换触发钮 + 限高弹层。触发钮复刻上面这条 select 皮肤
+   （24px 高、5px 圆角、自绘箭头；select 是元素选择器，button 得自报家门，
+   字色也要显式 inherit——button 的 UA 色不像 select 那样自动继承）。 */
+.term-row > .device-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+.device-trigger {
+  display: block;
+  width: 100%;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 20px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-input);
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 9px;
+  font-size: 0.8rem;
+  color: inherit;
+}
+
+.device-trigger:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.sr-conn .device-trigger:focus-visible,
+.config-panel .device-trigger:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+
+/* 触发钮的文案走内层块裁切：button 自己的 text-overflow 在部分引擎下不认。 */
+.device-trigger-text {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 候选弹层：皮肤照卡头弹层同款变量（--bg-menu/描边/阴影/menu-in），锚在
+   触发钮下方。核心的限高：max-height 钳在 ~7 行、超出内部滚动——高度归
+   页面定，不跟选项数走（本票的目的）。border-box 让限高含内衬与描边，
+   e2e 量的就是这档（184px 总高）。 */
+.device-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  max-height: 184px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 0.8rem;
+  animation: menu-in var(--transition-ui);
+}
+
+/* 候选行是真实 button：点选即 onChange，焦点进层后方向键导航。选中档亮
+   强调色（照 create-grid 选中钮的同款语言），悬停/键盘焦点同一份浅底。 */
+.device-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.device-option:hover,
+.device-option:focus-visible {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+}
+
+.device-option[aria-selected='true'] {
+  color: var(--accent);
+}
+
+/* 空态说明（无设备可扫时弹层里的唯一内容）。 */
+.device-empty {
+  padding: 6px 8px;
+  color: var(--text-muted);
+}
+
 
 /* 连接三态的圆点药丸（ui-polish2/02）：全界面唯一的状态表达——终端页、
    收发页、外壳状态栏三处共用（旧的 .term-state / .conn-state-* / .status-*
