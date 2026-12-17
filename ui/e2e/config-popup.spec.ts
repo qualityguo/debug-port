@@ -314,20 +314,21 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     await expect(lock).not.toHaveClass(/icon-btn-lit/)
     await expect(mode).toHaveClass(/icon-btn-lit/)
 
-    // 点亮：两枚都常亮，aria-pressed 翻 true。
+    // 点一下各自翻转：锁定点亮（aria-pressed true），日志模式熄灭（帧一行，
+    // aria-pressed false）。
     await lock.click()
     await mode.click()
     await expect(lock).toHaveClass(/icon-btn-lit/)
-    await expect(mode).toHaveClass(/icon-btn-lit/)
+    await expect(mode).not.toHaveClass(/icon-btn-lit/)
     await expect(lock).toHaveAttribute('aria-pressed', 'true')
-    await expect(mode).toHaveAttribute('aria-pressed', 'true')
+    await expect(mode).toHaveAttribute('aria-pressed', 'false')
 
-    // 再点熄灭：回灰（日志模式灭 = 帧一行）。
+    // 再点翻回：锁定熄灭、日志模式回亮（分片一行）。
     await lock.click()
     await mode.click()
     await expect(lock).not.toHaveClass(/icon-btn-lit/)
-    await expect(mode).not.toHaveClass(/icon-btn-lit/)
-    await expect(mode).toHaveAttribute('aria-pressed', 'false')
+    await expect(mode).toHaveClass(/icon-btn-lit/)
+    await expect(mode).toHaveAttribute('aria-pressed', 'true')
   })
 
   test('「⋯」弹层：一次只开一个、Esc/点外收、弹层内点击不误关；自动换行开关生效（默认勾选，周期框落间隔）', async ({ shell }) => {

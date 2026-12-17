@@ -867,20 +867,22 @@ test.describe('发送操作', () => {
     await expect
       .poll(() => vis(page, '.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[TX][GBK]ctrl-enter')
-    // 计数走 500 毫秒轮询，等它跟上再取基准值。
+    // 计数走 500 毫秒轮询，等它跟上再取基准值（计数在状态栏，显当前收发页的
+    // ——票 config-popup/03，不再随页面槽走）。
     await expect
-      .poll(() => vis(page, '.tx-count').innerText(), { timeout: 10_000 })
+      .poll(() => page.locator('.tx-count').innerText(), { timeout: 10_000 })
       .not.toBe('0')
-    const txAfterA = await vis(page, '.tx-count').innerText()
+    const txAfterA = await page.locator('.tx-count').innerText()
 
-    // 切到 B（未连接）：Ctrl+Enter 不发、按钮禁用，A 的计数不动。
+    // 切到 B（未连接）：Ctrl+Enter 不发、按钮禁用，状态栏计数跟着显 B 的。
     await page.locator('.tabbar .tab', { hasText: '收发 2' }).click()
     await expect(vis(page, '.send-button')).toBeDisabled()
     await vis(page, '.send-text').focus()
     await page.keyboard.press('Control+Enter')
     await page.waitForTimeout(300)
     await page.locator('.tabbar .tab').first().click()
-    expect(await vis(page, '.tx-count').innerText()).toBe(txAfterA)
+    // 切回 A：状态栏随选中页折算（pages 快照里已有 A 的最新计数），值不动。
+    expect(await page.locator('.tx-count').innerText()).toBe(txAfterA)
   })
 })
 
@@ -1075,9 +1077,14 @@ test.describe('各项记忆', () => {
     await panel(page).locator('.conn-toggle').click()
     await expect(panel(page).locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
 
-    // 自动换行间隔（全种类选项，恒可用）；循环周期（操作区）在连接后落。
-    await panel(page).locator('.opt-wrap-interval').fill('500')
-    await panel(page).locator('.opt-wrap-interval').blur()
+    // 自动换行间隔（全种类选项，恒可用）：控件在卡头「⋯」弹层（票
+    // config-popup/03）——动页面体先把面板收起（票 02 的交互语义），动完重开
+    // 再切类型；循环周期（操作区）在连接后面板的发送段落。
+    await page.keyboard.press('Escape')
+    await page.locator('.icon-more').click()
+    await page.locator('.sr-more-pop .opt-wrap-interval').fill('500')
+    await page.locator('.sr-more-pop .opt-wrap-interval').blur()
+    await openPanel(page)
     await panel(page).locator('.conn-type').selectOption('serial')
     await connectSerial(page, board.path)
     await openPanel(page)
@@ -1107,7 +1114,13 @@ test.describe('各项记忆', () => {
       'value',
       '192.0.2.10:6100',
     )
-    await expect(panel(page).locator('.opt-wrap-interval')).toHaveValue('500')
+    // 自动换行间隔的记忆也在（控件在「⋯」弹层，票 config-popup/03）；循环
+    // 周期在面板发送段。
+    await page.keyboard.press('Escape')
+    await page.locator('.icon-more').click()
+    await expect(page.locator('.sr-more-pop .opt-wrap-interval')).toHaveValue('500')
+    await page.keyboard.press('Escape')
+    await openPanel(page)
     await expect(panel(page).locator('.opt-autosend-interval')).toHaveValue('1500')
   })
 })
