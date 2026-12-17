@@ -840,25 +840,15 @@
 }
 
 /* 左栏退役（票 config-popup/02）：两页侧栏的外框规则随 aside 一起删——正文
-   占满整行，连接段与收发页的设置组改由「页面设置」面板承载（段落皮肤见
-   下面的 .config-opt-slot 一段）。 */
+   占满整行，连接段改由「页面设置」面板承载（两设置段的过渡承载已先后归
+   卡头行，票 config-popup/03/05）。 */
 
-/* 面板段落（票 config-popup/02）：连接段与收发页的接收/发送设置段（过渡
-   承载）portal 进来的挂载点——面板只画槽，内容由页面段自带（分组标题、
-   控件、药丸、主按钮）。接收/发送设置槽带一条组间细线（原左栏设置组的
-   分隔线语言跟着段落搬进来）；槽空着（终端页没有收发
-   设置、或面板还没挂上内容）时不留空壳。设置组两列网格的左列宽
-   （--sr-opt-col1）挂在这里：两组共用一份、右列对齐（Qt 参照版
-   columnMinimumWidth 的先例）。变量不进 :root 主题变量组——主题覆盖测试
-   要求浅色变量都有深色对，布局量不属主题。 */
-.config-panel > .config-opt-slot {
-  --sr-opt-col1: 5.5rem;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.config-panel > .config-conn:empty,
-.config-panel > .config-opt-slot:empty {
+/* 面板段落（票 config-popup/02）：连接段的 portal 挂载点——面板只画槽，
+   内容由页面段自带（分组标题、控件、药丸、主按钮）。两设置槽的过渡承载
+   已先后撤出（接收随票 config-popup/03 进数据日志卡头，发送随票 05 进数
+   据发送卡头行），组间细线与网格皮随之退役；槽空着（终端页没有连接段
+   内容、或面板还没挂上）时不留空壳。 */
+.config-panel > .config-conn:empty {
   display: none;
 }
 
@@ -876,9 +866,8 @@
 .term-group-title,
 .panel-title {
   /* 两页分组标题同体（ui-restyle-b §4.3）：不再靠字号变大分层，600 字重 +
-     0.06em 字距 + 上方细线（细线见设置组那段的原左栏语言，现挂在面板的
-     .config-opt-slot 上）。页面设置面板
-     的分组标题（config-popup/01：新建页面/连接）同一份语言。 */
+     0.06em 字距 + 上方细线（原左栏语言；现在「⋯」弹层与页面设置面板的
+     分组标题（config-popup/01：新建页面/连接）同一份语言）。 */
   font-weight: 600;
   color: var(--text-muted);
   font-size: var(--font-size-group);
@@ -1451,58 +1440,9 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
    两组（票 sr-side-groups/01）同款标题——三处都走上面 .term-group-title
    一段的合并规则（.sr-group-title 同选择器收录在内，ui-restyle-b §4.3）。 */
 
-/* 设置组（票 sr-side-groups/01，现由面板段落承载，config-popup/02）：组内
-   两列网格照 Qt 参照版 _build_receive_options_group /
-   _build_send_options_group 的摆法——复选框占左列，成对的输入框/下拉紧跟
-   右列同一行。组间细线在面板的 .config-opt-slot 槽上（见面板段落一段）：
-   分组边界不靠空行，靠线。 */
-.sr-opt-group {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
-.sr-opt-grid {
-  display: grid;
-  grid-template-columns: var(--sr-opt-col1) minmax(0, 1fr);
-  column-gap: 0.4rem;
-  row-gap: 0.25rem;
-  align-items: center;
-}
-
-/* 网格里的标签不折行（栏窄，换行的复选框标签读不出来）；「间隔/周期 + 数字框」
-   这对吃满右列——数字框不再钉 5rem，随右列伸缩。 */
-.sr-opt-grid label {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.sr-opt-grid .opt-wrap-interval,
-.sr-opt-grid .opt-autosend-interval {
-  width: auto;
-  flex: 1;
-  min-width: 3rem;
-  /* 原生 input 是 content-box：不加这条，边框与衬垫会把数字框推出右列
-     8px（摆位量测实录，票 sr-side-groups/01）。 */
-  box-sizing: border-box;
-}
-
-/* 自动校验保留下拉（spec story 15：不因搬家退化成一个开关）；「自动校验」
-   文本已去（2026-12 直接指示），下拉直接占右列、吃满列宽，语义在 title。 */
-.sr-opt-grid .sr-opt-select {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.15rem;
-}
-
-.sr-opt-grid .sr-opt-select select {
-  width: 100%;
-  min-width: 0;
-}
+/* 两设置组的两列网格皮随过渡承载退役（票 config-popup/03/05）：接收设置住
+   数据日志卡头的「⋯」弹层（.sr-more-row）、发送设置住数据发送卡头行，
+   组间细线与网格规则不再有挂靠的对象。 */
 
 /* 连接组的表单（票 sr-side-groups/02 行式重做）：各字段一行——标签在左
    （3.2em）、控件占满余宽；行本身直接复用终端页的 .term-row（评审修复：
@@ -1781,7 +1721,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
    行被撑到 30px，切到别的类型又缩回 22.6px，整行高度随类型跳；「清零」
    从弱档换次按钮档后是同一坑）：下拉/输入/按钮统一钉全局控件档 24px
    （ui-restyle-b §4.4 连带必改——否则卡头控件比侧栏控件矮 1.6px，看起来
-   「顶行更矮」）；box-sizing 照 sr-opt-grid 数字框的先例（原生 input 是
+   「顶行更矮」）；box-sizing 照弹层数字框的先例（原生 input 是
    content-box）；按钮只去上下衬垫、行高 1.2，文字仍由按钮自身垂直居中，
    宽度观感不变。两卡顶行共用一条，行高也彼此一致。 */
 .sr-card-head select,
@@ -1828,13 +1768,120 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   border-color: var(--border);
 }
 
-/* 发送区的从属分组（ui-polish2/03）：强相关控件缩间距成组（组内 0.35），
-   组间拉开——换行后「周期」仍看得出属于「循环发送」。 */
-.opt-group {
+/* ---- 数据发送卡头行的图标组（票 config-popup/05）：发送设置从面板撤出后
+   的落点。整组靠右靠 margin-left:auto；TCP Server 客户端栏 / UDP 远程主机
+   栏在场时栏在前（栏自己的 auto 保留，图标组的 auto 被下面的兄弟选择器摘
+   掉——一行只留一个 auto，富余空间不劈成两半）。组内 4px 密排读作一组，
+   组间距归行 gap；图标钮本体与常亮档共用票 config-popup/03 落的 .icon-btn/
+   .icon-btn-lit（上面数据日志卡头那段），不另立一份。 ---- */
+.send-head-icons {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.send-area .client-bar ~ .send-head-icons,
+.send-area .sr-target ~ .send-head-icons {
+  margin-left: 0;
+}
+
+/* 定时发送弹层（票 config-popup/05）锚在闹钟图标下：浮层两级表面的菜单档
+   （--bg-menu 底 + --border 描边 + --shadow 投影，照 .config-panel 同款），
+   弹出微过渡沿用 menu-in。 */
+.autosend-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.autosend-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 13rem;
+  padding: 10px 12px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  z-index: 30;
+  font-size: 0.8rem;
+  animation: menu-in var(--transition-ui);
+}
+
+/* 收起态归 hidden 属性管：上面的 display:flex 会盖掉 UA 对 [hidden] 的
+   display:none（弹层常驻 DOM 的前提就是这条，不然「收起」名存实亡）。 */
+.autosend-pop[hidden] {
+  display: none;
+}
+
+.autosend-pop-title {
+  font-weight: 600;
+  font-size: var(--font-size-group);
+  letter-spacing: 0.06em;
+  color: var(--text);
+}
+
+.autosend-pop-row {
+  display: flex;
+  align-items: center;
   gap: 0.35rem;
-  padding-right: 0.7rem;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+/* 文件名小片（票 config-popup/05）：数据源开着才在场——浅井底 + 描边的
+   一枚小签；「×」是文字档清除钮（取消文件数据源）。文件名超长省略号
+   截断（悬停 title 看全文）。 */
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 4px 0 8px;
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.file-chip-name {
+  max-width: 11rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font-size: 0.8rem;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.file-chip-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 自动校验下拉的紧凑档（票 config-popup/05）：去标签后的固定宽（预览基准
+   6.2rem——五个选项文案最长的也装得下）。 */
+.send-area .opt-checksum {
+  width: 6.2rem;
 }
 
 .send-area .options-row {
@@ -1842,10 +1889,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 .opt-autosend-interval {
-  width: 5rem;
-}
-
-.opt-wrap-interval {
+  /* 周期框现住定时发送弹层（票 config-popup/05），宽度随弹层行。 */
   width: 5rem;
 }
 
