@@ -208,6 +208,11 @@ const SendReceivePage = () => (
                 </label>
                 <input className="opt-wrap-interval" defaultValue="200" />ms
               </div>
+              <div className="sr-more-row">
+                <label>
+                  <input type="checkbox" /> 收发分区显示
+                </label>
+              </div>
             </div>
           </span>
         </div>

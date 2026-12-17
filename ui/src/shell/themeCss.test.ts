@@ -96,6 +96,23 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
   })
 })
 
+describe('收发分区显示（票 config-popup/04：两栏的层次机器缝——观感归人工）', () => {
+  // 分栏的机器缝照本文件先例：钉不变量。小标题要落 muted（层次靠字色轻一档）、
+  // 分隔线是主题变量的虚线（票面人工观察项「虚线分隔的层次」的深浅两主题
+  // 前提）、计数数字 tabular-nums（状态栏 .counters 的同款防抖宽）。
+  it('两栏小标题落 muted、分隔线走主题变量的虚线', () => {
+    const body = ruleBody('App.css', '.log-pane-head')
+    expect(body).toContain('color: var(--text-muted)')
+    expect(body).toMatch(/dashed/)
+    expect(body).toContain('var(--border)')
+  })
+
+  it('两栏容器是并排 flex；计数数字 tabular-nums（状态栏计数同款防抖宽）', () => {
+    expect(ruleBody('App.css', '.log-split')).toContain('display: flex')
+    expect(ruleBody('App.css', '.log-pane-head .pane-count')).toContain('tabular-nums')
+  })
+})
+
 describe('置灰观感底子（票 ui-availability/01）', () => {
   // 置灰观感全工程统一的机器缝，同一条先例：观感深浅归人工，这里钉不变量——
   // 置灰的色走主题变量 --disabled（浅深两套各一档，覆盖完整性由上面的通用

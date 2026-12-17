@@ -8,6 +8,9 @@
 // 票 03 追加：数据日志卡头图标化——暂停两态（⏸/▶）、锁定/日志模式常亮开关、
 // 「⋯」弹层（自动换行 + 周期，开收照面板机制）、收发计数/清零迁状态栏（终端
 // 页整组隐藏）。
+// 票 04 追加：收发分区显示——「⋯」里的开关接 rx_tx_split，开 = 数据日志并排
+// 拆「收」「发」两栏（各带小标题与计数，计数与状态栏同源）、关 = 单栏恢复；
+// 清零两栏与状态栏计数同清；暂停两栏都停。
 
 import { expect, type Page } from '@playwright/test'
 import net from 'node:net'
@@ -489,5 +492,119 @@ test.describe('面板连接段：终端页断开重连（票 config-popup/02）'
     await expect(panel.locator('.term-summary')).toContainText('SSH · ssh://root@')
     // 页签变摘要。
     await expect(page.locator('.tabbar .tab', { hasText: 'SSH ·' })).toBeVisible()
+  })
+})
+
+test.describe('收发分区显示（票 config-popup/04）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  /** 「收」/「发」两栏（票 04 的缝：.log-pane 按小标题认栏，文档序「收」在前）。 */
+  const pane = (page: Page, which: '收' | '发') =>
+    page
+      .locator('.log-pane')
+      .filter({ has: page.locator('.log-pane-head', { hasText: which }) })
+      .locator('textarea')
+
+  /** 「收」/「发」栏头上的计数（与状态栏计数同源的 pane-count）。 */
+  const paneCount = (page: Page, which: '收' | '发') =>
+    page
+      .locator('.log-pane')
+      .filter({ has: page.locator('.log-pane-head', { hasText: which }) })
+      .locator('.pane-count')
+
+  const openSplit = async (page: Page) => {
+    await page.locator('.icon-more').click()
+    await page.locator('.sr-more-pop .opt-split').check()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.log-split')).toBeVisible()
+  }
+
+  test('开分区 → 两栏在场（卡头仍一个标题）；发一条「发」栏出现记录、「收」栏增长；关 → 单栏恢复', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    // 开分区：两栏在场，小标题「收」「发」，卡头仍是唯一一个「数据日志」标题。
+    await openSplit(page)
+    await expect(pane(page, '收')).toBeVisible()
+    await expect(pane(page, '发')).toBeVisible()
+    await expect(page.locator('.sr-card-title', { hasText: '数据日志' })).toHaveCount(1)
+
+    // 发一条：PTY 回声调试机把字节送回来——「发」栏出现 TX 行、「收」栏出现 RX 行。
+    await page.locator('.send-text').fill('split-me')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => pane(page, '发').inputValue(), { timeout: 10_000 })
+      .toContain('[TX][GBK]split-me')
+    await expect
+      .poll(() => pane(page, '收').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]split-me')
+
+    // 关分区：单栏恢复，混合日志原样在场（两栏是它滤出来的两份）。
+    await page.locator('.icon-more').click()
+    await page.locator('.sr-more-pop .opt-split').uncheck()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.log-split')).toHaveCount(0)
+    await expect(page.locator('.receive-text')).toBeVisible()
+    await expect(page.locator('.receive-text')).toHaveValue(/split-me/)
+  })
+
+  test('两栏计数与状态栏计数同源：随收发增长、清零一起归零', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    await openSplit(page)
+
+    // 计数随收发增长：状态栏与两栏头上同一组数字（同取核心 rx_count/tx_count）。
+    const counters = page.locator('.statusbar .counters')
+    await page.locator('.send-text').fill('count-split')
+    await page.locator('.send-button').click()
+    await expect.poll(() => counters.locator('.tx-count').innerText(), { timeout: 10_000 }).not.toBe('0')
+    const txTotal = await counters.locator('.tx-count').innerText()
+    const rxTotal = await counters.locator('.rx-count').innerText()
+    expect(rxTotal).not.toBe('0')
+    await expect(paneCount(page, '发')).toHaveText(txTotal)
+    await expect(paneCount(page, '收')).toHaveText(rxTotal)
+
+    // 清零走现有 clear_counters：状态栏与两栏四组数字一起归零。
+    await counters.locator('.clear-counters').click()
+    await expect(counters.locator('.rx-count')).toHaveText('0')
+    await expect(counters.locator('.tx-count')).toHaveText('0')
+    await expect(paneCount(page, '收')).toHaveText('0')
+    await expect(paneCount(page, '发')).toHaveText('0')
+  })
+
+  test('暂停时两栏都停（显示冻结对两栏同效）；恢复后「收」栏继续长', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    await openSplit(page)
+
+    // 暂停：两栏的文本都冻住（核心侧丢弃路照旧，两栏是同一份冻结流的两份）。
+    await page.locator('.icon-paused').click()
+    const rxFrozen = await pane(page, '收').inputValue()
+    const txFrozen = await pane(page, '发').inputValue()
+    await page.locator('.send-text').fill('paused-split')
+    await page.locator('.send-button').click()
+    await page.waitForTimeout(700)
+    expect(await pane(page, '收').inputValue()).toBe(rxFrozen)
+    expect(await pane(page, '发').inputValue()).toBe(txFrozen)
+
+    // 恢复：新的一帧进「收」栏（PTY 回声）。
+    await page.locator('.icon-paused').click()
+    await page.locator('.send-text').fill('resumed-split')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => pane(page, '收').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]resumed-split')
   })
 })

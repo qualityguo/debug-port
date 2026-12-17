@@ -39,11 +39,13 @@ import {
   DEFAULT_WRAP,
   escapeForCore,
   intervalOr,
+  logChunkDirection,
   parsePort,
   receiveSendText,
   rememberHistory,
   serialConnectParams,
   serialScanNotice,
+  splitLogColumns,
   splitRemote,
   splitterFromSettings,
   splitterToSettings,
@@ -56,6 +58,7 @@ import {
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
 import { EncodingSelect } from './EncodingSelect'
+import { SplitLog } from './SplitLog'
 import { usabilityOf, type ConnType as UsabilityConnType } from '../usability'
 
 /** 连接三态的文案（照核心 PageInfo.state 的三个值）。 */
@@ -134,6 +137,16 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
 
   // ---- 接收区 ----
   const [receiveText, setReceiveText] = useState('')
+  // 收发分区显示（票 config-popup/04，「⋯」弹层里的开关）：开 = 数据日志并排
+  // 拆「收」「发」两栏，关 = 现状单栏混合（默认）。核心只存选项值
+  // （rx_tx_split，ADR 0002 的配置值归核心），过滤显示归外壳——两栏内容是
+  // 同一条 page_log 流按方向折算滤出来的两份，始终维护（开关即时生效）。
+  const [split, setSplit] = useState(false)
+  // 两栏各自的内容（增量按方向折算进来，log 快照对账时整段重拆）。
+  const [rxLog, setRxLog] = useState('')
+  const [txLog, setTxLog] = useState('')
+  const rxPaneRef = useRef<HTMLTextAreaElement | null>(null)
+  const txPaneRef = useRef<HTMLTextAreaElement | null>(null)
   const [hex, setHex] = useState(false)
   const [logMode, setLogMode] = useState(true)
   // 自动换行默认勾选（票 sr-relayout/03，照预览定稿；核心 wrap 键语义原样，
@@ -172,7 +185,14 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   const echoRef = useRef<SendBoxEcho>({ box: '', known: '', pending: null })
 
   // ---- 右键菜单 ----
-  const [menu, setMenu] = useState<{ x: number; y: number; target: 'rx' | 'tx' } | null>(null)
+  // `el` 是点出菜单的那块文本域（票 config-popup/04）：全选选中它——分栏后
+  // 菜单可以开在「收」「发」任意一栏上。
+  const [menu, setMenu] = useState<{
+    x: number
+    y: number
+    target: 'rx' | 'tx'
+    el: HTMLTextAreaElement
+  } | null>(null)
 
   // ---- 「⋯」弹层（票 config-popup/03）：自动换行 + 周期（接收设置组的迁居，
   //  面板的过渡承载撤出）；收发分区显示的位留出（功能归票 04）。开合照面板的
@@ -246,8 +266,11 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   // ---- 接收区追加的批量 flush（ui-polish2/06）：page_log 一帧一拼 2MB 字符串
   // 在高吞吐下是每秒几十次的大复制——增量先攒进缓冲，按 rAF 一帧一 flush，
   // trimDisplay 只在 flush 时做一次。「暂停显示」的丢弃路在核心侧，flush 不受
-  // 影响；「锁定」只管滚动。 ----
+  // 影响；「锁定」只管滚动。票 config-popup/04 起同一批增量按方向折算（块认
+  // TX 行前缀，logChunkDirection）分进「收」「发」两栏的缓冲，flush 一并落。 ----
   const pendingAppendRef = useRef('')
+  const pendingRxRef = useRef('')
+  const pendingTxRef = useRef('')
   const flushTimerRef = useRef<number | null>(null)
   const flushAppend = () => {
     flushTimerRef.current = null
@@ -255,11 +278,26 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     if (chunk === '') {
       return
     }
+    const rx = pendingRxRef.current
+    const tx = pendingTxRef.current
     pendingAppendRef.current = ''
+    pendingRxRef.current = ''
+    pendingTxRef.current = ''
     setReceiveText((prev) => trimDisplay(prev + chunk, MAX_TEXT_LEN))
+    if (rx !== '') {
+      setRxLog((prev) => trimDisplay(prev + rx, MAX_TEXT_LEN))
+    }
+    if (tx !== '') {
+      setTxLog((prev) => trimDisplay(prev + tx, MAX_TEXT_LEN))
+    }
   }
   const applyAppend = (text: string) => {
     pendingAppendRef.current += text
+    if (logChunkDirection(text) === 'tx') {
+      pendingTxRef.current += text
+    } else {
+      pendingRxRef.current += text
+    }
     if (flushTimerRef.current === null) {
       flushTimerRef.current = requestAnimationFrame(flushAppend)
     }
@@ -267,6 +305,8 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   /** 丢弃攒着的半截（对账重来前、卸载时）：种子盖住它之前的一切增量。 */
   const dropPendingAppend = () => {
     pendingAppendRef.current = ''
+    pendingRxRef.current = ''
+    pendingTxRef.current = ''
     if (flushTimerRef.current !== null) {
       cancelAnimationFrame(flushTimerRef.current)
       flushTimerRef.current = null
@@ -287,7 +327,13 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     }
     const result = answer.result as { text?: string } | null
     dropPendingAppend()
-    setReceiveText(trimDisplay(result?.text ?? '', MAX_TEXT_LEN))
+    const text = trimDisplay(result?.text ?? '', MAX_TEXT_LEN)
+    setReceiveText(text)
+    // 两栏是同一段快照按行重拆的（splitLogColumns，纯逻辑在 logic.ts，票
+    // config-popup/04）：种子盖住单栏混合的同时也盖住两栏。
+    const columns = splitLogColumns(text)
+    setRxLog(columns.rx)
+    setTxLog(columns.tx)
     // 种子（log 的快照）盖住它之前的一切增量：快照的回答在核心那一侧排在
     // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取
     // 最大（规则在 logFeed.ts，测试钉着）。
@@ -892,14 +938,22 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     }
   }
 
-  // ---- 显示跟着新内容滚底，锁定（不自动滚底）时不拽 ----
+  // ---- 显示跟着新内容滚底，锁定（不自动滚底）时不拽。票 config-popup/04：
+  //  两栏各自滚动的语义与整栏一致——整栏/两栏谁在场谁滚，锁定都拦。 ----
   useEffect(() => {
     const el = receiveRef.current
     if (el === null || locked) {
       return
     }
     el.scrollTop = el.scrollHeight
-  }, [receiveText, locked])
+  }, [receiveText, locked, split])
+  useEffect(() => {
+    for (const el of [rxPaneRef.current, txPaneRef.current]) {
+      if (el !== null && !locked) {
+        el.scrollTop = el.scrollHeight
+      }
+    }
+  }, [rxLog, txLog, locked, split])
 
   // ---- 右键菜单：点别处、Esc 收起 ----
   useEffect(() => {
@@ -949,17 +1003,19 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   }, [kindDialog])
 
   // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
-  //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役） ----
+  //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役）。
+  //  全选认点中的那一栏（票 config-popup/04：分栏后菜单可以开在两栏的
+  //  任意一栏上）；清空接收缓冲照整栏语义，两栏一起清。 ----
   const clearReceive = useCallback(() => {
     setReceiveText('')
+    setRxLog('')
+    setTxLog('')
     // 清空有反馈（ui-polish2/02）：缓冲最长 2MB，用户得知道清空生效了。
     notify('已清空接收缓冲', undefined, 'ok')
   }, [notify])
-  const selectAllReceive = useCallback(() => receiveRef.current?.select(), [])
   const clearSend = useCallback(() => {
     syncSendBox('')
   }, [syncSendBox])
-  const selectAllSend = useCallback(() => sendRef.current?.select(), [])
 
   const renderMenu = () => {
     if (menu === null) {
@@ -986,11 +1042,8 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
           type="button"
           role="menuitem"
           onClick={() => {
-            if (isRx) {
-              selectAllReceive()
-            } else {
-              selectAllSend()
-            }
+            // 全选点中的那一栏（票 config-popup/04）：分栏后菜单开在哪栏就选哪栏。
+            menu.el.select()
             setMenu(null)
           }}
         >
@@ -1604,25 +1657,60 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                   />
                   ms
                 </div>
-                {/* 收发分区显示开关的位留出（票面：本票只落换行 + 周期两项，
-                    功能归票 04）。 */}
+                {/* 收发分区显示（票 config-popup/04，唯一新增选项）：开 = 数据
+                    日志并排拆「收」「发」两栏，关 = 单栏混合。核心只存选项值
+                    （rx_tx_split），过滤显示归外壳。 */}
+                <div className="sr-more-row">
+                  <label>
+                    <input
+                      type="checkbox"
+                      className="opt-split"
+                      checked={split}
+                      onChange={(event) => {
+                        const on = event.target.checked
+                        setSplit(on)
+                        void updateOptions({ rx_tx_split: on })
+                      }}
+                    />
+                    收发分区显示
+                  </label>
+                </div>
               </div>
             )}
           </span>
         </div>
-        <textarea
-          ref={receiveRef}
-          className="receive-text"
-          readOnly
-          value={receiveText}
-          onContextMenu={(event) => {
-            event.preventDefault()
-            setMenu({ x: event.clientX, y: event.clientY, target: 'rx' })
-          }}
-        />
+        {/* 卡体的两种形态（票 config-popup/04）：关 = 现状单栏混合（默认）；
+            开 = 并排「收」「发」两栏（SplitLog，各带小标题与计数）。单栏混合
+            的内容始终维护，开关即时生效。 */}
+        {split ? (
+          <SplitLog
+            rxText={rxLog}
+            txText={txLog}
+            rxCount={page.rx_count}
+            txCount={page.tx_count}
+            rxRef={rxPaneRef}
+            txRef={txPaneRef}
+            onLogMenu={(event) => {
+              event.preventDefault()
+              setMenu({ x: event.clientX, y: event.clientY, target: 'rx', el: event.currentTarget })
+            }}
+          />
+        ) : (
+          <textarea
+            ref={receiveRef}
+            className="receive-text"
+            readOnly
+            value={receiveText}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              setMenu({ x: event.clientX, y: event.clientY, target: 'rx', el: event.currentTarget })
+            }}
+          />
+        )}
         {/* 日志空态（票 ui-restyle-b/03，照方案 §4.9）：只在还没收到数据时出现，
             读作「等着数据」。pointer-events: none 必须保留——空态浮在接收框
-            上面，不能把右键菜单（target: 'rx'）吃掉。 */}
+            上面，不能把右键菜单（target: 'rx'）吃掉。两栏的空也是同一份判据：
+            单栏混合始终维护（两栏是它按方向滤出来的两份）。 */}
         {receiveText === '' && (
           <div className="sr-empty">
             <strong>还没有收到数据</strong>
@@ -1743,7 +1831,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
             onChange={(event) => syncSendBox(event.target.value)}
             onContextMenu={(event) => {
               event.preventDefault()
-              setMenu({ x: event.clientX, y: event.clientY, target: 'tx' })
+              setMenu({ x: event.clientX, y: event.clientY, target: 'tx', el: event.currentTarget })
             }}
           />
           <button
