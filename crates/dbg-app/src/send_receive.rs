@@ -398,11 +398,6 @@ impl SendReceiveState {
         self.send_file_path = path;
     }
 
-    /// 收发分区显示开着没有（票 config-popup/04 的存取观察；过滤显示归外壳）。
-    pub fn rx_tx_split(&self) -> bool {
-        self.rx_tx_split
-    }
-
     // ---- 发送路径（旧版 do_send：等同人点一次发送按钮） ----
 
     /// 发送框内容（页面状态）：`pages`/回答里读回去（人机共享屏幕的读回半边）。
@@ -931,7 +926,7 @@ mod tests {
     #[test]
     fn rx_tx_split_option_stores_and_defaults_to_off() {
         let mut state = sr();
-        assert!(!state.rx_tx_split(), "默认关（单栏混合）");
+        assert!(!state.rx_tx_split, "默认关（单栏混合）");
         state
             .set_options(
                 &dbg_core::wire::UpdateOptionsParams {
@@ -942,7 +937,7 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert!(state.rx_tx_split(), "给开就存开");
+        assert!(state.rx_tx_split, "给开就存开");
         // 字段全可选，只改给了的那几样；没给的保持原样。
         state
             .set_options(
@@ -953,7 +948,7 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert!(state.rx_tx_split(), "没给的键不动原值");
+        assert!(state.rx_tx_split, "没给的键不动原值");
         state
             .set_options(
                 &dbg_core::wire::UpdateOptionsParams {
@@ -964,6 +959,6 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert!(!state.rx_tx_split(), "给关就存关");
+        assert!(!state.rx_tx_split, "给关就存关");
     }
 }
