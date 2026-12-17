@@ -36,4 +36,11 @@ Blocked by: 02
     4. **定时弹层常驻 DOM、hidden 管显隐**——选项卡（opt-autosend/opt-autosend-interval 缝）跟着控件走、首帧可用性仍可断（vitest renderToString 不跑交互）。过程中抓到一处真 bug：`.autosend-pop` 的 `display:flex` 会盖掉 `[hidden]` 的 UA `display:none`，「收起」名存实亡且浮在状态栏上吃点击——补 `.autosend-pop[hidden]{display:none}`（config-popup 入口场景的 statusbar 点击被拦就是这么来的）。
     5. **「一次只开一个弹层」按本组件语义落地**——票 05 分支上只有定时一个卡头弹层（票 03 的「⋯」在兄弟分支）；两弹层互斥的跨组件协调归票 06/协调者（实际体验上点外收起已近似互斥：点另一枚图标先外点收这层再开那层）。
     6. **e2e 交互语义（给票 03/04/06 的同事）**：撤出发送设置段后面板矮了一大截，但开着的面板仍可能盖住发送卡头右端图标——涉及面板与卡头图标混用的场景，先收面板再点图标；弹层里的 hidden 控件值断言（`toHaveValue`）不走可操作性检查，连接断开、图标置灰点不开弹层时可直接读。
-  - 人工观察项（待人工核对）：图标组与 UDP 远程主机栏/TCP Server 客户端栏同行的折行表现（图标组整组靠右、组内 4px 密排，栏在场时图标组的 auto 让给栏，窄行折行次序=DOM 序：标题/编码/字符集 → 栏 → 图标组 → 小片 → 条数）；深浅主题常亮态（`--accent-weak` 浅色 rgba(29,123,209,0.14)、深色 rgba(17,119,187,0.28)——深色透明度抬高一档压出「亮了一格」，常亮图形走 `--accent`；对比度按 ui-restyle-b 的要求待人工过目）。
+  - 人工观察项（待人工核对）：图标组与 UDP 远程主机栏/TCP Server 客户端栏同行的折行表现（图标组整组靠右、组内 4px 密排，栏在场时图标组的 auto 让给栏，窄行折行次序=DOM 序：标题/编码/字符集 → 栏 → 图标组 → 小片 → 条数）；深浅主题常亮态（常亮档与票 03 同一套：`.icon-btn-lit` = accent 字 + color-mix 14% accent 浅底，深色 accent #0e9c 下请重点看——与票 03 人工观察项同一处，可一并看）。
+
+- **合并落点（票 03 并入本分支的适配，提交 fba3824）**：工作期间 integration 分支推进到票 03 关票（a4c8542），`git merge config-popup` 带进两卡头行图标化的交叠面，冲突七文件全部解决，方向是**统一到已合并的票 03 语言、票 05 适配**：
+  - 面板只剩连接段一槽（票 03 撤接收槽、票 05 撤发送槽）：PanelSlots 收成 `{conn}`，bindReceive/bindSend 双双退役，configPanel/App 两边汇合。
+  - 图标语言统一：撤掉票 05 草案的 `--accent-weak` 变量与 `.icon-btn.lit` 修饰类，发送侧四枚改挂票 03 的 `.icon-btn`/`.icon-btn-lit`（color-mix 14% accent 浅底）；send-head-icons 包裹层（组内 4px 密排 + auto 让位给客户端栏/远程主机栏）保留——它与票 03 的 `.push-right` 是并行的两种整组靠右手法，观感等价。
+  - 死皮清理：`.config-opt-slot` 组间细线与 :empty、`sr-opt-group`/`sr-opt-grid` 两列网格皮、全局 opt-wrap-interval 宽度钉随两票的撤承载一起退役（`.config-conn:empty` 保留）。
+  - 测试汇合：SendReceivePage.test 的「计数不在页面输出」按票 03 本意收窄到数据日志卡头（发送卡头的条数计数是票 05 的另一份，页面输出里合法在场）；面板承载 describe 合并为「面板承载收尾」（日志卡头四枚恒可用 + 网格皮退役）；themeCss 的面板段断言翻转成「两槽样式钩子退役」、票 05 describe 收窄为弹层表面/[hidden] 档/小片/图标组四条；sr.spec 顶行结构/各项记忆/循环发送等场景按两票语义重排（换行间隔走「⋯」弹层、周期回读在 hidden 闹钟弹层直读、状态栏计数在场断言收窄到 `.statusbar`）。
+  - 合并后复验（本分支 = 票 03 + 票 05）：`npx tsc -b` 干净；eslint 干净；`npx vitest run` 30 文件 264 例全绿；全量 playwright **101 passed**（4.0m，workers=1 = 票 03 的 99 + 本票净增 2）；dist 内嵌校验 `index-CHlExIlv.css` 在二进制里计 2。
