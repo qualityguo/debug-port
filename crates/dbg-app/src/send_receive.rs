@@ -114,6 +114,9 @@ pub struct SendReceiveState {
     wrap_interval_ms: u32,
     /// 暂停显示：显示、计数、记录全停。游标照常喂，字节流照常推。
     paused: bool,
+    /// 收发分区显示（票 config-popup/04）：数据日志并排拆「收」「发」两栏。
+    /// 核心只存取——方向标记在日志行前缀里，过滤显示归外壳；默认关。
+    rx_tx_split: bool,
 
     // ---- 字符集：接收、发送各一份，默认 GBK ----
     rx_charset: String,
@@ -176,6 +179,7 @@ impl SendReceiveState {
             wrap: false,
             wrap_interval_ms: WRAP_INTERVAL_DEFAULT_MS,
             paused: false,
+            rx_tx_split: false,
             rx_charset: DEFAULT_CHARSET.to_owned(),
             tx_charset: DEFAULT_CHARSET.to_owned(),
             rx_decoder: CharsetDecoder::new(DEFAULT_CHARSET).expect("默认字符集一定认识"),
@@ -394,6 +398,11 @@ impl SendReceiveState {
         self.send_file_path = path;
     }
 
+    /// 收发分区显示开着没有（票 config-popup/04 的存取观察；过滤显示归外壳）。
+    pub fn rx_tx_split(&self) -> bool {
+        self.rx_tx_split
+    }
+
     // ---- 发送路径（旧版 do_send：等同人点一次发送按钮） ----
 
     /// 发送框内容（页面状态）：`pages`/回答里读回去（人机共享屏幕的读回半边）。
@@ -546,6 +555,9 @@ impl SendReceiveState {
         }
         if let Some(paused) = options.paused {
             self.paused = paused;
+        }
+        if let Some(on) = options.rx_tx_split {
+            self.rx_tx_split = on;
         }
         if let Some(label) = &options.rx_charset {
             self.set_rx_charset(label)?;
@@ -910,5 +922,48 @@ mod tests {
         state.stop_autosend();
         assert!(!state.autosend);
         assert_eq!(state.next_deadline(), None);
+    }
+
+    // ---- 收发分区显示（票 config-popup/04）：唯一新增选项。核心侧按最小改法
+    //  只做存取（显示日志条目本来带 RX/TX 方向标记，外壳按选项过滤显示），
+    //  默认关 = 现状单栏混合。 ----
+
+    #[test]
+    fn rx_tx_split_option_stores_and_defaults_to_off() {
+        let mut state = sr();
+        assert!(!state.rx_tx_split(), "默认关（单栏混合）");
+        state
+            .set_options(
+                &dbg_core::wire::UpdateOptionsParams {
+                    page: "gui:0".into(),
+                    rx_tx_split: Some(true),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert!(state.rx_tx_split(), "给开就存开");
+        // 字段全可选，只改给了的那几样；没给的保持原样。
+        state
+            .set_options(
+                &dbg_core::wire::UpdateOptionsParams {
+                    page: "gui:0".into(),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert!(state.rx_tx_split(), "没给的键不动原值");
+        state
+            .set_options(
+                &dbg_core::wire::UpdateOptionsParams {
+                    page: "gui:0".into(),
+                    rx_tx_split: Some(false),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert!(!state.rx_tx_split(), "给关就存关");
     }
 }
