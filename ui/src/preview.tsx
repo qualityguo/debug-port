@@ -238,7 +238,7 @@ const SendReceivePage = () => (
             </button>
           </span>
           <span className="counters send-counters" title="发送计数（字节）">
-            发送 <span className="tx-count">6</span>
+            发送 <span className="send-tx-count">6</span>
           </span>
         </div>
         <textarea className="send-text" defaultValue="ATZ\r\n" />

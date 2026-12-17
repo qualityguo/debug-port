@@ -67,11 +67,10 @@ test.describe('文件选择对话框', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
 
-    // 勾「文件数据源」打开对话框（对话框是两种用途共用的一个组件）。勾在
-    // 面板的发送设置段上（config-popup/02）——connectSerial 已把面板收起，
-    // 重开再勾。
-    await openPanel(page)
-    await panelOf(page).locator('.opt-send-file').click()
+    // 点「文件数据源」图标打开对话框（对话框是两种用途共用的一个组件；图标
+    // 在数据发送卡头上——票 config-popup/05，connectSerial 已把面板收起，
+    // 卡头控件直接可点）。
+    await page.locator('.icon-send-file').click()
     const dialog = vis(page, '.file-dialog')
     await expect(dialog).toBeVisible()
 
@@ -87,12 +86,11 @@ test.describe('文件选择对话框', () => {
     await entries.filter({ hasText: basename(shell.home) }).first().click()
     await expect(dialog.locator('.file-dialog-path')).toHaveText(shell.home)
 
-    // 取消：对话框收起，勾选弹回（什么都没选）。
+    // 取消：对话框收起，图标不亮、无小片（什么都没选）。
     await dialog.locator('.file-dialog-cancel').click()
     await expect(dialog).not.toBeVisible()
-    // 勾选框在面板上；对话框导航把面板外点收起了，重开看勾。
-    await openPanel(page)
-    await expect(panelOf(page).locator('.opt-send-file')).not.toBeChecked()
+    await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.file-chip')).toHaveCount(0)
   })
 })
 
@@ -385,13 +383,13 @@ test.describe('路径保留', () => {
       await expect(vis(page, '.file-dialog-name')).toHaveValue(target, { timeout: 10_000 })
       await vis(page, '.file-dialog-cancel').click()
 
-      // 数据源用同一份路径：对话框里也是它。（勾在面板上，config-popup/02。）
-      await openPanel(page)
-      await panelOf(page).locator('.opt-send-file').click()
+      // 数据源用同一份路径：对话框里也是它。（图标在数据发送卡头上，票
+      // config-popup/05。）
+      await page.locator('.icon-send-file').click()
       await expect(vis(page, '.file-dialog-name')).toHaveValue(target)
       await vis(page, '.file-dialog-cancel').click()
-      await openPanel(page)
-      await expect(panelOf(page).locator('.opt-send-file')).not.toBeChecked()
+      await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'false')
+      await expect(page.locator('.file-chip')).toHaveCount(0)
     })
   })
 })
@@ -453,21 +451,21 @@ test.describe('刷新后的勾选框如实', () => {
 
     await withFiles({ 'payload.bin': Buffer.from([0xde, 0xad]) }, async (dir) => {
       await vis(page, '.rx-encoding').selectOption('hex')
-      // 勾在面板上（config-popup/02）；对话框上的点击会把面板外点收起，
-      // 看勾之前重开。
-      await openPanel(page)
-      await panelOf(page).locator('.opt-send-file').click()
+      // 文件图标开对话框选数据源（票 config-popup/05：图标在数据发送卡头上，
+      // 选中后图标亮 + 文件名小片在场）。
+      await page.locator('.icon-send-file').click()
       const dialog = vis(page, '.file-dialog')
       await dialog.locator('.file-dialog-name').fill(join(dir, 'payload.bin'))
       await dialog.locator('.file-dialog-ok').click()
-      await openPanel(page)
-      await expect(panelOf(page).locator('.opt-send-file')).toBeChecked()
+      await expect(page.locator('.icon-send-file')).toHaveClass(/lit/)
+      await expect(page.locator('.file-chip-name')).toHaveText('payload.bin')
 
-      // 刷新网页：核心的数据源还挂着，勾选框如实勾着（面板默认关，重开看勾）。
+      // 刷新网页：核心的数据源还挂着，图标与小片首帧如实（票 config-popup/05
+      // 的惰性初始化；面板默认关不碍事——卡头控件在页面体上）。
       await page.reload()
       await expect(page.locator('.status')).toHaveText('已连接')
-      await openPanel(page)
-      await expect(panelOf(page).locator('.opt-send-file')).toBeChecked({ timeout: 10_000 })
+      await expect(page.locator('.icon-send-file')).toHaveClass(/lit/, { timeout: 10_000 })
+      await expect(page.locator('.file-chip-name')).toHaveText('payload.bin')
 
       // 发送照旧取文件的原始字节（核心的数据源没因刷新丢）。
       await vis(page, '.send-button').click()
@@ -510,7 +508,7 @@ test.describe('终端页记录刷新', () => {
 test.describe('发送文件数据源', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('发送文件数据源流程：勾选 → 对话框选文件 → 发送文件的原始字节；空文件提示；取消选择则「文件数据源」自动取消勾选', async ({
+  test('发送文件数据源流程：图标点开对话框选文件（选中后图标亮 + 小片在场）→ 发送文件的原始字节；空文件提示；小片「×」取消数据源', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -523,18 +521,17 @@ test.describe('发送文件数据源', () => {
     await withFiles(
       { 'payload.bin': Buffer.from([0x00, 0x11, 0xff]), 'empty.bin': '' },
       async (dir) => {
-        // HEX 显示开着，文件的原始字节（含 00 和 FF）在接收区看得见。勾在
-        // 面板上（config-popup/02）。
+        // HEX 显示开着，文件的原始字节（含 00 和 FF）在接收区看得见。文件
+        // 图标开对话框（票 config-popup/05），选中后图标亮 + 小片在场。
         await vis(page, '.rx-encoding').selectOption('hex')
-        await openPanel(page)
-        await panelOf(page).locator('.opt-send-file').click()
+        await page.locator('.icon-send-file').click()
         const dialog = vis(page, '.file-dialog')
         await expect(dialog).toBeVisible()
         await dialog.locator('.file-dialog-name').fill(join(dir, 'payload.bin'))
         await dialog.locator('.file-dialog-ok').click()
         await expect(dialog).not.toBeVisible()
-        await openPanel(page)
-        await expect(panelOf(page).locator('.opt-send-file')).toBeChecked()
+        await expect(page.locator('.icon-send-file')).toHaveClass(/lit/)
+        await expect(page.locator('.file-chip-name')).toHaveText('payload.bin')
 
         // 发送的是文件的原始字节（数据源开着时发送框内容不参与）。
         await vis(page, '.send-button').click()
@@ -542,24 +539,21 @@ test.describe('发送文件数据源', () => {
           .poll(() => vis(page, '.receive-text').inputValue(), { timeout: 10_000 })
           .toContain('00 11 FF')
 
-        // 空文件：重新选一个空文件，发送得到提示而不是崩溃。（发送交互把
-        // 面板外点收起了，重开。）
-        await openPanel(page)
-        await panelOf(page).locator('.opt-send-file').uncheck()
-        await panelOf(page).locator('.opt-send-file').click()
+        // 空文件：小片「×」清掉再选空文件，发送得到提示而不是崩溃。
+        await page.locator('.file-chip-clear').click()
+        await expect(page.locator('.file-chip')).toHaveCount(0)
+        await page.locator('.icon-send-file').click()
         await vis(page, '.file-dialog-name').fill(join(dir, 'empty.bin'))
         await vis(page, '.file-dialog-ok').click()
         await vis(page, '.send-button').click()
         await expect(page.locator('.notice')).toContainText('文件内容为空')
 
-        // 对话框里取消：勾选弹回，界面状态和实际一致。
-        await openPanel(page)
-        await panelOf(page).locator('.opt-send-file').uncheck()
-        await panelOf(page).locator('.opt-send-file').click()
-        await vis(page, '.file-dialog-cancel').click()
-        await expect(vis(page, '.file-dialog')).not.toBeVisible()
-        await openPanel(page)
-        await expect(panelOf(page).locator('.opt-send-file')).not.toBeChecked()
+        // 「×」清除：取消数据源（连路径一起清的旧语义）——小片消失、图标熄灭。
+        // （对话框里的「取消」只关框不清已选的数据源，"从无到有取消"的那半
+        //   已在上面两个场景各自钉过。）
+        await page.locator('.file-chip-clear').click()
+        await expect(page.locator('.file-chip')).toHaveCount(0)
+        await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'false')
       },
     )
   })

@@ -17,6 +17,7 @@
 
 import dgram from 'node:dgram'
 import net from 'node:net'
+import { join } from 'node:path'
 import { expect, type ElementHandle, type Page } from '@playwright/test'
 import { connectSerial, openPanel, test } from './harness'
 
@@ -495,8 +496,9 @@ test.describe('卡片顶行（票 sr-relayout/03）', () => {
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('[RX][GBK]68 69')
-    // 计数与清零在场可用（连接开着，操作区亮）。
-    await expect(page.locator('.counters')).toBeVisible()
+    // 计数与清零在场可用（连接开着，操作区亮）。计数认数据日志卡头那份
+    // （票 config-popup/05 起发送卡头也有自己的条数计数，类名 .send-counters）。
+    await expect(page.locator('.receive-area .counters')).toBeVisible()
     await expect(page.locator('.clear-counters')).toBeEnabled()
     await page.locator('.clear-counters').click()
     await expect(page.locator('.rx-count')).toHaveText('0')
@@ -534,9 +536,10 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       expect(after, `${sels[i]} 应在 ${sels[i - 1]} 之后`).toBe(true)
     }
 
-    // 直迁的三段在面板里按连接 → 接收设置 → 发送设置排（挂载槽的文档序）。
+    // 直迁的两段在面板里按 连接 → 接收设置 排（挂载槽的文档序；发送设置的
+    // 过渡承载已随票 config-popup/05 撤出）。
     await openPanel(page)
-    const panelSels = ['.sr-conn', '.sr-opt-receive', '.sr-opt-send']
+    const panelSels = ['.sr-conn', '.sr-opt-receive']
     const panelHandles: Array<ElementHandle<SVGElement | HTMLElement>> = []
     for (const sel of panelSels) {
       const el = await panel(page).locator(sel).elementHandle()
@@ -616,15 +619,11 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       expect(after, `${sel} 应在组标题之后`).toBe(true)
     }
 
-    // 发送设置组（面板承载）：解析转义+文件数据、自动回车+自动校验（保留下拉，
-    // 无标签文本）、循环发送+周期框（无标签文本）。
-    const txGroup = panel(page).locator('.sr-opt-send')
-    await expect(txGroup.locator('.sr-group-title')).toHaveText('发送设置')
-    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval']) {
-      await expect(txGroup.locator(sel)).toBeVisible()
+    // 发送设置组已撤出面板（票 config-popup/05：打散进发送卡头行）——面板只剩
+    // 连接段与接收设置两段。
+    for (const sel of ['.sr-opt-send', '.opt-send-escape', '.opt-send-file', '.opt-send-newline']) {
+      await expect(panel(page).locator(sel)).toHaveCount(0)
     }
-    // 间隔框不带「ms」字样（单位挪进 input 的 title tooltip）。
-    await expect(txGroup.locator('.opt-autosend-interval')).toHaveAttribute('title', /周期|毫秒/)
 
     // 数据日志顶行：标题 → 编码 → 字符集 → 计数（行右端）；接收设置不再在本行。
     const logHead = page.locator('.receive-area .options-row.sr-card-head')
@@ -636,12 +635,21 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       await expect(logHead.locator(sel)).toHaveCount(0)
     }
 
-    // 数据发送顶行：标题 → 编码 → 字符集；发送设置与发送按钮都不在本行。
+    // 数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 图标组
+    // （转义/回车/校验/文件/闹钟）→ 条数计数（最右）；定时弹层默认收起。
     const sendHead = page.locator('.send-area .options-row.sr-card-head')
     await expect(sendHead.locator('.sr-card-title')).toHaveText('数据发送')
     await expect(sendHead.locator('.tx-encoding')).toBeVisible()
     await expect(sendHead.locator('.tx-charset')).toBeVisible()
-    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.opt-checksum', '.opt-autosend', '.opt-autosend-interval', '.send-button']) {
+    await expect(sendHead.locator('.send-head-icons')).toBeVisible()
+    for (const sel of ['.icon-send-escape', '.icon-send-newline', '.opt-checksum', '.icon-send-file', '.icon-autosend']) {
+      await expect(sendHead.locator(sel)).toBeVisible()
+    }
+    await expect(sendHead.locator('.counters.send-counters')).toBeVisible()
+    await expect(page.locator('.autosend-pop')).toBeHidden()
+    // 发送按钮在发送框行，不在卡头；旧面板组的勾选框形态不许残留。
+    await expect(sendHead.locator('.send-button')).toHaveCount(0)
+    for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline']) {
       await expect(sendHead.locator(sel)).toHaveCount(0)
     }
 
@@ -707,20 +715,20 @@ test.describe('发送区六项', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
-    await openPanel(page)
-    await expect(panel(page).locator('.conn-state')).toContainText('已打开')
 
-    // HEX 非法字符报错：GG 发不出去，提示进状态栏。
+    // HEX 非法字符报错：GG 发不出去，提示进状态栏。设置都在卡头上（票
+    // config-popup/05），场景全程不再需要面板——发送交互不会误收浮层。
     await page.locator('.tx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('GG')
     await page.locator('.send-button').click()
     await expect(page.locator('.notice')).toContainText('非法十六进制字符')
 
-    // 解析转义：`\x41` 解析成 A（发 AAC，回显就是 AAC）。（发送交互把面板
-    // 外点收起了，config-popup/01 语义——动设置前重开。）
-    await openPanel(page)
+    // 解析转义：`\x41` 解析成 A（发 AAC，回显就是 AAC）。开关是卡头的常亮
+    // 图标（票 config-popup/05）：点亮时 aria-pressed=true、带 lit 档。
     await page.locator('.tx-encoding').selectOption('ascii')
-    await panel(page).locator('.opt-send-escape').check()
+    await page.locator('.icon-send-escape').click()
+    await expect(page.locator('.icon-send-escape')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.icon-send-escape')).toHaveClass(/lit/)
     await page.locator('.send-text').fill('A\\x41C')
     await page.locator('.send-button').click()
     await expect
@@ -728,8 +736,8 @@ test.describe('发送区六项', () => {
       .toContain('[RX][GBK]AAC')
 
     // 转义关着：`\n` 原样是两个字符（回显里是反斜杠和 n，不是换行断行）。
-    await openPanel(page)
-    await panel(page).locator('.opt-send-escape').uncheck()
+    await page.locator('.icon-send-escape').click()
+    await expect(page.locator('.icon-send-escape')).toHaveAttribute('aria-pressed', 'false')
     await page.locator('.send-text').fill('E\\nF')
     await page.locator('.send-button').click()
     await expect
@@ -737,8 +745,8 @@ test.describe('发送区六项', () => {
       .toContain('[RX][GBK]E\\nF')
 
     // 自动回车：末尾补 \r\n（先把接收切到 HEX，回显里看得见 0D 0A）。
-    await openPanel(page)
-    await panel(page).locator('.opt-send-newline').check()
+    await page.locator('.icon-send-newline').click()
+    await expect(page.locator('.icon-send-newline')).toHaveClass(/lit/)
     await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('nl')
     await page.locator('.send-button').click()
@@ -746,36 +754,34 @@ test.describe('发送区六项', () => {
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('6E 6C 0D 0A')
     await page.locator('.rx-encoding').selectOption('ascii')
-    await openPanel(page)
-    await panel(page).locator('.opt-send-newline').uncheck()
+    await page.locator('.icon-send-newline').click()
+    await expect(page.locator('.icon-send-newline')).toHaveAttribute('aria-pressed', 'false')
 
-    // 自动校验：累加和在尾部追加（41 42 → 41 42 83）；自定义不追加。
+    // 自动校验：累加和在尾部追加（41 42 → 41 42 83）；自定义不追加。校验是
+    // 卡头的紧凑下拉（选项表不变）。
     await page.locator('.rx-encoding').selectOption('hex')
-    await panel(page).locator('.opt-checksum').selectOption('sum8')
+    await page.locator('.opt-checksum').selectOption('sum8')
     await page.locator('.tx-encoding').selectOption('hex')
     await page.locator('.send-text').fill('41 42')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('41 42 83')
-    await openPanel(page)
-    await panel(page).locator('.opt-checksum').selectOption('custom')
+    await page.locator('.opt-checksum').selectOption('custom')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toMatch(/41 42\n/)
-    await openPanel(page)
-    await panel(page).locator('.opt-checksum').selectOption('off')
+    await page.locator('.opt-checksum').selectOption('off')
     await page.locator('.rx-encoding').selectOption('ascii')
 
-    // 文件数据源：勾选先开文件选择对话框（票 22 的流程），取消则勾弹回
-    // （弹回是同步的，用点击）。对话框上的点击把面板外点收起了，重开看勾。
-    await openPanel(page)
-    await panel(page).locator('.opt-send-file').click()
+    // 文件数据源：图标点击开文件选择对话框（票 22 的流程），取消则不点亮、
+    // 不出小片（选中的完整流程归发送卡头图标场景）。
+    await page.locator('.icon-send-file').click()
     await expect(page.locator('.file-dialog')).toBeVisible()
     await page.locator('.file-dialog-cancel').click()
-    await openPanel(page)
-    await expect(panel(page).locator('.opt-send-file')).not.toBeChecked()
+    await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.file-chip')).toHaveCount(0)
   })
 })
 
@@ -791,39 +797,41 @@ test.describe('循环发送', () => {
     await openPanel(page)
 
     // 未连接：操作区真 disabled（票 ui-availability/02，「勾选弹回提示」的
-    // 提示路径随置灰退场——置灰控件点击无效果，不再弹状态栏提示）。
-    await expect(panel(page).locator('.opt-autosend')).toBeDisabled()
+    // 提示路径随置灰退场——置灰控件点击无效果，不再弹状态栏提示）。定时发送
+    // 的入口是卡头闹钟图标（票 config-popup/05）：置灰时点不开弹层。
+    await expect(page.locator('.icon-autosend')).toBeDisabled()
     await expect(page.locator('.opt-record')).toBeDisabled()
     await expect(page.locator('.clear-counters')).toBeDisabled()
     await expect(page.locator('.send-text')).toBeDisabled()
-    // 连接参数区照旧可编辑；置灰的循环发送点了没反应（force 点击落在 disabled
-    // 控件上，勾不动、也不弹状态栏提示）。
+    // 连接参数区照旧可编辑；置灰的闹钟点了没反应（force 点击落在 disabled
+    // 控件上，弹层不开、也不弹状态栏提示）。
     await expect(panel(page).locator('.conn-type')).toBeEnabled()
-    await panel(page).locator('.opt-autosend').click({ force: true })
-    await expect(panel(page).locator('.opt-autosend')).not.toBeChecked()
+    await page.locator('.icon-autosend').click({ force: true })
+    await expect(page.locator('.autosend-pop')).toBeHidden()
     await expect(page.locator('.notice')).toHaveCount(0)
 
     // 连上（周期属操作区，断开时真 disabled——非法周期的回退改在连接后验）：
-    // 周期非法：失焦回 3000（界面上看得见的回退）。
+    // 周期非法：失焦回 3000（界面上看得见的回退）。开关与周期住闹钟弹层
+    // （opt-autosend/opt-autosend-interval 缝跟着控件走）。
     await connectSerial(page, board.path)
-    await openPanel(page)
-    await expect(panel(page).locator('.conn-state')).toContainText('已打开')
-    await panel(page).locator('.opt-autosend-interval').fill('0')
-    await panel(page).locator('.opt-autosend-interval').blur()
-    await expect(panel(page).locator('.opt-autosend-interval')).toHaveValue('3000')
+    await page.locator('.icon-autosend').click()
+    const pop = page.locator('.autosend-pop')
+    await expect(pop).toBeVisible()
+    await pop.locator('.opt-autosend-interval').fill('0')
+    await pop.locator('.opt-autosend-interval').blur()
+    await expect(pop.locator('.opt-autosend-interval')).toHaveValue('3000')
 
     // 最小周期跑起来：计数持续增长；停了就冻结。发送框先有内容——
     // 核心对空内容如实拒绝（发送内容为空），循环就没得发了。
     await page.locator('.send-text').fill('AB')
-    await openPanel(page)
-    await panel(page).locator('.opt-autosend-interval').fill('10')
-    await panel(page).locator('.opt-autosend-interval').blur()
-    await panel(page).locator('.opt-autosend').click()
+    await pop.locator('.opt-autosend-interval').fill('10')
+    await pop.locator('.opt-autosend-interval').blur()
+    await pop.locator('.opt-autosend').click()
     const running = await page.locator('.tx-count').innerText()
     await expect
       .poll(() => page.locator('.tx-count').innerText(), { timeout: 10_000 })
       .not.toBe(running)
-    await panel(page).locator('.opt-autosend').click()
+    await pop.locator('.opt-autosend').click()
     // 停下来：轮询（500 毫秒）跟上、在途的最后一发落地，再取基准比对。
     await page.waitForTimeout(700)
     const stopped = await page.locator('.tx-count').innerText()
@@ -831,12 +839,102 @@ test.describe('循环发送', () => {
     expect(await page.locator('.tx-count').innerText()).toBe(stopped)
 
     // 连接断开自停：开着循环点「修改（先断开）」（直关退场，票 sr-side-groups/03），
-    // 勾随核心一起弹回。
-    await panel(page).locator('.opt-autosend').click()
-    await expect(panel(page).locator('.opt-autosend')).toBeChecked()
+    // 开关随核心一起弹回（开面板的外点把弹层收了，hidden 元素的选中态照样断言）。
+    await pop.locator('.opt-autosend').click()
+    await expect(pop.locator('.opt-autosend')).toBeChecked()
+    await openPanel(page)
     await panel(page).locator('.conn-toggle').click()
-    await expect(panel(page).locator('.opt-autosend')).not.toBeChecked({ timeout: 10_000 })
+    await expect(pop.locator('.opt-autosend')).not.toBeChecked({ timeout: 10_000 })
     await expect(panel(page).locator('.conn-state')).toContainText('已关闭')
+  })
+})
+
+test.describe('发送卡头图标（票 config-popup/05）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('文件图标与小片：点击开数据源对话框（ADR 0005 通路），选中后图标亮 + 文件名小片（悬停全文），「×」清除后双双退场', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    // 默认：图标不亮、无小片。
+    await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.file-chip')).toHaveCount(0)
+
+    // 图标点击 → 文件对话框（夹具的家目录里有 readme.txt 可选）。
+    await page.locator('.icon-send-file').click()
+    const dialog = vis(page, '.file-dialog')
+    await expect(dialog).toBeVisible()
+    await dialog.locator('.file-dialog-name').fill(join(shell.home, 'readme.txt'))
+    await dialog.locator('.file-dialog-ok').click()
+    await expect(dialog).not.toBeVisible()
+
+    // 选中后：图标常亮（lit + aria-pressed），小片显文件名末段、title 全文。
+    await expect(page.locator('.icon-send-file')).toHaveClass(/lit/)
+    await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'true')
+    const chip = page.locator('.file-chip')
+    await expect(chip.locator('.file-chip-name')).toHaveText('readme.txt')
+    await expect(chip.locator('.file-chip-name')).toHaveAttribute(
+      'title',
+      join(shell.home, 'readme.txt'),
+    )
+
+    // 「×」= 取消文件数据源：小片消失、图标熄灭。
+    await chip.locator('.file-chip-clear').click()
+    await expect(page.locator('.file-chip')).toHaveCount(0)
+    await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.icon-send-file')).not.toHaveClass(/lit/)
+  })
+
+  test('定时发送：闹钟开弹层（启用 + 周期），启用后图标亮、按周期真发（条数计数增长），停用后停止；点外/Esc 收弹层', async ({
+    shell,
+  }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    await page.locator('.send-text').fill('tick')
+
+    // 弹层默认收起；点闹钟打开（启用定时发送 + 周期两件都在）。
+    await expect(page.locator('.autosend-pop')).toBeHidden()
+    await page.locator('.icon-autosend').click()
+    const pop = page.locator('.autosend-pop')
+    await expect(pop).toBeVisible()
+    await expect(pop).toContainText('启用定时发送')
+    await expect(pop).toContainText('周期')
+
+    // 短周期启用：图标常亮，条数计数（发送字节数）持续增长。
+    await pop.locator('.opt-autosend-interval').fill('100')
+    await pop.locator('.opt-autosend-interval').blur()
+    await pop.locator('.opt-autosend').check()
+    await expect(page.locator('.icon-autosend')).toHaveClass(/lit/)
+    const running = await page.locator('.send-counters .send-tx-count').innerText()
+    await expect
+      .poll(() => page.locator('.send-counters .send-tx-count').innerText(), { timeout: 10_000 })
+      .not.toBe(running)
+
+    // 点外收弹层（收层不停发送）；再开回来停用：图标熄灭、计数冻结。
+    await page.locator('.send-text').click()
+    await expect(pop).toBeHidden()
+    await page.locator('.icon-autosend').click()
+    await pop.locator('.opt-autosend').uncheck()
+    await expect(page.locator('.icon-autosend')).toHaveAttribute('aria-pressed', 'false')
+    await page.waitForTimeout(600)
+    const stopped = await page.locator('.send-counters .send-tx-count').innerText()
+    await page.waitForTimeout(400)
+    expect(await page.locator('.send-counters .send-tx-count').innerText()).toBe(stopped)
+
+    // Esc 兜底收弹层（此刻弹层还开着——上面「点外收层→重开→停用」没收层）。
+    await expect(pop).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(pop).toBeHidden()
   })
 })
 
@@ -1072,15 +1170,17 @@ test.describe('各项记忆', () => {
     await panel(page).locator('.conn-toggle').click()
     await expect(panel(page).locator('.conn-state')).toContainText('已关闭', { timeout: 10_000 })
 
-    // 自动换行间隔（全种类选项，恒可用）；循环周期（操作区）在连接后落。
+    // 自动换行间隔（全种类选项，恒可用）；循环周期（操作区）在连接后落——
+    // 周期框住闹钟弹层（票 config-popup/05），先开层再填。
     await panel(page).locator('.opt-wrap-interval').fill('500')
     await panel(page).locator('.opt-wrap-interval').blur()
     await panel(page).locator('.conn-type').selectOption('serial')
     await connectSerial(page, board.path)
     await openPanel(page)
     await expect(panel(page).locator('.conn-state')).toContainText('已打开')
-    await panel(page).locator('.opt-autosend-interval').fill('1500')
-    await panel(page).locator('.opt-autosend-interval').blur()
+    await page.locator('.icon-autosend').click()
+    await page.locator('.opt-autosend-interval').fill('1500')
+    await page.locator('.opt-autosend-interval').blur()
 
     // 刷新：全部回来（串口连接是核心状态，刷新不关——先点「修改（先断开）」
     // 关掉才能动类型选择：票 ui-availability/02 起连接后参数区不编辑，票
@@ -1105,7 +1205,9 @@ test.describe('各项记忆', () => {
       '192.0.2.10:6100',
     )
     await expect(panel(page).locator('.opt-wrap-interval')).toHaveValue('500')
-    await expect(panel(page).locator('.opt-autosend-interval')).toHaveValue('1500')
+    // 周期回读在弹层里。此刻连接已断（上面验过「修改（先断开）」后的记忆）、
+    // 闹钟置灰点不开弹层——hidden 元素的值断言不走可操作性检查，直接读。
+    await expect(page.locator('.opt-autosend-interval')).toHaveValue('1500')
   })
 })
 

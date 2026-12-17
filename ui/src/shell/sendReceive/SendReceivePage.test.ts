@@ -521,7 +521,9 @@ describe('发送卡头图标（票 config-popup/05）', () => {
     const counters = head.slice(countersAt, head.indexOf('</span>', countersAt))
     expect(counters).toContain('发送')
     expect(counters.replace(/<!-- -->/g, '')).toContain('42')
-    expect(counters).toContain('class="tx-count"')
+    // 内层类名是 send-tx-count 不是 tx-count：后者是数据日志卡头计数的缝
+    // （e2e 的既有定位零改动，两处计数不共用一个钩子）。
+    expect(counters).toContain('class="send-tx-count"')
   })
 
   it('文件数据源开着时（page.send_file）：图标亮（lit + aria-pressed）+ 文件名小片在场——小片显文件名末段、title 悬停全文，「×」是取消钮', () => {

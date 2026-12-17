@@ -1818,6 +1818,12 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   animation: menu-in var(--transition-ui);
 }
 
+/* 收起态归 hidden 属性管：上面的 display:flex 会盖掉 UA 对 [hidden] 的
+   display:none（弹层常驻 DOM 的前提就是这条，不然「收起」名存实亡）。 */
+.autosend-pop[hidden] {
+  display: none;
+}
+
 .autosend-pop-title {
   font-weight: 600;
   font-size: var(--font-size-group);

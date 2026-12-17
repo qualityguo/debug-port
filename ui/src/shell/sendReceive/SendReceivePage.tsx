@@ -1766,7 +1766,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
               的现有通路；「收 N · 发 M」的权威对在状态栏——票 config-popup/03，
               这里是发送卡头的就近反馈，定时发送时看得见增长）。 */}
           <span className="counters send-counters" title="发送计数（字节）">
-            发送 <span className="tx-count">{page.tx_count}</span>
+            发送 <span className="send-tx-count">{page.tx_count}</span>
           </span>
         </div>
         {/* 发送框行（票 sr-side-groups/01）：发送框与发送按钮同行——按钮钉行
