@@ -1,7 +1,7 @@
 # 票 06：e2e 场景汇总与人工核对清单
 
 Type: task
-Status: ready-for-agent
+Status: claimed
 Blocked by: 02, 03, 04, 05
 
 ## 内容
