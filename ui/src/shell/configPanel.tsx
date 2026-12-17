@@ -4,23 +4,23 @@
 // 后建页的唯一入口。
 //
 // 分隔线之下是内容槽（票 02）：面板只画挂载点，不画控件——连接段（两种页面）
-// 与收发页的接收/发送设置段（过渡承载，票 03/05 再打散到卡头行）的真实内容由
-// 当前页面经 portal 进来：槽位 DOM 经回调 ref 交给外壳，外壳把它作为 props 传
-// 给当前页，页面把左栏退役后的那几段渲染进槽里。分段标题随内容走（页面那段
-// 自带分组标题），面板不重复画。
+// 与收发页的接收设置段（过渡承载，票 03 再打散到卡头行）的真实内容由当前页面
+// 经 portal 进来：槽位 DOM 经回调 ref 交给外壳，外壳把它作为 props 传给当前页，
+// 页面把左栏退役后的那几段渲染进槽里。分段标题随内容走（页面那段自带分组
+// 标题），面板不重复画。发送设置的过渡承载已随票 config-popup/05 撤出（发送
+// 选项住发送卡头行），面板不再有 send 槽。
 import type { PageInfo } from '../generated/PageInfo'
 
 /** 面板内容槽的绑定（票 02）：槽位 DOM 生成/消失时通知外壳（回调 ref），
  *  外壳转手把元素传给当前页当 portal 容器。 */
 export type SlotBinder = (el: HTMLDivElement | null) => void
 
-/** 面板的三个内容槽（票 02）：页面的连接段（两种页面）与收发页的接收/发送
- *  设置段 portal 进对应槽。面板关着或本页不是当前页时槽位是 null，页面不往
- *  面板挂东西。 */
+/** 面板的内容槽（票 02；send 槽随票 config-popup/05 撤出）：页面的连接段
+ *  （两种页面）与收发页的接收设置段 portal 进对应槽。面板关着或本页不是
+ *  当前页时槽位是 null，页面不往面板挂东西。 */
 export interface PanelSlots {
   conn: HTMLDivElement | null
   receive: HTMLDivElement | null
-  send: HTMLDivElement | null
 }
 
 export function ConfigPanel({
@@ -28,7 +28,6 @@ export function ConfigPanel({
   onCreatePage,
   bindConn,
   bindReceive,
-  bindSend,
 }: {
   /** 当前选中的页面：面板内容跟着页签切换（槽里挂的就是它的段落）。 */
   current: PageInfo | null
@@ -36,9 +35,8 @@ export function ConfigPanel({
   onCreatePage: (kind: 'send_receive' | 'terminal') => void
   bindConn: SlotBinder
   bindReceive: SlotBinder
-  bindSend: SlotBinder
 }) {
-  // 收发页才有接收/发送设置的过渡承载；终端页的左栏只有连接组。
+  // 收发页才有接收设置的过渡承载；终端页的左栏只有连接组。
   const isSendReceive = current?.plugin === 'send_receive'
   return (
     // 锚点与收起机制都在外壳（.config-anchor 定位、外点/Esc 收起），这里只画
@@ -65,9 +63,6 @@ export function ConfigPanel({
           <div className="config-conn" data-panel-slot="conn" ref={bindConn} />
           {isSendReceive && (
             <div className="config-opt-slot" data-panel-slot="receive" ref={bindReceive} />
-          )}
-          {isSendReceive && (
-            <div className="config-opt-slot" data-panel-slot="send" ref={bindSend} />
           )}
         </>
       )}

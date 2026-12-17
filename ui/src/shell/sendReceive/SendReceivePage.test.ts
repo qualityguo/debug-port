@@ -66,8 +66,7 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     for (const cls of [
       'send-text',
       'opt-record',
-      'opt-autosend',
-      'opt-send-file',
+      'icon-send-file',
       'clear-counters',
       'send-button',
     ]) {
@@ -94,8 +93,7 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     for (const cls of [
       'send-text',
       'opt-record',
-      'opt-autosend',
-      'opt-send-file',
+      'icon-send-file',
       'clear-counters',
       'send-button',
     ]) {
@@ -120,6 +118,19 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
 /** 骨架（票 sr-relayout/01）：首帧渲染输出里按出现顺序抠出这些记号。 */
 const orderOf = (html: string, marks: string[]): number[] =>
   marks.map((mark) => html.indexOf(mark))
+
+/** 类名 token 在渲染输出里首次出现的位置（控件常带多个类，按属性值逐个
+ *  token 扫——`class="icon-btn lit"` 里认得出 lit）。找不到返回 -1。 */
+const classAt = (html: string, className: string): number => {
+  const re = /class="([^"]*)"/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(html)) !== null) {
+    if (match[1]!.split(/\s+/).includes(className)) {
+      return match.index
+    }
+  }
+  return -1
+}
 
 describe('收发页连接栏（票 sr-side-groups/02：行式表单、原生设备下拉、状态/按钮随表单）', () => {
   /** 「连接」一组的整段：从连接分组开头到 aside 收尾。 */
@@ -239,12 +250,11 @@ describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板
     }
   })
 
-  it('连接段 → 接收设置 → 发送设置三段按文档序（面板槽的挂载次序；直迁不改组内结构）', () => {
+  it('连接段 → 接收设置两段按文档序；发送设置组已撤出（票 config-popup/05：打散到发送卡头行）', () => {
     const html = renderPage()
     const sections: Array<[string, string]> = [
       ['连接段', 'class="sr-conn"'],
       ['接收设置组', 'class="sr-opt-group sr-opt-receive"'],
-      ['发送设置组', 'class="sr-opt-group sr-opt-send"'],
     ]
     let last = -1
     for (const [name, mark] of sections) {
@@ -253,6 +263,9 @@ describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板
       expect(at, `${name} 应在前一段之后`).toBeGreaterThan(last)
       last = at
     }
+    // 票 05：发送设置组不再有任何承载——既不在面板也不在正文。
+    expect(html).not.toContain('class="sr-opt-group sr-opt-send"')
+    expect(html).not.toContain('>发送设置</div>')
   })
 })
 
@@ -277,17 +290,16 @@ describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录�
 /** 渲染输出里有没有「毫秒」字样（间隔/周期框只留数字框，票 sr-relayout/03）。 */
 const hasMillisecondText = (html: string): boolean => html.includes('毫秒')
 
-describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01 的两组直迁面板段落，过渡态）', () => {
-  /** 整页渲染输出（直迁后的三段就在文档序前部，直接全文抠）。 */
+describe('设置组的面板承载（票 config-popup/02 直迁、票 05 发送组撤出）', () => {
+  /** 整页渲染输出（直迁后的段落就在文档序前部，直接全文抠）。 */
   const pageHtml = (html: string): string => html
 
-  it('三段次序：连接 → 接收设置 → 发送设置（组标题在组首）', () => {
+  it('两段次序：连接 → 接收设置（组标题在组首）；发送设置组不在', () => {
     const html = renderPage()
     const aside = pageHtml(html)
     const marks = [
       'class="sr-conn"',
       'class="sr-opt-group sr-opt-receive"',
-      'class="sr-opt-group sr-opt-send"',
     ]
     let last = -1
     for (const mark of marks) {
@@ -296,14 +308,15 @@ describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01
       last = at
     }
     expect(aside).toContain('>接收设置</div>')
-    expect(aside).toContain('>发送设置</div>')
+    expect(aside).not.toContain('>发送设置</div>')
+    expect(aside).not.toContain('class="sr-opt-group sr-opt-send"')
   })
 
   it('接收设置组：自动换行+间隔框一对（无「间隔」文本）、日志模式、暂停显示+锁定（文档序=两列网格的摆法）', () => {
     const html = renderPage()
     const aside = pageHtml(html)
     const start = aside.indexOf('class="sr-opt-group sr-opt-receive"')
-    const end = aside.indexOf('class="sr-opt-group sr-opt-send"')
+    const end = aside.indexOf('class="sr-panes"')
     const group = aside.slice(start, end)
     const marks = [
       'class="opt-wrap"',
@@ -325,55 +338,23 @@ describe('设置组的面板承载（票 config-popup/02：票 sr-side-groups/01
     expect(group).not.toContain('class="opt-record"')
   })
 
-  it('发送设置组：解析转义+文件数据、自动回车+自动校验下拉（无「自动校验」文本）、循环发送+周期框（无「周期」文本）（文档序=两列网格的摆法）', () => {
+  it('置灰规则跟着控件走（usabilityOf 判定原样套到新位置）：断开时接收设置恒可用；发送侧的操作类控件（卡头图标/校验下拉/弹层里的开关与周期）disabled', () => {
     const html = renderPage()
-    const aside = pageHtml(html)
-    const start = aside.indexOf('class="sr-opt-group sr-opt-send"')
-    const group = aside.slice(start)
-    const marks = [
-      'class="opt-send-escape"',
-      'class="opt-send-file"',
-      'class="opt-send-newline"',
-      'class="opt-checksum"',
-      'class="opt-autosend"',
-      'class="opt-autosend-interval"',
-    ]
-    let last = -1
-    for (const mark of marks) {
-      const at = group.indexOf(mark)
-      expect(at, `${mark} 不在发送设置组`).toBeGreaterThan(last)
-      last = at
+    for (const cls of ['opt-wrap', 'opt-wrap-interval', 'opt-log-mode', 'opt-paused', 'opt-locked']) {
+      expect(controlTag(html, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
-    // 自动校验仍是下拉（spec story 15：不因搬家退化成一个开关），五个选项。
-    const at = group.indexOf('class="opt-checksum"')
-    const select = group.slice(group.lastIndexOf('<select', at), group.indexOf('</select>', at))
-    const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
-    expect(options).toEqual(['不校验', '累加和', '异或', 'CRC16', '自定义'])
-    // 「自动校验」文本已去（2026-12 直接指示）：直接是下拉选项框，语义挪进
-    // title（title 属性里的「自动校验」不是可见文本，故按文本节点起缘判）。
-    expect(group).not.toContain('>自动校验')
-    // 「文件数据源」改「文件数据」（2026-12 直接指示）：旧五字文案不许残留。
-    expect(group).toContain('文件数据</label>')
-    expect(group).not.toContain('文件数据源')
-    // 「周期」文本已去（2026-12 直接指示）：右列只留数字框，单位在 title
-    // tooltip（title 里的「周期」不算可见文本，故按文本节点起缘 >周期 判）。
-    expect(group).not.toContain('>周期')
-  })
-
-  it('置灰规则跟着控件走（usabilityOf 判定原样套到新位置）：断开时发送设置的操作类控件 disabled，接收设置恒可用', () => {
-    const html = renderPage()
+    // 发送侧的操作类控件：卡头图标（按钮形态）+ 校验下拉 + 定时弹层里的
+    // 开关与周期框（弹层常驻 DOM，hidden 只管显隐——首帧可用性仍可断）。
     for (const cls of [
-      'opt-send-escape',
-      'opt-send-file',
-      'opt-send-newline',
+      'icon-send-escape',
+      'icon-send-newline',
+      'icon-send-file',
+      'icon-autosend',
       'opt-checksum',
       'opt-autosend',
       'opt-autosend-interval',
     ]) {
       expect(controlTag(html, cls), cls).toMatch(/\sdisabled[=\s/>]/)
-    }
-    for (const cls of ['opt-wrap', 'opt-wrap-interval', 'opt-log-mode', 'opt-paused', 'opt-locked']) {
-      expect(controlTag(html, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
   })
 })
@@ -412,31 +393,40 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     expect(controlTag(html, 'opt-wrap')).toMatch(/checked/)
   })
 
-  it('数据发送顶行只剩：标题 → 编码 → 字符集；发送设置与发送按钮都不在本行', () => {
+  it('数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 图标组（转义→回车→校验→文件→闹钟）→ 条数计数（最右）；发送按钮仍不在本行', () => {
     const html = renderPage()
     expect(html).not.toContain('class="opt-send-hex"')
     expect(html).not.toContain('class="opt-send-ascii"')
     const sendStart = html.indexOf('class="send-area')
     const sendEnd = html.indexOf('class="send-row"', sendStart)
     const head = html.slice(sendStart, sendEnd)
-    const marks = ['>数据发送<', 'class="tx-encoding"', 'class="tx-charset"']
+    // 位置按类名 token 认（控件常带多个类），文字记号按子串认。
+    const at = (mark: string): number =>
+      mark.startsWith('class="') ? classAt(head, mark.slice(7, -1)) : head.indexOf(mark)
+    const marks = [
+      '>数据发送<',
+      'class="tx-encoding"',
+      'class="tx-charset"',
+      'class="send-head-icons"',
+      'class="icon-send-escape"',
+      'class="icon-send-newline"',
+      'class="opt-checksum"',
+      'class="icon-send-file"',
+      'class="icon-autosend"',
+      'class="send-counters"',
+    ]
     let last = -1
     for (const mark of marks) {
-      const at = head.indexOf(mark)
-      expect(at, `${mark} 不在数据发送顶行`).toBeGreaterThan(last)
-      last = at
+      const atMark = at(mark)
+      expect(atMark, `${mark} 不在数据发送顶行`).toBeGreaterThan(last)
+      last = atMark
     }
-    for (const cls of [
-      'opt-send-escape',
-      'opt-send-file',
-      'opt-send-newline',
-      'opt-checksum',
-      'opt-autosend',
-      'opt-autosend-interval',
-      'send-button',
-    ]) {
-      expect(head, cls).not.toContain(`class="${cls}"`)
-    }
+    // 发送按钮在发送框行（票 sr-side-groups/01 起的语义），不在卡头。
+    expect(head, 'send-button').not.toContain('class="send-button')
+    // 旧的面板组形态不许残留（票 05 撤出过渡承载）。
+    expect(head).not.toContain('opt-send-escape')
+    expect(head).not.toContain('opt-send-file')
+    expect(head).not.toContain('opt-send-newline')
   })
 
   it('发送框行：发送框与发送按钮同行（按钮排框后、钉行右端）', () => {
@@ -468,6 +458,101 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     expect(udp.conn).toContain('data-conn-form="udp"')
     const udpSendStart = udp.html.indexOf('class="send-area')
     expect(udp.html.slice(udpSendStart)).toContain('class="conn-udp-remote"')
+  })
+})
+
+// ---- 票 config-popup/05：数据发送卡头行图标化。转义/回车是常亮图标开关，
+//  自动校验是紧凑下拉（选项表不变），文件是图标 + 选中后的文件名小片
+//  （「×」取消数据源），闹钟图标开「启用定时发送 + 周期」弹层（现有循环
+//  发送 + 周期的重新安家），条数计数钉最右（现有 tx 字节计数通路）。交互
+//  （点亮、弹层开收、定时真发、小片清除）归 e2e sr.spec，这里钉首帧形态。 ----
+describe('发送卡头图标（票 config-popup/05）', () => {
+  /** 数据发送卡头行整段（卡头到发送框行之前）。 */
+  const sendHead = (html: string): string => {
+    const start = html.indexOf('class="send-area')
+    const end = html.indexOf('class="send-row"', start)
+    return html.slice(start, end)
+  }
+
+  it('四枚图标默认不亮（aria-pressed=false、无 lit 档）且都是按钮，title 语义在场；闹钟带 aria-expanded=false', () => {
+    const head = sendHead(renderPage())
+    for (const cls of ['icon-send-escape', 'icon-send-newline', 'icon-send-file', 'icon-autosend']) {
+      const tag = controlTag(head, cls)
+      expect(tag.startsWith('<button'), `${cls} 应是按钮`).toBe(true)
+      expect(tag, `${cls} 默认不亮`).toMatch(/aria-pressed="false"/)
+      expect(tag, `${cls} 默认不亮`).not.toContain('lit')
+    }
+    expect(controlTag(head, 'icon-send-escape')).toContain('解析转义')
+    expect(controlTag(head, 'icon-send-newline')).toContain('自动回车')
+    expect(controlTag(head, 'icon-send-file')).toContain('文件数据源')
+    expect(controlTag(head, 'icon-autosend')).toContain('定时发送')
+    expect(controlTag(head, 'icon-autosend')).toMatch(/aria-expanded="false"/)
+  })
+
+  it('自动校验是紧凑下拉：无文字标签、title 补语义，选项表不变（不校验/累加和/异或/CRC16/自定义）', () => {
+    const head = sendHead(renderPage())
+    // title 属性里的「自动校验」不算可见文本，故按文本节点起缘判。
+    expect(head).not.toContain('>自动校验')
+    const at = head.indexOf('class="opt-checksum"')
+    const select = head.slice(head.lastIndexOf('<select', at), head.indexOf('</select>', at))
+    const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
+    expect(options).toEqual(['不校验', '累加和', '异或', 'CRC16', '自定义'])
+  })
+
+  it('定时发送弹层常驻 DOM、默认收起（hidden）：启用定时发送开关 + 周期框（ms 后缀）在场，沿用 opt-autosend/opt-autosend-interval 缝', () => {
+    const head = sendHead(renderPage())
+    const popAt = head.indexOf('class="autosend-pop"')
+    expect(popAt, '定时发送弹层缺了').toBeGreaterThan(0)
+    const popTag = head.slice(head.lastIndexOf('<div', popAt), head.indexOf('>', popAt) + 1)
+    expect(popTag, '弹层默认应收起').toContain('hidden')
+    const pop = head.slice(popAt, head.indexOf('class="send-counters"', popAt))
+    expect(pop).toContain('class="opt-autosend"')
+    expect(pop).toContain('class="opt-autosend-interval"')
+    expect(pop).toContain('启用定时发送')
+    expect(pop).toContain('周期')
+  })
+
+  it('条数计数钉顶行最右（现有 tx 字节计数通路）：发送 N，排在图标组之后', () => {
+    const html = renderPage({ tx_count: 42 })
+    const head = sendHead(html)
+    const countersAt = classAt(head, 'send-counters')
+    expect(countersAt, '条数计数缺了').toBeGreaterThan(0)
+    expect(countersAt).toBeGreaterThan(classAt(head, 'icon-autosend'))
+    const counters = head.slice(countersAt, head.indexOf('</span>', countersAt))
+    expect(counters).toContain('发送')
+    expect(counters.replace(/<!-- -->/g, '')).toContain('42')
+    expect(counters).toContain('class="tx-count"')
+  })
+
+  it('文件数据源开着时（page.send_file）：图标亮（lit + aria-pressed）+ 文件名小片在场——小片显文件名末段、title 悬停全文，「×」是取消钮', () => {
+    const html = renderPage({ send_file: true, selected_path: '/home/user/cmd/list.txt' })
+    const head = sendHead(html)
+    const fileTag = controlTag(head, 'icon-send-file')
+    expect(fileTag).toMatch(/aria-pressed="true"/)
+    expect(fileTag).toContain('lit')
+    expect(head).toContain('class="file-chip"')
+    expect(head).toContain('>list.txt</span>')
+    expect(controlTag(head, 'file-chip-name')).toContain('title="/home/user/cmd/list.txt"')
+    expect(controlTag(head, 'file-chip-clear')).toContain('取消文件数据源')
+  })
+
+  it('数据源没开时：图标不亮、无小片', () => {
+    const head = sendHead(renderPage())
+    expect(head).not.toContain('class="file-chip"')
+    expect(controlTag(head, 'icon-send-file')).toMatch(/aria-pressed="false"/)
+  })
+
+  it('TCP Server 客户端栏 / UDP 远程主机栏仍挂顶行（现有挂点不动），排在本组图标之前；条数计数仍在最右', () => {
+    for (const connType of ['tcp-server', 'udp'] as const) {
+      const html = renderPage({ conn_type: connType })
+      const head = sendHead(html)
+      const barMark = connType === 'tcp-server' ? 'class="client-bar"' : 'class="sr-target"'
+      const barAt = head.indexOf(barMark)
+      expect(barAt, `${barMark} 缺了`).toBeGreaterThan(0)
+      expect(barAt).toBeGreaterThan(head.indexOf('class="tx-charset"'))
+      expect(classAt(head, 'send-head-icons')).toBeGreaterThan(barAt)
+      expect(classAt(head, 'send-counters')).toBeGreaterThan(classAt(head, 'send-head-icons'))
+    }
   })
 })
 

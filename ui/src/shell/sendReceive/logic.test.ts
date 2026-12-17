@@ -8,6 +8,7 @@ import {
   createSettingsSaver,
   DEFAULT_WRAP,
   escapeForCore,
+  fileChipName,
   intervalOr,
   parsePort,
   receiveSendText,
@@ -22,6 +23,14 @@ import {
   trimDisplay,
   wrapOptionForReady,
 } from './logic'
+
+describe('fileChipName（票 config-popup/05：文件名小片的折算——显路径末段，悬停全文由 title 兜底）', () => {
+  it('取最后一个斜杠后的文件名；无斜杠原样', () => {
+    expect(fileChipName('/home/user/cmd/list.txt')).toBe('list.txt')
+    expect(fileChipName('data.txt')).toBe('data.txt')
+    expect(fileChipName('/')).toBe('')
+  })
+})
 
 describe('rememberHistory（旧版 hosts[:8] 的规则：去重、新的排最前、最多 8 条）', () => {
   it('inserts a new entry at the front', () => {

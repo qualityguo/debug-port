@@ -199,4 +199,53 @@ describe('左栏退役与面板段（票 config-popup/02）', () => {
       /\.config-panel > \.config-conn:empty,\s*\.config-panel > \.config-opt-slot:empty\s*\{[^}]*display\s*:\s*none/,
     )
   })
+
+  it('发送设置槽随票 05 撤出：面板不再有 data-panel-slot="send" 的样式钩子', () => {
+    expect(readSrc('App.css')).not.toContain('data-panel-slot="send"')
+  })
+})
+
+describe('发送卡头图标（票 config-popup/05）', () => {
+  // 机器缝同一条先例：CSS 文本钉不变量（24px 方形、悬停底、常亮 = 强调色浅底、
+  // 颜色一律主题变量），观感（深浅主题的对比度、折行表现）归人工核对。
+  it('图标按钮统一 24px 方形，悬停底走 --hover', () => {
+    const body = ruleBody('App.css', '.icon-btn')
+    expect(body).toMatch(/width\s*:\s*24px/)
+    expect(body).toMatch(/height\s*:\s*24px/)
+    expect(ruleBody('App.css', '.icon-btn:hover:not(:disabled)')).toContain('var(--hover)')
+  })
+
+  it('选中常亮 = 强调色浅底（--accent-weak）+ 强调色图形（--accent）；浅深两块都有 --accent-weak', () => {
+    const lit = ruleBody('App.css', '.icon-btn.lit')
+    expect(lit).toContain('var(--accent-weak)')
+    expect(lit).toContain('var(--accent)')
+    expect(ruleBody('App.css', ':root')).toMatch(/--accent-weak\s*:/)
+    expect(ruleBody('App.css', "[data-theme='dark']")).toMatch(/--accent-weak\s*:/)
+  })
+
+  it('置灰图标不吃悬停底（disabled 先于 hover 的可用性矩阵观感）', () => {
+    expect(ruleBody('App.css', '.icon-btn:disabled')).toContain('cursor: not-allowed')
+  })
+
+  it('定时发送弹层是浮层两级表面：菜单底 --bg-menu、描边 --border、投影 --shadow、menu-in 微过渡', () => {
+    const body = ruleBody('App.css', '.autosend-pop')
+    expect(body).toContain('var(--bg-menu)')
+    expect(body).toContain('1px solid var(--border)')
+    expect(body).toContain('var(--shadow)')
+    expect(body).toMatch(/animation\s*:\s*menu-in/)
+  })
+
+  it('文件名小片超长截断（max-width + 省略号）；「×」清除钮是文字档', () => {
+    const name = ruleBody('App.css', '.file-chip-name')
+    expect(name).toMatch(/max-width\s*:/)
+    expect(name).toMatch(/text-overflow\s*:\s*ellipsis/)
+    expect(ruleBody('App.css', '.file-chip-clear')).toContain('var(--text-muted)')
+  })
+
+  it('图标组整组靠右由 margin-left:auto 承担；客户端栏/远程主机栏在场时 auto 让给栏（栏在前，兄弟选择器摘掉图标组的 auto）', () => {
+    expect(ruleBody('App.css', '.send-head-icons')).toMatch(/margin-left\s*:\s*auto/)
+    expect(readSrc('App.css')).toMatch(
+      /\.send-area \.client-bar ~ \.send-head-icons,\s*\.send-area \.sr-target ~ \.send-head-icons\s*\{[^}]*margin-left\s*:\s*0/,
+    )
+  })
 })

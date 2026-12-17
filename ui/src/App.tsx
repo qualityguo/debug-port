@@ -62,14 +62,14 @@ export default function App() {
   // 本地 state——默认关、开关不持久化（配置值仍全在核心，ADR 0002）。
   const [panelOpen, setPanelOpen] = useState(false)
   // 面板的内容槽（票 config-popup/02）：面板只画挂载点，连接段与收发页的
-  // 接收/发送设置段由当前页面 portal 进来——槽位 DOM 经回调 ref 收进来，再
-  // 作为 props 转给当前页。面板关着（ConfigPanel 卸载）时槽位回落 null，
-  // 页面不再往面板挂任何东西。三份绑定各自 useCallback 钉稳同一份：React
-  // 对换了身份的回调 ref 会先 null 再重调， unstable 会让页面段落闪卸重挂。
+  // 接收设置段由当前页面 portal 进来——槽位 DOM 经回调 ref 收进来，再作为
+  // props 转给当前页（send 槽随票 config-popup/05 撤出，发送选项住发送卡头
+  // 行）。面板关着（ConfigPanel 卸载）时槽位回落 null，页面不再往面板挂任何
+  // 东西。两份绑定各自 useCallback 钉稳同一份：React 对换了身份的回调 ref
+  // 会先 null 再重调，unstable 会让页面段落闪卸重挂。
   const [panelSlots, setPanelSlots] = useState<PanelSlots>({
     conn: null,
     receive: null,
-    send: null,
   })
   const bindConn = useCallback<SlotBinder>(
     (el) => setPanelSlots((prev) => (prev.conn === el ? prev : { ...prev, conn: el })),
@@ -77,10 +77,6 @@ export default function App() {
   )
   const bindReceive = useCallback<SlotBinder>(
     (el) => setPanelSlots((prev) => (prev.receive === el ? prev : { ...prev, receive: el })),
-    [],
-  )
-  const bindSend = useCallback<SlotBinder>(
-    (el) => setPanelSlots((prev) => (prev.send === el ? prev : { ...prev, send: el })),
     [],
   )
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
@@ -684,7 +680,6 @@ export default function App() {
               onCreatePage={addPage}
               bindConn={bindConn}
               bindReceive={bindReceive}
-              bindSend={bindSend}
             />
           )}
         </div>
