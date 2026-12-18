@@ -1445,7 +1445,7 @@ export function SendReceivePage({
             加一枚「按新参数重连」（显式两步）；连接中置灰。一次「选完即重连」
             在途时脚部一并置灰——重连不交错。footer 排在整个表单之后顺序进流
             （组高锁随左栏退役，themeCss 钉着），高度随内容走。 */}
-        <div className="sr-conn-footer">
+          <div className="conn-pop-foot sr-conn-footer">
           {connected && dirty && (
             <button
               className="conn-reconnect btn-primary"

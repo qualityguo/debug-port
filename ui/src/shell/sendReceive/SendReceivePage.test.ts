@@ -135,7 +135,7 @@ const connGroupOf = (html: string): string => {
 /** 连接段脚部（footer）里的按钮：每颗的开始标签，按文档序。 */
 const footButtonTags = (html: string): string[] => {
   const group = connGroupOf(html)
-  const footerStart = group.indexOf('class="sr-conn-footer"')
+  const footerStart = group.indexOf('conn-pop-foot sr-conn-footer')
   expect(footerStart, '连接 footer 缺了').toBeGreaterThan(0)
   const footer = group.slice(footerStart)
   return [...footer.matchAll(/<button[^>]*>[^<]*<\/button>/g)].map((match) => match[0])
@@ -152,8 +152,8 @@ describe('连接弹层的头部与脚部（票 panel-create-draft/02：状态药
     expect(head.replace(/<!-- -->/g, '')).toContain('串口 · /dev/ttyUSB0')
     // 头 → 表单 → 脚部，按这个顺序。
     expect(headAt).toBeLessThan(group.indexOf('data-conn-form="serial"'))
-    expect(group.indexOf('data-conn-form="serial"')).toBeLessThan(group.indexOf('class="sr-conn-footer"'))
-    const footerAt = group.indexOf('class="sr-conn-footer"')
+    expect(group.indexOf('data-conn-form="serial"')).toBeLessThan(group.indexOf('conn-pop-foot sr-conn-footer'))
+    const footerAt = group.indexOf('conn-pop-foot sr-conn-footer')
     expect(group.slice(footerAt)).not.toContain('conn-state')
     // 没连过：灰药丸 + 页名。
     const closed = connGroupOf(renderPage())
@@ -255,7 +255,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
     expect(formStart, '串口表单缺了').toBeGreaterThan(0)
     // 切到 footer 为止：设备行里有嵌套 div（票 device-pop-cap/01 的
     // device-wrap），按第一个 </div> 切会把五参数行全切掉。
-    const form = group.slice(formStart, group.indexOf('class="sr-conn-footer"', formStart))
+    const form = group.slice(formStart, group.indexOf('conn-pop-foot sr-conn-footer', formStart))
     for (const cls of ['conn-device', 'serial-baud', 'serial-data-bits', 'serial-stop-bits', 'serial-parity', 'serial-flow-control']) {
       // 触发钮挂 device-trigger 皮肤类，e2e 缝类名排后面（票 device-pop-cap/01）。
       const needle = cls === 'conn-device' ? 'class="device-trigger conn-device"' : `class="${cls}"`
@@ -291,7 +291,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
   it('脚部排在整个表单之后（随表单进流；药丸与文案的三态断言归上面的头部与脚部 describe）', () => {
     const html = renderPage()
     const group = connGroup(html)
-    const footerStart = group.indexOf('class="sr-conn-footer"')
+    const footerStart = group.indexOf('conn-pop-foot sr-conn-footer')
     expect(footerStart, '连接 footer 缺了').toBeGreaterThan(0)
     // footer 排在表单之后（随表单进流的前提是它在文档序里最后）。
     expect(footerStart).toBeGreaterThan(group.indexOf('data-conn-form="serial"'))
@@ -305,7 +305,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
     expect(group.indexOf('data-conn-form="serial"')).toBe(-1)
     expect(group).toContain('class="conn-host"')
     expect(group).toContain('class="conn-port"')
-    expect(group).toContain('class="sr-conn-footer"')
+    expect(group).toContain('conn-pop-foot sr-conn-footer')
     // UDP 的远程主机栏挂数据发送顶行最右（票 sr-relayout/03 打散），左栏在
     // UDP 模式下是「本机地址+端口」两行（2026-12 双地址恢复：本机 bind 收，
     // 远程主机只管发往哪儿）；footer（随表单，终端页位置）照旧。
@@ -314,7 +314,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
     expect(udp).toContain('class="conn-listen"')
     expect(udp).toContain('class="conn-port"')
     expect(udp).not.toContain('class="conn-udp-remote"')
-    expect(udp).toContain('class="sr-conn-footer"')
+    expect(udp).toContain('conn-pop-foot sr-conn-footer')
     const udpHtml = renderPage({ conn_type: 'udp' })
     const udpSend = udpHtml.slice(udpHtml.indexOf('class="send-area'))
     expect(udpSend).toContain('class="conn-udp-remote"')

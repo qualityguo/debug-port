@@ -12,50 +12,41 @@ import './App.css'
 
 type PageKind = 'terminal' | 'send_receive'
 
-// 菜单栏与新建页面面板的样例（config-popup/01 骨架 + 票 panel-create-draft/01
-// 草稿流，dev-only）：面板常开摆出来看观感（position: static 照 exemptions-popover
-// 样例的惯例）。面板只管新建（职责分离）：上面两枚种类 TAB，下面是新建终端页
-// 的草稿样例（静态，不接线）。
-const Menubar = () => (
-  <div className="menubar">
-    <div className="config-anchor">
-      <button className="menubar-entry">
-        <span className="entry-dot entry-dot-open" aria-hidden="true" />
-        页面设置
-      </button>
-      <div className="config-panel" style={{ position: 'static' }}>
-        <div className="config-create">
-          <div className="panel-title">新建页面</div>
-          <div className="create-grid">
-            <button className="btn-secondary" aria-pressed={false}>收发页</button>
-            <button className="btn-secondary" aria-pressed>终端页</button>
-          </div>
-        </div>
-        <div className="panel-sep" />
-        <div className="config-draft">
-          <div className="config-draft-head">
-            <div className="panel-title">新建终端页</div>
-            <button className="btn-ghost config-draft-back">返回</button>
-          </div>
-          <label className="term-row">
-            <span>连接</span>
-            <select className="term-mode" defaultValue="ssh">
-              <option value="serial">串口</option>
-              <option value="ssh">SSH</option>
-            </select>
-          </label>
-          <label className="term-row">
-            <span>主机</span>
-            <input name="ssh-host" defaultValue="127.0.0.1" />
-          </label>
-          <label className="term-row">
-            <span>端口</span>
-            <input name="ssh-port" defaultValue="22" />
-          </label>
-          <div className="config-draft-foot">
-            <button className="draft-confirm btn-primary">新建并连接</button>
-          </div>
-        </div>
+// 页签栏与「＋ 新建连接」面板的样例（票 panel-create-draft/02 定形态，票
+// panel-create-draft/01 草稿流，dev-only）：面板常开摆出来看观感（position:
+// static 照 exemptions-popover 样例的惯例）。面板只管新建（职责分离）：上面
+// 两枚种类 TAB，下面是新建终端页的草稿样例（静态，不接线）。
+const NewPanel = () => (
+  <div className="config-panel" style={{ position: 'static' }}>
+    <div className="config-create">
+      <div className="panel-title">新建页面</div>
+      <div className="create-grid">
+        <button className="btn-secondary" aria-pressed={false}>收发页</button>
+        <button className="btn-secondary" aria-pressed>终端页</button>
+      </div>
+    </div>
+    <div className="panel-sep" />
+    <div className="config-draft">
+      <div className="config-draft-head">
+        <div className="panel-title">新建终端页</div>
+      </div>
+      <label className="term-row">
+        <span>连接</span>
+        <select className="term-mode" defaultValue="ssh">
+          <option value="serial">串口</option>
+          <option value="ssh">SSH</option>
+        </select>
+      </label>
+      <label className="term-row">
+        <span>主机</span>
+        <input name="ssh-host" defaultValue="127.0.0.1" />
+      </label>
+      <label className="term-row">
+        <span>端口</span>
+        <input name="ssh-port" defaultValue="22" />
+      </label>
+      <div className="conn-pop-foot">
+        <button className="draft-confirm btn-primary">新建并连接</button>
       </div>
     </div>
   </div>
@@ -70,29 +61,40 @@ const Tabbar = ({
   current: number
   onSelect: (key: number) => void
 }) => (
-  <header className="tabbar" role="tablist">
-    {pages.map((page) => (
-      <div
-        key={page.key}
-        className={`tab${page.key === current ? ' tab-current' : ''}`}
-        role="tab"
-        aria-selected={page.key === current}
-        onClick={() => onSelect(page.key)}
-      >
-        <span
-          className={`tab-title${page.conn === true ? ' tab-title-conn' : ''}`}
-          title={page.title}
+  <header className="tabbar">
+    <div className="tab-tabs" role="tablist">
+      {pages.map((page) => (
+        <div
+          key={page.key}
+          className={`tab${page.key === current ? ' tab-current' : ''}`}
+          role="tab"
+          aria-selected={page.key === current}
+          onClick={() => onSelect(page.key)}
         >
-          {page.title}
-        </span>
-        <button className="tab-close" aria-label={`关闭 ${page.title}`}>×</button>
-      </div>
-    ))}
-    {/* 总闸挨着退出（approval-dialog-polish）：两个全局开关归一处。 */}
-    <button className="ai-toggle btn-primary">AI 写：允许</button>
-    <button className="exit btn-ghost" title="退出 debug-port（会关闭所有页面和连接）">
-      退出
-    </button>
+          <span
+            className={`tab-dot tab-dot-${page.conn === true ? 'open' : 'closed'}`}
+            aria-hidden="true"
+          />
+          <span
+            className={`tab-title${page.conn === true ? ' tab-title-conn' : ''}`}
+            title={page.title}
+          >
+            {page.title}
+          </span>
+          <button type="button" className="tab-more" aria-label="此页的连接" aria-expanded={false} title="此页的连接：改参数、断开">
+            ⋯
+          </button>
+          <button className="tab-close" aria-label={`关闭 ${page.title}`}>×</button>
+        </div>
+      ))}
+    </div>
+    {/* 右端：唯一的新建入口（原「页面设置」，改名）。面板样例常开摆观感。 */}
+    <div className="tab-new-wrap">
+      <button type="button" className="tab-new" aria-expanded title="新建一个页面并连接">
+        ＋ 新建连接
+      </button>
+      <NewPanel />
+    </div>
   </header>
 )
 
@@ -330,7 +332,6 @@ function Preview() {
           深色
         </button>
       </div>
-      <Menubar />
       <Tabbar pages={pages} current={current} onSelect={setCurrent} />
       <section className="page-area">
         {active.kind === 'terminal' ? <TerminalPage /> : <SendReceivePage />}
