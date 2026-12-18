@@ -102,6 +102,10 @@
   /* 阴影双层（借鉴 VS Code 的浮层做法）：近处一层贴底撑起轮廓，远处一层
      大范围低透明度晕开——单层大阴影要么发虚要么发脏。 */
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.18);
+  /* 页签栏上两枚弹层（「＋ 新建连接」面板与页签「⋯」）钳视口的净空：max-height
+     扣页签栏 35px + 间隙 4px + 状态栏 32px + 8px 边距（票 panel-create-draft/02）。
+     非配色变量，两块同值（覆盖检查要求名单一致）。 */
+  --pop-clearance: 79px;
 }
 
 [data-theme='dark'] {
@@ -177,6 +181,7 @@
   --disabled: #565b64;
   --overlay: rgba(0, 0, 0, 0.45);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --pop-clearance: 79px;
 }
 
 .shell {
@@ -195,12 +200,12 @@
 
 /* 页面设置面板的宿主随菜单栏退役（票 panel-create-draft/02）：面板是页签栏
    右端「＋ 新建连接」的弹层，落点由外壳给（内联 top/left），这里只留浮层
-   的皮与盒度量。max-height 钳在视口内（扣掉页签栏 + 状态栏的净空：页签栏
-   35px + 间隙 4px + 状态栏 32px + 8px 边距），超高时面板内部滚动。 */
+   的皮与盒度量。max-height 钳在视口内，净空走 --pop-clearance（页签栏 + 状态
+   栏，见 :root 的注），超高时面板内部滚动。 */
 .config-panel {
   position: absolute;
   width: 340px;
-  max-height: calc(100vh - 79px);
+  max-height: calc(100vh - var(--pop-clearance));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -497,11 +502,12 @@
 
 /* 页签「⋯」的连接弹层（票 panel-create-draft/02）：挂在本页签正下方（落点
    由外壳量出来给，内联 top/left），皮肤照「＋ 新建连接」的面板同款（菜单底、
-   描边、圆角、阴影、menu-in 微过渡），宽 340px，超高内部滚动。 */
+   描边、圆角、阴影、menu-in 微过渡），宽 340px，净空同 --pop-clearance，
+   超高内部滚动。 */
 .conn-pop {
   position: absolute;
   width: 340px;
-  max-height: calc(100vh - 79px);
+  max-height: calc(100vh - var(--pop-clearance));
   overflow-y: auto;
   display: flex;
   flex-direction: column;

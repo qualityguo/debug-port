@@ -266,6 +266,43 @@ test.describe('页签状态点：每页各一颗，随自己的连接三态（�
     // 当前页签已换成未连接那条，已连接那颗点没跟着选中翻灰——点认页不认选中。
     await expect(sshDot).toHaveClass(/tab-dot-open/)
   })
+
+  test('连接中的页状态点黄：TCP Client 连黑洞地址握手挂起，点黄、已连那颗不跟；落回 closed 后点灰、页签保留（票面测试节「状态点每页各一颗、随连接变化」的黄态）', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 基线：SSH 启动页绿。黄态经接口给新开的收发页连一个 TCP Client 黑洞地址
+    // （10.255.255.1 不应答）——TCP Client 是唯一异步建立的连接，握手在途的
+    // 几秒里页面停在 connecting（spawn_guard，票 03 的「connecting 瞬态」实物）。
+    await waitTabsSettled(page, 1)
+    const sshDot = page.locator('.tabbar .tab', { hasText: 'SSH ·' }).locator('.tab-dot')
+    await expect(sshDot).toHaveClass(/tab-dot-open/, { timeout: 15_000 })
+    await createPage(page, '收发页')
+    await expect(page.locator('.tabbar .tab')).toHaveCount(2)
+    const srTab = page.locator('.tabbar .tab').last()
+    await expect(srTab.locator('.tab-dot')).toHaveClass(/tab-dot-closed/)
+
+    await callMethod(page, 'connect', {
+      page: 'gui:1',
+      conn_type: 'tcp-client',
+      open: true,
+      host: '10.255.255.1',
+      port: 5000,
+    })
+    await waitPageState(page, 'gui:1', 'connecting')
+    // 等外壳把 connecting 报到页签上（点黄）；已连那颗不跟着变——点各跟各的页。
+    await expect(srTab.locator('.tab-dot')).toHaveClass(/tab-dot-connecting/, { timeout: 10_000 })
+    await expect(sshDot).toHaveClass(/tab-dot-open/)
+
+    // 落回 closed：黑洞地址的内核 SYN 重试窗要挂满约两分钟，场景等不起自然
+    // 失败——显式断开收场（守护任务掐断，与连接失败的收场同一条路）；页签
+    // 保留，点回灰。
+    await callMethod(page, 'connect', { page: 'gui:1', open: false })
+    await waitPageState(page, 'gui:1', 'closed')
+    await expect(srTab.locator('.tab-dot')).toHaveClass(/tab-dot-closed/)
+    await expect(srTab.locator('.tab-title')).toHaveText('收发')
+    await expect(page.locator('.tabbar .tab')).toHaveCount(2)
+  })
 })
 
 test.describe('已存在页面的连接不进面板（职责分离），页签摘要照走（config-popup/02 的页签半边）', () => {

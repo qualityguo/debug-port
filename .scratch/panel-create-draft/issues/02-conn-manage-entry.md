@@ -95,15 +95,18 @@ Spec: `.scratch/panel-create-draft/spec.md`（职责分离的另一半：已存�
 7. **表单播种的三个顺手补口**（裁定 4 的「解析得干净就播」落到头）：UDP 形态的本机地址也枚举（此前该形态下拉没有选项）；「本机」下拉的选项含核心报的那个地址（受控 select 的值对不上选项时显示会说谎）；端口记忆只补空白（不盖目标播的种）。SSH 目标拆回主机/端口/用户，这页自己连过的不被「最后一次连成」的全局记忆盖掉。
 8. **e2e 基线的两个坑（实现期发现，属测试侧修正）**：外壳起一拍才收到页面清单——「数页签」「认最后一条」的场景先等恢复清单落定，不然基线数错、「最后一条」其实还是恢复的那条；钉两步 connect 载荷的帧记录要赶在导航前装（页面自己的连接在那一拍就建，后装监听听不到）→ `shell.wire`。
 9. **`docs/功能设计.md` 的 `DEBUG_PORT_THEME` 顺手改 `DEBUG_ASSISTANT_THEME`**：夹具与 theme.spec 实际用的名字（票面落点本就点名要小改这张文档，笔记 §8 记过这处不一致）。
+10. **「⋯」的悬停提示按连接状态分两版**：票面细则钉的单版文案「此页的连接：改参数、断开」在未连接页上是谎言——那时既没得改也没得断。未连接给「此页的连接：填参数、连接」，连接后（含连接中）给「此页的连接：改参数、断开」，保留分版实现（`ui/src/shell/tabbar.tsx` ≈L51 的 `moreTitle`）。
 
 ## 验证
 
 - `cd ui && npm run typecheck && npm run lint && npm test` 全绿：vitest 36 文件 322 例（新增 38：connTarget 5、reconnectQueue 5、popPosition 4、tabbar 5、themeCss +7、SendReceivePage +10、TerminalPage +6、usability 翻 2 加 1、configPanel +1；含基线 284 无一删除，3 处断言随形态改写）。
-- Playwright 全量 **114 passed / 0 failed（3.8m，workers=1）**——基线 106–107，本票净增 7 条场景（⋯ 开合互斥、弹层点连接、两步重连+记录续写、断开、非当前页、按键不越界、靠右钳视口）。e2e 前核产物新鲜：`ui/dist/assets/index-*.css` 与 `strings target/debug/debug-port | grep -c` 同 hash ×2。
+- Playwright 全量 **115 passed / 0 failed（4.3m，workers=1）**——基线 106–107，本票净增 8 条场景（⋯ 开合互斥、弹层点连接、两步重连+记录续写、断开、非当前页、按键不越界、靠右钳视口；评审修复批补的状态点黄态）。e2e 前核产物新鲜：`ui/dist/assets/index-*.css` 与 `strings target/debug/debug-port | grep -c` 同 hash ×2。
 - Rust 零改动（`git diff --stat panel-create-draft` 只涉 `ui/`、`docs/`、`.scratch/`），cargo fmt/clippy/test 留给 CI。
 - 深浅主题截图（人工核对用，不进仓库）：`/tmp/opencode/panel-create-draft-02/shots/{light,dark}-conn-pop.png`、`{light,dark}-new-panel.png`。
+- 评审修复批（2026-12-18，分支 `panel-create-draft-ticket-02-fixes`）复跑全绿：typecheck/lint；vitest 36 文件 322 例不变（themeCss 的弹层 max-height 断言改钉 `--pop-clearance`，只改断言不增例）；Playwright 115 条如上（新增黄态场景单跑 1.2s；黑洞地址的落回 closed 走显式断开，见 Comments）。
 
 ## Comments
 
 - **开票时的候选形态（2026-12-17，已被上面的裁定取代，留作来历）**：新菜单按钮（文案候选「连接管理」，顺带裁「页面设置」要不要改名）；选中某页后入口呈现该页的连接段，已连接时给「断开」与「改配置」（改配置 = 断开后再编辑，「修改（先断开）」的场景在落地时回植）。底座已在：两页面的连接段组件与 `mountInPanel` / `PanelSlots` 挂点、`configPanel.tsx` 的面板骨架。当时预期核心零改动、改配置走 connect 换型语义。
 - **候选形态 B（2026-12-17 设计讨论）**：页签行一排管连接。要点即上面的「要点」1–4；可选项三项（2×2、摘要带波特率、最近连接）与票 04 另裁。依据：同类工具都是「一个页签 = 一条连接」（Xshell、ShellRS、PuTTY 的 Change Settings）；NN/g 关于隐藏导航的实测（桌面端藏进图标后使用率约 50% → 27%、任务慢 39%），所以页签露在外面、进「⋯」的只是偶尔才用的动作；齿轮会被读成全局设置，且只有一两个动作不该藏进图标；Windows Terminal 维护者拒绝把「＋」做成菜单（总有人只想快点开一个新页签）。也考虑过把菜单栏变成常驻的快连条，没选：那 31px 省不出来，且「＋」只能先建空页再填，是 panel-create-draft/01 明确否掉的路径。
+- **双轴 code-review 的结论（2026-12-18）**：评审来源是集成分支 `panel-create-draft` 的 `1d1635e..caab98c` 双轴评审（仓库 Standards 一轴、票面 Spec 一轴）。主干核实通过；修复批落在 `panel-create-draft-ticket-02-fixes`（正典文档「标签」归一——「三、页面」段属本票重写范围改「页签」，L21 的「标签壳」（票 33 批的目录描述）与 L27/L115 的「浏览器标签页」（浏览器的页签概念）不在本票重写范围，未动；「；；」笔误；`applySeed` 形参名；弹层净空抽 `--pop-clearance`；同形骨架注释互指；e2e 补状态点黄态）。两条 judgement call 留档：① SR/终端两页各有一份同形骨架（mountSeed 播种 + lastCore* 沿上跟随 + dirty 标记 + 两步重连 + 脚部三态），可抽共享 hook 收口——本次只在两处注释互指（一处改动两处同改），抽取归后续票；②「按新参数重连」整份表单发出，票 06 未修时可能以陈旧值盖回生效参数（票面「既有缺口」已列，此处留档提醒）。修复批自己的一个决定：状态点黄态的 e2e 走黑洞地址（10.255.255.1:5000）钉 `connecting`，落回 closed 用显式断开收场——内核的 SYN 重试窗约两分钟，场景等不起自然失败。

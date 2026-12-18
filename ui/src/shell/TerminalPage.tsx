@@ -150,6 +150,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   // 表单从核心报的目标播种（票 02）：弹层管的是这一页的连接，表单至少得显示
   // 核心连的那个目标（PageInfo.target）。挂载时播一次（mountSeed），之后在
   // 核心报的目标「变了」的沿上跟随（下面的效果）；折算收口在 shell/connTarget。
+  // 与 SendReceivePage 的同名段同形：一处改动两处同改。
   const [mountSeed] = useState(() => seedFromTarget(page.conn_type, page.target))
   // SSH 的主机/端口/用户是不是这页自己的目标：是的话全局记忆（最后一次连
   // 成的那份，ready 里读回）不许盖它。
@@ -675,7 +676,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
 
   /** 「按新参数重连」：界面显式两步——先 connect open:false，再带表单 open:true。
    *  终端页开着连接时再 connect 只把凭据记下（M0 起的语义，下次打开才生效），
-   *  不断开就不会真重连。 */
+   *  不断开就不会真重连。与 SendReceivePage 的同名函数同形：一处改动两处同改。 */
   const reconnectWithForm = async () => {
     if (!(await closeConnection(true))) {
       return
@@ -763,7 +764,8 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   //  弹层——外壳只给弹层开着的那一页传槽（panelSlots），其余页面恒传 null。
   //  已连接不再折叠成摘要（ui-polish2/03 的「修改（先断开）」退役）：表单照常
   //  可改，脚部按钮三态——未连接「连接」；已连接「断开连接」，表单改过再加
-  //  「按新参数重连」；连接中置灰。 ----
+  //  「按新参数重连」；连接中置灰。与 SendReceivePage 的同名段同形：一处改动
+  //  两处同改。 ----
 
   const connected = info.state === 'open'
 
