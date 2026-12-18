@@ -1,11 +1,14 @@
 // 票 config-popup/01 的场景。菜单栏与「页面设置」面板的骨架行为（spec
 // Testing Decisions：新行为汇总一个场景文件；既有 e2e 只更新位置类断言）：
-// 菜单栏在最顶、入口开关面板、Esc/外点收起、面板内点击不误关、建页出页签并
-// 选中、页签行无「+」、状态点跟随当前页连接三态。
+// 入口开关面板、Esc/外点收起、面板内不误关、建页出页签并选中、页签行无「+」、
+// 状态点跟随当前页连接三态。
 // 票 panel-create-draft/01 职责分离（评审纠正）：面板只管新建——点种类 TAB 进
 // 草稿、确认「新建并连接」出页签；已存在页面的连接段不再进面板（断开/改配置
 // 归后续的连接管理菜单按钮，票 02），点页签面板不跟着换（story 13 的「内容
 // 跟着切」按新模型读：面板不关、内容不跟）。
+// 票 panel-create-draft/02 落地：菜单栏退役，「页面设置」改名「＋ 新建连接」
+// 挪到页签栏右端；已存在页面的连接归页签「⋯」的弹层（每页签一颗状态点）——
+// 新场景在「页签「⋯」的连接弹层」一段。
 // 票 03 追加：数据日志卡头图标化——暂停两态（⏸/▶）、锁定/日志模式常亮开关、
 // 「⋯」弹层（自动换行 + 周期，开收照面板机制）、收发计数/清零迁状态栏（终端
 // 页整组隐藏）。
@@ -18,8 +21,11 @@
 // 连接建立路径随职责分离归草稿（sr.spec 的四类型场景改走草稿），不在此重建。
 
 import { expect, type Page } from '@playwright/test'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from './harness'
-import { connectSerial, openPanel, waitPageState } from './harness'
+import { connectSerial, callMethod, createPage, openConnPop, openPanel, tapWire, waitPageState } from './harness'
 
 /** 等弹出微过渡播完再量几何（ui-polish2/04 的 100ms menu-in，tab-shell 先例）。 */
 const settleAnimations = (page: Page) =>
@@ -27,33 +33,44 @@ const settleAnimations = (page: Page) =>
     Promise.all(Array.from(document.getAnimations()).map((a) => a.finished.catch(() => {}))),
   )
 
+/** 可见页面槽里的控件：多个页面同时挂着时（没选中的隐藏），不误中隐藏那份
+ *  （record.spec 同款取法）。 */
+const vis = (page: Page, selector: string) =>
+  page.locator(`.page-slot:not([hidden]) ${selector}`)
+
 /** 终端画面的文本（terminal.spec 同款取法）。 */
 const termRows = async (page: Page): Promise<string> =>
   (await page.locator('.xterm-rows').textContent()) ?? ''
 
-test.describe('菜单栏在最顶，入口钉右端', () => {
-  test('菜单栏整条压在页签栏之上，「页面设置」入口在菜单栏右端', async ({ shell }) => {
+test.describe('菜单栏退役：入口在页签栏右端，页面区多出一行（票 panel-create-draft/02）', () => {
+  test('没有菜单栏；「＋ 新建连接」钉页签栏右端；页签栏之下就是页面区（菜单栏那一行还给了内容）', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    const menubar = await page.locator('.menubar').boundingBox()
+    // 菜单栏不在场：外壳最顶就是页签栏。
+    await expect(page.locator('.menubar')).toHaveCount(0)
     const tabbar = await page.locator('.tabbar').boundingBox()
-    const entry = await page.locator('.menubar-entry').boundingBox()
-    expect(menubar).not.toBeNull()
+    const entry = await page.locator('.tab-new').boundingBox()
+    const area = await page.locator('.page-area').boundingBox()
     expect(tabbar).not.toBeNull()
     expect(entry).not.toBeNull()
-    // 菜单栏在最顶：它的底就是页签栏的顶（中间只许 1px 描边误差）。
-    expect(menubar!.y + menubar!.height).toBeLessThanOrEqual(tabbar!.y + 1)
-    // 入口钉右端：按钮右缘距视口右缘只剩菜单栏的水平内衬（8px）。
+    expect(area).not.toBeNull()
+    // 入口在页签栏里：按钮顶贴着页签栏的顶（同一行），右缘距视口右缘只剩
+    // 页签栏的水平内衬（8px）。
+    expect(entry!.y).toBeGreaterThanOrEqual(tabbar!.y - 1)
+    expect(entry!.y).toBeLessThan(tabbar!.y + tabbar!.height)
     const viewport = page.viewportSize()
     expect(viewport).not.toBeNull()
     expect(viewport!.width - (entry!.x + entry!.width)).toBeLessThanOrEqual(10)
-    // 状态点在场：与文字同源同义的连接状态入口（两态断言在下面的场景）。
-    await expect(page.locator('.menubar-entry .entry-dot')).toBeVisible()
+    // 页面区多出菜单栏那一行：页签栏的底（34px + 1px 描边）就是页面区的顶。
+    expect(area!.y).toBeGreaterThanOrEqual(tabbar!.y + tabbar!.height - 1)
+    expect(area!.y).toBeLessThan(tabbar!.y + tabbar!.height + 3)
+    // 页签还带各自的状态点（三态断言在「页签状态点」一段）。
+    await expect(page.locator('.tabbar .tab .tab-dot').first()).toBeVisible()
   })
 })
 
-test.describe('入口开面板，Esc/外点收起，面板内不误关', () => {
+test.describe('「＋ 新建连接」开面板，Esc/外点收起，面板内不误关', () => {
   test('点入口面板开（锚入口下方右对齐、整块在视口内）；Esc 收起；面板外 pointerdown 收起；面板内点击不误关', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
@@ -66,7 +83,7 @@ test.describe('入口开面板，Esc/外点收起，面板内不误关', () => {
     const panel = page.locator('.config-panel')
     await expect(panel).toBeVisible()
     await settleAnimations(page)
-    const entry = await page.locator('.menubar-entry').boundingBox()
+    const entry = await page.locator('.tab-new').boundingBox()
     const box = await panel.boundingBox()
     expect(entry).not.toBeNull()
     expect(box).not.toBeNull()
@@ -191,24 +208,29 @@ test.describe('面板建页出页签并选中；页签行无「+」', () => {
   })
 })
 
-test.describe('入口状态点跟随当前页的连接三态', () => {
+test.describe('页签状态点：每页各一颗，随自己的连接三态（票 panel-create-draft/02，原入口状态点退役）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('已连接页状态点绿，切到未连接页翻灰（药丸同源同义）', async ({ shell }) => {
+  test('已连接页的状态点绿；面板建一条拒连的终端页，它的点灰——两颗点各跟各的页，不跟选中', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // SSH 启动页一上来就连（调试机是假件）：当前页已打开，状态点是绿的。
-    const dot = page.locator('.entry-dot')
-    await expect(dot).toHaveClass(/entry-dot-open/, { timeout: 15_000 })
-    const dotColor = () => dot.evaluate((el) => getComputedStyle(el).backgroundColor)
-    // 浅色基准的主题值：--ok #1a7f37。点带 50ms 的换色微过渡，poll 等它落定。
-    await expect.poll(dotColor).toBe('rgb(26, 127, 55)')
-    const openColor = await dotColor()
+    // SSH 启动页一上来就连（调试机是假件）：它的状态点是绿的，色值是浅色
+    // 基准的 --ok #1a7f37（点带 50ms 的换色微过渡，poll 等它落定）。
+    const sshTab = page.locator('.tabbar .tab', { hasText: 'SSH ·' })
+    const sshDot = sshTab.locator('.tab-dot')
+    await expect(sshDot).toHaveClass(/tab-dot-open/, { timeout: 15_000 })
+    const dotColor = (locator: ReturnType<Page['locator']>) =>
+      locator.evaluate((el) => getComputedStyle(el).backgroundColor)
+    await expect.poll(() => dotColor(sshDot)).toBe('rgb(26, 127, 55)')
+
+    // 每页签一颗：此刻一条页签就一颗点。
+    await expect(page.locator('.tabbar .tab')).toHaveCount(1)
+    await expect(page.locator('.tabbar .tab .tab-dot')).toHaveCount(1)
 
     // 面板建一条新终端页（草稿确认必带一次连接尝试，panel-create-draft/01）：
-    // SSH 指到一个必然拒连的端口——建出的页面留在未连接态，自动选中后
-    // 状态点跟着当前页翻灰。
+    // SSH 指到一个必然拒连的端口——建出的页面留在未连接态，它的状态点是灰的
+    // （浅色基准 --text-faint #8b939e），两颗点各跟各的页、颜色确实不同。
     await openPanel(page)
     const panel = page.locator('.config-panel')
     await panel.getByRole('button', { name: '终端页' }).click()
@@ -218,10 +240,12 @@ test.describe('入口状态点跟随当前页的连接三态', () => {
     await panel.getByRole('button', { name: '新建并连接' }).click()
     await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toHaveClass(/tab-current/)
     await waitPageState(page, 'gui:1', 'closed')
-    await expect(dot).toHaveClass(/entry-dot-closed/)
-    // 浅色基准的主题值：--text-faint #8b939e；两态颜色确实不同。
-    await expect.poll(dotColor).toBe('rgb(139, 147, 158)')
-    expect(await dotColor()).not.toBe(openColor)
+    const idleDot = page.locator('.tabbar .tab', { hasText: '终端 2' }).locator('.tab-dot')
+    await expect(idleDot).toHaveClass(/tab-dot-closed/)
+    await expect.poll(() => dotColor(idleDot)).toBe('rgb(139, 147, 158)')
+    await expect(page.locator('.tabbar .tab .tab-dot')).toHaveCount(2)
+    // 当前页签已换成未连接那条，已连接那颗点没跟着选中翻灰——点认页不认选中。
+    await expect(sshDot).toHaveClass(/tab-dot-open/)
   })
 })
 
@@ -482,9 +506,9 @@ test.describe('面板不承载终端页的连接段（职责分离）；键入�
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // SSH 启动页一上来就连（调试机是假件）：入口状态点是绿的。
-    const dot = page.locator('.entry-dot')
-    await expect(dot).toHaveClass(/entry-dot-open/, { timeout: 15_000 })
+    // SSH 启动页一上来就连（调试机是假件）：这页页签的状态点是绿的。
+    const sshDot = page.locator('.tabbar .tab', { hasText: 'SSH ·' }).locator('.tab-dot')
+    await expect(sshDot).toHaveClass(/tab-dot-open/, { timeout: 15_000 })
 
     // 面板只管新建：这页的连接段（摘要/「修改（先断开）」）不在面板里——
     // 断开/改配置归后续的连接管理菜单按钮（票 02）。面板打开默认是展开的
@@ -659,7 +683,10 @@ test.describe('面板开着时终端照常滚（spec story 43——票 config-po
   test('终端页面板开着：假调试机每两秒报时照常进画面，面板全程不收', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
-    await expect(page.locator('.entry-dot')).toHaveClass(/entry-dot-open/, { timeout: 15_000 })
+    await expect(page.locator('.tabbar .tab', { hasText: 'SSH ·' }).locator('.tab-dot')).toHaveClass(
+      /tab-dot-open/,
+      { timeout: 15_000 },
+    )
 
     // 先等第一报落进画面、数出基准条数；再开面板等下一报——「报时」条数在
     // 面板开着期间增长，证明的是开面板后数据照常到，不是开面板前的旧账。
@@ -674,5 +701,287 @@ test.describe('面板开着时终端照常滚（spec story 43——票 config-po
       .toBeGreaterThan(beforeCount)
     // 下一报进画面时面板还在：全程没被收起（画面自己长，无人碰页面体）。
     await expect(panel).toBeVisible()
+  })
+})
+
+test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这一页的连接——开合、互斥、按键）', () => {
+  test.use({ startup: { kind: 'send-receive-pty' } })
+
+  test('「⋯」开合与互斥（弹层一次只开一个）：Esc/点外收、再点是开关；「＋ 新建连接」、卡头「⋯」、免问白名单与它两两互斥；切页签收', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+    const more = page.locator('.tabbar .tab', { hasText: '串口 ·' }).locator('.tab-more')
+
+    // 默认关；「⋯」是开关：开、再点收。
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+    await openConnPop(page, '串口 ·')
+    await expect(page.locator('.conn-pop')).toBeVisible()
+    await more.click()
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+
+    // Esc 收（照面板的收起机制）。
+    await openConnPop(page, '串口 ·')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+
+    // 点外收：状态栏的 pointerdown 算外点。
+    await openConnPop(page, '串口 ·')
+    await page.locator('.statusbar').click()
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+
+    // 弹层里的点击不误关（面板同款语义）：点头部的药丸不算外点。
+    await openConnPop(page, '串口 ·')
+    await page.locator('.conn-pop .conn-state').click()
+    await expect(page.locator('.conn-pop')).toBeVisible()
+
+    // 「＋ 新建连接」互斥（双向）：⋯ 开着点「＋」——⋯ 收、面板开；面板开着
+    // 点「⋯」——面板收、⋯ 开。
+    await page.locator('.tab-new').click()
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+    await expect(page.locator('.config-panel')).toBeVisible()
+    await more.click()
+    await expect(page.locator('.config-panel')).toHaveCount(0)
+    await expect(page.locator('.conn-pop')).toBeVisible()
+
+    // 卡头「⋯」互斥（双向，票面「卡头「⋯」」那一枚）。
+    await page.locator('.icon-more').click()
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+    await expect(page.locator('.sr-more-pop')).toBeVisible()
+    await more.click()
+    await expect(page.locator('.sr-more-pop')).toHaveCount(0)
+    await expect(page.locator('.conn-pop')).toBeVisible()
+
+    // 免问白名单互斥（双向）：它没有外点收层，互斥只能在打开那一拍显式做。
+    await page.locator('.approval-exemptions-toggle').click()
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+    await expect(page.locator('.exemptions-popover')).toBeVisible()
+    await more.click()
+    await expect(page.locator('.exemptions-popover')).toHaveCount(0)
+    await expect(page.locator('.conn-pop')).toBeVisible()
+
+    // 切页签收：加一条页签点过去，弹层收起（拖动排序、× 关页不受影响是
+    // tab-shell 的场景）。
+    await createPage(page, '终端页')
+    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
+    await page.locator('.tabbar .tab', { hasText: '终端 2' }).click()
+    await expect(page.locator('.conn-pop')).toHaveCount(0)
+  })
+
+  test('未连接的页：弹层里填参数点「连接」连上——头部药丸翻「已打开」、页签状态点翻绿', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    await openConnPop(page, '收发')
+    const pop = page.locator('.conn-pop')
+    // 未连接：头部灰药丸（页名当目标），脚部只有「连接」。
+    await expect(pop.locator('.conn-state')).toHaveText(/已关闭/)
+    await expect(pop.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+    await expect(pop.locator('.conn-toggle')).toHaveText('连接')
+    // 设备从扫描清单里选（PTY 调试机由夹具补进扫描回答）。
+    await pop.locator('.conn-device').click()
+    await pop.locator('.device-option', { hasText: board.path }).click()
+    await pop.locator('.conn-toggle').click()
+
+    // 连接建立：页签变摘要、状态点翻绿；弹层里如实跟着走（头部翻「已打开」，
+    // 脚部换「断开连接」）。
+    await waitPageState(page, 'gui:0', 'open')
+    await expect(page.locator('.tabbar .tab', { hasText: '串口 ·' })).toBeVisible()
+    await expect(page.locator('.tabbar .tab', { hasText: '串口 ·' }).locator('.tab-dot')).toHaveClass(
+      /tab-dot-open/,
+    )
+    await expect(pop.locator('.conn-state')).toHaveText(/已打开/)
+    await expect(pop.locator('.conn-toggle')).toHaveText('断开连接')
+
+    // Esc 收起，数据路照常（连接是页面的，弹层只是视图）。
+    await page.keyboard.press('Escape')
+    await page.locator('.send-text').fill('after-pop-closed')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('[RX][GBK]after-pop-closed')
+  })
+
+  test('已连接的收发页改波特率即重连：界面显式两步（第二步只带变了的那几样），PTY 回声照旧、记录文件续写不断', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    // 接口连接（页面连接段在弹层里——夹具的连接路解耦于界面，票 01 的先例）。
+    await connectSerial(page, board.path)
+    // 帧记录从现在装起（页面自己的连接早已建好，framesent 照发）。
+    const wire = tapWire(page)
+
+    const dir = mkdtempSync(join(tmpdir(), 'dbg-e2e-connpop-'))
+    try {
+      // 开日志记录（页面的现有流程：勾「记录」→ 类型 → 文件对话框）。
+      const target = join(dir, 'conn-pop.log')
+      await vis(page, '.opt-record').click()
+      await vis(page, '.record-kind-dialog').locator('.record-kind-log').click()
+      const dialog = vis(page, '.file-dialog')
+      await dialog.locator('.file-dialog-name').fill(target)
+      await dialog.locator('.file-dialog-ok').click()
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await expect(page.locator('.notice')).toContainText('记录中')
+
+      // 发一句，等它落盘（记录文件的既有通路）。
+      await page.locator('.send-text').fill('before')
+      await page.locator('.send-button').click()
+      await expect.poll(() => readFileSync(target, 'utf8')).toContain('[TX][GBK]before')
+
+      // 弹层里改波特率：选完即按新值重连（核心对「只改参数、目标不变」不会
+      // 自己重连——票 04，所以界面走显式两步）。
+      await openConnPop(page, '串口 ·')
+      await page.locator('.conn-pop .serial-baud').selectOption('9600')
+      await waitPageState(page, 'gui:0', 'open')
+
+      // 两步的帧如实：第一步 open:false，第二步 open:true 且只带变了的那几样
+      // （波特率）——整份表单发过去会把另外四样盖回陈旧值（票 06）。
+      const connects = wire.sent().filter((frame) => frame.method === 'connect')
+      expect(
+        connects.some((frame) => frame.params['open'] === false && frame.params['conn_type'] === undefined),
+        '第一步应是纯断开（不带参数）',
+      ).toBe(true)
+      const last = connects.at(-1)
+      expect(last).toBeDefined()
+      expect(last!.params['open']).toBe(true)
+      expect(last!.params['baud']).toBe(9600)
+      expect(Object.keys(last!.params).sort()).toEqual(['baud', 'open', 'page'])
+
+      // 记录没断：勾还勾着、没弹「记录已停止」——核心对断开不关记录文件。
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await expect(page.locator('.notice')).not.toContainText('记录已停止')
+
+      // PTY 回声照旧收发，记录续写同一份文件（before 之后是 after，两行都在）。
+      await page.locator('.send-text').fill('after')
+      await page.locator('.send-button').click()
+      await expect.poll(() => readFileSync(target, 'utf8')).toContain('[TX][GBK]after')
+      expect(readFileSync(target, 'utf8')).toContain('[TX][GBK]before')
+      // 弹层头部如实翻回「已打开」；改动标记已清（脚部只剩「断开连接」）。
+      await expect(page.locator('.conn-pop .conn-state')).toHaveText(/已打开/)
+      await expect(page.locator('.conn-pop').getByRole('button', { name: '按新参数重连' })).toHaveCount(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('「断开连接」常在脚部：点了断开，状态点翻灰、药丸翻「已关闭」、脚部只剩「连接」', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+    await connectSerial(page, board.path)
+
+    await openConnPop(page, '串口 ·')
+    const pop = page.locator('.conn-pop')
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'closed')
+    await expect(page.locator('.tabbar .tab', { hasText: '收发' }).locator('.tab-dot')).toHaveClass(
+      /tab-dot-closed/,
+    )
+    await expect(pop.locator('.conn-state')).toHaveText(/已关闭/)
+    await expect(pop.locator('.conn-toggle')).toHaveText('连接')
+    await expect(pop.getByRole('button', { name: '断开连接' })).toHaveCount(0)
+  })
+
+  test('非当前页也能开、能操作、不切页：终端 2 的弹层里选设备点「连接」，页签选中不动、它的状态点翻绿', async ({ shell }) => {
+    const { page, board } = shell
+    if (board === undefined) {
+      throw new Error('夹具没给出 PTY 调试机')
+    }
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 加一条终端页（夹具建页不换选中——panel-create-draft/01 的先例）：
+    // 「收发」仍是当前页签。
+    await createPage(page, '终端页')
+    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
+    await expect(page.locator('.tabbar .tab.tab-current')).toHaveText(/收发/)
+
+    // 开它的弹层：头部是「终端 2」，表单在场（没看过一眼的页面也有外壳——
+    // 弹层开着时页面连接必在，不然「连接」会静默落空）。
+    await openConnPop(page, '终端 2')
+    const pop = page.locator('.conn-pop')
+    await expect(pop.locator('.conn-pop-target')).toHaveText('终端 2')
+    await expect(pop.locator('.term-mode')).toBeVisible()
+
+    // 选 PTY 调试机、点「连接」：连接建立，当前页签纹丝不动。
+    await pop.locator('.term-port').click()
+    await pop.locator('.device-option', { hasText: board.path }).click()
+    await pop.locator('.term-open').click()
+    await waitPageState(page, 'gui:1', 'open')
+    await expect(page.locator('.tabbar .tab.tab-current')).toHaveText(/收发/)
+    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' }).locator('.tab-dot')).toHaveClass(
+      /tab-dot-open/,
+    )
+    await expect(pop.locator('.conn-toggle')).toHaveText('断开连接')
+    await page.keyboard.press('Escape')
+  })
+
+  test('弹层里的按键不越界：方向键不切页签、Enter/Space 不选页签、Ctrl+Enter 不触发页面的发送', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // TCP Server 绑定即建立（机器无关的可靠连接，票 01 的先例）。
+    await callMethod(page, 'connect', {
+      page: 'gui:0',
+      conn_type: 'tcp-server',
+      open: true,
+      host: '127.0.0.1',
+      port: 25600,
+    })
+    await waitPageState(page, 'gui:0', 'open')
+
+    await openConnPop(page, 'TCP Server ·')
+    const portInput = page.locator('.conn-pop [name="tcp-listen-port"]')
+    const current = page.locator('.tabbar .tab.tab-current')
+    const before = await current.textContent()
+    await portInput.click()
+
+    // 方向键 / Enter / Space / Ctrl+Enter 都在弹层里消化：页签选中不变、
+    // 端口框的值不被 Space 动过、页面根的 Ctrl+Enter（发送）没被触发——
+    // portal 在 React 树上仍挂在本页下面，连接段根上把它拦住。
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press(' ')
+    await page.keyboard.press('Control+Enter')
+    await expect(current).toHaveText(before ?? '')
+    await expect(portInput).toHaveValue('25600')
+    await expect(page.locator('.notice')).toHaveCount(0)
+  })
+
+  test('靠右的页签：弹层钳在视口内（宽 340px，右缘不出窗）', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 多开几条页签把末条挤到右边（窄视口），开它的弹层量几何。
+    for (const kind of ['终端页', '收发页', '终端页'] as const) {
+      await createPage(page, kind)
+    }
+    await expect(page.locator('.tabbar .tab')).toHaveCount(5)
+    const lastTab = page.locator('.tabbar .tab').last()
+    await lastTab.locator('.tab-more').click()
+    const pop = await page.locator('.conn-pop').boundingBox()
+    const tabbar = await page.locator('.tabbar').boundingBox()
+    const tab = await lastTab.boundingBox()
+    expect(pop).not.toBeNull()
+    expect(tabbar).not.toBeNull()
+    expect(tab).not.toBeNull()
+    // 挂在页签栏正下方；水平对齐末条页签、越界钳回视口（两侧各留 8px）。
+    expect(pop!.y).toBeGreaterThanOrEqual(tabbar!.y + tabbar!.height - 1)
+    expect(pop!.x).toBeLessThanOrEqual(tab!.x + tab!.width)
+    expect(pop!.x + pop!.width).toBeLessThanOrEqual(900)
+    expect(pop!.x).toBeGreaterThanOrEqual(0)
+    // 页签栏自己不滚：末条页签完整可见（弹层开合不惊动页签栏）。
+    expect(tab!.x + tab!.width).toBeLessThanOrEqual(900)
+    await page.keyboard.press('Escape')
   })
 })

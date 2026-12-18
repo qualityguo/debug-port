@@ -283,12 +283,50 @@ export async function createPage(page: Page, kind: '收发页' | '终端页'): P
   await callMethod(page, 'new_page', { plugin: kind === '收发页' ? 'send_receive' : 'terminal' })
 }
 
-/** 经菜单栏入口开「页面设置」面板；已开着就不再点——入口是开关，再点会收起
+/** 经页签栏右端的「＋ 新建连接」开新建面板（票 panel-create-draft/02：菜单栏
+ *  退役，唯一的入口在页签栏右端）；已开着就不再点——入口是开关，再点会收起
  *  （config-popup/01 的开合语义）。 */
 export async function openPanel(page: Page): Promise<void> {
   if ((await page.locator('.config-panel').count()) === 0) {
-    await page.locator('.menubar-entry').click()
+    await page.locator('.tab-new').click()
   }
+}
+
+/** 点某页签上的「⋯」开它的连接弹层（票 panel-create-draft/02：这一页的连接
+ *  ——状态药丸 + 参数表单 + 脚部按钮）；已开着就不再点——「⋯」是开关，再点
+ *  会收起。非当前页也能开（不切页）。 */
+export async function openConnPop(page: Page, title: string): Promise<void> {
+  if ((await page.locator('.conn-pop').count()) === 0) {
+    await page
+      .locator('.tabbar .tab', { hasText: title })
+      .locator('.tab-more')
+      .click()
+  }
+}
+
+/** 录下这个页面发出的本地接口帧（票 02：钉「选完即重连」的两步 connect 载荷
+ *  ——第二步只带变了的那几样，整份表单会把没变的参数盖回陈旧值）。要在页面
+ *  建立任何连接之前装（夹具的 routeWebSocket 拦截不影响这里的帧记录）。 */
+export function tapWire(page: Page): {
+  sent: () => Array<{ method: string; params: Record<string, unknown> }>
+} {
+  const frames: Array<{ method: string; params: Record<string, unknown> }> = []
+  page.on('websocket', (ws) => {
+    ws.on('framesent', (data) => {
+      try {
+        const message = JSON.parse(String(data.payload)) as {
+          method?: string
+          params?: Record<string, unknown>
+        }
+        if (message.method !== undefined) {
+          frames.push({ method: message.method, params: message.params ?? {} })
+        }
+      } catch {
+        // 非 JSON 的帧不记。
+      }
+    })
+  })
+  return { sent: () => frames }
 }
 
 /** 收发页连串口：走本地接口直接 connect（面板只管新建——票 panel-create-draft/01

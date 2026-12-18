@@ -19,9 +19,9 @@ test.describe('面板建页：选种类进草稿，参数确认才建页（panel
     const { page, ssh } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // ssh 启动页只有「终端」一条；面板新建区两枚按钮去加号——读作页面
-    // 设置入口（"就是收发页，而不是加号加一个收发页"）。
-    await page.locator('.menubar-entry').click()
+    // ssh 启动页只有「终端」一条；「＋ 新建连接」在页签栏右端（票
+    // panel-create-draft/02，菜单栏退役）——读作新建入口。
+    await page.locator('.tab-new').click()
     const panel = page.locator('.config-panel')
     await expect(panel).toBeVisible()
     await expect(panel.getByRole('button', { name: '收发页' })).toBeVisible()
