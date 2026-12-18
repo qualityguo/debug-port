@@ -137,7 +137,7 @@ export function SendReceivePage({
   // 是这一页的连接，表单至少得显示核心连的那个目标（PageInfo.target）——
   // 挂载时播一次，之后在核心报的目标「变了」的沿上跟随（下面的效果）。
   // 折算收口在 shell/connTarget（纯逻辑，单测钉着）：拆不开的目标不播种，
-  // 表单保持默认。
+  // 表单保持默认。与 TerminalPage 的同名段同形：一处改动两处同改。
   const [mountSeed] = useState(() => seedFromTarget(page.conn_type, page.target))
   const [device, setDevice] = useState(mountSeed?.device ?? '')
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
@@ -159,13 +159,14 @@ export function SendReceivePage({
   const [serialPorts, setSerialPorts] = useState<SerialPort[]>([])
   const [addresses, setAddresses] = useState<string[]>([])
 
-  /** 核心报的目标落进表单（挂载播种与沿上跟随共用一份落法）。 */
-  const applySeed = (seed: ConnTargetSeed, connTypeLabel: string): void => {
+  /** 核心报的目标落进表单（挂载播种与沿上跟随共用一份落法）。connType 是
+   *  page.conn_type 原值（wire 的类型键，如 'tcp-client'），不是展示文案。 */
+  const applySeed = (seed: ConnTargetSeed, connType: string): void => {
     if (seed.device !== undefined) {
       setDevice(seed.device)
     }
     if (seed.host !== undefined) {
-      if (connTypeLabel === 'tcp-client') {
+      if (connType === 'tcp-client') {
         setRemoteHost(seed.host)
       } else {
         setListenAddr(seed.host)
@@ -201,11 +202,10 @@ export function SendReceivePage({
       return
     }
     const seed = seedFromTarget(page.conn_type, page.target)
-    const label = page.conn_type
     void Promise.resolve().then(() => {
-      setConnType(asConnType(label))
+      setConnType(asConnType(page.conn_type))
       if (seed !== null) {
-        applySeed(seed, label)
+        applySeed(seed, page.conn_type)
         setDirty(false)
       }
     })
@@ -866,7 +866,8 @@ export function SendReceivePage({
 
   /** 「按新参数重连」：界面显式两步——先 connect open:false，再带整份表单
    *  open:true。核心对「只改参数、目标不变」不会自己重连（票 04），整份表单
-   *  直接发过去参数就静默不生效。 */
+   *  直接发过去参数就静默不生效。与 TerminalPage 的同名函数同形：一处改动
+   *  两处同改。 */
   const reconnectWithForm = async () => {
     if (!(await closeConnection(true))) {
       return
@@ -1251,7 +1252,8 @@ export function SendReceivePage({
   //  弹层——外壳只给弹层开着的那一页传槽（panelSlots），其余页面恒传 null。
   //  已连接不再折叠成摘要（sr-side-groups/03 的「修改（先断开）」退役）：表单
   //  照常可改，脚部按钮三态——未连接「连接」；已连接「断开连接」，表单改过
-  //  再加「按新参数重连」；连接中置灰。 ----
+  //  再加「按新参数重连」；连接中置灰。与 TerminalPage 的同名段同形：一处
+  //  改动两处同改。 ----
 
   return (
     <div

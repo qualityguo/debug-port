@@ -242,12 +242,13 @@ describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役
     expect(pop).toContain('var(--shadow)')
     expect(pop).toMatch(/animation\s*:\s*menu-in/)
     expect(pop).toMatch(/z-index\s*:/)
-    // max-height 扣的是页签栏 + 间隙 + 状态栏的净空（79px）——原来扣的 110px
-    // 里有一整条菜单栏，随菜单栏退役。
+    // max-height 扣的是页签栏 + 间隙 + 状态栏的净空——抽成 --pop-clearance
+    // 变量（79px，两枚弹层共用；深浅两块同值由上面的覆盖检查兜住）——原来
+    // 扣的 110px 里有一整条菜单栏，随菜单栏退役。
     const panel = ruleBody('App.css', '.config-panel')
-    expect(panel).toMatch(/max-height\s*:\s*calc\(100vh - 79px\)/)
+    expect(panel).toMatch(/max-height\s*:\s*calc\(100vh - var\(--pop-clearance\)\)/)
     expect(panel).not.toMatch(/110px/)
-    expect(pop).toMatch(/max-height\s*:\s*calc\(100vh - 79px\)/)
+    expect(pop).toMatch(/max-height\s*:\s*calc\(100vh - var\(--pop-clearance\)\)/)
   })
 })
 
