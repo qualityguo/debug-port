@@ -49,3 +49,7 @@ Blocked by:
 - 票分支顶端：d179145（基于 integration 顶端 668279d）。
 - 合并后复验（integration 工作树，merge commit a6a09a2 上）：`npx tsc -b` 干净；eslint 干净；`npx vitest run` 29 文件 241 用例全绿——与实现者报告值一致。
 - e2e 结果照实现者 Comments 记录：目标文件 config-popup 5 / tab-shell 8 / reorder-ownership 7 全绿；全量 89 passed + reorder-ownership「两个收发页」1 例负载偶发（单独重跑绿，与本票改动无关）。合并没有重跑 e2e。
+
+### 2026-12-18（票 panel-create-draft/02 修订）
+
+本票立的菜单栏与「页面设置」入口退役：唯一的新建入口并进页签栏右端、改名「＋ 新建连接」（票 02 裁定的改名兑现），入口状态点改作每页签一颗；面板的内容与开合语义原样，宿主从菜单栏的锚换成页签栏（弹层在页签栏的 React 树外，落点由外壳量锚后给）。`.config-panel` / `#config-panel` 的缝保留。

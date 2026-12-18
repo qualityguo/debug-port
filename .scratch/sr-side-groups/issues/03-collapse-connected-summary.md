@@ -48,3 +48,7 @@ Blocked by: 02
 落法照可用性架构（票 ui-availability/01 的「判定收口在 usabilityOf，页面不手写条件」）：`ui/src/shell/usability.ts` 矩阵改为 params 组（`params`/`serialParams`/`remoteHost`/`listenAddr`）只在 `closed` 可编辑、connecting 置灰，页面零改动（disabled 接线原样消费判定）。主按钮「连接中」disabled 照本票现状保留。矩阵终端页共用：终端页 connecting 走摘要分支不渲染表单，视觉零变化，同步的只有注释（`TerminalPage.tsx`「connecting 不是半可用态」条改为「connecting 置灰视觉不可见——表单走摘要分支不渲染」）与断言——`usability.test.ts`（连接参数区用例翻转、互斥组收口补 connecting 断言）、`SendReceivePage.test.ts`（connecting 块从「serial-baud 可编辑」翻成类型/设备/波特率全真 disabled，头注释同步）、`TerminalPage.test.ts`（头注释同步）。
 
 e2e 影响面（文本核对，未改）：`sr.spec.ts` 参数区 `toBeEnabled` 断言全在已关闭/断开语境，`terminal.spec.ts` 无 connecting 断言——两份都没有钉「connecting 参数可编辑」的用例（串口/TCP Server/UDP 同步建立、TCP Client 握手瞬态钉不住，置灰矩阵用例本就只断言 closed/open 两态）；「连接中主按钮置灰」（sr.spec 记忆用例）照旧成立。e2e 按维护者指示未跑（改动面小，单测全绿足够）。测试：tsc、eslint 干净，vitest 全量 28 文件 236 用例全绿（含 `themeCss.test.ts`）。
+
+### 2026-12-18（票 panel-create-draft/02 修订）
+
+「已连接折叠成摘要 + 『修改（先断开）』」退役：票 panel-create-draft/02 把连接段安进页签「⋯」的弹层后，已连接时表单照常可改——头部一行（状态药丸 + 「类型 · 目标」）接替摘要行的位置，脚部按钮三态（未连接「连接」；已连接「断开连接」，表单改过再加「按新参数重连」= 显式两步重连；连接中置灰）。两页一致；「关闭连接」直关没有回来，断开走「断开连接」的同一条 connect open:false。
