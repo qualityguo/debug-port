@@ -177,6 +177,9 @@ export interface Shell {
   configDir: string
   /** send-receive-pty 启动时的 PTY 回声调试机。 */
   board?: PtyBoard
+  /** 页面发出的本地接口帧（夹具从导航前就录着，页面自己的连接也在内；票 02
+   *  钉「选完即重连」的两步 connect 载荷用）。 */
+  wire: Array<{ method: string; params: Record<string, unknown> }>
 }
 
 export const test = base.extend<{ startup: Startup; shell: Shell }>({
@@ -191,6 +194,24 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
     // 家目录里放一个文件：对话框列目录有东西可列（空目录也行，但有个条目
     // 能顺带验出「列出了内容」）。
     writeFileSync(join(home, 'readme.txt'), '')
+    // 页面发出的接口帧从导航前就录（票 02：页面自己的连接在导航那拍就建，
+    // 后装的监听听不到它）。
+    const wire: Shell['wire'] = []
+    page.on('websocket', (ws) => {
+      ws.on('framesent', (data) => {
+        try {
+          const message = JSON.parse(String(data.payload)) as {
+            method?: string
+            params?: Record<string, unknown>
+          }
+          if (message.method !== undefined) {
+            wire.push({ method: message.method, params: message.params ?? {} })
+          }
+        } catch {
+          // 非 JSON 的帧不记。
+        }
+      })
+    })
     let served: ServeHandle | null = null
     try {
       served = await startServe({
@@ -215,6 +236,7 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
         killBoard: served.killBoard,
         configDir: served.configDir,
         board: served.board,
+        wire,
       })
     } finally {
       await served?.stop()
@@ -302,31 +324,6 @@ export async function openConnPop(page: Page, title: string): Promise<void> {
       .locator('.tab-more')
       .click()
   }
-}
-
-/** 录下这个页面发出的本地接口帧（票 02：钉「选完即重连」的两步 connect 载荷
- *  ——第二步只带变了的那几样，整份表单会把没变的参数盖回陈旧值）。要在页面
- *  建立任何连接之前装（夹具的 routeWebSocket 拦截不影响这里的帧记录）。 */
-export function tapWire(page: Page): {
-  sent: () => Array<{ method: string; params: Record<string, unknown> }>
-} {
-  const frames: Array<{ method: string; params: Record<string, unknown> }> = []
-  page.on('websocket', (ws) => {
-    ws.on('framesent', (data) => {
-      try {
-        const message = JSON.parse(String(data.payload)) as {
-          method?: string
-          params?: Record<string, unknown>
-        }
-        if (message.method !== undefined) {
-          frames.push({ method: message.method, params: message.params ?? {} })
-        }
-      } catch {
-        // 非 JSON 的帧不记。
-      }
-    })
-  })
-  return { sent: () => frames }
 }
 
 /** 收发页连串口：走本地接口直接 connect（面板只管新建——票 panel-create-draft/01

@@ -25,7 +25,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from './harness'
-import { connectSerial, callMethod, createPage, openConnPop, openPanel, tapWire, waitPageState } from './harness'
+import { connectSerial, callMethod, createPage, openConnPop, openPanel, waitPageState } from './harness'
 
 /** 等弹出微过渡播完再量几何（ui-polish2/04 的 100ms menu-in，tab-shell 先例）。 */
 const settleAnimations = (page: Page) =>
@@ -37,6 +37,25 @@ const settleAnimations = (page: Page) =>
  *  （record.spec 同款取法）。 */
 const vis = (page: Page, selector: string) =>
   page.locator(`.page-slot:not([hidden]) ${selector}`)
+
+/** 等外壳的首份页面清单落到页签栏：外壳起一拍才收到清单（状态药丸先亮、
+ *  页签后到）——数页签、认「最后一条」的场景都得先过这道，不然基线数错、
+ *  「最后一条」其实还是恢复的那条。 */
+const waitTabsSettled = async (page: Page, want: number) => {
+  await expect(page.locator('.tabbar .tab')).toHaveCount(want)
+}
+
+/** 加一条不连的终端页并等它的页签出现（票 panel-create-draft/01 起夹具的
+ *  接口建页先例）。send-receive* 起步恢复的清单恰好一条收发页：先等它落定，
+ *  再数基线——新页签就是清单里多出来的那条，名字按核心的命名计数走，不猜
+ *  （这条实例没开过终端页，建出来就叫「终端」，不是「终端 2」）。 */
+async function addTerminalTab(page: Page) {
+  await waitTabsSettled(page, 1)
+  const before = await page.locator('.tabbar .tab').count()
+  await createPage(page, '终端页')
+  await expect(page.locator('.tabbar .tab')).toHaveCount(before + 1)
+  return page.locator('.tabbar .tab').last()
+}
 
 /** 终端画面的文本（terminal.spec 同款取法）。 */
 const termRows = async (page: Page): Promise<string> =>
@@ -765,9 +784,8 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 
     // 切页签收：加一条页签点过去，弹层收起（拖动排序、× 关页不受影响是
     // tab-shell 的场景）。
-    await createPage(page, '终端页')
-    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
-    await page.locator('.tabbar .tab', { hasText: '终端 2' }).click()
+    const fresh = await addTerminalTab(page)
+    await fresh.click()
     await expect(page.locator('.conn-pop')).toHaveCount(0)
   })
 
@@ -809,15 +827,14 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
   })
 
   test('已连接的收发页改波特率即重连：界面显式两步（第二步只带变了的那几样），PTY 回声照旧、记录文件续写不断', async ({ shell }) => {
-    const { page, board } = shell
+    const { page, board, wire } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     // 接口连接（页面连接段在弹层里——夹具的连接路解耦于界面，票 01 的先例）。
     await connectSerial(page, board.path)
-    // 帧记录从现在装起（页面自己的连接早已建好，framesent 照发）。
-    const wire = tapWire(page)
+    // 两步 connect 的帧夹具从导航前就录着（页面自己的连接也在内），见 shell.wire。
 
     const dir = mkdtempSync(join(tmpdir(), 'dbg-e2e-connpop-'))
     try {
@@ -838,13 +855,15 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 
       // 弹层里改波特率：选完即按新值重连（核心对「只改参数、目标不变」不会
       // 自己重连——票 04，所以界面走显式两步）。
+      const wireBefore = wire.length
       await openConnPop(page, '串口 ·')
       await page.locator('.conn-pop .serial-baud').selectOption('9600')
       await waitPageState(page, 'gui:0', 'open')
 
-      // 两步的帧如实：第一步 open:false，第二步 open:true 且只带变了的那几样
-      // （波特率）——整份表单发过去会把另外四样盖回陈旧值（票 06）。
-      const connects = wire.sent().filter((frame) => frame.method === 'connect')
+      // 两步的帧如实（取这次改动之后发出的 connect）：第一步 open:false，
+      // 第二步 open:true 且只带变了的那几样（波特率）——整份表单发过去会把
+      // 另外四样盖回陈旧值（票 06）。
+      const connects = wire.slice(wireBefore).filter((frame) => frame.method === 'connect')
       expect(
         connects.some((frame) => frame.params['open'] === false && frame.params['conn_type'] === undefined),
         '第一步应是纯断开（不带参数）',
@@ -855,18 +874,20 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
       expect(last!.params['baud']).toBe(9600)
       expect(Object.keys(last!.params).sort()).toEqual(['baud', 'open', 'page'])
 
-      // 记录没断：勾还勾着、没弹「记录已停止」——核心对断开不关记录文件。
-      await expect(vis(page, '.opt-record')).toBeChecked()
-      await expect(page.locator('.notice')).not.toContainText('记录已停止')
+      // 弹层头部如实翻回「已打开」；改动标记已清（脚部只剩「断开连接」）。
+      await expect(page.locator('.conn-pop .conn-state')).toHaveText(/已打开/)
+      await expect(page.locator('.conn-pop').getByRole('button', { name: '按新参数重连' })).toHaveCount(0)
 
-      // PTY 回声照旧收发，记录续写同一份文件（before 之后是 after，两行都在）。
+      // 收起弹层再发（点外收是弹层的既有语义，别拿发送的 pointerdown 考它）：
+      // PTY 回声照旧收发，记录续写同一份文件（before 之后是 after，两行都在），
+      // 勾还勾着、没弹「记录已停止」——核心对断开不关记录文件。
+      await page.keyboard.press('Escape')
       await page.locator('.send-text').fill('after')
       await page.locator('.send-button').click()
       await expect.poll(() => readFileSync(target, 'utf8')).toContain('[TX][GBK]after')
       expect(readFileSync(target, 'utf8')).toContain('[TX][GBK]before')
-      // 弹层头部如实翻回「已打开」；改动标记已清（脚部只剩「断开连接」）。
-      await expect(page.locator('.conn-pop .conn-state')).toHaveText(/已打开/)
-      await expect(page.locator('.conn-pop').getByRole('button', { name: '按新参数重连' })).toHaveCount(0)
+      await expect(vis(page, '.opt-record')).toBeChecked()
+      await expect(page.locator('.notice')).not.toContainText('记录已停止')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -901,15 +922,14 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 
     // 加一条终端页（夹具建页不换选中——panel-create-draft/01 的先例）：
     // 「收发」仍是当前页签。
-    await createPage(page, '终端页')
-    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
+    const fresh = await addTerminalTab(page)
     await expect(page.locator('.tabbar .tab.tab-current')).toHaveText(/收发/)
 
-    // 开它的弹层：头部是「终端 2」，表单在场（没看过一眼的页面也有外壳——
+    // 开它的弹层：头部是这页的名字，表单在场（没看过一眼的页面也有外壳——
     // 弹层开着时页面连接必在，不然「连接」会静默落空）。
-    await openConnPop(page, '终端 2')
+    await fresh.locator('.tab-more').click()
     const pop = page.locator('.conn-pop')
-    await expect(pop.locator('.conn-pop-target')).toHaveText('终端 2')
+    await expect(pop.locator('.conn-pop-target')).not.toHaveText(/收发/)
     await expect(pop.locator('.term-mode')).toBeVisible()
 
     // 选 PTY 调试机、点「连接」：连接建立，当前页签纹丝不动。
@@ -918,14 +938,12 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     await pop.locator('.term-open').click()
     await waitPageState(page, 'gui:1', 'open')
     await expect(page.locator('.tabbar .tab.tab-current')).toHaveText(/收发/)
-    await expect(page.locator('.tabbar .tab', { hasText: '终端 2' }).locator('.tab-dot')).toHaveClass(
-      /tab-dot-open/,
-    )
-    await expect(pop.locator('.conn-toggle')).toHaveText('断开连接')
+    await expect(fresh.locator('.tab-dot')).toHaveClass(/tab-dot-open/)
+    await expect(pop.locator('.term-open')).toHaveText('断开连接')
     await page.keyboard.press('Escape')
   })
 
-  test('弹层里的按键不越界：方向键不切页签、Enter/Space 不选页签、Ctrl+Enter 不触发页面的发送', async ({ shell }) => {
+  test('弹层里的按键不越界：方向键不切页签、Enter 不选页签、Ctrl+Enter 不触发页面的发送', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -945,28 +963,33 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     const before = await current.textContent()
     await portInput.click()
 
-    // 方向键 / Enter / Space / Ctrl+Enter 都在弹层里消化：页签选中不变、
-    // 端口框的值不被 Space 动过、页面根的 Ctrl+Enter（发送）没被触发——
-    // portal 在 React 树上仍挂在本页下面，连接段根上把它拦住。
+    // 方向键 / Enter / Ctrl+Enter 都在弹层里消化：页签选中不变、页面根的
+    // Ctrl+Enter（发送）没被触发——portal 在 React 树上仍挂在本页下面，
+    // 连接段根上把它拦住。（Space 在文本框里是打字本身，不在此列。）
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('Enter')
-    await page.keyboard.press(' ')
     await page.keyboard.press('Control+Enter')
     await expect(current).toHaveText(before ?? '')
-    await expect(portInput).toHaveValue('25600')
     await expect(page.locator('.notice')).toHaveCount(0)
   })
+
+test.describe('页签「⋯」弹层的几何：靠右的页签钳在视口内（票 panel-create-draft/02）', () => {
+  test.use({ viewport: { width: 900, height: 600 } })
 
   test('靠右的页签：弹层钳在视口内（宽 340px，右缘不出窗）', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 多开几条页签把末条挤到右边（窄视口），开它的弹层量几何。
-    for (const kind of ['终端页', '收发页', '终端页'] as const) {
-      await createPage(page, kind)
+    // 多开几条页签把末条挤到右边（窄视口），一条一条来（等每条落定），
+    // 开末条的弹层量几何。先等首启恢复的那条落定（外壳起一拍才收到清单）。
+    await waitTabsSettled(page, 1)
+    for (let i = 0; i < 3; i++) {
+      const before = await page.locator('.tabbar .tab').count()
+      await createPage(page, i % 2 === 0 ? '终端页' : '收发页')
+      await expect(page.locator('.tabbar .tab')).toHaveCount(before + 1)
     }
-    await expect(page.locator('.tabbar .tab')).toHaveCount(5)
+    await expect(page.locator('.tabbar .tab')).toHaveCount(4)
     const lastTab = page.locator('.tabbar .tab').last()
     await lastTab.locator('.tab-more').click()
     const pop = await page.locator('.conn-pop').boundingBox()
@@ -984,4 +1007,5 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     expect(tab!.x + tab!.width).toBeLessThanOrEqual(900)
     await page.keyboard.press('Escape')
   })
+})
 })

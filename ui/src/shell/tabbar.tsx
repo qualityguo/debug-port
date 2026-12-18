@@ -160,7 +160,15 @@ export function Tabbar({
                   event.stopPropagation()
                   onToggleConn(page.key)
                 }}
-                onKeyDown={(event) => event.stopPropagation()}
+                onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+                  // 只拦 Enter/Space：那是页签的「选页」键（preventDefault 还会
+                  // 取消按钮自己的键盘激活）。Esc 别拦——弹层的 Esc 收起靠
+                  // document 级监听，拦在钮上就到不了；方向键照旧冒泡（与 ×
+                  // 上的一致，页签栏的方向键语义不断）。
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.stopPropagation()
+                  }
+                }}
               >
                 ⋯
               </button>
