@@ -38,3 +38,7 @@ Spec: `.scratch/panel-create-draft/spec.md`
 
 - `just quick` 级全绿：cargo fmt/clippy/test（547 单测）、ui typecheck/lint/test（282 单测，面板测试按职责分离重写后计数）。
 - Playwright e2e 全量 106 通过（第三轮职责分离改写后：连接段进面板的场景断言搬回页面体/接口清单，「修改（先断开）」describe 撤除归票 02）。
+
+## Comments
+
+- **偏离 6 的后半句兑现（2026-12-18，票 02 落地）**：「页面设置」文案暂不改名（归票 02 一并裁）→ 已裁并落地：改名「＋ 新建连接」、挪到页签栏右端，菜单栏退役；职责分离的另一半（已存在页面的连接归页签「⋯」的弹层）由票 02 落座，两页面连接段组件与 `mountInPanel` / `PanelSlots` 的休眠底座启用。

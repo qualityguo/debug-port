@@ -177,6 +177,9 @@ export interface Shell {
   configDir: string
   /** send-receive-pty 启动时的 PTY 回声调试机。 */
   board?: PtyBoard
+  /** 页面发出的本地接口帧（夹具从导航前就录着，页面自己的连接也在内；票 02
+   *  钉「选完即重连」的两步 connect 载荷用）。 */
+  wire: Array<{ method: string; params: Record<string, unknown> }>
 }
 
 export const test = base.extend<{ startup: Startup; shell: Shell }>({
@@ -191,6 +194,24 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
     // 家目录里放一个文件：对话框列目录有东西可列（空目录也行，但有个条目
     // 能顺带验出「列出了内容」）。
     writeFileSync(join(home, 'readme.txt'), '')
+    // 页面发出的接口帧从导航前就录（票 02：页面自己的连接在导航那拍就建，
+    // 后装的监听听不到它）。
+    const wire: Shell['wire'] = []
+    page.on('websocket', (ws) => {
+      ws.on('framesent', (data) => {
+        try {
+          const message = JSON.parse(String(data.payload)) as {
+            method?: string
+            params?: Record<string, unknown>
+          }
+          if (message.method !== undefined) {
+            wire.push({ method: message.method, params: message.params ?? {} })
+          }
+        } catch {
+          // 非 JSON 的帧不记。
+        }
+      })
+    })
     let served: ServeHandle | null = null
     try {
       served = await startServe({
@@ -215,6 +236,7 @@ export const test = base.extend<{ startup: Startup; shell: Shell }>({
         killBoard: served.killBoard,
         configDir: served.configDir,
         board: served.board,
+        wire,
       })
     } finally {
       await served?.stop()
@@ -283,11 +305,24 @@ export async function createPage(page: Page, kind: '收发页' | '终端页'): P
   await callMethod(page, 'new_page', { plugin: kind === '收发页' ? 'send_receive' : 'terminal' })
 }
 
-/** 经菜单栏入口开「页面设置」面板；已开着就不再点——入口是开关，再点会收起
+/** 经页签栏右端的「＋ 新建连接」开新建面板（票 panel-create-draft/02：菜单栏
+ *  退役，唯一的入口在页签栏右端）；已开着就不再点——入口是开关，再点会收起
  *  （config-popup/01 的开合语义）。 */
 export async function openPanel(page: Page): Promise<void> {
   if ((await page.locator('.config-panel').count()) === 0) {
-    await page.locator('.menubar-entry').click()
+    await page.locator('.tab-new').click()
+  }
+}
+
+/** 点某页签上的「⋯」开它的连接弹层（票 panel-create-draft/02：这一页的连接
+ *  ——状态药丸 + 参数表单 + 脚部按钮）；已开着就不再点——「⋯」是开关，再点
+ *  会收起。非当前页也能开（不切页）。 */
+export async function openConnPop(page: Page, title: string): Promise<void> {
+  if ((await page.locator('.conn-pop').count()) === 0) {
+    await page
+      .locator('.tabbar .tab', { hasText: title })
+      .locator('.tab-more')
+      .click()
   }
 }
 

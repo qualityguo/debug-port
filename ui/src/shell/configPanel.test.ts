@@ -94,4 +94,18 @@ describe('草稿形态（票 panel-create-draft/01：种类 TAB 常驻，连接�
     // 「没有页面」的占位文案退役：面板与页面清单无关。
     expect(html).not.toContain('没有页面')
   })
+
+  it('落点由外壳给（票 panel-create-draft/02：面板是页签「＋」的弹层，不在页签栏的 React 树里，CSS 锚不到入口）：style 原样落到根节点', () => {
+    const html = renderToString(
+      createElement(ConfigPanel, {
+        draftKind: 'send_receive',
+        draft: createElement('div', { 'data-draft': 'send_receive' }),
+        onPickKind: () => {},
+        style: { top: 39, left: 932 },
+      }),
+    )
+    expect(html.startsWith('<div class="config-panel" id="config-panel" style="top:39px;left:932px"')).toBe(
+      true,
+    )
+  })
 })

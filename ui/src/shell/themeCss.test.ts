@@ -173,15 +173,17 @@ describe('等宽栈单一来源（ui-polish2/01：--font-mono 变量，四处引
   })
 })
 
-describe('收发页连接栏（票 sr-side-groups/02）', () => {
+describe('收发页连接栏（票 sr-side-groups/02，票 panel-create-draft/02 改弹层形态）', () => {
   // 机器缝同一条先例：行式、随表单、锁高这三条是布局不变量，
   // 用 CSS 文本钉住；观感本身归人工核对。
-  it('状态药丸与「打开/修改（先断开）」随表单进流（终端页同位置，2026-12 直接指示撤钉底）', () => {
-    const body = ruleBody('App.css', '.sr-conn-footer')
-    // 不再用 margin-top:auto 的弹性空行钉组底——footer 跟着表单/摘要走；
+  it('弹层脚部的按钮行右对齐（票 02）：footer 不再钉底（margin-top:auto 的禁令照旧），按钮 26px、并列不通栏', () => {
+    const body = ruleBody('App.css', '.conn-pop-foot')
+    // 不用 margin-top:auto 的弹性空行钉组底——footer 跟着表单走；
     expect(body).not.toMatch(/margin-top\s*:\s*auto/)
-    // 药丸不再居中（终端页 .term-state 同款左对齐），居中规则已删。
+    expect(body).toMatch(/justify-content\s*:\s*flex-end/)
+    // 药丸住弹层头部（票 02），footer 不再有药丸的样式钩子。
     expect(readSrc('App.css')).not.toContain('.sr-conn-footer .conn-state')
+    expect(readSrc('App.css')).not.toContain('.sr-conn-footer .conn-toggle')
   })
 
   it('连接组锁高随左栏退役（票 config-popup/02）：面板高度随内容，min-height 锁与 --sr-conn-min-h 变量都删', () => {
@@ -196,6 +198,56 @@ describe('收发页连接栏（票 sr-side-groups/02）', () => {
     expect(ruleBody('App.css', '.conn-form')).toMatch(/flex-direction\s*:\s*column/)
     expect(ruleBody('App.css', '.term-row > span')).toMatch(/width\s*:\s*3\.2em/)
     expect(readSrc('App.css')).toMatch(/\.term-row > select,\s*\.term-row > input\s*\{[^}]*flex\s*:\s*1/)
+  })
+})
+
+describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役，页签栏一排管连接）', () => {
+  // 机器缝同一条先例：CSS 文本钉不变量；观感（状态点的可辨度、「⋯」的淡法、
+  // 弹层的阴影）归人工，截图随票。
+  it('菜单栏的语言随菜单栏退役：.menubar* / .config-anchor / .entry-dot* 不在 App.css 里', () => {
+    const css = readSrc('App.css')
+    for (const name of ['.menubar', '.menubar-entry', '.config-anchor', '.entry-dot']) {
+      expect(css, name).not.toContain(name)
+    }
+  })
+
+  it('每页签一颗状态点，三态色各走各的主题变量（未连灰、连接中黄、已连绿——原入口状态点的同一份变量）', () => {
+    expect(ruleBody('App.css', '.tab-dot')).toContain('var(--text-faint)')
+    expect(ruleBody('App.css', '.tab-dot-connecting')).toContain('var(--warn)')
+    expect(ruleBody('App.css', '.tab-dot-open')).toContain('var(--ok)')
+  })
+
+  it('「⋯」与 × 同一套淡法：平时弱档、当前页签回到可读档、悬停/展开给底', () => {
+    expect(ruleBody('App.css', '.tab-more')).toContain('color: var(--text-faint)')
+    expect(ruleBody('App.css', '.tab-current .tab-more')).toContain('color: var(--text-muted)')
+    expect(ruleBody('App.css', '.tab-more:hover,\n.tab-more[aria-expanded=\'true\']')).toContain(
+      'var(--hover)',
+    )
+  })
+
+  it('页签多时各自收缩、「＋」不被挤走、页签栏不滚动（.tab-tabs 吃余宽，页签与标题都能缩）', () => {
+    expect(ruleBody('App.css', '.tab-tabs')).toMatch(/min-width\s*:\s*0/)
+    expect(ruleBody('App.css', '.tab-tabs')).toMatch(/flex\s*:\s*1 1 auto/)
+    expect(ruleBody('App.css', '.tab')).toMatch(/min-width\s*:\s*0/)
+    expect(ruleBody('App.css', '.tab-title')).toMatch(/min-width\s*:\s*0/)
+    expect(ruleBody('App.css', '.tab-new-wrap')).toMatch(/margin-left\s*:\s*auto/)
+    expect(ruleBody('App.css', '.tab-new-wrap')).toMatch(/flex\s*:\s*none/)
+  })
+
+  it('页签「⋯」的弹层照「＋ 新建连接」的面板同一张皮：浮层表面走菜单底/描边/投影 + menu-in，钳在视口内', () => {
+    const pop = ruleBody('App.css', '.conn-pop')
+    expect(pop).toContain('position: absolute')
+    expect(pop).toContain('var(--bg-menu)')
+    expect(pop).toContain('1px solid var(--border)')
+    expect(pop).toContain('var(--shadow)')
+    expect(pop).toMatch(/animation\s*:\s*menu-in/)
+    expect(pop).toMatch(/z-index\s*:/)
+    // max-height 扣的是页签栏 + 间隙 + 状态栏的净空（79px）——原来扣的 110px
+    // 里有一整条菜单栏，随菜单栏退役。
+    const panel = ruleBody('App.css', '.config-panel')
+    expect(panel).toMatch(/max-height\s*:\s*calc\(100vh - 79px\)/)
+    expect(panel).not.toMatch(/110px/)
+    expect(pop).toMatch(/max-height\s*:\s*calc\(100vh - 79px\)/)
   })
 })
 

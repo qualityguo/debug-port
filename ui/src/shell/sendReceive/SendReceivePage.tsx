@@ -21,6 +21,7 @@ import type { NoticeTone } from '../notice'
 import { mountInPanel, type PanelSlots } from '../configPanel'
 import { useOutsideDismiss } from '../useOutsideDismiss'
 import { tabSummaryText, connTypeLabel } from '../tabSummary'
+import { seedFromTarget, type ConnTargetSeed } from '../connTarget'
 import { DeviceSelect, SerialParamRows } from '../connFields'
 import {
   deviceOptions,
@@ -51,9 +52,11 @@ import {
   createSettingsSaver,
   type SendBoxEcho,
   type SerialConnectForm,
+  type SerialConnectParams,
   type SettingsSaver,
 } from './logic'
 import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
+import { changedSerialParams, createReconnectQueue } from './reconnectQueue'
 import { EncodingSelect } from './EncodingSelect'
 import { SplitLog } from './SplitLog'
 import { usabilityOf, type ConnType as UsabilityConnType } from '../usability'
@@ -93,9 +96,16 @@ interface Props {
   /** 面板内容槽（票 config-popup/02 立的承载）：undefined = 没给槽位（renderToString
    *  的单测环境，段落位内直渲染）；null = 没有宿主，不渲染；对象 = portal 进
    *  对应槽。三态折算收口在 configPanel 的 mountInPanel（评审修复，两页面共用
-   *  一份）。票 panel-create-draft/01 职责分离后面板只管新建，外壳恒传 null——
-   *  段落与折算留在原地，等连接管理菜单按钮（票 02）落座。 */
+   *  一份）。票 panel-create-draft/02 起宿主是本页页签「⋯」的弹层：外壳只给
+   *  弹层开着的那一页传槽，其余页面恒传 null。 */
   panelSlots?: PanelSlots | null
+  /** 页签栏弹层的互斥纪元（票 panel-create-draft/02「弹层一次只开一个」）：
+   *  外壳每开一枚自己的弹层（「＋ 新建连接」/ 页签「⋯」）或免问白名单就加一，
+   *  本页开着的卡头弹层（「⋯」/定时发送）看见它变了就收。缺省 0 = 不参与。 */
+  popupEpoch?: number
+  /** 本页要开卡头弹层（「⋯」/定时发送）时先喊一声：外壳据此收自己的弹层与
+   *  免问白名单——互斥的另一半。 */
+  onPagePopup?: () => void
 }
 
 interface SerialPort {
@@ -109,34 +119,27 @@ type SettingsShape = Pick<Settings, 'net' | 'input'> & {
   window?: Partial<Pick<Window, 'splitter'>>
 }
 
-export function SendReceivePage({ page, token, active, notify, panelSlots }: Props) {
+export function SendReceivePage({
+  page,
+  token,
+  active,
+  notify,
+  panelSlots,
+  popupEpoch = 0,
+  onPagePopup,
+}: Props) {
   // ---- 页面信息（核心所有，随 App 的轮询进来） ----
   const connected = page.state === 'open'
 
   // ---- 连接区的表单状态 ----
   const [connType, setConnType] = useState<ConnType>(() => asConnType(page.conn_type))
-  // 表单类型跟着页面走（panel-create-draft/01 起的真实缺口）：草稿确认是
-  // 「建页并连接」一拍——页面体的 connType 挂载时从 page.conn_type 播种，可
-  // 那一刻 connect 还没落（轮询 500ms 才到），核心按草稿换型后表单态不知道，
-  // 页面体按类型折算的挂点（TCP Server 的客户端栏、UDP 的远程主机栏）就不
-  // 出现。只在核心报告的类型「变了且非空」的沿上采纳（空 = 还没连过，别盖
-  // 表单的默认）；自己表单驱动的 connect 回报同值，天然是空转。setState 挪
-  // 微任务（效果里同步 setState 会级联渲染，lint 也拦；沿上对齐的同款写法）。
-  const lastCoreConnType = useRef(page.conn_type)
-  useEffect(() => {
-    if (lastCoreConnType.current === page.conn_type) {
-      return
-    }
-    lastCoreConnType.current = page.conn_type
-    if (page.conn_type === '') {
-      return
-    }
-    void Promise.resolve().then(() => setConnType(asConnType(page.conn_type)))
-  }, [page.conn_type])
-  // 可用性（票 ui-availability/02）：判定收口在 usabilityOf（票 01 的纯函数模块），
-  // 页面只消费判定结果挂 disabled，不在组件里手写条件。
-  const usability = usabilityOf(page.state, asUsabilityConnType(connType))
-  const [device, setDevice] = useState('')
+  // 表单从核心报的目标播种（票 panel-create-draft/02）：页签「⋯」的弹层管的
+  // 是这一页的连接，表单至少得显示核心连的那个目标（PageInfo.target）——
+  // 挂载时播一次，之后在核心报的目标「变了」的沿上跟随（下面的效果）。
+  // 折算收口在 shell/connTarget（纯逻辑，单测钉着）：拆不开的目标不播种，
+  // 表单保持默认。
+  const [mountSeed] = useState(() => seedFromTarget(page.conn_type, page.target))
+  const [device, setDevice] = useState(mountSeed?.device ?? '')
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
@@ -144,12 +147,72 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     parity: DEFAULT_PARITY,
     flowControl: DEFAULT_FLOW_CONTROL,
   })
-  const [remoteHost, setRemoteHost] = useState('')
-  const [port, setPort] = useState('')
+  // 网络目标按类型各归各位：TCP Client 是「远程」，TCP Server / UDP 是「本机」。
+  const [remoteHost, setRemoteHost] = useState(
+    page.conn_type === 'tcp-client' ? (mountSeed?.host ?? '') : '',
+  )
+  const [port, setPort] = useState(mountSeed?.port ?? '')
+  const [listenAddr, setListenAddr] = useState(
+    page.conn_type === 'tcp-client' ? '' : (mountSeed?.host ?? ''),
+  )
   const [udpRemote, setUdpRemote] = useState('')
-  const [listenAddr, setListenAddr] = useState('')
   const [serialPorts, setSerialPorts] = useState<SerialPort[]>([])
   const [addresses, setAddresses] = useState<string[]>([])
+
+  /** 核心报的目标落进表单（挂载播种与沿上跟随共用一份落法）。 */
+  const applySeed = (seed: ConnTargetSeed, connTypeLabel: string): void => {
+    if (seed.device !== undefined) {
+      setDevice(seed.device)
+    }
+    if (seed.host !== undefined) {
+      if (connTypeLabel === 'tcp-client') {
+        setRemoteHost(seed.host)
+      } else {
+        setListenAddr(seed.host)
+      }
+    }
+    if (seed.port !== undefined) {
+      setPort(seed.port)
+    }
+  }
+
+  // 表单改动标记（票 panel-create-draft/02）：表单被人改过、还没按它连上。
+  // 已连接时置了它，脚部出「按新参数重连」；连接/重连成功后清（不在两步重连
+  // 的第一步清）。核心是状态的唯一主人（ADR 0002），这是弹层的纯视图态。
+  const [dirty, setDirty] = useState(false)
+
+  // 表单类型与目标跟着页面走（panel-create-draft/01 起的真实缺口）：草稿确认是
+  // 「建页并连接」一拍——页面体的 connType 挂载时从 page.conn_type 播种，可
+  // 那一刻 connect 还没落（轮询 500ms 才到），核心按草稿换型后表单态不知道，
+  // 页面体按类型折算的挂点（TCP Server 的客户端栏、UDP 的远程主机栏）就不
+  // 出现。只在核心报的类型/目标「变了且非空」的沿上采纳（空 = 还没连过，别盖
+  // 表单的默认）；自己表单驱动的 connect 回报同值，天然是空转。目标变了表单
+  // 跟着走（票 02）：改动的标记一并清——表单此刻与核心一致。setState 挪
+  // 微任务（效果里同步 setState 会级联渲染，lint 也拦；沿上对齐的同款写法）。
+  const lastCoreConnType = useRef(page.conn_type)
+  const lastCoreTarget = useRef(page.target)
+  useEffect(() => {
+    if (lastCoreConnType.current === page.conn_type && lastCoreTarget.current === page.target) {
+      return
+    }
+    lastCoreConnType.current = page.conn_type
+    lastCoreTarget.current = page.target
+    if (page.conn_type === '') {
+      return
+    }
+    const seed = seedFromTarget(page.conn_type, page.target)
+    const label = page.conn_type
+    void Promise.resolve().then(() => {
+      setConnType(asConnType(label))
+      if (seed !== null) {
+        applySeed(seed, label)
+        setDirty(false)
+      }
+    })
+  }, [page.conn_type, page.target])
+  // 可用性（票 ui-availability/02）：判定收口在 usabilityOf（票 01 的纯函数模块），
+  // 页面只消费判定结果挂 disabled，不在组件里手写条件。
+  const usability = usabilityOf(page.state, asUsabilityConnType(connType))
 
   // ---- 接收区 ----
   const [receiveText, setReceiveText] = useState('')
@@ -226,6 +289,22 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   const autosendOpen = openPop === 'autosend'
   const closePops = useCallback(() => setOpenPop(null), [])
   useOutsideDismiss(moreOpen, '.sr-more-anchor', closePops)
+  // 弹层一次只开一个——跨组件的那一半（票 panel-create-draft/02）：外壳开了
+  // 页签栏的弹层（「＋ 新建连接」/ 页签「⋯」）或免问白名单就把纪元加一，这里
+  // 跟着收自己的卡头弹层。渲染期对齐（React 认可的「跟着 props 调状态」
+  // 写法，不走 effect）。
+  const [seenPopupEpoch, setSeenPopupEpoch] = useState(popupEpoch)
+  if (seenPopupEpoch !== popupEpoch) {
+    setSeenPopupEpoch(popupEpoch)
+    setOpenPop(null)
+  }
+  /** 开本页的卡头弹层前先叫外壳收它的弹层（互斥的另一半）。 */
+  const openPagePopup = (pop: 'more' | 'autosend') => {
+    if (openPop !== pop) {
+      onPagePopup?.()
+    }
+    setOpenPop(openPop === pop ? null : pop)
+  }
 
   // ---- 分隔条（票 23）：接收区/发送区之间的高度，全局一份记忆 ----
   // null 是没调过（接收区吃掉剩下的空间，照旧布局）；存了就按像素钉住。
@@ -509,9 +588,9 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
       settings.adopt(value)
       setHostHistory(value.net.remote_hosts ?? [])
       setUdpHistory(value.net.udp_remotes ?? [])
-      if (value.net.port !== '') {
-        setPort(value.net.port)
-      }
+      // 端口记忆只补空白（票 02）：挂载时已从核心的目标播过种的端口是这页
+      // 真正连着的那个，全局记忆（最后一次用的端口）不许盖它。
+      setPort((prev) => (prev === '' && value.net.port !== '' ? value.net.port : prev))
       if (value.input.wrap_interval !== '') {
         setWrapInterval(value.input.wrap_interval)
       }
@@ -653,9 +732,10 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     return () => clearInterval(timer)
   }, [connType, scanSerial])
 
-  // ---- TCP Server 的本机地址：进这个表单时枚举一次 ----
+  // ---- TCP Server / UDP 的本机地址：进这个表单时枚举一次（UDP 的本机地址栏
+  //  与 TCP Server 同一份状态，票 02 起同样枚举——此前 UDP 形态下拉没有选项） ----
   useEffect(() => {
-    if (connType !== 'tcp-server') {
+    if (connType !== 'tcp-server' && connType !== 'udp') {
       return
     }
     const load = async () => {
@@ -683,17 +763,42 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     prevState.current = page.state
   }, [page.state, page.reason, notify])
 
-  // ---- 连接开关（旧版 toggle_port） ----
-  const toggleConnection = async () => {
-    if (connected || page.state === 'connecting') {
-      const answer = await call('connect', { page: page.id, open: false })
-      if (answer.ok) {
-        notify('连接已关闭', undefined, 'ok')
-      } else if (answer.error !== null) {
-        notify(answer.error, undefined, 'danger')
-      }
-      return
+  // ---- 连接的三个动作（旧版 toggle_port 拆开；页签「⋯」弹层的脚部按钮，
+  //  票 panel-create-draft/02）：「连接」按表单连、「断开连接」断、「按新参数
+  //  重连」= 显式两步。页面引用现查现用（pageId）：两步重连是异步的，清单
+  //  可能在中途换过位。 ----
+
+  /** 这页此刻的连接目标（提示文案用）：串口是设备路径，网络三型是地址:端口。 */
+  const describeTarget = (): string => {
+    switch (connType) {
+      case 'serial':
+        return device === '' ? '串口' : device
+      case 'tcp-client':
+        return `${remoteHost}:${port}`
+      case 'tcp-server':
+        return `${listenAddr}:${port}`
+      case 'udp':
+        return `绑定 ${listenAddr}:${port}`
     }
+  }
+
+  /** 断开这页的连接。quiet = 重连两步里的第一步：紧接着会按新参数连回去，
+   *  不报「连接已关闭」。 */
+  const closeConnection = async (quiet: boolean): Promise<boolean> => {
+    const answer = await call('connect', { page: pageId(), open: false })
+    if (answer.ok) {
+      if (!quiet) {
+        notify('连接已关闭', undefined, 'ok')
+      }
+    } else if (answer.error !== null) {
+      notify(answer.error, undefined, 'danger')
+    }
+    return answer.ok
+  }
+
+  /** 按表单连接（「连接」，未连接时的唯一主按钮）。成功（回答 ok）清表单改动
+   *  标记——表单此刻就是连接着的参数。 */
+  const connectWithForm = async (): Promise<boolean> => {
     // 打开之前先拦非法输入（「非法端口被拦」，拦下的不发请求）。串口没有端口
     // 输入；波特率自票 03 起是下拉框（选项表本就全合法），文本校验的拦截路
     // 随自由文本框一起退场。UDP 的端口是本机 bind 口（双地址模型：远程主机
@@ -704,7 +809,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
       const parsed = parsePort(port)
       if (parsed === null) {
         notify('端口非法：端口必须是 1..65535 的整数', undefined, 'danger')
-        return
+        return false
       }
       portValue = parsed
     }
@@ -727,7 +832,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     // 类型与参数照表单进 connect（票 25 的接口语义）：核心按 conn_type 换型
     // （换了型旧连接断）、按串口参数建连接、按 host/port 填网络目标。UDP 的
     // host/port 是本机 bind 地址（核心 open_udp 绑定成功即建立）。
-    const params: Record<string, unknown> = { page: page.id, conn_type: connType, open: true }
+    const params: Record<string, unknown> = { page: pageId(), conn_type: connType, open: true }
     if (connType === 'serial') {
       if (device !== '') {
         params.device = device
@@ -740,6 +845,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     }
     const answer = await call('connect', params)
     if (answer.ok) {
+      setDirty(false)
       // 回答是切完之后的页面信息：串口这类打开即建立的，此刻就已打开。
       const info = answer.result as { state?: string } | null
       notify(
@@ -755,18 +861,85 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
     } else if (answer.error !== null) {
       notify(answer.error, undefined, 'danger')
     }
+    return answer.ok
   }
 
-  const describeTarget = (): string => {
-    switch (connType) {
-      case 'serial':
-        return device === '' ? '串口' : device
-      case 'tcp-client':
-        return `${remoteHost}:${port}`
-      case 'tcp-server':
-        return `${listenAddr}:${port}`
-      case 'udp':
-        return `绑定 ${listenAddr}:${port}`
+  /** 「按新参数重连」：界面显式两步——先 connect open:false，再带整份表单
+   *  open:true。核心对「只改参数、目标不变」不会自己重连（票 04），整份表单
+   *  直接发过去参数就静默不生效。 */
+  const reconnectWithForm = async () => {
+    if (!(await closeConnection(true))) {
+      return
+    }
+    await connectWithForm()
+  }
+
+  // ---- 串口五参数「选完即重连」（票 panel-create-draft/02，只在已连接时）：
+  //  两步 connect，第二步只带变了的那几样（changedSerialParams——核心按字段
+  //  合并，整份表单会把另外四样的陈旧值盖回去，票 06）。一条页面一份串行队列
+  //  （reconnectQueue，纯逻辑）：在途期间连着改不交错，并成一次接着跑。执行体
+  //  经 ref 取最新一份——队列只建一次，闭包不能停在首帧。 ----
+  const [reconnecting, setReconnecting] = useState(false)
+  const runParamReconnectRef = useRef<
+    (patch: Partial<SerialConnectParams>) => Promise<void>
+  >(async () => {})
+  // eslint-disable-next-line react-hooks/refs -- 初始化器只造闭包，ref 在补丁到达的那拍才读
+  const [paramReconnects] = useState(() =>
+    createReconnectQueue((patch) => runParamReconnectRef.current(patch), setReconnecting),
+  )
+  const runParamReconnect = async (patch: Partial<SerialConnectParams>): Promise<void> => {
+    const closed = await call('connect', { page: pageId(), open: false })
+    if (!closed.ok) {
+      if (closed.error !== null) {
+        notify(closed.error, undefined, 'danger')
+      }
+      return
+    }
+    const answer = await call('connect', { page: pageId(), open: true, ...patch })
+    if (answer.ok) {
+      // 两步走完才算数：改动标记在第二步成功后清（第一步不算）。
+      setDirty(false)
+      const info = answer.result as { state?: string } | null
+      notify(
+        info?.state === 'open' ? `已连接 ${describeTarget()}` : `正在打开 ${describeTarget()}`,
+        undefined,
+        info?.state === 'open' ? 'ok' : 'warn',
+      )
+    } else if (answer.error !== null) {
+      notify(answer.error, undefined, 'danger')
+    }
+  }
+  useEffect(() => {
+    runParamReconnectRef.current = runParamReconnect
+  })
+
+  // ---- 表单的改动入口：都置改动标记；串口五参数在已连接（或一次「选完即
+  //  重连」在途）时随即两步重连。 ----
+  const editConnType = (value: string) => {
+    setConnType(asConnType(value))
+    setDirty(true)
+  }
+  const editDevice = (value: string) => {
+    setDevice(value)
+    setDirty(true)
+  }
+  const editRemoteHost = (value: string) => {
+    setRemoteHost(value)
+    setDirty(true)
+  }
+  const editPort = (value: string) => {
+    setPort(value)
+    setDirty(true)
+  }
+  const editListenAddr = (value: string) => {
+    setListenAddr(value)
+    setDirty(true)
+  }
+  const editSerialParams = (patch: Partial<SerialConnectForm>) => {
+    setSerialParams((prev) => ({ ...prev, ...patch }))
+    setDirty(true)
+    if (page.state === 'open' || reconnecting) {
+      paramReconnects.push(changedSerialParams(serialParams, patch))
     }
   }
 
@@ -1068,12 +1241,17 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
   // 串口下拉的选项清单收口在 connFields 的 deviceOptions（票 panel-create-draft/01，
   // 终端页同款兜底共享）：扫描结果之外，已选的设备路径总在列表里。
 
-  // ---- 面板承载的挂载（票 config-popup/02；接收设置段随票 03、发送设置段
-  //  随票 05 先后撤出，只剩连接段一段）不再有页面里的左栏承载，原挂菜单栏
-  //  「页面设置」面板的内容槽——票 panel-create-draft/01 职责分离后该承载
-  //  撤出（面板只管新建页面，断开/改配置等连接管理归后续的独立菜单按钮，
-  //  票 02），外壳恒传 null：连接段暂不渲染，状态与接线（表单、扫描、设置
-  //  快照、connect）留在本组件不动，等新入口落座原样接回。 ----
+  // 「本机」下拉的选项：枚举清单之外，核心报的那个地址（播种来的）也总在
+  // 清单里（设备下拉的同款兜底）——否则受控 select 的值对不上任何选项，
+  // 显示的就不是这页实际连的地址。
+  const listenOptions =
+    listenAddr !== '' && !addresses.includes(listenAddr) ? [listenAddr, ...addresses] : addresses
+
+  // ---- 页签「⋯」弹层的承载（票 panel-create-draft/02）：连接段住本页页签的
+  //  弹层——外壳只给弹层开着的那一页传槽（panelSlots），其余页面恒传 null。
+  //  已连接不再折叠成摘要（sr-side-groups/03 的「修改（先断开）」退役）：表单
+  //  照常可改，脚部按钮三态——未连接「连接」；已连接「断开连接」，表单改过
+  //  再加「按新参数重连」；连接中置灰。 ----
 
   return (
     <div
@@ -1087,40 +1265,42 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
         }
       }}
     >
-      {/* ---- 连接段（票 config-popup/02 直迁面板，原左栏票 sr-side-groups/01
-          的承载退役）：组内行式表单与原生设备下拉照终端页（票 sr-side-groups/02
-          重做），已连接折叠成摘要。e2e 的缝（.conn-type、.conn-device（现在是
-          原生 select）、.conn-state、.conn-toggle、data-conn-form）原样保留。
-          ---- */}
+      {/* ---- 连接段（票 config-popup/02 立的段落，现住页签「⋯」弹层）：头部
+          （状态药丸 + 目标）→ 行式表单（类型下拉 + 串口六行/TCP Client/TCP
+          Server/UDP）→ 脚部按钮。设备下拉是票 device-pop-cap/01 的自绘候选层。
+          e2e 的缝（.conn-type、.conn-device、.conn-state、.conn-toggle、
+          data-conn-form）原样保留。 ---- */}
       {mountInPanel(
         panelSlots,
-        <section className="sr-conn" aria-label="连接区">
-        <div className="sr-group-title">连接</div>
-        {/* 连接态折叠成摘要、配置态才展开表单（票 sr-side-groups/03，照终端页
-            ui-polish2/03 的语义）：打开后中部收成一行摘要（类型标签 · 目标），
-            状态药丸与主按钮仍在组底 footer——钉底位置不动（票 02 的锁高照旧），
-            摘要只是把表单换成目标行。摘要复用终端页的 .term-summary/
-            .term-summary-target（同类名同皮肤，主题 var() 全走既有变量）。
-            连接中照 spec 原文保持表单态、参数置灰（票 03 追认，落进
-            usabilityOf 矩阵），主按钮置灰——「关闭连接」直关
-            随折叠退场，关闭只走「修改（先断开）」的 connect open:false 同一条
-            路。e2e 的缝（.conn-type、.conn-device、.conn-state、.conn-toggle、
-            data-conn-form）原样保留。 */}
-        {page.state === 'open' ? (
-          <div className="term-summary">
-            <div className="term-summary-target">
-              {tabSummaryText(asConnType(page.conn_type), page.target)}
-            </div>
-          </div>
-        ) : (
-          <>
+        <section
+          className="sr-conn"
+          aria-label="连接区"
+          // 弹层里的按键止于弹层（票 02）：portal 在 React 树上仍挂在本页下面，
+          // 合成事件顺着 React 树冒泡——不拦就冒到页面根的 Ctrl+Enter（doSend）。
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+        {/* 头部：状态药丸（与页签状态点、状态栏药丸同源同义）+ 这页连的是
+            什么——连过给「类型 · 目标」，没连过给页名。 */}
+        <div className="conn-pop-head">
+          <span className={`conn-state state-pill state-pill-${page.state}`}>
+            {STATE_TEXT[page.state] ?? page.state}
+            {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
+              <span className="conn-reason">：{page.reason}</span>
+            )}
+          </span>
+          <span className="conn-pop-target">
+            {page.target === ''
+              ? page.title
+              : tabSummaryText(asConnType(page.conn_type), page.target)}
+          </span>
+        </div>
         <label className="term-row">
           <span>类型</span>
           <select
             className="conn-type"
             value={connType}
             disabled={!usability.params}
-            onChange={(event) => setConnType(asConnType(event.target.value))}
+            onChange={(event) => editConnType(event.target.value)}
           >
             {(CONN_TYPES).map((value) => (
               <option key={value} value={value}>
@@ -1145,18 +1325,18 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 value={device}
                 options={deviceOptions(serialPorts, device)}
                 disabled={!usability.serialParams}
-                onChange={setDevice}
+                onChange={editDevice}
               />
             </div>
             {/* 全参数表单（票 25）：五样都进 connect，连接按它建立。默认
                 115200 8N1 无流控（旧版界面的默认值）。五参数行收口在
                 connFields 的 SerialParamRows（票 panel-create-draft/01）——
                 收发页/终端页/新建草稿三处同一份 JSX，选项表归 serialOptions
-                的一份。 */}
+                的一份。已连接时选完即按新值重连（票 02）。 */}
             <SerialParamRows
               value={serialParams}
               disabled={!usability.serialParams}
-              onChange={(patch) => setSerialParams((prev) => ({ ...prev, ...patch }))}
+              onChange={editSerialParams}
             />
           </div>
         )}
@@ -1175,7 +1355,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 autoComplete="off"
                 value={remoteHost}
                 disabled={!usability.remoteHost}
-                onChange={(event) => setRemoteHost(event.target.value)}
+                onChange={(event) => editRemoteHost(event.target.value)}
               />
               <datalist id="remote-host-list">
                 {hostHistory.map((item) => (
@@ -1191,7 +1371,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 autoComplete="off"
                 value={port}
                 disabled={!usability.remoteHost}
-                onChange={(event) => setPort(event.target.value)}
+                onChange={(event) => editPort(event.target.value)}
               />
             </label>
           </div>
@@ -1204,9 +1384,9 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 className="conn-listen"
                 value={listenAddr}
                 disabled={!usability.listenAddr}
-                onChange={(event) => setListenAddr(event.target.value)}
+                onChange={(event) => editListenAddr(event.target.value)}
               >
-                {addresses.map((addr) => (
+                {listenOptions.map((addr) => (
                   <option key={addr} value={addr}>
                     {addr}
                   </option>
@@ -1221,7 +1401,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 autoComplete="off"
                 value={port}
                 disabled={!usability.listenAddr}
-                onChange={(event) => setPort(event.target.value)}
+                onChange={(event) => editPort(event.target.value)}
               />
             </label>
           </div>
@@ -1238,9 +1418,9 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 className="conn-listen"
                 value={listenAddr}
                 disabled={!usability.listenAddr}
-                onChange={(event) => setListenAddr(event.target.value)}
+                onChange={(event) => editListenAddr(event.target.value)}
               >
-                {addresses.map((addr) => (
+                {listenOptions.map((addr) => (
                   <option key={addr} value={addr}>
                     {addr}
                   </option>
@@ -1255,33 +1435,32 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 autoComplete="off"
                 value={port}
                 disabled={!usability.listenAddr}
-                onChange={(event) => setPort(event.target.value)}
+                onChange={(event) => editPort(event.target.value)}
               />
             </label>
           </div>
         )}
-          </>
-        )}
-        {/* 状态药丸与「打开/修改（先断开）」随表单（终端页 .term-conn 的位置，
-            2026-12 直接指示撤钉底）：排在整个表单/摘要之后顺序进流，参数行数
-            变化时跟着走；组高锁随左栏一并退役（spec 72 的「最小高度锁随左栏
-            退役」，themeCss 钉着），footer 现随内容走。 */}
-        <div className="sr-conn-footer">
-          <span className={`conn-state state-pill state-pill-${page.state}`}>
-            {STATE_TEXT[page.state] ?? page.state}
-            {page.reason !== null && page.reason !== undefined && page.reason !== '' && (
-              <span className="conn-reason">：{page.reason}</span>
-            )}
-          </span>
-          {/* 主按钮贯穿三态（票 sr-side-groups/03）：配置态「打开连接」；打开态
-              「修改（先断开）」——点击走 toggleConnection 的关闭分支（connect
-              open:false）断开并展开表单；连接中置灰（直关退场，过渡态不给关）。 */}
+        {/* 脚部按钮（票 panel-create-draft/02）：未连接只有「连接」（主按钮，
+            整份表单进 connect）；已连接「断开连接」，表单改过（改动标记）再
+            加一枚「按新参数重连」（显式两步）；连接中置灰。一次「选完即重连」
+            在途时脚部一并置灰——重连不交错。footer 排在整个表单之后顺序进流
+            （组高锁随左栏退役，themeCss 钉着），高度随内容走。 */}
+          <div className="conn-pop-foot sr-conn-footer">
+          {connected && dirty && (
+            <button
+              className="conn-reconnect btn-primary"
+              disabled={reconnecting}
+              onClick={() => void reconnectWithForm()}
+            >
+              按新参数重连
+            </button>
+          )}
           <button
-            className="conn-toggle btn-primary"
-            disabled={page.state === 'connecting'}
-            onClick={() => void toggleConnection()}
+            className={`conn-toggle ${connected ? 'btn-secondary' : 'btn-primary'}`}
+            disabled={page.state === 'connecting' || reconnecting}
+            onClick={() => void (connected ? closeConnection(false) : connectWithForm())}
           >
-            {connected ? '修改（先断开）' : page.state === 'connecting' ? '连接中' : '打开连接'}
+            {connected ? '断开连接' : page.state === 'connecting' ? '连接中' : '连接'}
           </button>
         </div>
         </section>,
@@ -1452,7 +1631,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
               title="更多接收设置：自动换行、收发分区显示"
               aria-expanded={moreOpen}
               aria-haspopup="true"
-              onClick={() => setOpenPop(openPop === 'more' ? null : 'more')}
+              onClick={() => openPagePopup('more')}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <circle cx="3" cy="8" r="1.4" fill="currentColor" />
@@ -1735,7 +1914,7 @@ export function SendReceivePage({ page, token, active, notify, panelSlots }: Pro
                 aria-pressed={autosend}
                 aria-expanded={autosendOpen}
                 disabled={!usability.actions}
-                onClick={() => setOpenPop(openPop === 'autosend' ? null : 'autosend')}
+                onClick={() => openPagePopup('autosend')}
               >
                 <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                   <circle cx="8" cy="8.5" r="5.2" stroke="currentColor" strokeWidth="1.5" fill="none" />

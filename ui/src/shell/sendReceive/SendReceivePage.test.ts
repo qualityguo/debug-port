@@ -57,9 +57,10 @@ function baudControl(html: string): string {
 
 /** 可用性接线（票 ui-availability/02）：置灰消费 usabilityOf 的判定——
  *  断开时操作区真 disabled（发送框、记录、循环发送、清零）、连接参数区可编辑；
- *  连接中参数区置灰（票 sr-side-groups/03 追认照 spec 原文）；已连接反过来
- *  （表单收起成摘要、操作区亮）。在这里只看首帧渲染的 disabled 属性
- *  （判定本身的矩阵归 usability.test.ts），交互归 e2e sr.spec。 */
+ *  连接中参数区置灰（票 sr-side-groups/03 追认照 spec 原文）；已连接时表单
+ *  照常可改、不折叠成摘要（票 panel-create-draft/02，取代 sr-side-groups/03
+ *  的折叠），操作区亮。在这里只看首帧渲染的 disabled 属性（判定本身的矩阵归
+ *  usability.test.ts），交互归 e2e config-popup.spec。 */
 describe('收发页可用性接线（票 ui-availability/02）', () => {
   it('closed：操作区（发送框/记录/发送侧图标与弹层控件/发送按钮）disabled，连接参数区（类型选择/波特率）可编辑', () => {
     const html = renderPage()
@@ -85,19 +86,15 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     expect(html).not.toContain('clear-counters')
   })
 
-  it('open：连接态折叠成摘要（票 sr-side-groups/03），操作区可编辑；connecting 保持表单态、参数置灰（票 03 追认照 spec 原文）', () => {
+  it('open：已连接时表单照常可改（票 panel-create-draft/02）——不折叠成摘要，参数区可编辑、操作区可编辑；connecting 保持表单态、参数置灰（票 03 追认照 spec 原文）', () => {
     const open = renderPage({ state: 'open', target: '/dev/ttyUSB0' })
-    // 折叠后打开态没有表单可置灰——「表单灰」由「表单收起」替代（终端页
-    // ui-polish2/03 的语义）：类型/设备/参数都不在，摘要是「类型 · 目标」一行，
-    // 主按钮变「修改（先断开）」，操作区照旧可用。
+    // 不折叠：类型/设备/参数都在，而且可编辑（sr-side-groups/03 的「打开后
+    // 收成摘要」在页签「⋯」弹层里退役）。
     for (const cls of ['conn-type', 'conn-device', 'serial-baud']) {
-      expect(controlTag(open, cls), `open 态 ${cls} 应收起`).toBe('')
+      expect(controlTag(open, cls), `open 态 ${cls} 应在场`).not.toBe('')
+      expect(controlTag(open, cls), `open 态 ${cls} 应可编辑`).not.toMatch(/\sdisabled[=\s/>]/)
     }
-    expect(open).toContain('term-summary-target')
-    // renderToString 会在文本节点间插 <!-- --> 记号，剥掉再比对整行摘要。
-    expect(open.replace(/<!-- -->/g, '')).toContain('串口 · /dev/ttyUSB0')
-    expect(open).toContain('修改（先断开）')
-    expect(open).not.toContain('关闭连接')
+    expect(open).not.toContain('term-summary')
     for (const cls of [
       'send-text',
       'opt-record',
@@ -113,8 +110,8 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
       expect(controlTag(open, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
     // 连接中照 spec 原文参数置灰（票 sr-side-groups/03 追认，落进 usabilityOf
-    // 矩阵）：表单不折叠，参数组（类型/设备/波特率）真 disabled，操作区置灰；
-    // 主按钮置灰——「关闭连接」直关随折叠退场。
+    // 矩阵）：表单不折叠，参数组（类型/设备/波特率）真 disabled，操作区置灰，
+    // 脚部按钮置灰。
     const connecting = renderPage({ state: 'connecting' })
     expect(controlTag(connecting, 'conn-type'), 'connecting 态表单不收起').not.toBe('')
     expect(controlTag(connecting, 'conn-device'), 'connecting 态表单不收起').not.toBe('')
@@ -125,6 +122,98 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
       )
     }
     expect(controlTag(connecting, 'conn-toggle')).toMatch(/\sdisabled[=\s/>]/)
+  })
+})
+
+/** 连接段（从 section 开头到收尾）整段。 */
+const connGroupOf = (html: string): string => {
+  const start = html.indexOf('<section class="sr-conn"')
+  expect(start, '连接分组 section 缺了').toBeGreaterThan(0)
+  return html.slice(start, html.indexOf('</section>', start))
+}
+
+/** 连接段脚部（footer）里的按钮：每颗的开始标签，按文档序。 */
+const footButtonTags = (html: string): string[] => {
+  const group = connGroupOf(html)
+  const footerStart = group.indexOf('conn-pop-foot sr-conn-footer')
+  expect(footerStart, '连接 footer 缺了').toBeGreaterThan(0)
+  const footer = group.slice(footerStart)
+  return [...footer.matchAll(/<button[^>]*>[^<]*<\/button>/g)].map((match) => match[0])
+}
+
+describe('连接弹层的头部与脚部（票 panel-create-draft/02：状态药丸 + 参数表单 + 脚部按钮）', () => {
+  it('头部：状态药丸在前、跟着目标——连过给「类型 · 目标」，没连过给页名；脚部不再有药丸', () => {
+    const open = renderPage({ state: 'open', target: '/dev/ttyUSB0' })
+    const group = connGroupOf(open)
+    const headAt = group.indexOf('class="conn-pop-head"')
+    expect(headAt, '头部缺了').toBeGreaterThan(0)
+    const head = group.slice(headAt, group.indexOf('</div>', headAt))
+    expect(head).toContain('conn-state state-pill state-pill-open')
+    expect(head.replace(/<!-- -->/g, '')).toContain('串口 · /dev/ttyUSB0')
+    // 头 → 表单 → 脚部，按这个顺序。
+    expect(headAt).toBeLessThan(group.indexOf('data-conn-form="serial"'))
+    expect(group.indexOf('data-conn-form="serial"')).toBeLessThan(group.indexOf('conn-pop-foot sr-conn-footer'))
+    const footerAt = group.indexOf('conn-pop-foot sr-conn-footer')
+    expect(group.slice(footerAt)).not.toContain('conn-state')
+    // 没连过：灰药丸 + 页名。
+    const closed = connGroupOf(renderPage())
+    const closedHead = closed.slice(closed.indexOf('class="conn-pop-head"'))
+    expect(closedHead.slice(0, closedHead.indexOf('</div>'))).toContain('state-pill-closed')
+    expect(closedHead.slice(0, closedHead.indexOf('</div>'))).toContain('收发 1')
+  })
+
+  it('未连接：脚部只有「连接」（主按钮）', () => {
+    const buttons = footButtonTags(renderPage())
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toMatch(/^<button[^>]*class="conn-toggle btn-primary"/)
+    expect(buttons[0]!.slice(buttons[0]!.indexOf('>') + 1)).toBe('连接</button>')
+  })
+
+  it('已连接：脚部「断开连接」；首帧表单没改动，不出「按新参数重连」', () => {
+    const buttons = footButtonTags(renderPage({ state: 'open', target: '/dev/ttyUSB0' }))
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toMatch(/^<button[^>]*class="conn-toggle btn-secondary"/)
+    expect(buttons[0]!.slice(buttons[0]!.indexOf('>') + 1)).toBe('断开连接</button>')
+  })
+
+  it('连接中：脚部按钮置灰，文案「连接中」', () => {
+    const buttons = footButtonTags(renderPage({ state: 'connecting' }))
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toMatch(/\sdisabled[=\s/>]/)
+    expect(buttons[0]!.slice(buttons[0]!.indexOf('>') + 1)).toBe('连接中</button>')
+  })
+})
+
+describe('表单从核心的目标播种（票 panel-create-draft/02：弹层管的得是这页真正的连接）', () => {
+  it('串口页：设备显示核心报的设备路径（不再是扫描清单的第一条或空态）', () => {
+    const open = renderPage({ state: 'open', target: '/dev/ttyUSB0' })
+    expect(controlTag(open, 'conn-device')).toContain('device-trigger')
+    expect(open).toContain('/dev/ttyUSB0</span>')
+    expect(open).not.toContain('(未检测到串口设备)</span>')
+    // 断开后目标还在（核心记着上次的设备）：表单照旧显示它。
+    expect(renderPage({ state: 'closed', target: '/dev/ttyUSB0' })).toContain(
+      '/dev/ttyUSB0</span>',
+    )
+  })
+
+  it('网络三型：主机与端口从目标拆回来——TCP Client 归「远程」，TCP Server / UDP 归「本机」', () => {
+    const client = renderPage({ conn_type: 'tcp-client', target: '10.0.0.2:5000' })
+    expect(controlTag(client, 'conn-host')).toContain('value="10.0.0.2"')
+    expect(controlTag(client, 'conn-port')).toContain('value="5000"')
+    const server = renderPage({ conn_type: 'tcp-server', target: '0.0.0.0:25600' })
+    // 受控 select 的选项里得有核心报的那个地址（枚举清单够不着也回显得出）。
+    expect(server).toContain('<option value="0.0.0.0"')
+    expect(controlTag(server, 'conn-port')).toContain('value="25600"')
+    const udp = renderPage({ conn_type: 'udp', target: '0.0.0.0:7000' })
+    expect(udp).toContain('<option value="0.0.0.0"')
+    expect(controlTag(udp, 'conn-port')).toContain('value="7000"')
+  })
+
+  it('没连过的页不播种：串口空态文案在场，网络主机空着', () => {
+    const serial = renderPage()
+    expect(serial).toContain('(未检测到串口设备)</span>')
+    const client = renderPage({ conn_type: 'tcp-client' })
+    expect(controlTag(client, 'conn-host')).toContain('value=""')
   })
 })
 
@@ -153,20 +242,20 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
     return html.slice(start, html.indexOf('</section>', start))
   }
 
-  it('「连接」标题 + 类型行 + 串口表单（每个字段一行式：标签 span 在左、控件在后），标签文字与终端页一致', () => {
+  it('头部 → 类型行 → 串口表单（每个字段一行式：标签 span 在左、控件在后），标签文字与终端页一致', () => {
     const html = renderPage()
     const group = connGroup(html)
-    // 分组标题「连接」（终端页 term-group-title 的语义）。
-    expect(group, '分组标题缺了').toContain('>连接</div>')
-    // 类型行仍是 .conn-type（e2e 的缝）。
-    expect(group).toContain('class="conn-type"')
+    // 没有单独的「连接」分组标题：弹层的头部（药丸 + 目标）就是这一段的题目。
+    expect(group).not.toContain('sr-group-title')
+    // 头部在最前，随后是类型行（.conn-type，e2e 的缝）。
+    expect(group.indexOf('class="conn-pop-head"')).toBeLessThan(group.indexOf('class="conn-type"'))
     // 串口表单：设备 + 五参数各占一行；行式（复用终端页 term-row 类名），
     // 标签在左（span）、控件在后。标签文字照终端页：校验位（不是校验）。
     const formStart = group.indexOf('data-conn-form="serial"')
     expect(formStart, '串口表单缺了').toBeGreaterThan(0)
     // 切到 footer 为止：设备行里有嵌套 div（票 device-pop-cap/01 的
     // device-wrap），按第一个 </div> 切会把五参数行全切掉。
-    const form = group.slice(formStart, group.indexOf('class="sr-conn-footer"', formStart))
+    const form = group.slice(formStart, group.indexOf('conn-pop-foot sr-conn-footer', formStart))
     for (const cls of ['conn-device', 'serial-baud', 'serial-data-bits', 'serial-stop-bits', 'serial-parity', 'serial-flow-control']) {
       // 触发钮挂 device-trigger 皮肤类，e2e 缝类名排后面（票 device-pop-cap/01）。
       const needle = cls === 'conn-device' ? 'class="device-trigger conn-device"' : `class="${cls}"`
@@ -199,22 +288,14 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
     expect(html).not.toContain('device-pop')
   })
 
-  it('状态药丸与打开/关闭按钮在 footer 里、排在整个表单之后（随表单，终端页位置）', () => {
+  it('脚部排在整个表单之后（随表单进流；药丸与文案的三态断言归上面的头部与脚部 describe）', () => {
     const html = renderPage()
     const group = connGroup(html)
-    // footer 在分组里，内部顺序：药丸（conn-state）→ 按钮（conn-toggle）。
-    const footerStart = group.indexOf('class="sr-conn-footer"')
+    const footerStart = group.indexOf('conn-pop-foot sr-conn-footer')
     expect(footerStart, '连接 footer 缺了').toBeGreaterThan(0)
-    const footer = group.slice(footerStart)
-    const pillAt = footer.indexOf('conn-state state-pill')
-    const toggleAt = footer.indexOf('class="conn-toggle')
-    expect(pillAt).toBeGreaterThan(0)
-    expect(toggleAt).toBeGreaterThan(pillAt)
     // footer 排在表单之后（随表单进流的前提是它在文档序里最后）。
     expect(footerStart).toBeGreaterThan(group.indexOf('data-conn-form="serial"'))
-    // 药丸文案与按钮文案照旧（e2e sr.spec 的断言依赖）。
-    expect(footer).toContain('已关闭')
-    expect(footer).toContain('打开连接')
+    expect(footButtonTags(html)).toHaveLength(1)
   })
 
   it('切到网络模式：参数面板换成对应字段的行式表单，footer 仍在', () => {
@@ -224,7 +305,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
     expect(group.indexOf('data-conn-form="serial"')).toBe(-1)
     expect(group).toContain('class="conn-host"')
     expect(group).toContain('class="conn-port"')
-    expect(group).toContain('class="sr-conn-footer"')
+    expect(group).toContain('conn-pop-foot sr-conn-footer')
     // UDP 的远程主机栏挂数据发送顶行最右（票 sr-relayout/03 打散），左栏在
     // UDP 模式下是「本机地址+端口」两行（2026-12 双地址恢复：本机 bind 收，
     // 远程主机只管发往哪儿）；footer（随表单，终端页位置）照旧。
@@ -233,7 +314,7 @@ describe('收发页连接栏（票 sr-side-groups/02：行式表单、设备下�
     expect(udp).toContain('class="conn-listen"')
     expect(udp).toContain('class="conn-port"')
     expect(udp).not.toContain('class="conn-udp-remote"')
-    expect(udp).toContain('class="sr-conn-footer"')
+    expect(udp).toContain('conn-pop-foot sr-conn-footer')
     const udpHtml = renderPage({ conn_type: 'udp' })
     const udpSend = udpHtml.slice(udpHtml.indexOf('class="send-area'))
     expect(udpSend).toContain('class="conn-udp-remote"')

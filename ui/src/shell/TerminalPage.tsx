@@ -21,6 +21,7 @@ import { IntentStatus, type IntentEntry } from './intentStatus'
 import { usePageShell } from './usePageShell'
 import { mountInPanel, type PanelSlots } from './configPanel'
 import { tabSummaryText } from './tabSummary'
+import { seedFromTarget, type ConnTargetSeed } from './connTarget'
 import { DeviceSelect, SerialParamRows } from './connFields'
 import {
   deviceOptions,
@@ -53,9 +54,10 @@ const RESIZE_DELAY_MS = 150
 // 远端断开、串口拔出这些「核心自己知道」的变化才能到界面上。
 const POLL_MS = 1000
 
-/** 空态提示，旧版 _screen_html 的原话。 */
+/** 空态提示，旧版 _screen_html 的原话（前半句的落点随票 panel-create-draft/02
+ *  改到页签的「⋯」弹层与「连接」按钮）。 */
 const EMPTY_HINT =
-  '未连接 —— 在左侧选择「串口 / SSH」并点击「打开」。\n连接后直接在黑框内键入：Enter 发送，Ctrl+C 中断，Ctrl+V 粘贴。'
+  '未连接 —— 点本页页签上的「⋯」，选「串口 / SSH」后点「连接」。\n连接后直接在黑框内键入：Enter 发送，Ctrl+C 中断，Ctrl+V 粘贴。'
 
 /** 连接三态的药丸文案（旧版 ● 已关闭 / ● 连接中… / ● 已打开；圆点改由 CSS
  *  画成主题色色点，见 .term-state::before——票 ui-polish/04）。 */
@@ -76,8 +78,8 @@ interface Props {
   /** 面板内容槽（票 config-popup/02 立的承载）：undefined = 没给槽位（renderToString
    *  的单测环境，连接段落内直渲染）；null = 没有宿主，不渲染；对象 = 连接段
    *  portal 进槽。三态折算收口在 configPanel 的 mountInPanel（评审修复，两页面
-   *  共用一份）。票 panel-create-draft/01 职责分离后面板只管新建，外壳恒传
-   *  null——段落与折算留在原地，等连接管理菜单按钮（票 02）落座。 */
+   *  共用一份）。票 panel-create-draft/02 起宿主是本页页签「⋯」的弹层：外壳
+   *  只给弹层开着的那一页传槽，其余页面恒传 null。 */
   panelSlots?: PanelSlots | null
 }
 
@@ -141,6 +143,18 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     activeRef.current = active
   }, [active])
 
+  // 本页页签「⋯」的弹层开着（票 panel-create-draft/02）：弹层里的「连接」
+  // 走本页自己的连接——没看过一眼的页面也得有外壳（见下面 usePageShell 的
+  // enabled）。
+  const popupOpen = panelSlots !== null && panelSlots !== undefined
+  // 表单从核心报的目标播种（票 02）：弹层管的是这一页的连接，表单至少得显示
+  // 核心连的那个目标（PageInfo.target）。挂载时播一次（mountSeed），之后在
+  // 核心报的目标「变了」的沿上跟随（下面的效果）；折算收口在 shell/connTarget。
+  const [mountSeed] = useState(() => seedFromTarget(page.conn_type, page.target))
+  // SSH 的主机/端口/用户是不是这页自己的目标：是的话全局记忆（最后一次连
+  // 成的那份，ready 里读回）不许盖它。
+  const [sshSeeded, setSshSeeded] = useState(mountSeed?.host !== undefined)
+
   // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key
   // 已按 key，换位时这个组件不重挂，key 终生不变；位置引用（gui:N 与流帧
   // 页号）在这里现查现用，跟着最新清单走，任何地方不存位置号。接线骨架
@@ -165,7 +179,9 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     page,
     token,
     connectionRef,
-    enabled: everActive,
+    // 「看过闩」之外，本页的弹层开着也算（票 panel-create-draft/02）：没被选中
+    // 过的页面原本不建连接，弹层里的「连接」会静默落空。
+    enabled: everActive || popupOpen,
     // 核心来的字符先过回显匹配（票 03）：命中的整段包好颜色码再交给终端，
     // 失配静默降级原样，绝不阻断显示。颜色码只进 xterm 显示——统计在这里
     // 之前（connection.stats 吃的是原始帧）、记录在核心（scrub），都不经过它。
@@ -276,9 +292,11 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
       })
 
       // SSH 记忆读回来（主机/端口/用户；密码从不落盘）与本机串口枚举。
+      // 记忆只补没连过 SSH 的页面（票 02）：这页自己连过的，表单显示的是
+      // 它的目标（挂载时从 page.target 播过种），不被「最后一次连成的」盖掉。
       void (async () => {
         const answer = await connection.call('get_settings', {})
-        if (answer.ok) {
+        if (answer.ok && !sshSeeded) {
           const settings = (answer.result as { settings?: { terminal?: { ssh_host?: string; ssh_port?: number; ssh_user?: string } } })
             ?.settings
           if (settings?.terminal !== undefined) {
@@ -379,11 +397,12 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   // 表单状态：模式与两个子面板。初值从页面信息来（启动页带着连过的目标）。
   const [mode, setMode] = useState<'serial' | 'ssh'>(page.conn_type === 'ssh' ? 'ssh' : 'serial')
   const [ports, setPorts] = useState<SerialPortInfo[]>([])
-  const [device, setDevice] = useState(page.conn_type === 'serial' ? page.target : '')
+  const [device, setDevice] = useState(mountSeed?.device ?? '')
   // 串口五参数收成一个表单对象（票 panel-create-draft/01：与收发页/新建草稿
   // 共用 SerialParamRows 的形状，serialConnectParams 的形参也是它）；本页的
-  // 串口连接只发设备（参数由核心按默认建立，页面的既有语义不变），五样照旧
-  // 只作表单态展示。
+  // 串口连接只发设备（参数由核心按默认建立，页面的既有语义不变，票 05），五样
+  // 照旧只作表单态展示——不进 connect，也不算表单改动（票 02：「选完即重连」
+  // 与「按新参数重连」都不为它们出）。
   const [serialParams, setSerialParams] = useState<SerialConnectForm>({
     baud: DEFAULT_BAUD,
     dataBits: DEFAULT_DATA_BITS,
@@ -391,11 +410,55 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     parity: DEFAULT_PARITY,
     flowControl: DEFAULT_FLOW_CONTROL,
   })
-  // SSH 凭据：默认 127.0.0.1 / 22 / root / 空（旧版输入框的缺省），等设置读回来覆盖前三样。
-  const [sshHost, setSshHost] = useState('127.0.0.1')
-  const [sshPort, setSshPort] = useState('22')
-  const [sshUser, setSshUser] = useState('root')
+  // SSH 凭据：默认 127.0.0.1 / 22 / root / 空（旧版输入框的缺省）；这页自己连过
+  // 的从目标播种（票 02），其余等设置读回来覆盖前三样（ready）。
+  const [sshHost, setSshHost] = useState(mountSeed?.host ?? '127.0.0.1')
+  const [sshPort, setSshPort] = useState(mountSeed?.port ?? '22')
+  const [sshUser, setSshUser] = useState(mountSeed?.user ?? 'root')
   const [sshPassword, setSshPassword] = useState('')
+  /** 核心报的目标落进表单（挂载播种与沿上跟随共用一份落法）。 */
+  const applySeed = (seed: ConnTargetSeed): void => {
+    if (seed.device !== undefined) {
+      setDevice(seed.device)
+    }
+    if (seed.host !== undefined) {
+      setSshHost(seed.host)
+      setSshSeeded(true)
+    }
+    if (seed.port !== undefined) {
+      setSshPort(seed.port)
+    }
+    if (seed.user !== undefined) {
+      setSshUser(seed.user)
+    }
+  }
+  // 表单改动标记（票 panel-create-draft/02）：模式/设备/SSH 凭据被人改过、还没
+  // 按它连上——已连接时脚部出「按新参数重连」；连接/重连成功后清，核心报的
+  // 目标变了也清（表单跟着核心走）。纯视图态（ADR 0002）。
+  const [dirty, setDirty] = useState(false)
+  // 核心报的目标变了，表单跟着走（票 02）：只在「变了」的沿上采纳，类型空着
+  // （还没连过）不盖表单。setState 挪微任务（沿上对齐的同款写法，收发页同款）。
+  const lastCoreConnType = useRef(page.conn_type)
+  const lastCoreTarget = useRef(page.target)
+  useEffect(() => {
+    if (lastCoreConnType.current === page.conn_type && lastCoreTarget.current === page.target) {
+      return
+    }
+    lastCoreConnType.current = page.conn_type
+    lastCoreTarget.current = page.target
+    if (page.conn_type === '') {
+      return
+    }
+    const seed = seedFromTarget(page.conn_type, page.target)
+    const wantMode: 'serial' | 'ssh' = page.conn_type === 'ssh' ? 'ssh' : 'serial'
+    void Promise.resolve().then(() => {
+      setMode(wantMode)
+      if (seed !== null) {
+        applySeed(seed)
+      }
+      setDirty(false)
+    })
+  }, [page.conn_type, page.target])
   const [recording, setRecording] = useState(false)
   // 记录勾选框绑定页面状态（票 26）：核心报的就是勾选框的值，外壳刷新后
   // 核心还开着记录时如实勾着（只在 recording 变化的沿上对齐，流程里的乐观
@@ -543,14 +606,28 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     }
   }
 
-  /** 连接开关（旧版 toggle_conn）：开着就关，关着按当前模式开。 */
-  const toggleConnection = async () => {
+  /** 断开这页的连接（「断开连接」）。quiet = 重连两步里的第一步：紧挨着会按
+   *  新参数连回去，断开的原因不重复报。 */
+  const closeConnection = async (quiet: boolean): Promise<boolean> => {
     const connection = connectionRef.current
     if (connection === null) {
-      return
+      return false
     }
-    if (!closed) {
-      applyAnswer(await connection.call('connect', { page: page.id, open: false }))
+    const answer = await connection.call('connect', { page: pageId(), open: false })
+    if (!answer.ok) {
+      notifyRef.current(`断开失败：${answer.error ?? '核心没有说明原因'}`, undefined, 'danger')
+      return false
+    }
+    setAndNoteInfo(answer.result as PageInfo, !quiet)
+    return true
+  }
+
+  /** 按表单连接（「连接」；页签「⋯」弹层的脚部按钮，票 panel-create-draft/02）。
+   *  接线照旧：串口只发设备（票 05），SSH 带凭据。回答 ok 即成功，清表单
+   *  改动标记。 */
+  const connectWithForm = async (): Promise<void> => {
+    const connection = connectionRef.current
+    if (connection === null) {
       return
     }
     if (mode === 'serial') {
@@ -558,14 +635,16 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
         notifyRef.current('打开失败：未选择串口设备')
         return
       }
-      applyAnswer(
-        await connection.call('connect', {
-          page: page.id,
-          open: true,
-          conn_type: 'serial',
-          device,
-        }),
-      )
+      const answer = await connection.call('connect', {
+        page: pageId(),
+        open: true,
+        conn_type: 'serial',
+        device,
+      })
+      applyAnswer(answer)
+      if (answer.ok) {
+        setDirty(false)
+      }
       return
     }
     const host0 = sshHost.trim()
@@ -579,17 +658,56 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
       return
     }
     notifyRef.current(`SSH 连接 ${host0}:${port} …`)
-    applyAnswer(
-      await connection.call('connect', {
-        page: page.id,
-        open: true,
-        conn_type: 'ssh',
-        host: host0,
-        port,
-        user: sshUser.trim(),
-        password: sshPassword,
-      }),
-    )
+    const answer = await connection.call('connect', {
+      page: pageId(),
+      open: true,
+      conn_type: 'ssh',
+      host: host0,
+      port,
+      user: sshUser.trim(),
+      password: sshPassword,
+    })
+    applyAnswer(answer)
+    if (answer.ok) {
+      setDirty(false)
+    }
+  }
+
+  /** 「按新参数重连」：界面显式两步——先 connect open:false，再带表单 open:true。
+   *  终端页开着连接时再 connect 只把凭据记下（M0 起的语义，下次打开才生效），
+   *  不断开就不会真重连。 */
+  const reconnectWithForm = async () => {
+    if (!(await closeConnection(true))) {
+      return
+    }
+    await connectWithForm()
+  }
+
+  // ---- 表单的改动入口：都置改动标记。串口五参数不算（只作展示，不进 connect，
+  //  票 05）。 ----
+  const editMode = (value: 'serial' | 'ssh') => {
+    setMode(value)
+    setDirty(true)
+  }
+  const editDevice = (value: string) => {
+    setDevice(value)
+    setDirty(true)
+  }
+  const editSshHost = (value: string) => {
+    setSshHost(value)
+    setDirty(true)
+  }
+  const editSshPort = (value: string) => {
+    setSshPort(value)
+    setDirty(true)
+  }
+  const editSshUser = (value: string) => {
+    setSshUser(value)
+    setDirty(true)
+  }
+  const editSshPassword = (value: string) => {
+    setSshPassword(value)
+    setDirty(true)
   }
 
   /** 「记录」勾选框：类型固定可读文本（kind 'log'，终端页没有数据文件这一选）。
@@ -641,32 +759,46 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
 
   const reason = info.reason !== null && info.reason !== undefined ? info.reason : null
 
-  // ---- 连接段的挂载（票 config-popup/02）：左栏 .term-side 退役，连接段原挂
-  //  菜单栏「页面设置」面板的 conn 槽——票 panel-create-draft/01 职责分离后
-  //  该承载撤出（面板只管新建页面，断开/改配置等连接管理归后续的独立菜单
-  //  按钮，票 02），外壳恒传 null：连接段暂不渲染，状态与接线（表单、串口
-  //  枚举、SSH 凭据记忆、connect）留在本组件不动，等新入口落座原样接回。 ----
+  // ---- 页签「⋯」弹层的承载（票 panel-create-draft/02）：连接段住本页页签的
+  //  弹层——外壳只给弹层开着的那一页传槽（panelSlots），其余页面恒传 null。
+  //  已连接不再折叠成摘要（ui-polish2/03 的「修改（先断开）」退役）：表单照常
+  //  可改，脚部按钮三态——未连接「连接」；已连接「断开连接」，表单改过再加
+  //  「按新参数重连」；连接中置灰。 ----
+
+  const connected = info.state === 'open'
 
   return (
     <div className="term-page">
-      {/* ---- 连接段（票 config-popup/02 直迁面板）：串口/SSH 双模式表单，
-          连接态折叠成摘要（ui-polish2/03 的语义随段落走）。 ---- */}
+      {/* ---- 连接段（票 config-popup/02 立的段落，现住页签「⋯」弹层）：头部
+          （状态药丸 + 目标）→ 串口/SSH 双模式表单 → 脚部按钮。 ---- */}
       {mountInPanel(
         panelSlots,
-        <section className="term-conn">
-          <div className="term-group-title">连接</div>
-          {/* 连接态折叠成摘要、配置态才展开表单（ui-polish2/03）：打开后左栏
-              不再是一栏灰色禁用表单，目标与状态一眼可读，「修改」先断开再展开。 */}
-          {closed ? (
-          <>
-          <label className="term-row">
-            <span>连接</span>
-            <select
-              className="term-mode"
-              value={mode}
-              disabled={!usability.params}
-              onChange={(event) => setMode(event.target.value as 'serial' | 'ssh')}
-            >
+        <section
+          className="term-conn"
+          aria-label="连接区"
+          // 弹层里的按键止于弹层（票 02）：portal 在 React 树上仍挂在本页下面，
+          // 合成事件顺着 React 树冒泡，页面根上的快捷键不该吃到弹层里的键。
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+        {/* 头部：状态药丸（与页签状态点同源同义）+ 这页连的是什么——连过给
+            「类型 · 目标」（类型取核心报的，不取表单的模式），没连过给页名。 */}
+        <div className="conn-pop-head">
+          <div className={`term-state state-pill state-pill-${info.state}`}>
+            {STATE_TEXT[info.state] ?? info.state}
+          </div>
+          <span className="conn-pop-target">
+            {info.target === '' ? info.title : tabSummaryText(info.conn_type, info.target)}
+          </span>
+        </div>
+        {reason !== null && <div className="term-reason">{reason}</div>}
+        <label className="term-row">
+          <span>连接</span>
+          <select
+            className="term-mode"
+            value={mode}
+            disabled={!usability.params}
+            onChange={(event) => editMode(event.target.value as 'serial' | 'ssh')}
+          >
               <option value="serial">串口</option>
               <option value="ssh">SSH</option>
             </select>
@@ -683,7 +815,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
                   options={deviceOptions(ports, device)}
                   disabled={!usability.params}
                   onFocus={() => void refreshPorts()}
-                  onChange={setDevice}
+                  onChange={editDevice}
                 />
               </div>
               {/* 五参数行收口在 connFields 的 SerialParamRows（票
@@ -705,7 +837,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
                   autoComplete="off"
                   value={sshHost}
                   disabled={!usability.params}
-                  onChange={(event) => setSshHost(event.target.value)}
+                  onChange={(event) => editSshHost(event.target.value)}
                 />
               </label>
               <label className="term-row">
@@ -715,7 +847,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
                   autoComplete="off"
                   value={sshPort}
                   disabled={!usability.params}
-                  onChange={(event) => setSshPort(event.target.value)}
+                  onChange={(event) => editSshPort(event.target.value)}
                 />
               </label>
               <label className="term-row">
@@ -725,7 +857,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
                   autoComplete="off"
                   value={sshUser}
                   disabled={!usability.params}
-                  onChange={(event) => setSshUser(event.target.value)}
+                  onChange={(event) => editSshUser(event.target.value)}
                 />
               </label>
               <label className="term-row">
@@ -739,32 +871,28 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
                   value={sshPassword}
                   placeholder="密码"
                   disabled={!usability.params}
-                  onChange={(event) => setSshPassword(event.target.value)}
+                  onChange={(event) => editSshPassword(event.target.value)}
                 />
               </label>
             </>
           )}
-          <div className={`term-state state-pill state-pill-${info.state}`}>
-            {STATE_TEXT[info.state] ?? info.state}
-          </div>
-          {reason !== null && <div className="term-reason">{reason}</div>}
-          <button className="term-open btn-primary" onClick={() => void toggleConnection()}>
-            打开
-          </button>
-          </>
-          ) : (
-            <div className="term-summary">
-              <div className="term-summary-target">
-                {tabSummaryText(mode, info.target)}
-              </div>
-              <div className={`term-state state-pill state-pill-${info.state}`}>
-                {STATE_TEXT[info.state] ?? info.state}
-              </div>
-              <button className="term-open btn-secondary" onClick={() => void toggleConnection()}>
-                修改（先断开）
+          {/* 脚部按钮（票 panel-create-draft/02）：未连接只有「连接」；已连接
+              「断开连接」，表单改过（改动标记）再加一枚「按新参数重连」（显式
+              两步）；连接中置灰。 */}
+          <div className="term-conn-footer conn-pop-foot">
+            {connected && dirty && (
+              <button className="term-reconnect btn-primary" onClick={() => void reconnectWithForm()}>
+                按新参数重连
               </button>
-            </div>
-          )}
+            )}
+            <button
+              className={`term-open ${connected ? 'btn-secondary' : 'btn-primary'}`}
+              disabled={info.state === 'connecting'}
+              onClick={() => void (connected ? closeConnection(false) : connectWithForm())}
+            >
+              {connected ? '断开连接' : info.state === 'connecting' ? '连接中' : '连接'}
+            </button>
+          </div>
         </section>,
       )}
       <div className="term-main">

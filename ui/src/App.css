@@ -180,6 +180,7 @@
 }
 
 .shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -187,82 +188,19 @@
   color: var(--text);
 }
 
-/* 菜单栏（票 config-popup/01）：外壳最顶的薄条，页签栏之上，底色/描边照
-   页签栏同款语言（同面板色 + 同一条下沿细线）。初始只有右端一个「页面设置」
-   入口——不做通用菜单框架、不加空菜单占位。 */
-.menubar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 30px;
-  padding: 0 8px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
-}
+/* 页签栏上的弹层（票 panel-create-draft/02）以 .shell 为定位基准：弹层不是
+   页签/页签栏的孩子（弹层里的按键不得切页签、draggable 页签会抢输入框选字），
+   落点由外壳量锚点后给（App.tsx 的 placePop），坐标系是视口坐标——外壳占满
+   视口且无内衬，正好同一个原点。 */
 
-/* 入口钉右端（菜单栏唯一的子项）；面板的定位锚在这里，面板跟着入口走。 */
-.config-anchor {
-  position: relative;
-  margin-left: auto;
-  display: inline-flex;
-}
-
-/* 「页面设置」入口按钮：8px 状态点 + 文字（预览基准 v3 的 menubar-entry）。
-   盒度量对齐全局控件档：22px 高 + 5px 圆角 + 细描边。 */
-.menubar-entry {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  box-sizing: border-box;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-input);
-  color: var(--text);
-  font-size: 0.8rem;
-  cursor: pointer;
-  transition: background var(--transition-fast);
-}
-
-.menubar-entry:hover {
-  background: var(--hover);
-}
-
-/* 入口状态点：与状态药丸同源同义（config-popup/01）——取当前选中页面的
-   连接三态，色走药丸三态的同一份主题变量：已打开绿、连接中黄、已关闭灰。 */
-.entry-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-faint);
-  transition: background var(--transition-fast);
-}
-
-.entry-dot-open {
-  background: var(--ok);
-}
-
-.entry-dot-connecting {
-  background: var(--warn);
-}
-
-.entry-dot-closed {
-  background: var(--text-faint);
-}
-
-/* 页面设置面板（票 config-popup/01）：非模态浮层——锚在入口下方、右对齐，
-   无遮罩不变暗。固定宽 340px；max-height 钳在视口内（扣掉菜单栏 + 页签栏 +
-   状态栏三行的净空），超高时面板内部滚动。弹出的微过渡照退役种类菜单的
-   menu-in（100ms 淡入加下落）。 */
+/* 页面设置面板的宿主随菜单栏退役（票 panel-create-draft/02）：面板是页签栏
+   右端「＋ 新建连接」的弹层，落点由外壳给（内联 top/left），这里只留浮层
+   的皮与盒度量。max-height 钳在视口内（扣掉页签栏 + 状态栏的净空：页签栏
+   35px + 间隙 4px + 状态栏 32px + 8px 边距），超高时面板内部滚动。 */
 .config-panel {
   position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
   width: 340px;
-  max-height: calc(100vh - 110px);
+  max-height: calc(100vh - 79px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -330,8 +268,8 @@
   margin-top: 4px;
 }
 
-/* 标签栏：一个标签一个页面，行内只放页签本体（建页已并进菜单栏的页面设置
-   面板，config-popup/01 起页签行不再有加号）。
+/* 标签栏（票 panel-create-draft/02，菜单栏退役）：页签栏 = 页签 + 右端新建
+   入口——入口（「＋ 新建连接」）钉右端，页签一组（.tab-tabs）吃掉剩下的宽。
    ui-restyle-b §4.1：页签通高（align-items: stretch），2px 强调线落到栏底
    ——页签读作「页」，不读作浮在栏中的一排按钮；栏底与卡片同色，选中块的
    凹面（翻回 --bg）才成立。 */
@@ -339,14 +277,27 @@
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 1px;
   height: 34px;
   padding: 0 8px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
 }
 
+/* 页签一组（票 panel-create-draft/02）：页签多时各自收缩（标题省略号），
+   右端的「＋」不被挤走。不用内部滚动——弹层挂在页签正下方（外壳的兄弟
+   节点），滚动容器会把落点算乱。role=tablist 落在这一组上：右端入口不是
+   页签，不该进页签的键盘组。 */
+.tab-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .tab {
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 0.25rem;
@@ -404,8 +355,10 @@
 
 /* 标签本体：标题加 ×（旧版 setTabsClosable 的实物；拖动排序的把手也在这）。
    标题限宽截断（ui-polish2/01）：长 SSH 域名不撑坏标签栏，全文悬停可见
-   （App.tsx 挂 title）。 */
+   （App.tsx 挂 title）。页签多时标题跟着页签收缩（票 panel-create-draft/02：
+   .tab 的 min-width: 0 让收缩成为可能，标题自己也要能缩，省略号才出得来）。 */
 .tab-title {
+  min-width: 0;
   padding-left: 0.2rem;
   max-width: 12rem;
   overflow: hidden;
@@ -453,6 +406,154 @@
 .tab-close:hover {
   background: var(--hover);
   color: var(--danger);
+}
+
+/* 页签状态点（票 panel-create-draft/02，原菜单栏入口的那颗状态点改作每
+   页签一颗）：与状态药丸同源同义——取这一页自己的连接三态，色走药丸三态的
+   同一份主题变量：已打开绿、连接中黄、已关闭灰（灰就落在基色上）。 */
+.tab-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transition: background var(--transition-fast);
+}
+
+.tab-dot-open {
+  background: var(--ok);
+}
+
+.tab-dot-connecting {
+  background: var(--warn);
+}
+
+/* 「⋯」= 这一页的连接（票 panel-create-draft/02）：与数据日志卡头的「⋯」
+   是同一枚图标、同一个意思（本元素的更多选项）。平时次要色（弱档只给图形），
+   当前页签上回到可读档——与 × 同一套淡法；悬停/展开给底。不靠悬停才出现，
+   aria-expanded 让屏幕阅读器也知道开没开。 */
+.tab-more {
+  appearance: none;
+  border: none;
+  background: none;
+  color: var(--text-faint);
+  font-size: 0.9rem;
+  line-height: 1;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.tab-current .tab-more {
+  color: var(--text-muted);
+}
+
+.tab-more:hover,
+.tab-more[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 右端「＋ 新建连接」（票 panel-create-draft/02，原菜单栏入口的位置改名）：
+   入口钉右端、不被页签挤走。盒度量照退役的菜单栏入口钮（24px 高一档）。
+   不带 tab 类名 token（.tabbar .tab 数的是页签本体），也不叫 tab-add。 */
+.tab-new-wrap {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding-left: 8px;
+}
+
+.tab-new {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast);
+}
+
+.tab-new:hover,
+.tab-new[aria-expanded='true'] {
+  background: var(--hover);
+}
+
+/* 页签「⋯」的连接弹层（票 panel-create-draft/02）：挂在本页签正下方（落点
+   由外壳量出来给，内联 top/left），皮肤照「＋ 新建连接」的面板同款（菜单底、
+   描边、圆角、阴影、menu-in 微过渡），宽 340px，超高内部滚动。 */
+.conn-pop {
+  position: absolute;
+  width: 340px;
+  max-height: calc(100vh - 79px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  z-index: 30;
+  font-size: 0.8rem;
+  color: var(--text);
+  text-align: left;
+  animation: menu-in var(--transition-ui);
+}
+
+/* 弹层头部：状态药丸 + 这页连的是什么（等宽一档，超长省略——与页签摘要
+   同一份折算）。 */
+.conn-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.conn-pop-head .state-pill {
+  flex: none;
+}
+
+.conn-pop-target {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 弹层脚部的按钮行（票 02）：右对齐，按钮并列（「按新参数重连」+「断开
+   连接」）。两页连接段的缝类（.sr-conn-footer / .term-conn-footer）挂同一份
+   皮（JSX 上并列），themeCss 钉的「footer 不钉底、药丸不居中」不变。 */
+.conn-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.conn-pop-foot button {
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  font-size: 0.8rem;
 }
 
 /* 关闭确认：连接还没断就 × 了，弹出来问一声（文案照旧版）。 */
@@ -1130,11 +1231,6 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   overflow-wrap: anywhere;
 }
 
-/* 左栏里药丸与上方表单留一点空（ui-polish2/02 收编三套语言后保留的间距）。 */
-.term-state {
-  margin-top: 4px;
-}
-
 .term-main {
   flex: 1;
   min-width: 0;
@@ -1570,38 +1666,11 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   gap: 4px;
 }
 
-/* 状态药丸与「打开/修改（先断开）」跟随表单（终端页 .term-conn 的位置，
-   2026-12 直接指示撤钉底）：footer 排在表单/摘要之后顺序进流，不再吃
-   margin-top:auto 的弹性空行（这条禁令 themeCss 钉着，见 §5.4）；组高锁随
-   左栏一并退役（票 config-popup/02：.sr-conn 已无 min-height，themeCss 同有
-   钉），面板高度随内容走，footer 也随内容。ui-restyle-b §4.3：footer 与
-   表单留一口气。 */
-.sr-conn-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-/* 侧栏是纵向 flex：药丸加底后收窄、不拉满行宽（否则成一条长条）——
-   与终端页 .term-state 同一条规矩（ui-restyle-b §4.3）。 */
-.sr-conn-footer .state-pill,
-.term-state {
-  align-self: flex-start;
-}
-
-.sr-conn-footer .state-pill {
-  font-size: 0.8rem;
-}
-
-.sr-conn-footer .conn-toggle {
-  width: 100%;
-  /* 通栏 26px（ui-restyle-b §4.3）：颜色档位不动——仍是 btn-primary 主色
-     实底，「打开连接 / 断开」是这一页的主操作，只改尺寸不降权重。 */
-  height: 26px;
-  padding: 0;
-  border-radius: 5px;
-}
+/* footer 的皮（按钮行右对齐、按钮 26px）归 .conn-pop-foot（票 02，见弹层
+   那一段）：.sr-conn-footer / .term-conn-footer 现在只是页面上的缝类，与
+   conn-pop-foot 并列挂在同一行 div 上；「状态药丸与主按钮随表单进流、不钉
+   底」（2026-12 直接指示撤钉底）与「药丸不居中」（themeCss 钉）不变——药丸
+   现在住弹层头部（.conn-pop-head），footer 里只剩按钮。 */
 
 /* 客户端栏（tcp-server）：竖排字段里选择与断开按钮同行（票 03 会把整条
    挪到数据发送标题行，这里只保证在窄栏里放得下）。 */

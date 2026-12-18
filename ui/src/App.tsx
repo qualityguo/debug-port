@@ -1,11 +1,16 @@
-// 外壳骨架（票 18）：菜单栏、页签栏、页面区（按页面种类挂组件的插槽）、状态栏。
+// 外壳骨架（票 18）：页签栏、页面区（按页面种类挂组件的插槽）、状态栏。
 // 状态栏有核心连接的三态文案（照搬 M0 语义）、临时提示槽（机制在 shell/notice）
 // 「AI 写」toggle（票 ai-input-visibility/05，机制在 shell/aiWrite）
 // 和「退出」入口（调 exit，核心收尾退出）。
-// 页签的交互语义是票 19 的：关闭确认、拖动排序、写回设置；建页走菜单栏的
-// 「页面设置」面板（config-popup/01，页签行的加号与种类菜单退役）；
-// 页面清单跟着核心的 pages_changed 事件走。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+// 页签栏一排管连接（票 panel-create-draft/02，菜单栏退役）：页签 = [状态点]
+// [标题] [⋯] [×]——「⋯」的弹层管这一页的连接（断开、改参数重连），右端
+// 「＋ 新建连接」的弹层管新建（票 panel-create-draft/01 的草稿流）。两枚弹层
+// 都是页签栏的兄弟节点（弹层里的按键不得切页签），一次只开一个，开合是外壳
+// 纯视图态、不持久化（ADR 0002）。
+// 页签的交互语义是票 19 的：关闭确认、拖动排序、写回设置；页面清单跟着核心
+// 的 pages_changed 事件走。
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import type { Response } from './generated/Response'
 import type { JsonValue } from './generated/serde_json/JsonValue'
 import type { PageInfo } from './generated/PageInfo'
@@ -23,14 +28,22 @@ import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { pageOfKey } from './shell/pagePos'
 import { initialSelectedIndex, tabsFor } from './shell/tabs'
 import { applyTheme, resolveTheme, type ThemePreference } from './shell/theme'
-import { ConfigPanel } from './shell/configPanel'
+import { ConfigPanel, type PanelSlots } from './shell/configPanel'
 import { DraftCreate, type DraftKind } from './shell/draftCreate'
+import { Tabbar } from './shell/tabbar'
+import { popupLeft } from './shell/popPosition'
 import { useOutsideDismiss } from './shell/useOutsideDismiss'
-import { tabSummaryText } from './shell/tabSummary'
 import { serializeSettingsWrite } from './shell/sendReceive/logic'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
+
+/** 页签栏上开着的弹层（票 panel-create-draft/02）：「＋ 新建连接」的新建面板，
+ *  或某个页签「⋯」的连接弹层（记页面的稳定 key）。一次只开一个；null = 都关着。 */
+type OpenPop = { kind: 'new' } | { kind: 'conn'; key: number } | null
+
+/** 弹层在页签栏下方的间隙（px）：弹层挂在页签栏正下方。 */
+const POPUP_GAP = 4
 
 const STATUS_TEXT: Record<Status, string> = {
   connecting: '正在连接核心…',
@@ -61,16 +74,27 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; tone: NoticeTone } | null>(null)
-  // 新建页面面板（票 config-popup/01 立骨架，票 panel-create-draft/01 起只管
-  // 新建）：非模态浮层的开合是纯视图态，归外壳本地 state——默认关、开关不
-  // 持久化（配置值仍全在核心，ADR 0002）。
-  const [panelOpen, setPanelOpen] = useState(false)
-  // 新建草稿（票 panel-create-draft/01）：面板里点「收发页」/「终端页」立起
-  // 该种类的新建草稿（点选不建页），「新建并连接」确认才建页。草稿与面板
-  // 开合同类——纯视图态：参数确认前不进核心、不持久化；面板收起（Esc/外点/
-  // 入口开关）草稿一并丢弃，返回按钮只收草稿不收面板。职责分离（同票评审
-  // 纠正）：草稿不跟页签走——面板只管新建，已存在页面的连接是连接管理入口
-  // （票 02）的事。
+  // 页签栏上开着的弹层（票 panel-create-draft/02：原菜单栏「页面设置」面板的
+  // 开合，扩成「＋ 新建连接」/ 页签「⋯」二选一——一次只开一个）：非模态浮层的
+  // 开合是纯视图态，归外壳本地 state——默认关、开关不持久化（配置值仍全在
+  // 核心，ADR 0002）。
+  const [openPop, setOpenPop] = useState<OpenPop>(null)
+  // 弹层互斥的纪元（票 02「弹层一次只开一个」）：外壳每开一枚页签栏的弹层
+  // （或免问白名单）就加一，各页面看见它变了就收自己的卡头弹层。
+  const [popupEpoch, setPopupEpoch] = useState(0)
+  // 弹层的落点与槽（弹层是页签栏的兄弟节点，量锚点后给）：popPos 是视口坐标
+  // （第一拍量出来之前不显形，免得闪一下旧位置）；connSlot 是页签「⋯」弹层的
+  // 容器——页面连接段 portal 进这个槽（PanelSlots.conn 是真实 DOM 元素）。
+  const [popPos, setPopPos] = useState<{ top: number; left: number } | null>(null)
+  const [connSlot, setConnSlot] = useState<HTMLDivElement | null>(null)
+  const barRef = useRef<HTMLElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  // 新建草稿（票 panel-create-draft/01）：「＋ 新建连接」的弹层里点「收发页」/
+  // 「终端页」立起该种类的新建草稿（点选不建页），「新建并连接」确认才建页。
+  // 草稿与弹层开合同类——纯视图态：参数确认前不进核心、不持久化；弹层收起
+  // （Esc/外点/入口开关）草稿一并丢弃。职责分离（同票评审纠正）：草稿不跟
+  // 页签走——「＋」的弹层只管新建，已存在页面的连接是页签「⋯」的弹层的事
+  // （票 02）。
   const [draft, setDraft] = useState<DraftKind>('send_receive')
   /** 点了 ×、等确认的页面：连接还没断，先弹确认（未连接的直接关，不进这里）。 */
   const [confirmClose, setConfirmClose] = useState<PageInfo | null>(null)
@@ -245,18 +269,103 @@ export default function App() {
     }
   }, [token, notices, aiWrite, approvalGate])
 
-  // 面板开着时点别处收起、Esc 收起（收层机制收拢在 shell/useOutsideDismiss，
-  // 评审修复；语义照退役的种类菜单）：面板内与入口上的按下不算外点——面板里
-  // 的输入、下拉不误关（草稿表单靠这条）。页签行也豁免：面板只管新建、不跟
-  // 页签走（panel-create-draft/01 职责分离），开着面板切页签不必反复开关。
+  // 弹层开着时点别处收起、Esc 收起（收层机制收拢在 shell/useOutsideDismiss，
+  // 评审修复；语义照退役的种类菜单）：弹层内与页签栏上的按下不算外点——弹层
+  // 里的输入、下拉不误关（草稿表单靠这条）。页签栏也豁免：开着弹层切页签
+  // 不必反复开关，「⋯」弹层随切页签收起另有一条明路（下面的渲染期对齐）；
+  // 页签栏上另一枚入口（「⋯」/「＋」）点了是换弹层，不是外点。
   // Esc 那半边原先与两个确认框合用一条 effect，行为等价地归了
-  // 钩子——同一拍 Esc 面板与确认框照旧一起收。
-  const closePanel = useCallback(() => {
-    setPanelOpen(false)
+  // 钩子——同一拍 Esc 弹层与确认框照旧一起收。
+  const closePop = useCallback(() => {
+    setOpenPop(null)
     // 下次打开从默认形态起（收发页草稿；草稿不跨开关保留——纯视图态）。
     setDraft('send_receive')
   }, [])
-  useOutsideDismiss(panelOpen, '.config-panel, .config-anchor, .tabbar', closePanel)
+  useOutsideDismiss(openPop !== null, '.config-panel, .conn-pop, .tabbar', closePop)
+
+  /** 开页签栏的弹层——互斥的显式落地（票 02「弹层一次只开一个」）：免问白
+   *  的浮层收掉（它没有外点收层），纪元加一叫各页面收自己的卡头弹层。 */
+  const openShellPopup = (pop: Exclude<OpenPop, null>) => {
+    if (exemptions.open) {
+      exemptionsPanel.toggle()
+    }
+    setPopupEpoch((epoch) => epoch + 1)
+    setOpenPop(pop)
+  }
+  /** 「＋ 新建连接」是开关：收起，或开（别的弹层让位）。入口每次都从默认
+   *  形态起（收发页草稿，展开态——草稿不跨开关保留，纯视图态；票
+   *  device-pop-cap/01 起默认展开）。 */
+  const toggleNewPopup = () => {
+    setDraft('send_receive')
+    if (openPop?.kind === 'new') {
+      setOpenPop(null)
+    } else {
+      openShellPopup({ kind: 'new' })
+    }
+  }
+  /** 页签「⋯」是开关：同一页再点收起，别的页点了换过去（不切页）。 */
+  const toggleConnPopup = (key: number) => {
+    if (openPop?.kind === 'conn' && openPop.key === key) {
+      setOpenPop(null)
+    } else {
+      openShellPopup({ kind: 'conn', key })
+    }
+  }
+  /** 页面自己要开卡头弹层（「⋯」/定时发送）：外壳的弹层与免问白名单让位
+   *  （互斥的另一半，由页面经 onPagePopup 喊）。 */
+  const closeShellPopups = () => {
+    setOpenPop(null)
+    if (exemptions.open) {
+      exemptionsPanel.toggle()
+    }
+  }
+
+  // 弹层落点（票 02）：弹层是页签栏的兄弟节点（CSS 锚不到页签——弹层里的
+  // 按键不得切页签，draggable 页签会抢输入框选字），量锚点后给：垂直恒在
+  // 页签栏正下方，水平对齐锚点并钳在视口内（折算在 shell/popPosition，纯
+  // 逻辑）；宽度量弹层自己（「＋」面板的右缘对齐「＋」钮）。
+  const placePop = useCallback(() => {
+    if (openPop === null) {
+      return
+    }
+    const bar = barRef.current
+    if (bar === null) {
+      return
+    }
+    const anchor =
+      openPop?.kind === 'new'
+        ? bar.querySelector<HTMLElement>('.tab-new')
+        : bar.querySelector<HTMLElement>('.tab-more[aria-expanded="true"]')
+    const pop = openPop?.kind === 'new' ? panelRef.current : connSlot
+    if (anchor === null || pop === null) {
+      return
+    }
+    const next = {
+      top: Math.round(bar.getBoundingClientRect().bottom) + POPUP_GAP,
+      left: popupLeft(
+        anchor.getBoundingClientRect(),
+        pop.offsetWidth,
+        window.innerWidth,
+        openPop?.kind === 'new' ? 'right' : 'left',
+      ),
+    }
+    setPopPos((prev) =>
+      prev !== null && prev.top === next.top && prev.left === next.left ? prev : next,
+    )
+  }, [openPop, connSlot])
+  // 每次提交后重量（清单轮询、页签换位/改名都会挪锚点）；useLayoutEffect：
+  // 量完、落位都在绘制之前，不闪旧位置——第一拍（popPos 还是 null）不显形。
+  useLayoutEffect(() => {
+    placePop()
+  })
+  // 窗口伸缩时钳制要重算（视口宽度变了）。
+  useEffect(() => {
+    if (openPop === null) {
+      return
+    }
+    window.addEventListener('resize', placePop)
+    return () => window.removeEventListener('resize', placePop)
+  }, [openPop, placePop])
 
   // 草稿的供线（panel-create-draft/01）：外壳自己的连接包一份给 DraftCreate
   // （扫描、地址枚举、历史读改写都走它——草稿还没有自己的页面）。形状照
@@ -273,7 +382,7 @@ export default function App() {
   )
 
   // 确认框开着时 Esc 收起（ui-polish2/02）：模态框 Esc 取消是桌面软件的肌肉记忆。
-  // 页面设置面板的 Esc 收起归 useOutsideDismiss（上一条）。
+  // 弹层的 Esc 收起归 useOutsideDismiss（上一条）。
   useEffect(() => {
     if (!confirmClose && !confirmExit) {
       return
@@ -333,12 +442,23 @@ export default function App() {
   // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
   const current = resolveSelection(pages, selected)
   const selectedIndex = pages.findIndex((page) => page.key === current)
-  // 入口状态点与状态栏计数的「当前页」（config-popup/01）：状态点与状态药丸
-  // 同源同义——取当前选中页面的连接三态，不发明新状态，没有页面就按已关闭
-  // 画灰点。（面板不再跟页签切换——panel-create-draft/01 职责分离，它只管
-  // 新建；currentPage 现在只剩入口状态点与状态栏计数两个读者。）
+  // 状态栏计数的「当前页」（config-popup/01）：收发计数紧跟当前选中的页面。
+  // （入口状态点随菜单栏退役——每个页签自己的状态点在 Tabbar 里画。）
   const currentPage = pages.find((page) => page.key === current) ?? null
-  const dotState = currentPage?.state ?? 'closed'
+
+  // 切页签时开着的「⋯」弹层收起（票 02；拖动排序、× 关页不受影响）。渲染期
+  // 对齐（React 认可的「跟着变化调状态」写法，不走 effect）：选中变了就收。
+  const [seenCurrent, setSeenCurrent] = useState(current)
+  if (seenCurrent !== current) {
+    setSeenCurrent(current)
+    if (openPop?.kind === 'conn') {
+      setOpenPop(null)
+    }
+  }
+  // 弹层开着的那一页没了（× 关页、MCP 远程关页）：弹层跟着收。
+  if (openPop?.kind === 'conn' && !pages.some((page) => page.key === openPop.key)) {
+    setOpenPop(null)
+  }
 
   // 标签栏的方向键切换（ui-polish2/04）：双手不离键盘能换页，循环走。
   const moveSelection = (delta: number) => {
@@ -573,11 +693,11 @@ export default function App() {
       .catch(() => notices.show(`${label}：和核心的连接断了`, undefined, 'danger'))
   }
 
-  // 面板建页（票 panel-create-draft/01 草稿流，原「点选就新建」退役）：
-  // 点种类按钮立起新建草稿，「新建并连接」确认才 new_page——新页签自动选中、
-  // 面板随手收起（建完即用，预览基准 v3）——再按草稿参数 connect。连接失败
-  // 不回滚建页：页签保留（未连接态）、报错照常提示；重连入口归连接管理菜单
-  // （票 02，未落地前重开面板重新走草稿）。返回/Esc/外点丢弃草稿，什么都不建。
+  // 「＋ 新建连接」的弹层建页（票 panel-create-draft/01 草稿流，原「点选就新建」
+  // 退役）：点种类按钮立起新建草稿，「新建并连接」确认才 new_page——新页签自动
+  // 选中、弹层随手收起（建完即用，预览基准 v3）——再按草稿参数 connect。连接
+  // 失败不回滚建页：页签保留（未连接态）、报错照常提示；重连入口是这页页签的
+  // 「⋯」弹层（票 02）。Esc/外点丢弃草稿，什么都不建。
   const confirmDraft = (connect: Record<string, unknown>) => {
     const kind = draft
     if (kind === null) {
@@ -593,7 +713,7 @@ export default function App() {
       if (created?.title !== undefined) {
         notices.show(`已新建「${created.title}」`, undefined, 'ok')
       }
-      setPanelOpen(false)
+      setOpenPop(null)
       setDraft('send_receive')
       const connection = connectionRef.current
       if (connection === null || created?.id === undefined) {
@@ -671,11 +791,16 @@ export default function App() {
       .catch(() => notices.show('清零没成：和核心的连接断了', undefined, 'danger'))
   }
 
+  /** 某页的连接段有没有宿主：本页页签「⋯」的弹层开着、且容器已挂上（票 02）。 */
+  const slotsFor = (page: PageInfo): PanelSlots | null =>
+    openPop?.kind === 'conn' && openPop.key === page.key && connSlot !== null
+      ? { conn: connSlot }
+      : null
+
   const renderPage = (page: PageInfo, active: boolean) => {
-    // 页面连接段不再有面板宿主（票 panel-create-draft/01 职责分离：面板只管
-    // 新建，已存在页面的断开/改配置归后续的连接管理菜单按钮，票 02）——外壳
-    // 恒传 null，两页的连接段不渲染；段落与 mountInPanel 折算留在页面里，就
-    // 是给那个入口留的座位。
+    // 页面连接段的宿主是本页页签「⋯」的弹层（票 panel-create-draft/02：职责
+    // 分离的另一半——「＋」的弹层只管新建，已存在页面的连接归页签「⋯」）：
+    // 弹层开着的那一页拿到槽位，其余页面恒传 null，连接段不渲染。
     switch (pageKindOf(page.plugin)) {
       case 'terminal':
         return (
@@ -683,7 +808,7 @@ export default function App() {
             page={page}
             token={token}
             active={active}
-            panelSlots={null}
+            panelSlots={slotsFor(page)}
             notify={(text, durationMs, tone) => notices.show(text, durationMs, tone)}
           />
         )
@@ -693,8 +818,10 @@ export default function App() {
             page={page}
             token={token}
             active={active}
-            panelSlots={null}
+            panelSlots={slotsFor(page)}
             notify={notify}
+            popupEpoch={popupEpoch}
+            onPagePopup={closeShellPopups}
           />
         )
       case 'unknown':
@@ -703,133 +830,72 @@ export default function App() {
   }
 
   const approval = approvals[0]
+  // 弹层的落点（票 02）：第一拍量出来之前不显形——免得闪一下旧位置或 0,0。
+  const popStyle: CSSProperties =
+    popPos === null ? { visibility: 'hidden' } : { top: popPos.top, left: popPos.left }
   return (
     <main className="shell">
-      {/* 菜单栏（票 config-popup/01）：外壳最顶的薄条，页签栏之上，底色/描边
-          照页签栏同款语言。只有右端一个「页面设置」入口——不做通用菜单框架、
-          不加空菜单占位。按钮里的 8px 状态点与状态药丸同源同义：面板关着也
-          看得到当前页连没连。 */}
-      <div className="menubar">
-        <div className="config-anchor">
-          <button
-            className="menubar-entry"
-            onClick={() => {
-              setPanelOpen((open) => !open)
-              // 入口是开关：重开/收起都从默认形态起（收发页草稿，展开态——
-              // 草稿不跨开关保留，纯视图态；票 device-pop-cap/01 起默认展开）。
-              setDraft('send_receive')
-            }}
-            aria-expanded={panelOpen}
-            aria-controls="config-panel"
-          >
-            <span className={`entry-dot entry-dot-${dotState}`} aria-hidden="true" />
-            页面设置
-          </button>
-          {panelOpen && (
-            <ConfigPanel
-              draftKind={draft}
-              draft={
-                /* key=种类：换种类重挂，两套表单状态互不串。 */
-                <DraftCreate
-                  key={draft}
-                  kind={draft}
-                  call={shellCall}
-                  notify={notify}
-                  onConfirm={confirmDraft}
-                />
-              }
-              onPickKind={setDraft}
-            />
-          )}
-        </div>
-      </div>
-      <header
-        className="tabbar"
-        role="tablist"
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowLeft') {
-            event.preventDefault()
-            moveSelection(-1)
-          } else if (event.key === 'ArrowRight') {
-            event.preventDefault()
-            moveSelection(1)
-          }
+      {/* 页签栏一排管连接（票 panel-create-draft/02；菜单栏退役）：页签 =
+          [状态点] [标题] [⋯] [×]，右端「＋ 新建连接」。 */}
+      <Tabbar
+        pages={pages}
+        currentKey={current}
+        connOpenKey={openPop?.kind === 'conn' ? openPop.key : null}
+        newOpen={openPop?.kind === 'new'}
+        dragKey={dragKey}
+        dropKey={dropKey}
+        onSelect={setSelected}
+        onMove={moveSelection}
+        onToggleConn={toggleConnPopup}
+        onToggleNew={toggleNewPopup}
+        onClose={requestClose}
+        onDragStart={(key) => setDragKey(key)}
+        onDragEnter={(key) => setDropKey(key)}
+        onDragEnd={() => {
+          setDragKey(null)
+          setDropKey(null)
         }}
-      >
-        {pages.map((page, index) => {
-          // 页签连接摘要（config-popup/02）：连接打开后文本 =「类型 · 目标」，
-          // 未连接维持页名；折算收口在 shell/tabSummary（纯逻辑，单测钉着）。
-          const opened = page.state === 'open'
-          const tabText = opened ? tabSummaryText(page.conn_type, page.target) : page.title
-          return (
-          // 标签是个容器（旧版 setTabsClosable + setMovable 的实物）：点它选页，
-          // 点 × 关页——两件事别叠在一起，× 自己停住冒泡；拖动排序也在这块上。
-          <div
-            key={page.key}
-            className={`tab${page.key === current ? ' tab-current' : ''}${page.key === dragKey ? ' tab-drag-source' : ''}${page.key === dropKey && page.key !== dragKey ? ' tab-drop-target' : ''}`}
-            role="tab"
-            aria-selected={page.key === current}
-            /* 可聚焦进 Tab 序列，Enter/Space 选页（web-design-guidelines 审查）：
-               role=tab 的键盘语义由标签栏的 onKeyDown 方向键补全。 */
-            tabIndex={0}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault()
-                setSelected(page.key)
-              }
-            }}
-            onClick={() => setSelected(page.key)}
-            draggable
-            onDragStart={(event) => {
-              event.dataTransfer.setData('text/plain', String(index))
-              event.dataTransfer.effectAllowed = 'move'
-              setDragKey(page.key)
-            }}
-            onDragOver={(event) => event.preventDefault()}
-            onDragEnter={() => setDropKey(page.key)}
-            onDragEnd={() => {
-              setDragKey(null)
-              setDropKey(null)
-            }}
-            onDrop={(event) => {
-              event.preventDefault()
-              setDragKey(null)
-              setDropKey(null)
-              const from = Number(event.dataTransfer.getData('text/plain'))
-              if (Number.isInteger(from)) {
-                reorderPages(from, index)
-              }
-            }}
-          >
-            {/* 等宽与省略号走 .tab-title-conn（连接态才有）：超长摘要截断，
-                悬停 title 给全文（既有 .tab-title 的限宽规则接管）。 */}
-            <span
-              className={`tab-title${opened ? ' tab-title-conn' : ''}`}
-              title={tabText}
-            >
-              {tabText}
-            </span>
-            <button
-              className="tab-close"
-              aria-label={`关闭 ${page.title}`}
-              onClick={(event) => {
-                event.stopPropagation()
-                requestClose(page)
-              }}
-            >
-              ×
-            </button>
-          </div>
-          )
-        })}
-      </header>
+        onDrop={(from, to) => {
+          setDragKey(null)
+          setDropKey(null)
+          reorderPages(from, to)
+        }}
+        barRef={barRef}
+      />
+      {/* 「＋ 新建连接」的弹层：票 01 的草稿流原样（种类 TAB + 草稿 +「新建并
+          连接」）。弹层是页签栏的兄弟节点（弹层里的按键不得切页签），落点由
+          上面的 placePop 量「＋」钮后给。类名 .config-panel / #config-panel 是
+          e2e 的缝，原样。 */}
+      {openPop?.kind === 'new' && (
+        <ConfigPanel
+          draftKind={draft}
+          draft={
+            /* key=种类：换种类重挂，两套表单状态互不串。 */
+            <DraftCreate
+              key={draft}
+              kind={draft}
+              call={shellCall}
+              notify={notify}
+              onConfirm={confirmDraft}
+            />
+          }
+          onPickKind={setDraft}
+          style={popStyle}
+          panelRef={panelRef}
+        />
+      )}
+      {/* 页签「⋯」的弹层：空容器，这一页的连接段 portal 进来（PanelSlots.conn）。
+          切到别的页签的弹层时容器不重挂（同一个节点），内容随槽位换主。 */}
+      {openPop?.kind === 'conn' && (
+        <div className="conn-pop" id="conn-pop" ref={setConnSlot} style={popStyle} />
+      )}
       <section className="page-area">
         {current === null ? (
           problem !== null ? (
             <p className="problem">{problem}</p>
           ) : (
             <p className="problem">
-              没有页面。从菜单栏的「页面设置」新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
+              没有页面。点右上角「＋ 新建连接」新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
             </p>
           )
         ) : (
@@ -895,7 +961,16 @@ export default function App() {
         <div className="exemptions-standalone">
           <button
             className="btn-ghost approval-exemptions-toggle"
-            onClick={() => exemptionsPanel.toggle()}
+            onClick={() => {
+              // 弹层一次只开一个（票 panel-create-draft/02）：这个浮层要开时，
+              // 页签栏的弹层收掉、各页面的卡头弹层跟着纪元收——这个浮层没有
+              // 外点收层，互斥只能在这一拍显式做。
+              if (!exemptions.open) {
+                setOpenPop(null)
+                setPopupEpoch((epoch) => epoch + 1)
+              }
+              exemptionsPanel.toggle()
+            }}
             aria-expanded={exemptions.open}
             title="本会话内免审批的命令类别（重启清空）"
           >

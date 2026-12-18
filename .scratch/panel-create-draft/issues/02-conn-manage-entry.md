@@ -1,7 +1,7 @@
 # 02: 连接入口归页签栏——页签「⋯」管本页的连接，右端「＋ 新建连接」
 
 **Type:** feature
-**Status:** ready-for-agent
+**Status:** claimed
 
 Spec: `.scratch/panel-create-draft/spec.md`（职责分离的另一半：已存在页面的连接管理入口）
 预览基准: `ui/conn-entry-preview.html`（v4 草图，静态 mockup，非产品代码；只定观感与布局，交互以本票为准）
@@ -70,6 +70,38 @@ Spec: `.scratch/panel-create-draft/spec.md`（职责分离的另一半：已存�
 - config-popup/01 留给本票裁的入口改名：「页面设置」→「＋ 新建连接」。
 - sr-side-groups/03、ui-polish2/03 的「已连接折叠成摘要 +『修改（先断开）』」：在页签弹层里改为「已连接照常可改」。
 - panel-create-draft/01 偏离 6 的职责分离保持：新建归「＋」的弹层，已存在页面的连接归页签「⋯」的弹层，两处共用同一份连接表单组件。
+
+## 实现
+
+- `ui/src/shell/tabbar.tsx`（新）：页签条抽成纯展示组件——页签 `[状态点][标题][⋯][×]` + 右端「＋ 新建连接」（`tab-new`，不带 `tab` 类名 token、不叫 `tab-add`）；「⋯」的点击与 Enter/Space 止于自己（页签的点击与 Enter/Space 是选页），`aria-expanded`/`aria-controls` 齐全；`role=tablist` 落在页签那一组（`.tab-tabs`）上，入口不在页签键盘组里。
+- `ui/src/App.tsx`：菜单栏与 `.config-anchor` 撤；一份 `openPop` 状态（`{kind:'new'} | {kind:'conn', key} | null`）管「＋ 新建连接」/ 页签「⋯」，一次只开一个；两枚弹层是页签栏的 React/DOM 兄弟节点，落点由 `placePop`（useLayoutEffect，每次提交后重量）量「＋」钮 / 展开中的「⋯」钮后给——垂直在页签栏正下方、水平 `popupLeft` 钳视口；「⋯」弹层是空容器 `#conn-pop`，该页连接段经 `mountInPanel` portal 进来（只给弹层开着的那页传槽）；互斥显式落地（见偏离 5）；切页签、开着的页没了都收「⋯」弹层（渲染期对齐）；空态文案照票面。
+- `ui/src/shell/popPosition.ts`（新）：弹层水平落点（左缘对齐「⋯」/ 右缘对齐「＋」，钳视口内）的纯折算。
+- `SendReceivePage.tsx`：已连接不再折叠；头部 = 状态药丸 + 目标（连过给「类型 · 目标」，没连过给页名）；脚部三态（未连接「连接」/ 已连接「断开连接」+ 表单改过出「按新参数重连」/ 连接中置灰）；表单从核心目标播种（挂载 + 沿上跟随，`connTarget.ts`）；串口五参数选完即重连（两步、第二步只带变了的那几样、一条页面一份串行队列 `reconnectQueue.ts`，在途并成一次）；改动标记 connect/reconnect 成功后清、核心目标变化的沿上也清；弹层里的按键止于弹层（section 根 stopPropagation——portal 在 React 树上仍挂在本页下面）。
+- `TerminalPage.tsx`：同款头部与脚部三态；「按新参数重连」= 显式两步（开着连接再 connect 只记凭据）；串口五参数照旧只作展示（不进 connect、不算改动，票 05）；SSH 表单从 `ssh://user@host:port` 播种、这页自己连过的不被全局记忆盖；外壳挂接开关放宽为「看过闩 或 本页弹层开着」（裁定 5：不然没看过的页面弹层里点「连接」静默落空）；空态提示的指路改弹层/「连接」。
+- `ui/src/shell/configPanel.tsx`：`ConfigPanel` 接 `style`（落点由外壳给）与 `panelRef`（量宽度右缘对齐）；`.config-panel` / `#config-panel` 缝原样；`mountInPanel` / `PanelSlots` 原样启用。
+- `ui/src/App.css`：`.menubar*`/`.config-anchor`/`.entry-dot*` 退役；`.tab-dot*`（三态色走药丸同源变量）、`.tab-more`（与 × 同一套淡法）、`.tab-new*`、`.tab-tabs`（flex:1 + min-width:0，页签收缩、入口不被挤走、页签栏不滚）；`.conn-pop`（照「＋」面板同皮，宽 340、max-height 钳视口）；`.config-panel` 的 `top/right` 撤（落点外壳给）、max-height `calc(100vh - 110px)`（扣着菜单栏）改 `calc(100vh - 79px)`；`.shell` 补 `position:relative` 做弹层定位基准；`.conn-pop-foot` 按钮行右对齐 26px。
+- `ui/src/preview.tsx`（dev-only 镜像）同步新页签栏结构与「＋」面板样例。
+- Vitest（322 例）：`usability.test.ts` 按裁定 1 翻矩阵；`connTarget.test.ts`、`reconnectQueue.test.ts`、`popPosition.test.ts`（新纯逻辑模块旁各一份）；`tabbar.test.tsx`（renderToString 先例）；`SendReceivePage.test.ts`（open 态不折叠、头部/脚部三态、播种）；`TerminalPage.test.ts`（同款）；`configPanel.test.ts`（落点经 style）；`themeCss.test.ts`（菜单栏语言不在场、状态点三态、「⋯」淡法、收缩、弹层皮与新 max-height）。
+- Playwright：harness `openPanel` 改点 `.tab-new`，`shell.wire` 帧记录（导航前装）；config-popup 改写（菜单栏场景→「不在场 + 入口钉右端 + 页面区多出一行」；状态点场景→每页各一颗、各跟各的页）+ 新场景七条（⋯ 开合与四方互斥、未连接弹层点「连接」、改波特率两步重连且帧只带 baud、记录续写不断、「断开连接」、非当前页弹层操作不切页、弹层按键不越界、靠右页签弹层钳视口）；tab-shell 入口改点。
+
+## 偏离记录
+
+1. **页签条抽成纯展示组件 + 旁挂单测**：票面 Vitest 点名「页签渲染（状态点三态、「⋯」的 aria-expanded）」，而 App 本体在 node 渲染不了（`readToken` 读 `window`），页签 JSX 抽到 `shell/tabbar.tsx`（无 effect、不碰窗口），`tabbar.test.tsx` 走 renderToString 先例（EncodingSelect/SplitLog 同款）。属「新模块旁挂新测试文件」的既定缝，非新缝。
+2. **状态药丸从脚部挪到弹层头部**：票面要点 3 的顺序（「状态药丸 + 参数表单 + 脚部按钮」）与预览 v4 的 `.conn-pop-head` 一致，原 `.sr-conn-footer` 的通栏纵排皮退役；缝类 `.sr-conn-footer`/`.term-conn-footer` 与 `.conn-pop-foot` 并列挂在同一行 div 上，themeCss 的禁令（不钉底、药丸不居中）照钉。
+3. **终端页串口五参数不置改动标记**：它们不进 connect（票 05），若算「表单改动」就会出「按新参数重连」——点了也只是不带参数的重连，按钮在撒谎。其余表单（模式/设备/SSH 凭据）照常置标记；五参数行照票面保留展示。
+4. **「按新参数重连」与五参数自动重连共用一条串行队列**：两步 connect 之间有在途窗口，页面一份队列（`reconnectQueue`）保证不交错、在途期间的改动并成一次；在途时脚部按钮一并置灰。整份表单的重连（按新参数重连）不进队列（按钮在途时置灰，天然互斥）。
+5. **互斥的落法 = App 一份 openPop + 纪元**：外壳开「＋」/「⋯」弹层或免问白名单时纪元加一并收免问浮层（它没有外点收层，互斥只能在打开那一拍显式做）；页面开卡头弹层前经 `onPagePopup` 叫外壳让位。票面四方（页签「⋯」、「＋」、卡头「⋯」、免问白名单）e2e 两两钉住。
+6. **「⋯」的键盘拦截收窄到 Enter/Space**：全拦 keydown 会把 Esc 也吃掉——合成事件的 stopPropagation 连原生传播一起停，`useOutsideDismiss` 的 document 级 Esc 监听就到不了（首轮全量 e2e 抓到）。方向键照旧冒泡（与 × 一致，页签栏的方向键语义不断）。
+7. **表单播种的三个顺手补口**（裁定 4 的「解析得干净就播」落到头）：UDP 形态的本机地址也枚举（此前该形态下拉没有选项）；「本机」下拉的选项含核心报的那个地址（受控 select 的值对不上选项时显示会说谎）；端口记忆只补空白（不盖目标播的种）。SSH 目标拆回主机/端口/用户，这页自己连过的不被「最后一次连成」的全局记忆盖掉。
+8. **e2e 基线的两个坑（实现期发现，属测试侧修正）**：外壳起一拍才收到页面清单——「数页签」「认最后一条」的场景先等恢复清单落定，不然基线数错、「最后一条」其实还是恢复的那条；钉两步 connect 载荷的帧记录要赶在导航前装（页面自己的连接在那一拍就建，后装监听听不到）→ `shell.wire`。
+9. **`docs/功能设计.md` 的 `DEBUG_PORT_THEME` 顺手改 `DEBUG_ASSISTANT_THEME`**：夹具与 theme.spec 实际用的名字（票面落点本就点名要小改这张文档，笔记 §8 记过这处不一致）。
+
+## 验证
+
+- `cd ui && npm run typecheck && npm run lint && npm test` 全绿：vitest 36 文件 322 例（新增 38：connTarget 5、reconnectQueue 5、popPosition 4、tabbar 5、themeCss +7、SendReceivePage +10、TerminalPage +6、usability 翻 2 加 1、configPanel +1；含基线 284 无一删除，3 处断言随形态改写）。
+- Playwright 全量 **114 passed / 0 failed（3.8m，workers=1）**——基线 106–107，本票净增 7 条场景（⋯ 开合互斥、弹层点连接、两步重连+记录续写、断开、非当前页、按键不越界、靠右钳视口）。e2e 前核产物新鲜：`ui/dist/assets/index-*.css` 与 `strings target/debug/debug-port | grep -c` 同 hash ×2。
+- Rust 零改动（`git diff --stat panel-create-draft` 只涉 `ui/`、`docs/`、`.scratch/`），cargo fmt/clippy/test 留给 CI。
+- 深浅主题截图（人工核对用，不进仓库）：`/tmp/opencode/panel-create-draft-02/shots/{light,dark}-conn-pop.png`、`{light,dark}-new-panel.png`。
 
 ## Comments
 
