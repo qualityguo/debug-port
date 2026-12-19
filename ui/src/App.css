@@ -947,13 +947,16 @@
 }
 
 /* 终端页（左栏退役，票 config-popup/02）：整行只剩「记录」挂点加黑色终端。
-   ui-restyle-b §4.10：页内间距收到 10px。 */
+   ui-restyle-b §4.10：页内间距收到 10px。根内衬与收发页同一份（10px 12px
+   12px，§4.5 钦定收发页的这份；2026-12-19 用户口径：两页的 AI 意图行要对齐
+   ——意图行是两页正文第一行，顶衬不一致切页签就跳 2px。这里原来的 8px
+   顶衬是改版前遗留，§4.10 只调了 gap 没复查它）。 */
 .term-page {
   flex: 1;
   min-height: 0;
   display: flex;
   gap: 10px;
-  padding: 8px 12px 12px;
+  padding: 10px 12px 12px;
 }
 
 /* 左栏退役（票 config-popup/02）：两页侧栏的外框规则随 aside 一起删——正文

@@ -134,3 +134,34 @@ test.describe('终端页的意图状态行', () => {
     await expect(history.nth(1)).toContainText('ls')
   })
 })
+
+test.describe('两页意图行对齐（2026-12-19 用户口径：收发页与终端页的 AI 行不跳位）', () => {
+  test('默认两页的意图行同位同高：切页签时这一行纹丝不动', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 默认启动两页都在（收发 1 + 终端 1）。逐页量意图行与空提示的盒。
+    // 点页签后等新槽位的意图行现身再量——new_page/切页的渲染与回答是两拍。
+    const boxOf = async (tabText: string) => {
+      await page.locator('.tabbar .tab', { hasText: tabText }).click()
+      const slot = page.locator('.page-slot:not([hidden])')
+      await expect(slot.locator('.ai-intent')).toBeVisible()
+      const row = await slot.locator('.ai-intent').boundingBox()
+      const line = await slot.locator('.ai-intent-line').boundingBox()
+      expect(row).not.toBeNull()
+      expect(line).not.toBeNull()
+      return { row: row!, line: line! }
+    }
+    const term = await boxOf('终端')
+    const sr = await boxOf('收发')
+
+    // 同位同高（±1px 吸收亚像素）：行盒与「🤖 正在做：」的起笔都对得上。
+    // 上差曾是 2px（.term-page 顶衬 8px vs .send-receive 10px，切页签整行
+    // 跳一下），收口后与左右差、高差一起钉死。
+    expect(Math.abs(sr.row.y - term.row.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.row.x - term.row.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.row.height - term.row.height)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.line.y - term.line.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.line.x - term.line.x)).toBeLessThanOrEqual(1)
+  })
+})

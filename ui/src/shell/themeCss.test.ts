@@ -91,6 +91,10 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
     // 与有意图时同一份——空档只收掉指针，不改字号字色。
     expect(ruleBody('App.css', '.ai-intent-line')).toMatch(/color\s*:\s*var\(--ai-echo\)/)
     expect(ruleBody('App.css', '.ai-intent-line-empty')).toMatch(/cursor\s*:\s*default/)
+    // 两页根内衬同一份（2026-12-19 用户口径：两页意图行对齐，切页签不跳位
+    // ——原 .term-page 顶衬 8px vs .send-receive 10px，行位置差 2px）。
+    expect(ruleBody('App.css', '.term-page')).toMatch(/padding\s*:\s*10px 12px 12px/)
+    expect(ruleBody('App.css', '.send-receive')).toMatch(/padding\s*:\s*10px 12px 12px/)
   })
 
   it('xterm 自带的黑底（.xterm-viewport）盖成主题的终端底色', () => {
