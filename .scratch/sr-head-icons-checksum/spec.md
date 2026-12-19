@@ -2,7 +2,7 @@
 
 日期：2026-12-19。
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-19，commit d4388c9 落地：悬浮气泡 CSS 伪元素画进 DOM、校验和搬左簇 None/ADD8/XOR8；状态行漏翻，补记）
 
 ## Problem Statement
 
