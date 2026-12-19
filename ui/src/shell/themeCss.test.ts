@@ -225,16 +225,43 @@ describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役
     )
   })
 
-  it('页签多时各自收缩、「＋」不被挤走、页签栏不滚动（.tab-tabs 吃余宽，页签与标题都能缩）', () => {
+  it('页签多时各自收缩、「+」不被挤走、页签栏不滚动（.tab-tabs 吃余宽，页签与标题都能缩）', () => {
     expect(ruleBody('App.css', '.tab-tabs')).toMatch(/min-width\s*:\s*0/)
     expect(ruleBody('App.css', '.tab-tabs')).toMatch(/flex\s*:\s*1 1 auto/)
     expect(ruleBody('App.css', '.tab')).toMatch(/min-width\s*:\s*0/)
     expect(ruleBody('App.css', '.tab-title')).toMatch(/min-width\s*:\s*0/)
-    expect(ruleBody('App.css', '.tab-new-wrap')).toMatch(/margin-left\s*:\s*auto/)
-    expect(ruleBody('App.css', '.tab-new-wrap')).toMatch(/flex\s*:\s*none/)
+    // 「+」钉右端不被页签挤走；壳相对定位——种类菜单的 CSS 锚（菜单在壳里，
+    // 锚在加号正下方，plus-direct-create/01 移植旧版）。
+    expect(ruleBody('App.css', '.tab-add-wrap')).toMatch(/flex\s*:\s*none/)
+    expect(ruleBody('App.css', '.tab-add-wrap')).toMatch(/position\s*:\s*relative/)
   })
 
-  it('页签「⋯」的弹层照「＋ 新建连接」的面板同一张皮：浮层表面走菜单底/描边/投影 + menu-in，钳在视口内', () => {
+  it('「+」种类菜单回归旧版样式：壳通高（照 .tab 那套 2px 底边压到栏底）、菜单锚加号正下方、钳视口、menu-in 微过渡；面板块（.config-panel 组）随草稿退役不在场', () => {
+    const add = ruleBody('App.css', '.tab-add')
+    // 通高几何归外壳（照 .tab 那套），按钮 height:100% 撑满外壳内容区。
+    expect(add).toMatch(/height\s*:\s*100%/)
+    expect(add).toMatch(/border-radius\s*:\s*0/)
+    const wrap = ruleBody('App.css', '.tab-add-wrap')
+    expect(wrap).toMatch(/margin-bottom\s*:\s*-2px/)
+    expect(wrap).toMatch(/border-bottom\s*:\s*2px solid transparent/)
+    const menu = ruleBody('App.css', '.tab-menu')
+    // 锚在加号正下方（top:100%）；宽度照内容走（壳只有加号那么宽，绝对定位
+    // 会被收缩到把菜单项的文字竖排）；视口钳制竖向兜底。
+    expect(menu).toMatch(/position\s*:\s*absolute/)
+    expect(menu).toMatch(/top\s*:\s*100%/)
+    expect(menu).toMatch(/left\s*:\s*0/)
+    expect(menu).toMatch(/max-height\s*:\s*calc\(100vh - 100% - 0\.5rem\)/)
+    expect(menu).toMatch(/width\s*:\s*max-content/)
+    expect(menu).toMatch(/min-width\s*:\s*96px/)
+    // 浮层表面与弹出微过渡照旧版（菜单底、描边、投影、menu-in）。
+    expect(menu).toContain('var(--bg-menu)')
+    expect(menu).toContain('1px solid var(--border)')
+    expect(menu).toContain('var(--shadow)')
+    expect(menu).toMatch(/animation\s*:\s*menu-in/)
+    expect(menu).toMatch(/z-index\s*:/)
+  })
+
+  it('页签「⋯」的弹层与「+」菜单同一张浮层皮：表面走菜单底/描边/投影 + menu-in，钳在视口内', () => {
     const pop = ruleBody('App.css', '.conn-pop')
     expect(pop).toContain('position: absolute')
     expect(pop).toContain('var(--bg-menu)')
@@ -243,11 +270,7 @@ describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役
     expect(pop).toMatch(/animation\s*:\s*menu-in/)
     expect(pop).toMatch(/z-index\s*:/)
     // max-height 扣的是页签栏 + 间隙 + 状态栏的净空——抽成 --pop-clearance
-    // 变量（79px，两枚弹层共用；深浅两块同值由上面的覆盖检查兜住）——原来
-    // 扣的 110px 里有一整条菜单栏，随菜单栏退役。
-    const panel = ruleBody('App.css', '.config-panel')
-    expect(panel).toMatch(/max-height\s*:\s*calc\(100vh - var\(--pop-clearance\)\)/)
-    expect(panel).not.toMatch(/110px/)
+    // 变量（79px；深浅两块同值由上面的覆盖检查兜住）。
     expect(pop).toMatch(/max-height\s*:\s*calc\(100vh - var\(--pop-clearance\)\)/)
   })
 })
@@ -261,15 +284,17 @@ describe('左栏退役与面板段（票 config-popup/02）', () => {
     expect(readSrc('App.css')).not.toContain('.term-side')
   })
 
-  it('面板只剩草稿：两设置槽的样式钩子随过渡承载退役（接收随票 03、发送随票 05）；连接段槽随职责分离一起退役（票 panel-create-draft/01：面板只管新建，页面连接段等连接管理入口——票 02——另立宿主再落样式），草稿的样式在场；中性提示随返回按钮退役（票 device-pop-cap/01，打开默认展开草稿）', () => {
-    // 面板高度随内容走；槽位（portal 挂载点）的组间细线与空槽藏匿规则跟着退役。
-    expect(readSrc('App.css')).not.toContain('config-opt-slot')
-    expect(readSrc('App.css')).not.toContain('data-panel-slot="send"')
-    expect(readSrc('App.css')).not.toMatch(/\.config-conn\s*\{/)
-    expect(readSrc('App.css')).not.toMatch(/\.config-conn:empty/)
-    expect(readSrc('App.css')).not.toContain('.config-conn-empty')
-    expect(readSrc('App.css')).not.toContain('.config-draft-back')
-    expect(readSrc('App.css')).toContain('.config-draft')
+  it('草稿随建页直建退役：面板与草稿的样式钩子整组不在场（.config-panel/.config-create/.create-grid/.panel-sep/.config-draft/.panel-title），「+」的种类菜单项归三菜单共用的分组选择器', () => {
+    // 面板承载（config-popup/02 的过渡态）与草稿流（panel-create-draft/01）
+    // 随 plus-direct-create/01 的「+」直建一起退役；两设置槽的钩子此前已随
+    // 各自的卡头归宿退场，这里连根一并钉死。
+    const css = readSrc('App.css')
+    for (const name of ['.config-panel', '.config-create', '.create-grid', '.panel-sep', '.config-draft', '.panel-title']) {
+      expect(css, name).not.toContain(name)
+    }
+    // 菜单项样式归终端菜单/右键菜单同一条分组选择器（ui-restyle-b §4.12 的
+    // 合并原样恢复三处）。
+    expect(css).toMatch(/\.tab-menu button,\s*\n\.term-menu > button,\s*\n\.context-menu button\s*\{/)
   })
 })
 
