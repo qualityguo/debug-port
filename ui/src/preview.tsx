@@ -92,9 +92,6 @@ const TerminalPage = () => (
       </div>
       <div className="terminal-wrap">
         <div className="terminal" />
-        <div className="terminal-empty">
-          {'连上后这里就是调试机的屏幕。\n键盘直接敲，右键有复制粘贴。'}
-        </div>
       </div>
     </div>
   </div>
@@ -122,26 +119,28 @@ const SendReceivePage = () => (
           </select>
           {/* 右端图标组（票 config-popup/03，弹层常开摆观感，position: static
               照菜单样例的惯例）：暂停两态（⏸ 灰 / ▶ 常亮）、锁定、日志模式
-              选中常亮，「⋯」配自动换行 + 周期 + 收发分区显示（票 04 接入）。 */}
-          <button className="icon-btn push-right" title="暂停显示">
-            <svg viewBox="0 0 16 16" width="14" height="14">
-              <rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" />
-              <rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor" />
-            </svg>
-          </button>
-          <button className="icon-btn" title="锁定">
-            <svg viewBox="0 0 16 16" width="14" height="14">
-              <rect x="4" y="7" width="8" height="6" rx="1.5" fill="currentColor" />
-              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" strokeWidth="1.5" fill="none" />
-            </svg>
-          </button>
-          <button className="icon-btn icon-btn-lit" title="日志模式（选中 = 分片一行）">
-            <svg viewBox="0 0 16 16" width="14" height="14">
-              <path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-            </svg>
-          </button>
-          <span className="sr-more-anchor">
-            <button className="icon-btn" title="更多接收设置：自动换行、收发分区显示">
+              选中常亮，「⋯」配自动换行 + 周期 + 收发分区显示（票 04 接入）。
+              2026-12-19 与发送卡头同款：包进 sr-head-icons 组，4px 密排。 */}
+          <span className="sr-head-icons">
+            <button className="icon-btn" title="停止/开始接收显示">
+              <svg viewBox="0 0 16 16" width="14" height="14">
+                <rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" />
+                <rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor" />
+              </svg>
+            </button>
+            <button className="icon-btn" title="锁定">
+              <svg viewBox="0 0 16 16" width="14" height="14">
+                <rect x="4" y="7" width="8" height="6" rx="1.5" fill="currentColor" />
+                <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" strokeWidth="1.5" fill="none" />
+              </svg>
+            </button>
+            <button className="icon-btn icon-btn-lit" title="日志模式">
+              <svg viewBox="0 0 16 16" width="14" height="14">
+                <path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+              </svg>
+            </button>
+            <span className="sr-more-anchor">
+            <button className="icon-btn" title="更多">
               <svg viewBox="0 0 16 16" width="14" height="14">
                 <circle cx="3" cy="8" r="1.4" fill="currentColor" />
                 <circle cx="8" cy="8" r="1.4" fill="currentColor" />
@@ -162,6 +161,7 @@ const SendReceivePage = () => (
                 </label>
               </div>
             </div>
+            </span>
           </span>
         </div>
         <textarea className="receive-text" readOnly defaultValue={'54 65 73 74 0d 0a…'} />
@@ -184,6 +184,15 @@ const SendReceivePage = () => (
               <option value="utf-8">UTF8</option>
             </select>
           </label>
+          {/* 校验和（票 sr-head-icons-checksum）：左簇第三位，选项 None/ADD8/XOR8。 */}
+          <label>
+            校验和{' '}
+            <select className="opt-checksum" defaultValue="off">
+              <option value="off">None</option>
+              <option value="sum8">ADD8</option>
+              <option value="xor">XOR8</option>
+            </select>
+          </label>
           {/* 发送设置图标组（票 config-popup/05）：转义/回车常亮开关、校验紧凑
               下拉、文件图标、定时发送闹钟（整组靠右；条数计数退役，
               2026-12-19 用户口径）。 */}
@@ -195,26 +204,19 @@ const SendReceivePage = () => (
                 </text>
               </svg>
             </button>
-            <button type="button" className="icon-btn icon-send-newline icon-btn-lit" title="自动回车（发送末尾补换行）" aria-pressed>
+            <button type="button" className="icon-btn icon-send-newline icon-btn-lit" title="自动回车" aria-pressed>
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <path d="M7 4.5L3 8.5l4 4" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
                 <path d="M3 8.5h6.5a3 3 0 0 0 3-3v-2" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
               </svg>
             </button>
-            <select className="opt-checksum" title="自动校验" defaultValue="off">
-              <option value="off">不校验</option>
-              <option value="sum8">累加和</option>
-              <option value="xor">异或</option>
-              <option value="crc16-modbus">CRC16</option>
-              <option value="custom">自定义</option>
-            </select>
-            <button type="button" className="icon-btn icon-send-file" title="文件数据源（点击选择文件）" aria-pressed={false}>
+            <button type="button" className="icon-btn icon-send-file" title="文件数据源" aria-pressed={false}>
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <path d="M5 2.5h4l3 3V13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" stroke="currentColor" strokeWidth="1.3" fill="none" />
                 <path d="M9 2.5v3h3" stroke="currentColor" strokeWidth="1.3" fill="none" />
               </svg>
             </button>
-            <button type="button" className="icon-btn icon-autosend" title="定时发送（启用 + 周期）" aria-pressed={false} aria-expanded={false}>
+            <button type="button" className="icon-btn icon-autosend" title="定时发送" aria-pressed={false} aria-expanded={false}>
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <circle cx="8" cy="8.5" r="5.2" stroke="currentColor" strokeWidth="1.5" fill="none" />
                 <path d="M8 5.8v2.9l2 1.2" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />

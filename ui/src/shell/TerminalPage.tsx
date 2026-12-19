@@ -57,11 +57,6 @@ const RESIZE_DELAY_MS = 150
 // 远端断开、串口拔出这些「核心自己知道」的变化才能到界面上。
 const POLL_MS = 1000
 
-/** 空态提示，旧版 _screen_html 的原话（前半句的落点随票 panel-create-draft/02
- *  改到页签的「⋯」弹层与「连接」按钮）。 */
-const EMPTY_HINT =
-  '未连接 —— 点本页页签上的「⋯」，选「串口 / SSH」后点「连接」。\n连接后直接在黑框内键入：Enter 发送，Ctrl+C 中断，Ctrl+V 粘贴。'
-
 /** 连接三态的药丸文案（旧版 ● 已关闭 / ● 连接中… / ● 已打开；圆点改由 CSS
  *  画成主题色色点，见 .term-state::before——票 ui-polish/04）。 */
 const STATE_TEXT: Record<string, string> = {
@@ -190,7 +185,6 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     // 失配静默降级原样，绝不阻断显示。颜色码只进 xterm 显示——统计在这里
     // 之前（connection.stats 吃的是原始帧）、记录在核心（scrub），都不经过它。
     onOutput: (text) => {
-      setEverData(true)
       const terminal = terminalRef.current
       if (terminal !== null) {
         terminal.write(echo.feed(text))
@@ -202,7 +196,6 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     onClear: () => {
       echo.reset()
       terminalRef.current?.clear()
-      setEverData(false)
     },
     // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
     // 随后的回显字节里 best-effort 找出来整段染青。事件已由骨架按帧页号认领
@@ -470,8 +463,6 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   useEffect(() => {
     void Promise.resolve().then(() => setRecording(info.recording))
   }, [info.recording])
-  // 收到过数据就没有空态；换目标清屏（清屏帧）之后空态回来，直到新数据。
-  const [everData, setEverData] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
 
   const closed = info.state === 'closed'
@@ -1109,7 +1100,6 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
           }}
         >
           <div ref={host} className="terminal" />
-          {!everData && <div className="terminal-empty">{EMPTY_HINT}</div>}
           {closed && (
             <div className="terminal-offline">
               <span className="terminal-offline-pill">未连接</span>

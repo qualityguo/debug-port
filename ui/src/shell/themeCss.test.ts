@@ -367,7 +367,7 @@ describe('发送卡头图标（票 config-popup/05）', () => {
   })
 
   it('图标组整组靠右由 margin-left:auto 承担；客户端栏/远程主机栏在场时 auto 让给栏（栏在前，兄弟选择器摘掉图标组的 auto）', () => {
-    expect(ruleBody('App.css', '.send-head-icons')).toMatch(/margin-left\s*:\s*auto/)
+    expect(ruleBody('App.css', '.sr-head-icons, .send-head-icons')).toMatch(/margin-left\s*:\s*auto/)
     expect(readSrc('App.css')).toMatch(
       /\.send-area \.client-bar ~ \.send-head-icons,\s*\.send-area \.sr-target ~ \.send-head-icons\s*\{[^}]*margin-left\s*:\s*0/,
     )
@@ -390,6 +390,30 @@ describe('卡头图标、「⋯」弹层与状态栏计数（票 config-popup/03
 
   it('首个卡头图标吃掉剩余空间（整组靠右）', () => {
     expect(ruleBody('App.css', '.push-right')).toMatch(/margin-left\s*:\s*auto/)
+  })
+
+  it('两卡头右端图标组同款（2026-12-19 对齐：日志头原来白捡行的 0.7rem gap，发送头自带 4px——一排图标两种密度，用户报不一致）：同一条规则、gap 4px、整组靠右', () => {
+    const group = ruleBody('App.css', '.sr-head-icons, .send-head-icons')
+    expect(group).toMatch(/gap\s*:\s*4px/)
+    expect(group).toMatch(/margin-left\s*:\s*auto/)
+    expect(group).toMatch(/display\s*:\s*inline-flex/)
+  })
+
+  it('悬浮提示画进 DOM（票 sr-head-icons-checksum）：::after 读 title、悬停/聚焦显、弹层开着（aria-expanded="true"）收', () => {
+    const tip = ruleBody('App.css', '.icon-btn::after')
+    expect(tip).toContain('content: attr(title)')
+    expect(tip).toContain('pointer-events: none')
+    expect(tip).toContain('var(--bg-menu)')
+    // 显隐走 display：隐藏的绝对定位盒子（opacity/visibility 藏法）也参与
+    // 可滚动溢出，会把页面撑出滚动条（2026-12-19 用户报的回归）。
+    expect(tip).toContain('display: none')
+    const reveal = ruleBody('App.css', '.icon-btn[title]:hover::after, .icon-btn[title]:focus-visible::after')
+    expect(reveal).toContain('display: block')
+    expect(ruleBody('App.css', ".icon-btn[aria-expanded='true']::after")).toContain('display: none')
+    // 右端两颗（⋯/闹钟）气泡右对齐图标：居中气泡的半宽探出窗口右缘。
+    const rightmost = ruleBody('App.css', '.sr-more-anchor .icon-btn::after, .autosend-anchor .icon-btn::after')
+    expect(rightmost).toContain('right: 0')
+    expect(rightmost).toContain('transform: none')
   })
 
   it('「⋯」弹层锚按钮下方、浮层皮肤走面板/右键菜单同款变量', () => {
@@ -421,5 +445,13 @@ describe('设备下拉触发钮（票 device-pop-cap/01）', () => {
   it('触发钮与候选行的文案靠左（压过 button 的 UA 居中）', () => {
     expect(ruleBody('App.css', '.device-trigger')).toMatch(/text-align\s*:\s*left/)
     expect(ruleBody('App.css', '.device-option')).toMatch(/text-align\s*:\s*left/)
+  })
+})
+
+describe('发送卡最小高（2026-12-19 用户口径）', () => {
+  // 数值来源是 logic.ts 的 SEND_CARD_MIN_PX（100）：卡头 + 一整行可见发送框。
+  // 无记忆路径靠这条 CSS；有记忆路径页面给内联 minHeight（同一常量）盖掉它。
+  it('.send-area 带 min-height: 100px', () => {
+    expect(ruleBody('App.css', '.send-area')).toMatch(/min-height\s*:\s*100px/)
   })
 })

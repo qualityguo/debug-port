@@ -17,6 +17,7 @@ import {
   serialScanNotice,
   splitterFromSettings,
   splitterToSettings,
+  SEND_CARD_MIN_PX,
   SPLITTER_MIN_RECV_PX,
   SPLITTER_MIN_SEND_PX,
   splitRemote,
@@ -232,6 +233,14 @@ describe('clampSplitter（票 23：分隔条拖出来的接收区高度，夹在
 
   it('rounds fractional positions to whole pixels', () => {
     expect(clampSplitter(300.7, 800)).toBe(301)
+  })
+
+  // 一对值的算术契约（2026-12-19 发送卡最小高）：页级保底要盖住「页脚按钮
+  // ~24 + AI 意图行 ~29 + 分隔条 4 + 卡间缝 ~12 ≈ 69px」的过路开销，保证
+  // 现夹之后发送卡到手 ≥ 卡自身的最小高。改任何一个先动这里的注释和这对数。
+  it('页级保底盖住过路开销后，发送卡到手仍 ≥ 卡自身最小高', () => {
+    expect(SEND_CARD_MIN_PX).toBe(100)
+    expect(SPLITTER_MIN_SEND_PX).toBeGreaterThanOrEqual(SEND_CARD_MIN_PX + 69)
   })
 })
 

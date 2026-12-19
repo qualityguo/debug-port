@@ -35,6 +35,7 @@ import {
 import {
   clampSplitter,
   DEFAULT_WRAP,
+  SEND_CARD_MIN_PX,
   escapeForCore,
   fileChipName,
   intervalOr,
@@ -334,10 +335,27 @@ export function SendReceivePage({
   const pageRootRef = useRef<HTMLDivElement | null>(null)
   const receiveAreaRef = useRef<HTMLElement | null>(null)
   const sendAreaRef = useRef<HTMLElement | null>(null)
-  const applyRecvHeight = (height: number) => {
-    recvHeightRef.current = height
-    setRecvHeight(height)
-  }
+  const applyRecvHeight = useCallback((height: number) => {
+    // 落之前按当前容器现夹：拖动那一拍夹过（onSplitterMove），但设置回放、
+    // 换页快照、窗口变矮都可能在别的尺寸下把陈旧高度塞回来——不夹就把发送
+    // 卡挤成负高，发送框连按钮溢出卡壳、压到状态栏上（2026-12-19 用户报）。
+    const containerHeight = pageRootRef.current?.getBoundingClientRect().height ?? 0
+    const clamped = containerHeight > 0 ? clampSplitter(height, containerHeight) : Math.round(height)
+    recvHeightRef.current = clamped
+    setRecvHeight(clamped)
+  }, [])
+
+  // 窗口变矮时现夹一遍（存档的高度是旧窗口的）；变高不放大——留旧值，要
+  // 更高再拖。
+  useEffect(() => {
+    const onResize = () => {
+      if (recvHeightRef.current !== null) {
+        applyRecvHeight(recvHeightRef.current)
+      }
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [applyRecvHeight])
 
   // ---- 设置快照：惰性建在 state 里（echoHighlight 同款写法，react-hooks/refs
   // 不许渲染期摸 ref）；定义挪到 call 之后（回调闭着它）。 ----
@@ -1498,9 +1516,11 @@ export function SendReceivePage({
 
       {/* ---- 发送设置组（票 config-popup/05 撤出面板）：原票 02 的过渡承载
           （两列网格照 Qt 参照版 _build_send_options_group 的摆法）整体退役，
-          五个选项打散进数据发送卡头行——解析转义/自动回车是常亮图标开关、
-          自动校验是紧凑下拉、文件数据是图标 + 选中后的文件名小片、循环发送
-          + 周期进闹钟图标的定时弹层。通路零改动，控件只换位置。 ---- */}
+          选项打散进数据发送卡头行——解析转义/自动回车是常亮图标开关、
+          文件数据是图标 + 选中后的文件名小片、循环发送
+          + 周期进闹钟图标的定时弹层、自动校验搬左簇带文字标签「校验和」
+          （票 sr-head-icons-checksum，选项 None/ADD8/XOR8）。通路零改动，
+          控件只换位置。 ---- */}
 
       {/* ---- 右收发面板（票 sr-relayout/01）：AI 意图行 →「数据日志」卡 →
           分隔条 →「数据发送」卡，纵向三段；三段不带边框线，靠底色与间距
@@ -1693,75 +1713,76 @@ export function SendReceivePage({
               （常亮开关：亮 = 分片一行、不亮 = 帧一行，挂 log_mode）、「⋯」
               （弹层配自动换行 + 周期，迁自接收设置组；收发分区显示的位留出，
               功能归票 04）。 */}
-          <button
-            type="button"
-            className={`icon-btn push-right icon-paused${paused ? ' icon-btn-lit' : ''}`}
-            title="暂停显示"
-            aria-pressed={paused}
-            onClick={() => {
-              const on = !paused
-              setPaused(on)
-              void updateOptions({ paused: on })
-            }}
-          >
-            {/* 两态字形（预览基准 v3）：显示中画 ⏸（点了暂停），暂停画 ▶
-                （点了续显示）。 */}
-            {paused ? (
+          <span className="sr-head-icons">
+            <button
+              type="button"
+              className={`icon-btn icon-paused${paused ? ' icon-btn-lit' : ''}`}
+              title="停止/开始接收显示"
+              aria-pressed={paused}
+              onClick={() => {
+                const on = !paused
+                setPaused(on)
+                void updateOptions({ paused: on })
+              }}
+            >
+              {/* 两态字形（预览基准 v3）：显示中画 ⏸（点了暂停），暂停画 ▶
+                  （点了续显示）。 */}
+              {paused ? (
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <path d="M5 3.5v9l8-4.5z" fill="currentColor" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" />
+                  <rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor" />
+                </svg>
+              )}
+            </button>
+            <button
+              type="button"
+              className={`icon-btn icon-locked${locked ? ' icon-btn-lit' : ''}`}
+              title="锁定"
+              aria-pressed={locked}
+              onClick={() => setLocked(!locked)}
+            >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                <path d="M5 3.5v9l8-4.5z" fill="currentColor" />
+                <rect x="4" y="7" width="8" height="6" rx="1.5" fill="currentColor" />
+                <path
+                  d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  fill="none"
+                />
               </svg>
-            ) : (
+            </button>
+            <button
+              type="button"
+              className={`icon-btn icon-log-mode${logMode ? ' icon-btn-lit' : ''}`}
+              title="日志模式"
+              aria-pressed={logMode}
+              onClick={() => {
+                const on = !logMode
+                setLogMode(on)
+                void updateOptions({ log_mode: on })
+              }}
+            >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                <rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" />
-                <rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor" />
+                <path
+                  d="M3 4.5h10M3 8h10M3 11.5h6"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  fill="none"
+                  strokeLinecap="round"
+                />
               </svg>
-            )}
-          </button>
-          <button
-            type="button"
-            className={`icon-btn icon-locked${locked ? ' icon-btn-lit' : ''}`}
-            title="锁定"
-            aria-pressed={locked}
-            onClick={() => setLocked(!locked)}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <rect x="4" y="7" width="8" height="6" rx="1.5" fill="currentColor" />
-              <path
-                d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                fill="none"
-              />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className={`icon-btn icon-log-mode${logMode ? ' icon-btn-lit' : ''}`}
-            title="日志模式（选中 = 分片一行）"
-            aria-pressed={logMode}
-            onClick={() => {
-              const on = !logMode
-              setLogMode(on)
-              void updateOptions({ log_mode: on })
-            }}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path
-                d="M3 4.5h10M3 8h10M3 11.5h6"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                fill="none"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
-          {/* 「⋯」弹层（票 config-popup/03）：锚在按钮下方右对齐（按钮贴卡头
-              右缘，向左展开不探出卡片）；开合照面板的收起机制，见组件头部。 */}
-          <span className="sr-more-anchor">
+            </button>
+            {/* 「⋯」弹层（票 config-popup/03）：锚在按钮下方右对齐（按钮贴卡头
+                右缘，向左展开不探出卡片）；开合照面板的收起机制，见组件头部。 */}
+            <span className="sr-more-anchor">
             <button
               type="button"
               className="icon-btn icon-more"
-              title="更多接收设置：自动换行、收发分区显示"
+              title="更多"
               aria-expanded={moreOpen}
               aria-haspopup="true"
               onClick={() => openPagePopup('more')}
@@ -1820,6 +1841,7 @@ export function SendReceivePage({
                 </div>
               </div>
             )}
+            </span>
           </span>
         </div>
         {/* 卡体的两种形态（票 config-popup/04）：关 = 现状单栏混合（默认）；
@@ -1850,16 +1872,6 @@ export function SendReceivePage({
             }}
           />
         )}
-        {/* 日志空态（票 ui-restyle-b/03，照方案 §4.9）：只在还没收到数据时出现，
-            读作「等着数据」。pointer-events: none 必须保留——空态浮在接收框
-            上面，不能把开在收栏上的右键菜单吃掉。两栏的空也是同一份判据：
-            单栏混合始终维护（两栏是它按方向滤出来的两份）。 */}
-        {receiveText === '' && (
-          <div className="sr-empty">
-            <strong>还没有收到数据</strong>
-            <span>连接成功后，收发的字节会出现在这里</span>
-          </div>
-        )}
       </section>
 
       {/* ---- 分隔条（票 23）：拖动调数据日志卡的高度，松手记进设置全局共用
@@ -1879,7 +1891,7 @@ export function SendReceivePage({
         ref={sendAreaRef}
         className="send-area"
         aria-label="数据发送"
-        style={recvHeight !== null ? { flex: 1, minHeight: 0 } : undefined}
+        style={recvHeight !== null ? { flex: 1, minHeight: SEND_CARD_MIN_PX } : undefined}
       >
         <div className="options-row sr-card-head">
           {/* 标题紧挨编码/字符集下拉（票 sr-relayout/03）：发送编码从 ASCII/HEX
@@ -1908,6 +1920,26 @@ export function SendReceivePage({
             >
               <option value="gbk">GBK</option>
               <option value="utf-8">UTF8</option>
+            </select>
+          </label>
+          {/* 校验和（票 sr-head-icons-checksum）：左簇第三位、照编码/字符集的
+              式样（label 文本 + 空格 + 下拉），选项精简 None/ADD8/XOR8（wire
+              值 off/sum8/xor 沿用，CRC16/自定义从界面撤下、核心枚举保留）。 */}
+          <label>
+            校验和{' '}
+            <select
+              className="opt-checksum"
+              value={checksum}
+              disabled={!usability.actions}
+              onChange={(event) => {
+                const value = event.target.value as SendChecksum
+                setChecksum(value)
+                void updateOptions({ send_checksum: value })
+              }}
+            >
+              <option value="off">None</option>
+              <option value="sum8">ADD8</option>
+              <option value="xor">XOR8</option>
             </select>
           </label>
           {/* 发送设置已进卡头行（票 sr-side-groups/01 撤出顶行 → 票 config-popup/05
@@ -1965,9 +1997,11 @@ export function SendReceivePage({
           )}
           {/* ---- 发送设置图标组（票 config-popup/05，面板过渡承载的撤出落点）：
               转义/回车常亮开关（24px 方形、选中 = 强调色浅底，同数据日志卡头
-              的图标语言）、自动校验紧凑下拉（选项表不变）、文件数据源图标
+              的图标语言）、文件数据源图标
               （点击走 ADR 0005 的 FileDialog）、定时发送闹钟（开「启用定时
-              发送 + 周期」弹层）。全是现有选项/通路的重新安家，通路零改动；
+              发送 + 周期」弹层）。自动校验紧凑下拉已挪左簇（票
+              sr-head-icons-checksum，配文字标签「校验和」）。全是现有选项/通路
+              的重新安家，通路零改动；
               置灰沿用 usability.actions。 ---- */}
           <span className="send-head-icons">
             <button
@@ -1991,7 +2025,7 @@ export function SendReceivePage({
             <button
               type="button"
               className={`icon-btn icon-send-newline${sendNewline ? ' icon-btn-lit' : ''}`}
-              title="自动回车（发送末尾补换行）"
+              title="自动回车"
               aria-pressed={sendNewline}
               disabled={!usability.actions}
               onClick={() => {
@@ -2005,27 +2039,10 @@ export function SendReceivePage({
                 <path d="M3 8.5h6.5a3 3 0 0 0 3-3v-2" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" />
               </svg>
             </button>
-            <select
-              className="opt-checksum"
-              title="自动校验"
-              value={checksum}
-              disabled={!usability.actions}
-              onChange={(event) => {
-                const value = event.target.value as SendChecksum
-                setChecksum(value)
-                void updateOptions({ send_checksum: value })
-              }}
-            >
-              <option value="off">不校验</option>
-              <option value="sum8">累加和</option>
-              <option value="xor">异或</option>
-              <option value="crc16-modbus">CRC16</option>
-              <option value="custom">自定义</option>
-            </select>
             <button
               type="button"
               className={`icon-btn icon-send-file${sendFile ? ' icon-btn-lit' : ''}`}
-              title="文件数据源（点击选择文件）"
+              title="文件数据源"
               aria-pressed={sendFile}
               disabled={!usability.actions}
               onClick={() => setFileDialog('source')}
@@ -2044,7 +2061,7 @@ export function SendReceivePage({
               <button
                 type="button"
                 className={`icon-btn icon-autosend${autosend ? ' icon-btn-lit' : ''}`}
-                title="定时发送（启用 + 周期）"
+                title="定时发送"
                 aria-pressed={autosend}
                 aria-expanded={autosendOpen}
                 disabled={!usability.actions}
@@ -2114,7 +2131,6 @@ export function SendReceivePage({
             className="send-text"
             value={sendText}
             disabled={!usability.actions}
-            placeholder="要发送的内容（Ctrl+Enter 发送）"
             onChange={(event) => syncSendBox(event.target.value)}
             onContextMenu={(event) => {
               event.preventDefault()

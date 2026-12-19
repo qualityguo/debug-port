@@ -363,7 +363,7 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     const pause = page.locator('.icon-paused')
     await expect(pause).not.toHaveClass(/icon-btn-lit/)
     await expect(pause).toHaveAttribute('aria-pressed', 'false')
-    await expect(pause).toHaveAttribute('title', '暂停显示')
+    await expect(pause).toHaveAttribute('title', '停止/开始接收显示')
 
     // 点暂停：▶ 常亮；暂停期间的回显不上屏（核心侧丢弃路照旧）。
     await pause.click()

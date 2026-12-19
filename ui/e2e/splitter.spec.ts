@@ -4,9 +4,9 @@
 // 看得见的表现：真拖、真落盘、真回来。
 
 import { expect, type Page } from '@playwright/test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { callMethod, startServe, test } from './harness'
 
 const settingsPath = (configDir: string) => join(configDir, 'debug-port', 'settings.json')
@@ -155,6 +155,63 @@ test.describe('发送框随发送区伸缩（验收修复：原 4.5rem 定高，
           )
         })
         expect(disagreement).toBeLessThan(2)
+      } finally {
+        await serve.stop()
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+})
+
+test.describe('陈旧高度现夹（2026-12-19 用户报：旧窗口存档的大分隔条把发送卡挤成负高，发送框连按钮溢出卡壳压到状态栏）', () => {
+  test('档案里塞一条超大的接收区高度：落定时现夹，发送框连按钮不出卡壳', async ({ page }) => {
+    const work = mkdtempSync(join(tmpdir(), 'dbg-e2e-splitter-clamp-'))
+    const configDir = join(work, 'config')
+    try {
+      // 档案先于服务写好：模拟「很高窗口存的分隔条」落到矮窗口。
+      mkdirSync(dirname(settingsPath(configDir)), { recursive: true })
+      writeFileSync(settingsPath(configDir), JSON.stringify({ window: { splitter: [100000, 300] } }))
+
+      const serve = await startServe({
+        configDir,
+        instanceDir: join(work, 'instances'),
+        startup: { kind: 'send-receive' },
+      })
+      try {
+        await page.goto(serve.url)
+        await expect(page.locator('.status')).toHaveText('已连接')
+
+        // 发送框与按钮整体留在发送卡壳之内：两者的底都不越过卡的底
+        // （压到状态栏上就是这条的红）。落定现夹后接收区也到不了天文数字。
+        // 用 poll 等一拍：页面起来先按档案粗画、随即被 applyRecvHeight 现夹，
+        // 中途那一帧量到的是夹前的布局。
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const slot = '.page-slot:not([hidden])'
+              const area = document.querySelector(`${slot} .send-area`)
+              const button = document.querySelector(`${slot} .send-button`)
+              const text = document.querySelector(`${slot} .send-text`)
+              if (area === null || button === null || text === null) return Number.NaN
+              const areaBox = area.getBoundingClientRect()
+              return Math.max(
+                button.getBoundingClientRect().bottom - areaBox.bottom,
+                text.getBoundingClientRect().bottom - areaBox.bottom,
+              )
+            }),
+          )
+          .toBeLessThanOrEqual(1)
+        const recv = await receiveHeight(page)
+        expect(recv).toBeLessThan(1000)
+
+        // 现夹之后发送卡到手 ≥ 最小高 100px（SEND_CARD_MIN_PX，2026-12-19
+        // 用户口径）：卡头 + 一整行可见的发送框，不许挤成一指宽。
+        const cardHeight = await page.evaluate(() => {
+          const area = document.querySelector('.page-slot:not([hidden]) .send-area')
+          return area === null ? 0 : area.getBoundingClientRect().height
+        })
+        expect(cardHeight, '发送卡被挤到最小高以下了').toBeGreaterThanOrEqual(100)
       } finally {
         await serve.stop()
       }

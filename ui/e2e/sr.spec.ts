@@ -670,19 +670,51 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       await expect(logHead.locator(sel)).toHaveCount(0)
     }
 
-    // 数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 图标组
-    // （转义/回车/校验/文件/闹钟，整组靠右）；条数计数退役（2026-12-19 用户
+    // 数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 校验和 →
+    // 图标组（转义/回车/文件/闹钟，整组靠右）；条数计数退役（2026-12-19 用户
     // 口径），定时弹层默认收起。
     const sendHead = page.locator('.send-area .options-row.sr-card-head')
     await expect(sendHead.locator('.sr-card-title')).toHaveText('数据发送')
     await expect(sendHead.locator('.tx-encoding')).toBeVisible()
     await expect(sendHead.locator('.tx-charset')).toBeVisible()
     await expect(sendHead.locator('.send-head-icons')).toBeVisible()
-    for (const sel of ['.icon-send-escape', '.icon-send-newline', '.opt-checksum', '.icon-send-file', '.icon-autosend']) {
+    for (const sel of ['.icon-send-escape', '.icon-send-newline', '.icon-send-file', '.icon-autosend']) {
       await expect(sendHead.locator(sel)).toBeVisible()
     }
     await expect(sendHead.locator('.counters.send-counters')).toHaveCount(0)
+    // 校验和在左簇（票 sr-head-icons-checksum）：带可见文本「校验和」、贴在
+    // 字符集之后（右缘不超过图标组左缘），图标组里不再有它。
+    const checksumLabel = sendHead.locator('label', { hasText: '校验和' })
+    await expect(checksumLabel.locator('.opt-checksum')).toBeVisible()
+    await expect(sendHead.locator('.send-head-icons .opt-checksum')).toHaveCount(0)
+    const checksumBox = await checksumLabel.boundingBox()
+    const sendIconsBox = await sendHead.locator('.send-head-icons').boundingBox()
+    expect(checksumBox).not.toBeNull()
+    expect(sendIconsBox).not.toBeNull()
+    expect(checksumBox!.x + checksumBox!.width).toBeLessThanOrEqual(sendIconsBox!.x + 1)
     await expect(page.locator('.autosend-pop')).toBeHidden()
+
+    // 两卡头图标组对齐（2026-12-19 用户报「宽度不一致、不对齐」）：日志头
+    // sr-head-icons 与发送头 send-head-icons 同款——同 4px 间距，右缘同一
+    // 条线（卡内衬都是 10px，右缘差应在 1px 内）。
+    const headAlignment = await page.evaluate(() => {
+      const gapOf = (group: Element | null): number =>
+        group === null ? Number.NaN : Number(getComputedStyle(group).columnGap.replace('px', ''))
+      const rightOf = (group: Element | null): number =>
+        group === null ? Number.NaN : group.getBoundingClientRect().right
+      return {
+        logGap: gapOf(document.querySelector('.receive-area .sr-head-icons')),
+        sendGap: gapOf(document.querySelector('.send-area .send-head-icons')),
+        logRight: rightOf(document.querySelector('.receive-area .sr-head-icons')),
+        sendRight: rightOf(document.querySelector('.send-area .send-head-icons')),
+      }
+    })
+    expect(headAlignment.logGap, '日志头图标间距没跟上 4px').toBe(4)
+    expect(headAlignment.sendGap, '发送头图标间距不是 4px').toBe(4)
+    expect(
+      Math.abs(headAlignment.logRight - headAlignment.sendRight),
+      '两卡头图标组右缘不齐',
+    ).toBeLessThanOrEqual(1)
     // 发送按钮在发送框行，不在卡头；旧面板组的勾选框形态不许残留。
     await expect(sendHead.locator('.send-button')).toHaveCount(0)
     for (const sel of ['.opt-send-escape', '.opt-send-file', '.opt-send-newline']) {
@@ -700,6 +732,24 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       [textEl, buttonEl],
     )
     expect(buttonAfter, '发送按钮应在发送框之后').toBe(true)
+
+    // 竖排发送按钮与发送框等高（2026-12-19 用户口径：随框伸缩，不钉高——
+    // 30px 定高 + 贴行底的旧档在框伸缩时按钮和框的位置关系会散）。
+    const textB = await page.locator('.send-text').boundingBox()
+    const buttonB = await page.locator('.send-button').boundingBox()
+    expect(textB).not.toBeNull()
+    expect(buttonB).not.toBeNull()
+    expect(Math.abs(textB!.height - buttonB!.height), '发送按钮与发送框不等高').toBeLessThan(2)
+
+    // 页面不出滚动条（票 sr-head-icons-checksum 的教训：图标悬浮气泡若用
+    // opacity/visibility 藏，隐藏的绝对定位盒子也参与可滚动溢出，把页面
+    // 撑出上下/左右滚动条）。外壳是 100vh 固定布局，文档不该可滚。
+    const overflow = await page.evaluate(() => ({
+      x: document.documentElement.scrollWidth - window.innerWidth,
+      y: document.documentElement.scrollHeight - window.innerHeight,
+    }))
+    expect(overflow.x, '横向溢出了').toBeLessThanOrEqual(0)
+    expect(overflow.y, '纵向溢出了').toBeLessThanOrEqual(0)
   })
 })
 
@@ -740,7 +790,7 @@ test.describe('字符集', () => {
 test.describe('发送区六项', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('发送区六项：ASCII/HEX（非法字符报错）、解析转义、文件数据源（未选拒绝提示）、自动回车、自动校验（累加和追加，自定义不追加）', async ({
+  test('发送区六项：ASCII/HEX（非法字符报错）、解析转义、文件数据源（未选拒绝提示）、自动回车、校验和（ADD8/XOR8 各追加一字节，None 不追加）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -791,8 +841,10 @@ test.describe('发送区六项', () => {
     await page.locator('.icon-send-newline').click()
     await expect(page.locator('.icon-send-newline')).toHaveAttribute('aria-pressed', 'false')
 
-    // 自动校验：累加和在尾部追加（41 42 → 41 42 83）；自定义不追加。校验是
-    // 卡头的紧凑下拉（选项表不变）。
+    // 自动校验（票 sr-head-icons-checksum：选项 None/ADD8/XOR8，wire 值
+    // off/sum8/xor 沿用）：ADD8 在尾部追加一个字节的 8 位累加和
+    // （41 42 → 41 42 83）、XOR8 追加一个字节的异或（41 42 → 41 42 03）、
+    // None 不追加。CRC16/自定义已从界面撤下。
     await page.locator('.rx-encoding').selectOption('hex')
     await page.locator('.opt-checksum').selectOption('sum8')
     await page.locator('.tx-encoding').selectOption('hex')
@@ -801,12 +853,16 @@ test.describe('发送区六项', () => {
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toContain('41 42 83')
-    await page.locator('.opt-checksum').selectOption('custom')
+    await page.locator('.opt-checksum').selectOption('xor')
+    await page.locator('.send-button').click()
+    await expect
+      .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
+      .toContain('41 42 03')
+    await page.locator('.opt-checksum').selectOption('off')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
       .toMatch(/41 42\n/)
-    await page.locator('.opt-checksum').selectOption('off')
     await page.locator('.rx-encoding').selectOption('ascii')
 
     // 文件数据源：图标点击开文件选择对话框（票 22 的流程），取消则不点亮、

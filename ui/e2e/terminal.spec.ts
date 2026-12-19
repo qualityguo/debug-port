@@ -138,12 +138,9 @@ test.describe('终端页：连接表单双模式', () => {
     expect(await password.getAttribute('type')).toBe('password')
   })
 
-  test('未连接显示空态提示', async ({ shell }) => {
+  test('空态提示已退役：未连接也不再有提示文字（2026-12-19 用户口径）', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    const empty = shell.page.locator('.terminal-empty')
-    await expect(empty).toBeVisible()
-    await expect(empty).toContainText('未连接')
-    await expect(empty).toContainText('串口 / SSH')
+    await expect(shell.page.locator('.terminal-empty')).toHaveCount(0)
   })
 })
 
@@ -371,7 +368,7 @@ test.describe('终端页：ANSI 仿真', () => {
     shell,
   }) => {
     await waitLive(shell)
-    // 数据一到，空态让位。
+    // 空态提示已退役（2026-12-19），任何时刻都不该有。
     await expect(shell.page.locator('.terminal-empty')).toHaveCount(0)
     await typeLine(shell, 'demo')
     await expect

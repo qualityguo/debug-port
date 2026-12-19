@@ -415,14 +415,15 @@ describe('数据日志卡头（票 config-popup/03：图标化 + 计数/清零�
     return html.slice(start, end)
   }
 
-  it('首帧：标题 → 编码下拉 → 字符集下拉 → 暂停/锁定/日志模式/⋯ 四枚图标齐全（整组靠右，首个吃剩余空间），图标默认不亮', () => {
+  it('首帧：标题 → 编码下拉 → 字符集下拉 → sr-head-icons 组（暂停/锁定/日志模式/⋯ 四枚，整组靠右），图标默认不亮', () => {
     const html = renderPage()
     const head = logHead(html)
     const marks = [
       '>数据日志<',
       'class="rx-encoding"',
       'class="rx-charset"',
-      'class="icon-btn push-right icon-paused"',
+      'class="sr-head-icons"',
+      'class="icon-btn icon-paused"',
       'class="icon-btn icon-locked"',
       'class="icon-btn icon-log-mode',
       'class="icon-btn icon-more"',
@@ -470,6 +471,27 @@ describe('数据日志卡头（票 config-popup/03：图标化 + 计数/清零�
     expect(html).not.toContain('class="sr-more-pop"')
   })
 
+  it('卡头图标 title 逐颗对表（票 sr-head-icons-checksum：悬浮即见功能说明，钉住防回退）——暂停图标按 2026-12-19 用户口径读「停止/开始接收显示」', () => {
+    const html = renderPage()
+    const titles: [string, string][] = [
+      // 数据日志卡头四枚（暂停图标的措辞是用户口径；真行为是显示与计数一起停，不是断流）。
+      ['icon-paused', 'title="停止/开始接收显示"'],
+      ['icon-locked', 'title="锁定"'],
+      ['icon-log-mode', 'title="日志模式"'],
+      ['icon-more', 'title="更多"'],
+      // 数据发送卡头四枚。
+      ['icon-send-escape', 'title="解析转义（发送前解析 \\n \\t \\x.. 转义）"'],
+      ['icon-send-newline', 'title="自动回车"'],
+      ['icon-send-file', 'title="文件数据源"'],
+      ['icon-autosend', 'title="定时发送"'],
+      // AI 意图行右端的保存图标。
+      ['term-download', 'title="保存收发数据"'],
+    ]
+    for (const [cls, title] of titles) {
+      expect(controlTag(html, cls), `${cls} 的悬浮提示`).toContain(title)
+    }
+  })
+
   it('计数与清零不在数据日志卡头（迁状态栏，归外壳）：日志卡头里不再有这组缝；数据发送卡头的条数计数也退役了（2026-12-19 用户口径），发送字节数只看状态栏', () => {
     const html = renderPage()
     const head = logHead(html)
@@ -506,7 +528,7 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     const receiveStart = html.indexOf('class="receive-area')
     const receiveEnd = html.indexOf('class="receive-text"', receiveStart)
     const head = html.slice(receiveStart, receiveEnd)
-    const marks = ['>数据日志<', 'class="rx-encoding"', 'class="rx-charset"', 'class="icon-btn push-right icon-paused"']
+    const marks = ['>数据日志<', 'class="rx-encoding"', 'class="rx-charset"', 'class="sr-head-icons"', 'class="icon-btn icon-paused"']
     let last = -1
     for (const mark of marks) {
       const at = head.indexOf(mark)
@@ -522,7 +544,7 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     expect(hasMillisecondText(html.replace(/title="[^"]*"/g, ''))).toBe(false)
   })
 
-  it('数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 图标组（转义→回车→校验→文件→闹钟）；条数计数退役（2026-12-19 用户口径，右簇只剩图标组+文件名小片）、发送按钮仍不在本行', () => {
+  it('数据发送顶行（票 config-popup/05 重排 + 票 sr-head-icons-checksum）：标题 → 编码 → 字符集 → 校验和 → 图标组（转义→回车→文件→闹钟）；条数计数退役（2026-12-19 用户口径，右簇只剩图标组+文件名小片）、发送按钮仍不在本行', () => {
     const html = renderPage()
     expect(html).not.toContain('class="opt-send-hex"')
     expect(html).not.toContain('class="opt-send-ascii"')
@@ -536,10 +558,11 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
       '>数据发送<',
       'class="tx-encoding"',
       'class="tx-charset"',
+      '>校验和',
+      'class="opt-checksum"',
       'class="send-head-icons"',
       'class="icon-send-escape"',
       'class="icon-send-newline"',
-      'class="opt-checksum"',
       'class="icon-send-file"',
       'class="icon-autosend"',
     ]
@@ -590,9 +613,10 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
 })
 
 // ---- 票 config-popup/05：数据发送卡头行图标化。转义/回车是常亮图标开关，
-//  自动校验是紧凑下拉（选项表不变），文件是图标 + 选中后的文件名小片
+//  文件是图标 + 选中后的文件名小片
 //  （「×」取消数据源），闹钟图标开「启用定时发送 + 周期」弹层（现有循环
-//  发送 + 周期的重新安家；条数计数退役，2026-12-19 用户口径）。交互
+//  发送 + 周期的重新安家；条数计数退役，2026-12-19 用户口径）；校验和搬
+//  左簇带文字标签、选项 None/ADD8/XOR8（票 sr-head-icons-checksum）。交互
 //  （点亮、弹层开收、定时真发、小片清除）归 e2e sr.spec，这里钉首帧形态。 ----
 describe('发送卡头图标（票 config-popup/05）', () => {
   /** 数据发送卡头行整段（卡头到发送框行之前）。 */
@@ -617,14 +641,22 @@ describe('发送卡头图标（票 config-popup/05）', () => {
     expect(controlTag(head, 'icon-autosend')).toMatch(/aria-expanded="false"/)
   })
 
-  it('自动校验是紧凑下拉：无文字标签、title 补语义，选项表不变（不校验/累加和/异或/CRC16/自定义）', () => {
+  it('校验和搬进左簇（票 sr-head-icons-checksum）：可见文本「校验和」（照编码/字符集式样）、无 title、选项表恰为 None/ADD8/XOR8（wire 值 off/sum8/xor 沿用，CRC16/自定义从界面撤下）', () => {
     const head = sendHead(renderPage())
-    // title 属性里的「自动校验」不算可见文本，故按文本节点起缘判。
-    expect(head).not.toContain('>自动校验')
+    // 可见文本在场（label 文本 + 空格 + 下拉，同编码/字符集式样）。
+    expect(head).toContain('>校验和')
+    // 不再带 title（文字已可见，与编码/字符集同口径）。
+    expect(controlTag(head, 'opt-checksum')).not.toMatch(/\stitle=/)
     const at = head.indexOf('class="opt-checksum"')
     const select = head.slice(head.lastIndexOf('<select', at), head.indexOf('</select>', at))
     const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((m) => m[1])
-    expect(options).toEqual(['不校验', '累加和', '异或', 'CRC16', '自定义'])
+    expect(options).toEqual(['None', 'ADD8', 'XOR8'])
+    // wire 值沿用：off/sum8/xor（旧存盘设置读回来不炸）。
+    const values = [...select.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1])
+    expect(values).toEqual(['off', 'sum8', 'xor'])
+    // 左簇位置：排在字符集之后、发送卡头右端图标组之前。
+    expect(at).toBeGreaterThan(head.indexOf('class="tx-charset"'))
+    expect(at).toBeLessThan(head.indexOf('class="send-head-icons"'))
   })
 
   it('定时发送弹层常驻 DOM、默认收起（hidden）：启用定时发送开关 + 周期框（ms 后缀）在场，沿用 opt-autosend/opt-autosend-interval 缝', () => {

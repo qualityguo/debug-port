@@ -176,9 +176,25 @@ export interface SendBoxEcho {
  * 分隔条（票 23）的最小高度：接收区（设置行加文本域）与发送区各自至少留这么多
  * 像素，再怎么拖也不挤没。数值对着样式里两块的最小内容高度（App.css），放宽了
  * 一点当余量。
+ *
+ * 发送侧的 170（2026-12-19 从 150 抬起）对齐 SEND_CARD_MIN_PX：这 170 是从
+ * 页根高度里扣的，页脚按钮（~24px）、AI 意图行（~29px）、分隔条（4px）、卡间
+ * 缝（~12px）都要从中过一道（现夹回归实测 150 时发送卡只到手 ~82px），要保
+ * 证发送卡到手 ≥ 100（SEND_CARD_MIN_PX），页级就得 100 + ~69 ≈ 170。
+ * 两数同升同降——logic.test 钉死了这对值。
  */
 export const SPLITTER_MIN_RECV_PX = 140
-export const SPLITTER_MIN_SEND_PX = 120
+export const SPLITTER_MIN_SEND_PX = 170
+
+/**
+ * 发送卡自身的最小高（2026-12-19 用户口径「数据发送栏设最小高度」）：装下
+ * 卡头（35px + 下距 2px）+ 一道缝（8px）+ 发送框一整行可见（20.5px 行高 +
+ * 16px 内衬 + 2px 描边）+ 卡底衬垫（10px）≈ 96，取整 100 留一点呼吸感。
+ * 消费点两处同源：页面给发送卡的内联 minHeight（分隔条有记忆时，内联会盖
+ * CSS 类）与 App.css `.send-area` 的 min-height（无记忆路径 + 极端小窗兜底）。
+ * themeCss.test 钉住 CSS 侧的 100px。
+ */
+export const SEND_CARD_MIN_PX = 100
 
 /**
  * 拖动落定：拖出来的接收区高度夹在 [接收区最小, 容器高 - 发送区最小] 里，
