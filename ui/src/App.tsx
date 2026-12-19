@@ -826,7 +826,7 @@ export default function App() {
             <p className="problem">{problem}</p>
           ) : (
             <p className="problem">
-              没有页面。点标签栏的加号新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
+              没有页面。点页签栏的加号新建一个，或启动 debug-port 时用 --ssh / --serial 开一个。
             </p>
           )
         ) : (

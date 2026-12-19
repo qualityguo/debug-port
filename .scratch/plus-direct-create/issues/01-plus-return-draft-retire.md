@@ -21,3 +21,4 @@ Spec: `.scratch/plus-direct-create/spec.md`（背景、翻转缘由、用户故�
 
 - 翻转 panel-create-draft/01「点选不再直接冒页签」的裁定，缘由与决定见本 feature spec 的 Problem Statement；`panel-create-draft/spec.md` Comments 的对向记录已随本 feature 立项补上。
 - **关票 + 合并落点（2026-12-19，协调者）**：merge commit `1e7248d`（integration 分支 `plus-direct-create`，`--no-ff` 并入 `plus-direct-create-ticket-01` tip `76fa0cc`，无冲突）；实现 tip `76fa0cc`。合并后体检：tsc -b 干净、vitest 35 文件 316 例全绿（playwright 沿票分支 117 passed）。偏离四条与人工观察项见上一条实现记录，照单全收。
+- **补正实现记录（2026-12-19，评审修复，双轴 finding 4）**：上一条里「外点收层选择器 `.config-panel`→`.tab-menu`（页签栏豁免照旧）」的「照旧」说法不成立，更正——旧版（`cc614cc~1`，`ui/src/App.tsx:236-241`）点外收菜单的豁免只有入口与菜单本体（`closest('.tab-add')` / `closest('.tab-menu')` 之外即收：**点页签即收菜单**）；新版把豁免扩到整条页签栏（弹层内与页签栏上的按下都不算外点），是承「⋯」弹层先例（弹层开着切页签不必反复开关）的实质偏离，不是移植照旧。行为保持不改：菜单开着切页签不收，`config-popup.spec` 的「菜单开着切页签：菜单不关」场景反向钉住此行为。此偏离随本条留档，**待维护者追认**。

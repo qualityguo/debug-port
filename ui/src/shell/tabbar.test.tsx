@@ -1,11 +1,16 @@
-// 页签栏的渲染（票 panel-create-draft/02；plus-direct-create/01 右端入口改回
-// 「+」种类菜单）：页签栏 = 页签 + 右端「+」。每个页签「[状态点] [标题] [⋯] [×]」
-// ——状态点三态、「⋯」的 aria-expanded、「+」菜单的两项标记是票面点名要 vitest
-// 钉的几样。环境是 node，renderToString 只看首帧；开关、键盘（Esc/方向键）、
-// 拖动、落点这些交互归 e2e（config-popup.spec / tab-shell.spec）。
+// @vitest-environment jsdom
+// 页签栏的渲染与「+」菜单键盘（票 panel-create-draft/02；plus-direct-create/01
+// 右端入口改回「+」种类菜单）：页签栏 = 页签 + 右端「+」。每个页签
+// 「[状态点] [标题] [⋯] [×]」——状态点三态、「⋯」的 aria-expanded、「+」菜单
+// 的两项标记是票面点名要 vitest 钉的几样。渲染件走 renderToString 只看首帧；
+// 菜单的键盘语义（Esc 收起、方向键两项间移动）与点选带种类的建页回调，评审
+// 修复自 e2e 收窄回单测（此前 onAddPage 传 noop，接线无处断言；jsdom 的焦点
+// 与 KeyboardEvent 够用，照 usePageShell.test 的环境先例）——拖动、落点仍归
+// e2e（config-popup.spec / tab-shell.spec）。
+import { fireEvent, render } from '@testing-library/react'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { PageInfo } from '../generated/PageInfo'
 import { Tabbar } from './tabbar'
 
@@ -80,6 +85,31 @@ const tabs = (html: string): string[] => {
 }
 
 type TabbarProps = Parameters<typeof Tabbar>[0]
+
+/** jsdom 挂载（菜单键盘/点选用）：菜单开着、单页签，回调替身经 overrides 进。 */
+function renderMenu(overrides: Partial<TabbarProps> = {}) {
+  return render(
+    createElement(Tabbar, {
+      pages: [page({ key: 1, title: '收发' })],
+      currentKey: 1,
+      connOpenKey: null,
+      menuOpen: true,
+      dragKey: null,
+      dropKey: null,
+      onSelect: noop,
+      onMove: noop,
+      onToggleConn: noop,
+      onToggleMenu: noop,
+      onAddPage: noop,
+      onClose: noop,
+      onDragStart: noop,
+      onDragEnter: noop,
+      onDragEnd: noop,
+      onDrop: noop,
+      ...overrides,
+    }),
+  )
+}
 
 describe('页签栏：页签 + 右端「+」（票 panel-create-draft/02、plus-direct-create/01）', () => {
   it('页签行是一组 role=tablist，页签在里面按清单次序；右端一枚「+」（默认收起，悬停提示/可及名照旧版「新建页面」）', () => {
@@ -163,5 +193,46 @@ describe('页签栏：页签 + 右端「+」（票 panel-create-draft/02、plus-
     const [current] = tabs(html)
     expect(current!.startsWith('<div class="tab tab-current"')).toBe(true)
     expect(html).toContain('aria-label="关闭 终端 2"')
+  })
+})
+
+describe('「+」菜单的键盘与点选（评审修复收窄：键盘此前只归 e2e，单测的 onAddPage 传 noop）', () => {
+  it('菜单开着按 Esc：onToggleMenu 收菜单（menu 角色的键盘行为，照旧版移植）', () => {
+    const onToggleMenu = vi.fn()
+    const views = renderMenu({ onToggleMenu })
+    fireEvent.keyDown(views.container.querySelector('.tab-menu')!, { key: 'Escape' })
+    expect(onToggleMenu).toHaveBeenCalledTimes(1)
+    views.unmount()
+  })
+
+  it('菜单里方向键两项间移动（Down 下移、Up 上移、末项再 Down 绕回首项），stopPropagation 不串页签栏的换页', () => {
+    const onMove = vi.fn()
+    const views = renderMenu({ onMove })
+    const items = views.container.querySelectorAll<HTMLElement>('.tab-menu button')
+    expect(items).toHaveLength(2)
+    items[0]!.focus()
+    expect(document.activeElement).toBe(items[0])
+    fireEvent.keyDown(items[0]!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[1])
+    fireEvent.keyDown(items[1]!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[0])
+    fireEvent.keyDown(items[0]!, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[1])
+    // 冒泡到页签栏本该触发 onMove(±1)：菜单里消化干净，一次都不许串。
+    expect(onMove).not.toHaveBeenCalled()
+    views.unmount()
+  })
+
+  it('点选菜单项触发带种类的建页回调：「收发页」→ send_receive、「终端页」→ terminal', () => {
+    const onAddPage = vi.fn()
+    const views = renderMenu({ onAddPage })
+    const [sendReceive, terminal] = views.container.querySelectorAll('.tab-menu button')
+    fireEvent.click(sendReceive!)
+    expect(onAddPage).toHaveBeenCalledTimes(1)
+    expect(onAddPage).toHaveBeenCalledWith('send_receive')
+    fireEvent.click(terminal!)
+    expect(onAddPage).toHaveBeenCalledTimes(2)
+    expect(onAddPage).toHaveBeenNthCalledWith(2, 'terminal')
+    views.unmount()
   })
 })

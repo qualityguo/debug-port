@@ -17,11 +17,6 @@
 // 「⋯」的弹层本体不在这棵 React 树里（弹层里的按键不得切页签、选页签，
 // draggable 页签会抢输入框选字），是外壳里本组件的兄弟节点；「+」的种类菜单
 // 没有输入件、只有两项按钮，照旧版留在加号壳里（CSS 锚在加号正下方）。
-//
-// 纯展示组件：不碰窗口、不建效果，开关/拖动/落点都由外壳经回调决定（外壳
-// 在 node 环境渲染不了——readToken 读 window——页签的渲染断言落在这里）。
-// 弹层本体不在这棵 React 树里（弹层里的按键不得切页签、选页签，draggable
-// 页签会抢输入框选字），是外壳里本组件的兄弟节点。
 import type { DragEvent, KeyboardEvent, MouseEvent, Ref } from 'react'
 import type { PageInfo } from '../generated/PageInfo'
 import { tabSummaryText } from './tabSummary'
