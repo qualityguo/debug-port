@@ -644,7 +644,7 @@ export function SendReceivePage({
     return () => {
       alive = false
     }
-  }, [call, settings])
+  }, [applyRecvHeight, call, settings])
 
   const saveSettings = useCallback(
     (mutate: (value: SettingsShape) => void) =>
@@ -736,7 +736,7 @@ export function SendReceivePage({
       }
     }
     void load()
-  }, [active, call, settings])
+  }, [active, applyRecvHeight, call, settings])
 
   // ---- 串口扫描（票 sr-side-groups/02 起喂原生下拉）：进串口模式先扫一遍、
   //  之后定时轮询（SERIAL_SCAN_MS）；数量变化送状态栏。终端页的「聚焦才扫」

@@ -936,6 +936,12 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 
     await openConnPop(page, '收发 1')
     const pop = page.locator('.conn-pop')
+    // connectSerial 走本地接口直连，外壳对「已打开」的认知要等自己的事件/轮
+    // 询到位——本地快总是先到，CI 的 runner 慢半拍：按钮还显「连接」时点击
+    // 落下去走的是连接（表单是空的，连接原样保持），状态停在 open 等到超时
+    // （2026-12-19 CI 三连挂的根因）。药丸与脚部按钮同一状态源，先等药丸
+    // 如实再点，点的必然是「断开连接」。
+    await expect(pop.locator('.conn-state')).toHaveText(/已打开/, { timeout: 15_000 })
     await pop.locator('.conn-toggle').click()
     // 断开偶尔慢过 expect.poll 的默认 5 秒（机器忙时 PTY 拆链要排队），放宽到 15 秒。
     await waitPageState(page, 'gui:0', 'closed', 15_000)
