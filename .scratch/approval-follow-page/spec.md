@@ -1,6 +1,6 @@
 # Spec: 批准 AI 写入后自动切到目标页面
 
-Status: ready-for-agent
+Status: resolved（票 01 2026-12-19 关票，commit 591634f + 28a0c7a 评审收口；spec 状态行漏翻，补记）
 日期：2026-12-13。来源：维护者实测反馈——人在收发页看日志，AI 经 MCP 发命令到终端页，批准后写落在人没看过的页面上。纯外壳（界面）改动，**核心零改动**。
 
 ## Problem Statement
