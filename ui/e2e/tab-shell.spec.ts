@@ -22,7 +22,7 @@ test.describe('「+」建页：点选直建，建页与连接分离（plus-direc
     const { page, ssh } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // ssh 启动页只有「终端」一条；「+」在页签栏右端。菜单两项：收发页、
+    // ssh 启动页只有「终端 1」一条；「+」跟在这条页签后面。菜单两项：收发页、
     // 终端页；指令页不出现在菜单（迁移范围不含指令页）。
     await openPlusMenu(page)
     const menu = page.locator('.tab-menu')
@@ -360,6 +360,13 @@ test.describe('把标签全部关掉，空壳不被拦', () => {
 
     // 空壳态：页面区说怎么开始。
     await expect(page.locator('.page-area')).toContainText('没有页面')
+
+    // 加号跟页签走：页签关光了就退到最左（贴页签栏左内衬 8px）。
+    const bar = await page.locator('.tabbar').boundingBox()
+    const add = await page.locator('.tab-add').boundingBox()
+    expect(bar).not.toBeNull()
+    expect(add).not.toBeNull()
+    expect(add!.x - bar!.x).toBeLessThanOrEqual(12)
   })
 })
 

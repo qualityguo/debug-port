@@ -56,8 +56,8 @@ async function addTerminalTab(page: Page) {
 const termRows = async (page: Page): Promise<string> =>
   (await page.locator('.xterm-rows').textContent()) ?? ''
 
-test.describe('入口在页签栏右端：「+」钉在页签栏行内（plus-direct-create/01）', () => {
-  test('「+」钉页签栏右端；页签栏之下就是页面区（菜单栏那一行还给了内容）', async ({ shell }) => {
+test.describe('「+」跟在页签后面走：「+」不再钉页签栏右端（2026-12-19 用户口径）', () => {
+  test('「+」紧贴最后一条页签的右缘；页签栏之下就是页面区（菜单栏那一行还给了内容）', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -66,16 +66,17 @@ test.describe('入口在页签栏右端：「+」钉在页签栏行内（plus-di
     const tabbar = await page.locator('.tabbar').boundingBox()
     const entry = await page.locator('.tab-add').boundingBox()
     const area = await page.locator('.page-area').boundingBox()
+    const lastTab = await page.locator('.tabbar .tab').last().boundingBox()
     expect(tabbar).not.toBeNull()
     expect(entry).not.toBeNull()
     expect(area).not.toBeNull()
-    // 入口在页签栏里：按钮顶贴着页签栏的顶（同一行），右缘距视口右缘只剩
-    // 页签栏的水平内衬（8px）加按钮自己的内衬（0.6rem ≈ 9.6px）。
+    expect(lastTab).not.toBeNull()
+    // 入口在页签栏里：按钮顶贴着页签栏的顶（同一行）。
     expect(entry!.y).toBeGreaterThanOrEqual(tabbar!.y - 1)
     expect(entry!.y).toBeLessThan(tabbar!.y + tabbar!.height)
-    const viewport = page.viewportSize()
-    expect(viewport).not.toBeNull()
-    expect(viewport!.width - (entry!.x + entry!.width)).toBeLessThanOrEqual(20)
+    // 加号跟着页签走：左缘紧贴最后一条页签的右缘（±1px，页签组与加号壳
+    // 之间不留缝），不钉视口右端。
+    expect(Math.abs(entry!.x - (lastTab!.x + lastTab!.width))).toBeLessThanOrEqual(1)
     // 页面区多出菜单栏那一行：页签栏的底（34px + 1px 描边）就是页面区的顶。
     expect(area!.y).toBeGreaterThanOrEqual(tabbar!.y + tabbar!.height - 1)
     expect(area!.y).toBeLessThan(tabbar!.y + tabbar!.height + 3)
@@ -105,10 +106,10 @@ test.describe('「+」开种类菜单，Esc/点外收起，菜单里点击不误
     expect(box).not.toBeNull()
     const viewport = page.viewportSize()
     expect(viewport).not.toBeNull()
-    // 锚在加号正下方：菜单顶不低于页签栏底、右缘与加号右缘对齐（±2px，
-    // 加号钉右端，菜单往左展开不出窗）。
+    // 锚在加号正下方：菜单顶不低于页签栏底、左缘与加号左缘对齐（±2px，
+    // 加号跟在页签后面，默认往右展开不出窗）。
     expect(box!.y).toBeGreaterThanOrEqual(tabbar!.y + tabbar!.height - 1)
-    expect(Math.abs(box!.x + box!.width - (add!.x + add!.width))).toBeLessThanOrEqual(2)
+    expect(Math.abs(box!.x - add!.x)).toBeLessThanOrEqual(2)
     // 整块落在视口内（两项的小菜单也兜底验一下）。
     expect(box!.y).toBeGreaterThanOrEqual(0)
     expect(box!.x).toBeGreaterThanOrEqual(0)
@@ -129,6 +130,33 @@ test.describe('「+」开种类菜单，Esc/点外收起，菜单里点击不误
     await expect(menu).toBeVisible()
     await page.locator('.statusbar').click()
     await expect(menu).toHaveCount(0)
+  })
+
+  test('页签把「+」推到视口右缘：菜单翻成往左展开，仍不出窗', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 一摞页签把加号顶到右缘（页签组挤满后各自收缩，加号贴着视口右内衬）。
+    for (let i = 0; i < 20; i++) {
+      await callMethod(page, 'new_page', { plugin: 'send_receive' })
+    }
+    const add = await page.locator('.tab-add').boundingBox()
+    const viewport = page.viewportSize()
+    expect(add).not.toBeNull()
+    expect(viewport).not.toBeNull()
+    // 加号确实到了右缘：右缘外的空隙放不下一条菜单（翻转阈值的场景成立）。
+    expect(viewport!.width - (add!.x + add!.width)).toBeLessThanOrEqual(112)
+
+    await openPlusMenu(page)
+    const menu = page.locator('.tab-menu')
+    await expect(menu).toBeVisible()
+    await settleAnimations(page)
+    const box = await menu.boundingBox()
+    expect(box).not.toBeNull()
+    // 翻成往左展开：右缘与加号右缘对齐（±2px），整块仍在视口内。
+    expect(Math.abs(box!.x + box!.width - (add!.x + add!.width))).toBeLessThanOrEqual(2)
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
   })
 
   test('菜单默认关、刷新后也默认关：开关不持久化（story 15），刷新后「+」照常能开', async ({ shell }) => {

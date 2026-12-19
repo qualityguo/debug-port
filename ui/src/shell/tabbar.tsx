@@ -1,5 +1,7 @@
-// 页签栏（票 panel-create-draft/02；plus-direct-create/01 右端入口改回「+」）：
-// 页签栏 = 页签 + 右端「+」。
+// 页签栏（票 panel-create-draft/02；plus-direct-create/01 右端入口改回「+」；
+// 2026-12-19 用户口径：「+」不再钉页签栏右端，跟在最后一条页签后面走，
+// 没有页签就落在最左）：
+// 页签栏 = 页签 + 跟在页签后的「+」。
 // 每个页签「[状态点] [标题] [⋯] [×]」：
 // - 状态点是这页自己的连接三态（绿=已连接、黄=连接中、灰=未连接），与状态
 //   药丸同源同义；
@@ -7,7 +9,7 @@
 //   参数表单 + 脚部按钮），非当前页也能开、能操作，不切页——所以它的点击与
 //   键盘事件都止于自己（页签的点击是选页、Enter/Space 也是选页）；
 // - × 留在页签上管关页。
-// 右端「+」= 新建（plus-direct-create/01，旧 tab-add 回归）：点开两项种类菜单
+// 「+」= 新建（plus-direct-create/01，旧 tab-add 回归）：点开两项种类菜单
 // （收发页/终端页，旧 tab-menu），点选即 new_page、菜单收起——建页与连接分离，
 // 首连走该页页签的「⋯」。菜单标记与键盘行为（Esc/方向键/role=menu）照旧版
 // （cc614cc~1 移植）：挂了 menu 角色就要给键盘行为。
@@ -18,6 +20,7 @@
 // draggable 页签会抢输入框选字），是外壳里本组件的兄弟节点；「+」的种类菜单
 // 没有输入件、只有两项按钮，照旧版留在加号壳里（CSS 锚在加号正下方）。
 import type { DragEvent, KeyboardEvent, MouseEvent, Ref } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PageInfo } from '../generated/PageInfo'
 import { tabSummaryText } from './tabSummary'
 
@@ -75,6 +78,23 @@ export function Tabbar({
   onDrop,
   barRef,
 }: TabbarProps) {
+  // 菜单往哪边展开：「+」跟在页签后面，可能被页签推到视口右缘——右缘外的
+  // 空隙放不下一条菜单（最窄 96px 加点余量）时翻成往左展开，不出窗。
+  // 「+」在最左（没有页签）或页签不多时，默认往右展开。纯视图态：菜单一收
+  // 就回到默认方向，下次开时重量。
+  const [menuFlip, setMenuFlip] = useState(false)
+  const addWrapRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menuOpen) {
+      return
+    }
+    const wrap = addWrapRef.current
+    if (wrap === null) {
+      return
+    }
+    const room = window.innerWidth - wrap.getBoundingClientRect().right
+    setMenuFlip(room < 110)
+  }, [menuOpen])
   const onBarKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     // 方向键换页签（ui-polish2/04）：双手不离键盘能换页。弹层不在本树里，
     // 弹层里的方向键到不了这里。
@@ -119,7 +139,7 @@ export function Tabbar({
   }
   return (
     <header className="tabbar" ref={barRef} onKeyDown={onBarKeyDown}>
-      {/* 页签一组：页签多时各自收缩（标题省略号），右端的「＋」不被挤走；
+      {/* 页签一组：页签多时各自收缩（标题省略号），「＋」跟在组后不被挤走；
           页签栏不滚动。 */}
       <div className="tab-tabs" role="tablist">
         {pages.map((page, index) => {
@@ -223,10 +243,11 @@ export function Tabbar({
           )
         })}
       </div>
-      {/* 右端：「+」= 新建（plus-direct-create/01，旧 tab-add 回归）。种类菜单
-          照旧版留在加号壳里（.tab-add-wrap 相对定位，菜单 CSS 锚在正下方）——
-          开合状态归外壳（openPop 的互斥位），这里只画与转发。 */}
-      <div className="tab-add-wrap">
+      {/* 「+」= 新建（plus-direct-create/01，旧 tab-add 回归）：跟在页签后面
+          走，没有页签就落在最左。种类菜单照旧版留在加号壳里（.tab-add-wrap
+          相对定位，菜单 CSS 锚在正下方）——开合状态归外壳（openPop 的互斥
+          位），这里只画与转发；往哪边展开由 menuFlip 量出来。 */}
+      <div className="tab-add-wrap" ref={addWrapRef} data-menu-flip={menuFlip || undefined}>
         <button
           type="button"
           className="tab-add"

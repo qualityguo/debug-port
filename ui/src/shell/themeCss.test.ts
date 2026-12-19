@@ -225,13 +225,13 @@ describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役
     )
   })
 
-  it('页签多时各自收缩、「+」不被挤走、页签栏不滚动（.tab-tabs 吃余宽，页签与标题都能缩）', () => {
+  it('「+」跟在页签后面走（2026-12-19 用户口径）：页签组按内容走、挤了各自收缩，加号不被挤走、页签栏不滚动', () => {
     expect(ruleBody('App.css', '.tab-tabs')).toMatch(/min-width\s*:\s*0/)
-    expect(ruleBody('App.css', '.tab-tabs')).toMatch(/flex\s*:\s*1 1 auto/)
+    expect(ruleBody('App.css', '.tab-tabs')).toMatch(/flex\s*:\s*0 1 auto/)
     expect(ruleBody('App.css', '.tab')).toMatch(/min-width\s*:\s*0/)
     expect(ruleBody('App.css', '.tab-title')).toMatch(/min-width\s*:\s*0/)
-    // 「+」钉右端不被页签挤走；壳相对定位——种类菜单的 CSS 锚（菜单在壳里，
-    // 锚在加号正下方，plus-direct-create/01 移植旧版）。
+    // 加号壳 flex:none——跟在页签组后不被挤走；相对定位——种类菜单的 CSS 锚
+    // （菜单在壳里，锚在加号正下方，plus-direct-create/01 移植旧版）。
     expect(ruleBody('App.css', '.tab-add-wrap')).toMatch(/flex\s*:\s*none/)
     expect(ruleBody('App.css', '.tab-add-wrap')).toMatch(/position\s*:\s*relative/)
   })
@@ -245,15 +245,19 @@ describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役
     expect(wrap).toMatch(/margin-bottom\s*:\s*-2px/)
     expect(wrap).toMatch(/border-bottom\s*:\s*2px solid transparent/)
     const menu = ruleBody('App.css', '.tab-menu')
-    // 锚在加号正下方（top:100%）；右缘对齐加号（right:0——加号钉右端，往左
-    // 展开不探出视口）；宽度照内容走（壳只有加号那么宽，绝对定位会被收缩到
-    // 把菜单项的文字竖排）；视口钳制竖向兜底。
+    // 锚在加号正下方（top:100%）；左缘对齐加号（left:0——加号跟在页签后面，
+    // 大多在视口左半边，往右展开不出窗）；宽度照内容走（壳只有加号那么宽，
+    // 绝对定位会被收缩到把菜单项的文字竖排）；视口钳制竖向兜底。
     expect(menu).toMatch(/position\s*:\s*absolute/)
     expect(menu).toMatch(/top\s*:\s*100%/)
-    expect(menu).toMatch(/right\s*:\s*0/)
+    expect(menu).toMatch(/left\s*:\s*0/)
     expect(menu).toMatch(/max-height\s*:\s*calc\(100vh - 100% - 0\.5rem\)/)
     expect(menu).toMatch(/width\s*:\s*max-content/)
     expect(menu).toMatch(/min-width\s*:\s*96px/)
+    // 加号被推到视口右缘时翻成往左展开（右缘对齐加号），不出窗。
+    const flip = ruleBody('App.css', '.tab-add-wrap[data-menu-flip] .tab-menu')
+    expect(flip).toMatch(/left\s*:\s*auto/)
+    expect(flip).toMatch(/right\s*:\s*0/)
     // 浮层表面与弹出微过渡照旧版（菜单底、描边、投影、menu-in）。
     expect(menu).toContain('var(--bg-menu)')
     expect(menu).toContain('1px solid var(--border)')
