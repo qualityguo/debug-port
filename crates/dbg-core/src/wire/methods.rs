@@ -697,6 +697,52 @@ pub struct RecordParams {
     /// 记录类型，默认日志文件。终端页的记录总是洗掉控制序列的可读文本。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<RecordKind>,
+    /// 按大小拆分（2026-12-19 用户口径：终端页实时保存的「按大小拆分」档），
+    /// 缺省不拆分。写满限额就换下一个文件：在扩展名前插 `-001` 起的编号，
+    /// 编号取不存在的最小那个。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<RecordSplit>,
+}
+
+/// `record` 的拆分档（终端页实时保存的下拉选项，2026-12-19 用户口径）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum RecordSplit {
+    /// 写满 10 MiB 换下一个文件。
+    Mb10,
+    /// 写满 50 MiB 换下一个文件。
+    Mb50,
+}
+
+impl RecordSplit {
+    /// 这一档的单文件限额（字节）。
+    pub fn limit(self) -> u64 {
+        const MIB: u64 = 1024 * 1024;
+        match self {
+            RecordSplit::Mb10 => 10 * MIB,
+            RecordSplit::Mb50 => 50 * MIB,
+        }
+    }
+}
+
+/// `save_snapshot` 的参数（2026-12-19 用户口径「保存当前数据」）：把界面送来的
+/// 现有内容一次性写到文件——文件名界面生成（终端日志_年月日_时分秒.txt），
+/// 位置经文件对话框挑，内容是界面上已有的那份（新建或覆盖，不追加）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SaveSnapshotParams {
+    pub page: PageRef,
+    pub path: String,
+    /// 要落盘的全文（界面终端缓冲的并排文本）。
+    pub text: String,
+}
+
+/// `save_snapshot` 的回答：写的是哪个文件、落了多少字节。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SaveSnapshotResult {
+    pub path: String,
+    pub bytes: u64,
 }
 
 /// `record` 的回答：记录开没开、写的是哪个文件、哪种类型。

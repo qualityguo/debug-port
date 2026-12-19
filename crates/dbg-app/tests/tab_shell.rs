@@ -743,7 +743,7 @@ async fn page_list_changes_reach_the_shells_as_events() {
     match next_event(&watcher).await {
         CoreEvent::PagesChanged { pages } => {
             assert_eq!(pages.len(), 3, "新建之后整表三张：{pages:?}");
-            assert_eq!(pages[2].title, "收发");
+            assert_eq!(pages[2].title, "收发 1");
         }
         other => panic!("等的是 pages_changed，来的是 {other:?}"),
     }
@@ -757,7 +757,7 @@ async fn page_list_changes_reach_the_shells_as_events() {
     .await;
     match next_event(&watcher).await {
         CoreEvent::PagesChanged { pages } => {
-            assert_eq!(pages[0].title, "收发", "挪到最前的事件清单：{pages:?}");
+            assert_eq!(pages[0].title, "收发 1", "挪到最前的事件清单：{pages:?}");
             assert_eq!(pages[0].id, "gui:0", "引用按新位置重算");
         }
         other => panic!("等的是 pages_changed，来的是 {other:?}"),
@@ -850,9 +850,9 @@ async fn a_restart_rebuilds_the_pages_from_settings_tabs() {
         "恢复出来的页面不该自己连"
     );
 
-    // 命名计数接着存下的标题走：再开一条终端页叫终端 2，不是终端。
+    // 恢复的「终端」占着 1 号：再开一条终端页叫终端 2，不是终端。
     let created = call(&client, "new_page", json!({ "plugin": "terminal" })).await;
-    assert_eq!(created["title"], "终端 2", "命名接着恢复的页面往下数");
+    assert_eq!(created["title"], "终端 2", "占着的编号不重发，空位才补");
 
     instance.shutdown().await;
 }
@@ -919,8 +919,8 @@ async fn the_first_run_defaults_to_a_send_receive_and_a_terminal_page() {
     let listed = pages(&client).await;
     assert_eq!(
         sketch(&listed),
-        ["收发(send_receive@closed)", "终端(terminal@closed)"],
-        "user story 10：装好就能用，默认两页"
+        ["收发 1(send_receive@closed)", "终端 1(terminal@closed)"],
+        "user story 10：装好就能用，默认两页（首签也带序号）"
     );
 
     instance.shutdown().await;
@@ -956,7 +956,7 @@ async fn cli_startup_pages_beat_the_saved_tabs() {
     let listed = pages(&client).await;
     assert_eq!(
         sketch(&listed),
-        ["终端(terminal@open)"],
+        ["终端 1(terminal@open)"],
         "CLI 启动页优先：一条串口页（种类按连接的样子定），存下的两条不出现"
     );
 

@@ -12,8 +12,8 @@ use dbg_core::scrub::{LogScrubber, Scrubber};
 use dbg_core::tap::StreamLog;
 use dbg_core::wire::{
     ClearScreenParams, ClearScreenResult, ConnectParams, LogResult, PageInfo, PageState,
-    RecordKind, RecordParams, RecordResult, ScreenResult, SendParams, SendResult,
-    SetTermSizeParams, SetTermSizeResult,
+    RecordKind, RecordParams, RecordResult, SaveSnapshotParams, SaveSnapshotResult, ScreenResult,
+    SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
 };
 
 use crate::record::RecordFile;
@@ -526,14 +526,6 @@ impl PageKind {
         }
     }
 
-    /// 种类的 key，`plugin` 字段和命名计数都用它（旧版 plugin_key）。
-    pub fn key(&self) -> &'static str {
-        match self {
-            PageKind::SendReceive { .. } => "send_receive",
-            PageKind::Terminal { .. } => "terminal",
-        }
-    }
-
     /// 默认标题的词根（旧版页面种类的 title）。
     pub fn title_root(&self) -> &'static str {
         match self {
@@ -767,8 +759,11 @@ impl PageSession {
             .clone()
             .ok_or_else(|| "请先选择记录文件".to_owned())?;
         let kind = params.kind.unwrap_or(RecordKind::Log);
+        // 拆分档（2026-12-19 用户口径）：换文件的机制在 RecordFile 里，两页
+        // 共用；收发页的界面暂不提供这一档（保留现状），通路照通。
+        let limit = params.split.map(|split| split.limit());
         match &mut self.kind {
-            PageKind::SendReceive { sr, .. } => sr.start_record(&path, kind)?,
+            PageKind::SendReceive { sr, .. } => sr.start_record(&path, kind, limit)?,
             PageKind::Terminal { .. } => {
                 if kind == RecordKind::Data {
                     return Err("终端页记录只能存洗掉控制序列的可读文本".to_owned());
@@ -777,7 +772,7 @@ impl PageSession {
                     return Err("已在记录中，先停止记录".to_owned());
                 }
                 self.terminal_record = Some(TerminalRecord {
-                    file: RecordFile::open(&path)?,
+                    file: RecordFile::open_split(&path, limit)?,
                     // 终端页字符集固定 UTF-8（旧版 `_LogScrubber()` 的默认值）。
                     scrubber: LogScrubber::new("utf-8").expect("终端页字符集固定 UTF-8"),
                 });
@@ -801,6 +796,25 @@ impl PageSession {
         if let PageKind::SendReceive { sr, .. } = &mut self.kind {
             sr.stop_record();
         }
+    }
+
+    /// `save_snapshot`（2026-12-19 用户口径「保存当前数据」）：把界面送来的
+    /// 现有内容一次性写到文件。文件名与位置界面定（终端日志_年月日_时分秒.txt
+    /// 经文件对话框挑），这里只管落盘——新建或覆盖，不追加；空路径报错带原因。
+    pub fn save_snapshot(
+        &mut self,
+        params: &SaveSnapshotParams,
+    ) -> Result<SaveSnapshotResult, String> {
+        if params.path.is_empty() {
+            return Err("请先选择保存位置".to_owned());
+        }
+        let bytes = params.text.len() as u64;
+        std::fs::write(&params.path, params.text.as_bytes())
+            .map_err(|error| format!("保存当前数据失败:{error}"))?;
+        Ok(SaveSnapshotResult {
+            path: params.path.clone(),
+            bytes,
+        })
     }
 
     /// `log`：收发页是完整显示日志（含 TX 行）；终端页是当前屏幕加旧版 note 原话。

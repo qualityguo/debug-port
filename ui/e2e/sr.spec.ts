@@ -14,15 +14,16 @@
 // 字节照常写到调试机，停的是本地回显、计数与记录。
 // 票 25 落地后，收发页的 connect 换型/串口全参数/网络目标都是接口语义了，
 // 表单驱动 connect 的端到端用本机回环的真服务钉（node:net 充当对面）。票
-// panel-create-draft/01 职责分离后面板只管新建：四类型的表单场景改走面板的
-// 新建草稿（与页面连接段同一份皮与 connect 载荷），已存在页面的断开/改配置
-// 归连接管理入口（票 02），场景里要动已有页面连接的走本地接口。
+// panel-create-draft/02 起「＋ 新建连接」面板只管新建；plus-direct-create/01
+// 面板随草稿退役、建页回归「+」直建——四类型的表单场景改走页签「⋯」弹层的
+// 连接表单（与页面连接段同一份皮与 connect 载荷），建页走「+」菜单/接口夹具，
+// 场景里要动已有页面连接的走本地接口。
 
 import dgram from 'node:dgram'
 import net from 'node:net'
 import { join } from 'node:path'
 import { expect, type ElementHandle, type Page } from '@playwright/test'
-import { callMethod, connectSerial, openPanel, test, waitPageState } from './harness'
+import { callMethod, connectSerial, openConnPop, openPlusMenu, test, waitPageState } from './harness'
 
 /** 标题恰好是这几个字的标签（tab-shell 同款）：只对未连接的页成立——连接后
  *  的页签是「类型 · 目标」摘要。 */
@@ -84,20 +85,14 @@ function vis(page: Page, selector: string) {
   return page.locator(`.page-slot:not([hidden]) ${selector}`)
 }
 
-/** 面板里的控件：面板只管新建（panel-create-draft/01 职责分离）——这里摸的
- *  是新建草稿的表单（与页面连接段同一份皮），页面连接段已不进面板。 */
-function panel(page: Page) {
-  return page.locator('#config-panel')
+/** 页签「⋯」弹层里的连接表单宿主（plus-direct-create/01 起唯一带表单的浮层
+ *  ——草稿退役）：表单语义与 connect 载荷归这层钉。 */
+function connPop(page: Page) {
+  return page.locator('.conn-pop')
 }
 
-/** 进「新建收发页」草稿（面板只管新建的表单路数：开面板、点「收发页」）。 */
-async function openSrDraft(page: Page) {
-  await openPanel(page)
-  await panel(page).getByRole('button', { name: '收发页' }).click()
-  await expect(panel(page).locator('[data-draft-kind="send_receive"]')).toBeVisible()
-}
-
-/** 经接口在实例上开一个新页面（测试驱动，绕过还没有的加号菜单——归票 19）。 */
+/** 经接口在实例上开一个新页面（测试驱动；建页的界面入口是「+」菜单，
+ *  专属场景归 tab-shell/config-popup）。 */
 async function openPageViaApi(page: Page, plugin: string) {
   await page.evaluate(
     (kind) =>
@@ -120,102 +115,114 @@ async function openPageViaApi(page: Page, plugin: string) {
 test.describe('连接区：四种连接类型切换表单；非法端口被拦', () => {
   test.use({ startup: { kind: 'send-receive' } })
 
-  test('连接区：四种连接类型切换表单——串口（波特率/数据位/停止位/校验/流控全参数）、TCP Client（远程主机+端口）、TCP Server（本机地址+端口）、UDP（本机地址+端口，远程主机管发送目标）；非法端口拦「新建并连接」——面板新建草稿同款皮，panel-create-draft/01', async ({
+  test('连接区：四种连接类型切换表单——串口（波特率/数据位/停止位/校验/流控全参数）、TCP Client（远程主机+端口）、TCP Server（本机地址+端口）、UDP（本机地址+端口，远程主机管发送目标）；非法端口拦连接——页签「⋯」弹层的连接表单承载（草稿退役，plus-direct-create/01）', async ({
     shell,
   }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 串口表单（面板的「新建收发页」草稿承载）：设备 + 全参数（票 25：五样
-    // 控件解锁，参数进 connect）。选项表两页共用 serialOptions.ts（评审 A）：
+    // 串口表单（「⋯」弹层的连接段承载）：设备 + 全参数（票 25：五样控件
+    // 解锁，参数进 connect）。选项表两页共用 serialOptions.ts（评审 A）：
     // 数据位四档照旧版顺序，停止位是诚实集合（核心只收 1/2，旧版的 1.5 核心
     // 不支持，两页都不给）。
-    await openSrDraft(page)
-    await expect(panel(page).locator('[data-conn-form="serial"]')).toBeVisible()
-    await expect(panel(page).locator('.serial-baud')).toBeEnabled()
-    await expect(panel(page).locator('.serial-baud')).toHaveValue('115200')
-    await expect(panel(page).locator('.serial-data-bits option')).toHaveText(['8', '7', '6', '5'])
-    await expect(panel(page).locator('.serial-stop-bits option')).toHaveText(['1', '2'])
-    await expect(panel(page).locator('.serial-parity option')).toHaveText(['无', '奇', '偶'])
-    await expect(panel(page).locator('.serial-flow-control option')).toHaveText([
+    const pop = connPop(page)
+    await openConnPop(page, '收发')
+    await expect(pop.locator('[data-conn-form="serial"]')).toBeVisible()
+    await expect(pop.locator('.serial-baud')).toBeEnabled()
+    await expect(pop.locator('.serial-baud')).toHaveValue('115200')
+    await expect(pop.locator('.serial-data-bits option')).toHaveText(['8', '7', '6', '5'])
+    await expect(pop.locator('.serial-stop-bits option')).toHaveText(['1', '2'])
+    await expect(pop.locator('.serial-parity option')).toHaveText(['无', '奇', '偶'])
+    await expect(pop.locator('.serial-flow-control option')).toHaveText([
       '无',
       'RTS-CTS',
       'XON-XOFF',
     ])
 
     // 切到 TCP Client：远程主机 + 端口。
-    await panel(page).locator('.conn-type').selectOption('tcp-client')
-    await expect(panel(page).locator('[data-conn-form="tcp-client"]')).toBeVisible()
-    await expect(panel(page).locator('[data-conn-form="serial"]')).toHaveCount(0)
+    await pop.locator('.conn-type').selectOption('tcp-client')
+    await expect(pop.locator('[data-conn-form="tcp-client"]')).toBeVisible()
+    await expect(pop.locator('[data-conn-form="serial"]')).toHaveCount(0)
 
-    // 非法端口被拦：99999 不完整，「新建并连接」置灰点不了（草稿的完整性
-    // 判定，panel-create-draft/01——页面连接段的「点了弹提示」路径随面板
-    // 承载撤出，归票 02）。
-    await panel(page).locator('.conn-host').fill('127.0.0.1')
-    await panel(page).locator('.conn-port').fill('99999')
-    await expect(panel(page).getByRole('button', { name: '新建并连接' })).toBeDisabled()
+    // 非法端口被拦：99999 不完整，点「连接」页内报 danger 提示、连接不发起
+    // （草稿「完整性置灰」的职责由这层承接——页面表单的既有校验）。
+    await pop.locator('.conn-host').fill('127.0.0.1')
+    await pop.locator('[data-conn-form="tcp-client"] .conn-port').fill('99999')
+    await pop.locator('.conn-toggle').click()
+    await expect(page.locator('.notice')).toContainText('端口非法')
 
     // 表单驱动 connect 的端到端（票 25）：本机起一个真 TCP 服务填进表单，
-    // 「新建并连接」按表单建一条收发页连上去，发送框的字节经网络到得了对面。
+    // 「连接」按表单连上。开连接是异步的；页面体的发送（pointerdown）会
+    // 收掉开着的弹层（外点语义）——先收弹层再发。
     const received: string[] = []
     const server = net.createServer((socket) => {
       socket.on('data', (data) => received.push(data.toString()))
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const serverPort = String((server.address() as net.AddressInfo).port)
-    await panel(page).locator('.conn-port').fill(serverPort)
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
-    // 新页签「收发 2」出现并选中，页签变摘要（TCP Client · 主机:端口）——
-    // 草稿确认是建页并连接一拍。（两页都挂着：页面体的控件按可见槽取。）
-    const created = page.locator('.tabbar .tab', { hasText: 'TCP Client ·' })
-    await expect(created).toBeVisible()
-    await expect(created).toHaveClass(/tab-current/)
-    await expect(created).toContainText(`TCP Client · 127.0.0.1:${serverPort}`)
-    await vis(page, '.send-text').fill('form-to-core')
-    await vis(page, '.send-button').click()
+    await pop.locator('[data-conn-form="tcp-client"] .conn-port').fill(serverPort)
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'open')
+    await expect(page.locator('.tabbar .tab', { hasText: 'TCP Client ·' })).toBeVisible()
+    await expect(
+      page.locator('.tabbar .tab', { hasText: `TCP Client · 127.0.0.1:${serverPort}` }),
+    ).toBeVisible()
+    await page.locator('.statusbar').click()
+    await expect(pop).toHaveCount(0)
+    await page.locator('.send-text').fill('form-to-core')
+    await page.locator('.send-button').click()
     await expect.poll(() => received.join(''), { timeout: 10_000 }).toContain('form-to-core')
     server.close()
 
     // TCP Server：本机地址 + 端口 + 客户端栏（客户端栏挂在数据发送顶行，页面）。
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('tcp-server')
-    await expect(panel(page).locator('[data-conn-form="tcp-server"]')).toBeVisible()
-    await panel(page).locator('[data-conn-form="tcp-server"] .conn-port').fill('25700')
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
+    // 重开弹层先断开（脚部的既有路），换型再连——监听打开即建立。
+    await openConnPop(page, 'TCP Client ·')
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'closed')
+    await pop.locator('.conn-type').selectOption('tcp-server')
+    await expect(pop.locator('[data-conn-form="tcp-server"]')).toBeVisible()
+    await pop.locator('[data-conn-form="tcp-server"] .conn-port').fill('25700')
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'open')
     await expect(page.locator('.tabbar .tab', { hasText: 'TCP Server ·' })).toBeVisible()
-    await expect(vis(page, '.client-bar')).toBeVisible()
+    await page.locator('.statusbar').click()
+    await expect(pop).toHaveCount(0)
+    await expect(page.locator('.page-slot:not([hidden]) .client-bar')).toBeVisible()
 
     // UDP：本机地址 + 端口（2026-12 双地址恢复：host/port 是本机 bind 收口，
-    // 远程主机栏只管发往哪儿）。端口非法被拦：0 不算端口——完整性判定置灰。
-    // （草稿只管新建：此刻页面体还是启动串口页，UDP 的远程主机栏要等页建
-    // 出来才出现——见下面确认后的断言。）
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('udp')
-    await expect(panel(page).locator('[data-conn-form="udp"]')).toBeVisible()
-    await panel(page).locator('[data-conn-form="udp"] .conn-port').fill('0')
-    await expect(panel(page).getByRole('button', { name: '新建并连接' })).toBeDisabled()
+    // 远程主机栏只管发往哪儿）。端口非法被拦：0 不算端口——点了弹 danger。
     // 本机 bind 得绑得上：地址取枚举里的现值（本机地址），端口拿刚腾出来的。
+    await openConnPop(page, 'TCP Server ·')
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'closed')
+    await pop.locator('.conn-type').selectOption('udp')
+    await expect(pop.locator('[data-conn-form="udp"]')).toBeVisible()
+    await pop.locator('[data-conn-form="udp"] .conn-port').fill('0')
+    await pop.locator('.conn-toggle').click()
+    await expect(page.locator('.notice')).toContainText('端口非法')
     const bindProbe = dgram.createSocket('udp4')
     await new Promise<void>((resolve) => bindProbe.bind(0, '127.0.0.1', resolve))
     const bindPort = String((bindProbe.address() as net.AddressInfo).port)
     bindProbe.close()
-    const bindHost = await panel(page).locator('[data-conn-form="udp"] .conn-listen').inputValue()
-    await panel(page).locator('[data-conn-form="udp"] .conn-port').fill(bindPort)
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
+    const bindHost = await pop.locator('[data-conn-form="udp"] .conn-listen').inputValue()
+    await pop.locator('[data-conn-form="udp"] .conn-port').fill(bindPort)
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'open')
     await expect(page.locator('.tabbar .tab', { hasText: `UDP · ${bindHost}:${bindPort}` })).toBeVisible()
-    // 页建出来了（草稿确认自动选中，页面体 connType 沿核心 conn_type 对齐）：
-    // 远程主机栏在页面上。
-    await expect(vis(page, '.sr-target')).toBeVisible()
-    // 发送目标端到端（2026-12 双地址恢复）：本机起一个 UDP 收端填进远程主机栏，
-    // 发送框的字节以数据报到得了对面（连接开着也能改目标，旧 remote_edit 语义）。
+    await page.locator('.statusbar').click()
+    await expect(pop).toHaveCount(0)
+    // 远程主机栏在页面上；发送目标端到端（2026-12 双地址恢复）：本机起一个
+    // UDP 收端填进远程主机栏，发送框的字节以数据报到得了对面（连接开着也能
+    // 改目标，旧 remote_edit 语义）。
+    await expect(page.locator('.page-slot:not([hidden]) .sr-target')).toBeVisible()
     const udpReceived: string[] = []
     const sink = dgram.createSocket('udp4')
     sink.on('message', (msg) => udpReceived.push(msg.toString()))
     await new Promise<void>((resolve) => sink.bind(0, '127.0.0.1', resolve))
     const sinkPort = (sink.address() as net.AddressInfo).port
-    await vis(page, '.conn-udp-remote').fill(`127.0.0.1:${sinkPort}`)
-    await vis(page, '.send-text').fill('udp-form-to-peer')
-    await vis(page, '.send-button').click()
+    await page.locator('.page-slot:not([hidden]) .conn-udp-remote').fill(`127.0.0.1:${sinkPort}`)
+    await page.locator('.send-text').fill('udp-form-to-peer')
+    await page.locator('.send-button').click()
     await expect.poll(() => udpReceived.join(''), { timeout: 10_000 }).toContain('udp-form-to-peer')
     sink.close()
   })
@@ -265,7 +272,7 @@ test.describe('连接三态显示与调试机拔出', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     // 未连接：页签维持页名（面板只管新建——panel-create-draft/01 职责分离，
     // 三态看页签摘要与状态栏提示，不再看面板里的药丸）。
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发')
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发 1')
 
     // 连上（夹具走接口）：页签变摘要。
     await connectSerial(page, board.path)
@@ -274,7 +281,7 @@ test.describe('连接三态显示与调试机拔出', () => {
     // 拔出调试机：连接自动回已关闭，页签退回页名，状态栏有提示（带原因）。
     board.unplug()
     await expect(page.locator('.notice')).toContainText('连接已断开', { timeout: 15_000 })
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发', { timeout: 15_000 })
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发 1', { timeout: 15_000 })
   })
 })
 
@@ -287,17 +294,22 @@ test.describe('TCP Server 客户端栏', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 面板草稿建一条 TCP Server 页（监听打开即建立；面板只管新建，
-    // panel-create-draft/01）：客户端栏在它的页面上。占一个端口再放手填进
-    // 草稿（完整性判定要有合法端口才点亮主按钮）。
+    // 「+」菜单建一条收发页、⋯ 弹层里切 TCP Server 连上（监听打开即建立；
+    // 建页与连接分离——plus-direct-create/01）：客户端栏在它的页面上。占一个
+    // 端口再放手填进表单。
     const probe = net.createServer()
     await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
     const serverPort = (probe.address() as net.AddressInfo).port
     await new Promise<void>((resolve) => probe.close(() => resolve()))
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('tcp-server')
-    await panel(page).locator('[data-conn-form="tcp-server"] .conn-port').fill(String(serverPort))
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
+    await openPlusMenu(page)
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toHaveClass(/tab-current/)
+    await openConnPop(page, '收发 2')
+    const pop = connPop(page)
+    await pop.locator('.conn-type').selectOption('tcp-server')
+    await pop.locator('[data-conn-form="tcp-server"] .conn-port').fill(String(serverPort))
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:1', 'open')
     await expect(page.locator('.tabbar .tab', { hasText: 'TCP Server ·' })).toBeVisible()
     // 没有客户端：下拉里只有「全部」（两页都挂着，页面体控件按可见槽取）。
     await expect(vis(page, '.client-select')).toBeVisible()
@@ -306,7 +318,7 @@ test.describe('TCP Server 客户端栏', () => {
     // 「全部」断开：对端不存在也不出错（核心对没有客户端的页面什么都不发生）。
     await vis(page, '.client-disconnect').click()
     await expect(page.locator('.notice')).toContainText('已断开全部客户端')
-    // 断掉监听（接口触发——面板只管新建）：页签退回页名。
+    // 断掉监听（接口触发）：页签退回页名。
     await callMethod(page, 'connect', { page: 'gui:1', open: false })
     await waitPageState(page, 'gui:1', 'closed')
     await expect(tabOf(page, '收发 2')).toBeVisible()
@@ -322,18 +334,23 @@ test.describe('TCP Server 端到端（票 25）', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 占一个端口再放手，草稿切 TCP Server 填进去确认（监听打开即建立；
-    // 面板只管新建，panel-create-draft/01）。本机地址明确选 127.0.0.1，
-    // 让本机 client 照同一个地址连入。
+    // 占一个端口再放手，「+」菜单建一条收发页、⋯ 弹层里切 TCP Server 连上
+    // （监听打开即建立；建页与连接分离，plus-direct-create/01）。本机地址明确
+    // 选 127.0.0.1，让本机 client 照同一个地址连入。
     const probe = net.createServer()
     await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
     const serverPort = (probe.address() as net.AddressInfo).port
     await new Promise<void>((resolve) => probe.close(() => resolve()))
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('tcp-server')
-    await panel(page).locator('.conn-listen').selectOption('127.0.0.1')
-    await panel(page).locator('.conn-port').fill(String(serverPort))
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
+    await openPlusMenu(page)
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toHaveClass(/tab-current/)
+    await openConnPop(page, '收发 2')
+    const pop = connPop(page)
+    await pop.locator('.conn-type').selectOption('tcp-server')
+    await pop.locator('.conn-listen').selectOption('127.0.0.1')
+    await pop.locator('[data-conn-form="tcp-server"] .conn-port').fill(String(serverPort))
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:1', 'open')
     // 打开即摘要（页签 =「TCP Server · 127.0.0.1:端口」）；后面的客户端栏挂在数据发送顶行。
     await expect(
       page.locator('.tabbar .tab', { hasText: `TCP Server · 127.0.0.1:${serverPort}` }),
@@ -547,19 +564,19 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
       expect(after, `${sels[i]} 应在 ${sels[i - 1]} 之后`).toBe(true)
     }
 
-    // 面板只剩连接段一槽随承载退役（panel-create-draft/01 职责分离）：面板
-    // 只管新建——默认是展开的新建草稿（票 device-pop-cap/01），没有页面连接
-    // 段，两设置段的钩子更不在（接收随票 config-popup/03 进数据日志卡头，
-    // 发送随票 config-popup/05 进数据发送卡头行）。
-    await openPanel(page)
-    await expect(panel(page).locator('[data-draft-kind="send_receive"]')).toBeVisible()
-    await expect(panel(page).locator('.sr-conn')).toHaveCount(0)
-    await expect(panel(page).locator('.sr-opt-receive')).toHaveCount(0)
-    await expect(panel(page).locator('.sr-opt-send')).toHaveCount(0)
+    // 菜单里没有页面连接段与两设置组的钩子（plus-direct-create/01 起菜单只有
+    // 两项种类按钮——草稿退役；两设置段此前已随票 config-popup/03/05 进卡头，
+    // 页面连接段住 ⋯ 弹层）。
+    await openPlusMenu(page)
+    const menu = page.locator('.tab-menu')
+    await expect(menu.getByRole('menuitem')).toHaveText(['收发页', '终端页'])
+    for (const sel of ['.sr-conn', '.sr-opt-receive', '.sr-opt-send']) {
+      await expect(menu.locator(sel)).toHaveCount(0)
+    }
     await page.keyboard.press('Escape')
   })
 
-  test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时不画意图按钮、「记录」常驻', async ({
+  test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时空提示照画、「记录」常驻', async ({
     shell,
   }) => {
     const { page, board, url } = shell
@@ -568,10 +585,12 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 意图行容器常驻；无意图时意图按钮不画、「记录」勾选框照旧在行右端
+    // 意图行容器常驻；无意图时意图提示空着画——空的「🤖 正在做：」，格式与
+    // 有意图时同一份（2026-12-19 用户口径）、「记录」勾选框照旧在行右端
     // （机制本身（替换/保持/历史浮层）已在终端页 intent.spec 钉住）。
     await expect(page.locator('.sr-panes .ai-intent')).toBeVisible()
-    await expect(page.locator('.ai-intent-line')).toHaveCount(0)
+    await expect(page.locator('.sr-panes .ai-intent-line')).toHaveText('🤖 正在做：')
+    await expect(page.locator('.sr-panes .ai-intent-line')).not.toHaveAttribute('aria-expanded')
     await expect(page.locator('.ai-intent .term-record .opt-record')).toBeVisible()
     await expect(page.locator('.ai-intent .opt-record')).not.toBeChecked()
 
@@ -607,12 +626,13 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 面板只管新建（两设置段的过渡承载先后撤出：接收随票 config-popup/03
+    // 「+」菜单只管新建（两设置段的过渡承载先后撤出：接收随票 config-popup/03
     // 进数据日志卡头图标与「⋯」弹层，发送随票 config-popup/05 进数据发送
-    // 卡头行；页面连接段随 panel-create-draft/01 职责分离撤出面板）。
-    await openPanel(page)
+    // 卡头行；页面连接段住 ⋯ 弹层，plus-direct-create/01 起草稿面板退役）。
+    await openPlusMenu(page)
+    const menu = page.locator('.tab-menu')
     for (const sel of ['.sr-opt-receive', '.sr-opt-send', '.opt-send-escape', '.opt-send-file', '.opt-send-newline', '.sr-conn']) {
-      await expect(panel(page).locator(sel)).toHaveCount(0)
+      await expect(menu.locator(sel)).toHaveCount(0)
     }
     await page.keyboard.press('Escape')
 
@@ -797,8 +817,8 @@ test.describe('循环发送', () => {
     await expect(page.locator('.clear-counters')).toBeDisabled()
     await expect(page.locator('.send-text')).toBeDisabled()
     // 置灰的闹钟点了没反应（force 点击落在 disabled 控件上，弹层不开、也不弹
-    // 状态栏提示）。连接参数区可编辑的半边随面板承载撤出（panel-create-draft/01
-    // 职责分离：配置连接的表单归草稿与票 02 的连接管理入口）。
+    // 状态栏提示）。连接参数区可编辑的半边照可用性矩阵（f9cd145：已连接才
+    // 置灰连接中）——配置连接的表单在页签「⋯」弹层。
     await page.locator('.icon-autosend').click({ force: true })
     await expect(page.locator('.autosend-pop')).toBeHidden()
     await expect(page.locator('.notice')).toHaveCount(0)
@@ -953,7 +973,7 @@ test.describe('发送操作', () => {
     await vis(page, '.send-button').click()
     await expect(page.locator('.notice')).toContainText('发送内容为空')
 
-    // 再开一个收发页（测试驱动；面板草稿的专属场景在 tab-shell/config-popup）。
+    // 再开一个收发页（测试驱动；「+」菜单的专属场景在 tab-shell/config-popup）。
     // 刷新页面回来：A 的连接是核心状态，刷新不关（user story 113），不用重连、
     // 直接就是已打开——页签是「串口 · 目标」摘要。
     await openPageViaApi(page, 'send_receive')
@@ -1021,8 +1041,8 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 断开：操作区真 disabled（连接参数区的置灰半边随面板承载撤出——
-    // panel-create-draft/01 职责分离，配置连接的表单归草稿与票 02 的入口）。
+    // 断开：操作区真 disabled（连接参数区照可用性矩阵：未连接可编辑，只有
+    // 连接中置灰——配置连接的表单在页签「⋯」弹层）。
     await expect(page.locator('.send-text')).toBeDisabled()
     await expect(page.locator('.opt-record')).toBeDisabled()
 
@@ -1040,33 +1060,34 @@ test.describe('可用性置灰（票 ui-availability/02）', () => {
     await expect(page.locator('.rx-charset')).toBeEnabled()
     await expect(page.locator('.tx-charset')).toBeEnabled()
 
-    // 关闭（接口触发——面板只管新建）：恢复断开态的置灰分布。
+    // 关闭（接口触发）：恢复断开态的置灰分布。
     await callMethod(page, 'connect', { page: 'gui:0', open: false })
     await waitPageState(page, 'gui:0', 'closed')
     await expect(page.locator('.send-text')).toBeDisabled()
   })
 
-  test('断开时切换连接种类：草稿里各表单的参数区可编辑（互斥组只属当前种类）——配置连接的表单在面板草稿，panel-create-draft/01', async ({
+  test('断开时切换连接种类：弹层表单里各类型的参数区可编辑（互斥组只属当前种类）——配置连接的表单在页签「⋯」弹层', async ({
     shell,
   }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
-    await openSrDraft(page)
+    const pop = connPop(page)
+    await openConnPop(page, '收发')
 
     // 串口：串口参数组亮。
-    await expect(panel(page).locator('.serial-baud')).toBeEnabled()
+    await expect(pop.locator('.serial-baud')).toBeEnabled()
     // TCP Client：远程主机组亮。
-    await panel(page).locator('.conn-type').selectOption('tcp-client')
-    await expect(panel(page).locator('.conn-host')).toBeEnabled()
-    await expect(panel(page).locator('[data-conn-form="tcp-client"] .conn-port')).toBeEnabled()
+    await pop.locator('.conn-type').selectOption('tcp-client')
+    await expect(pop.locator('.conn-host')).toBeEnabled()
+    await expect(pop.locator('[data-conn-form="tcp-client"] .conn-port')).toBeEnabled()
     // TCP Server：监听地址组亮。
-    await panel(page).locator('.conn-type').selectOption('tcp-server')
-    await expect(panel(page).locator('.conn-listen')).toBeEnabled()
-    await expect(panel(page).locator('[data-conn-form="tcp-server"] .conn-port')).toBeEnabled()
+    await pop.locator('.conn-type').selectOption('tcp-server')
+    await expect(pop.locator('.conn-listen')).toBeEnabled()
+    await expect(pop.locator('[data-conn-form="tcp-server"] .conn-port')).toBeEnabled()
     // UDP：本机地址组亮（bind 两行）。
-    await panel(page).locator('.conn-type').selectOption('udp')
-    await expect(panel(page).locator('[data-conn-form="udp"] .conn-listen')).toBeEnabled()
-    await expect(panel(page).locator('[data-conn-form="udp"] .conn-port')).toBeEnabled()
+    await pop.locator('.conn-type').selectOption('udp')
+    await expect(pop.locator('[data-conn-form="udp"] .conn-listen')).toBeEnabled()
+    await expect(pop.locator('[data-conn-form="udp"] .conn-port')).toBeEnabled()
   })
 })
 
@@ -1125,7 +1146,7 @@ test.describe('各项记忆', () => {
   // 改在连接后落（夹具换 send-receive-pty，与循环发送那条同款）。
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('各项记忆：端口、远程主机历史（≤8 条）、UDP 远程历史（≤8 条）、自动换行间隔、循环周期——写回 set_settings 的对应键，刷新后还在（连接类记忆走面板草稿与发送框，panel-create-draft/01）', async ({
+  test('各项记忆：端口、远程主机历史（≤8 条）、UDP 远程历史（≤8 条）、自动换行间隔、循环周期——写回 set_settings 的对应键，刷新后还在（连接类记忆走页签「⋯」弹层的表单与发送框，plus-direct-create/01）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -1133,19 +1154,20 @@ test.describe('各项记忆', () => {
       throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
+    const pop = connPop(page)
 
-    // TCP Client：草稿填主机和端口「新建并连接」（票 25 起表单真的驱动
-    // connect——本机保留端口连不上马上被拒；记忆在确认那一拍就写回，页面
+    // TCP Client：弹层表单填主机和端口点「连接」（票 25 起表单真的驱动
+    // connect——本机保留端口连不上马上被拒；记忆在连接那一拍就写回，页面
     // 留在已关闭也不影响）。
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('tcp-client')
-    await panel(page).locator('.conn-host').fill('127.0.0.1')
-    await panel(page).locator('.conn-port').fill('1')
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
-    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
-    // 确认那一拍的写回是异步收口的（saveFresh 现读现写，跨写者只有窗口收窄
+    await openConnPop(page, '收发')
+    await pop.locator('.conn-type').selectOption('tcp-client')
+    await pop.locator('.conn-host').fill('127.0.0.1')
+    await pop.locator('[data-conn-form="tcp-client"] .conn-port').fill('1')
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'closed')
+    // 连接那一拍的写回是异步收口的（saveFresh 现读现写，跨写者只有窗口收窄
     // 没有全序——票 23）：先等这条 remote_hosts 落盘再走下一段，不然下一条
-    // 草稿的全量写拿旧快照会把这键顶回去（偶发顶掉时刷新后历史变空）。
+    // 表单连接的全量写拿旧快照会把这键顶回去（偶发顶掉时刷新后历史变空）。
     await expect
       .poll(
         async () =>
@@ -1156,17 +1178,17 @@ test.describe('各项记忆', () => {
       )
       .toBe('127.0.0.1')
 
-    // UDP：草稿建一条 bind 在可绑定本机口的 UDP 页；远程主机只是发送目标
+    // UDP：同一页切 UDP、bind 在可绑定本机口连上；远程主机只是发送目标
     // （它的历史在发送成功那一拍写回——页面发送框那一侧）。
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('udp')
+    await pop.locator('.conn-type').selectOption('udp')
     const udpBindProbe = dgram.createSocket('udp4')
     await new Promise<void>((resolve) => udpBindProbe.bind(0, '127.0.0.1', resolve))
     const udpBindPort = String((udpBindProbe.address() as net.AddressInfo).port)
     udpBindProbe.close()
-    await panel(page).locator('[data-conn-form="udp"] .conn-port').fill(udpBindPort)
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
-    await expect(page.locator('.tabbar .tab', { hasText: '收发 3' })).toBeVisible()
+    await pop.locator('[data-conn-form="udp"] .conn-port').fill(udpBindPort)
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:0', 'open')
+    await expect(page.locator('.tabbar .tab', { hasText: 'UDP ·' })).toBeVisible()
     // 同上：这条的端口记忆落盘后再继续（端口断言在刷新后，别让它在途）。
     await expect
       .poll(
@@ -1177,26 +1199,25 @@ test.describe('各项记忆', () => {
         { timeout: 10_000 },
       )
       .toBe(udpBindPort)
-    // 当前页是刚建出的 UDP 页（草稿确认自动选中）；多页同挂，页面体控件按
-    // 可见槽取。
-    await vis(page, '.conn-udp-remote').fill('192.0.2.10:6100')
-    await vis(page, '.send-text').fill('remember-udp')
-    await vis(page, '.send-button').click()
+    // 当前页就是这条 UDP 页（gui:0 唯一一条）；页面体控件按可见槽取。
+    await page.locator('.page-slot:not([hidden]) .conn-udp-remote').fill('192.0.2.10:6100')
+    await page.locator('.send-text').fill('remember-udp')
+    await page.locator('.send-button').click()
     await expect(page.locator('.notice')).toContainText('已发送', { timeout: 10_000 })
+    await page.keyboard.press('Escape')
 
     // 自动换行间隔（全种类选项，恒可用）：控件在卡头「⋯」弹层（票
     // config-popup/03）；循环周期（操作区）在连接后落，住闹钟弹层（票
     // config-popup/05）——启动页连串口（夹具走接口）后周期可改。
-    await vis(page, '.icon-more').click()
+    await page.locator('.page-slot:not([hidden]) .icon-more').click()
     await page.locator('.sr-more-pop .opt-wrap-interval').fill('500')
     await page.locator('.sr-more-pop .opt-wrap-interval').blur()
     await connectSerial(page, board.path)
-    // 周期是操作区（要连接开着）：切回连着的启动页再动闹钟弹层。连上后页签
-    // 是摘要（串口 · 路径），按摘要认它。（三页同挂，页面体控件按可见槽取。）
-    await page.locator('.tabbar .tab', { hasText: '串口 ·' }).click()
-    await vis(page, '.icon-autosend').click()
-    await vis(page, '.opt-autosend-interval').fill('1500')
-    await vis(page, '.opt-autosend-interval').blur()
+    // 周期是操作区（要连接开着）：连上后页签是摘要（串口 · 路径），页面上
+    // 动闹钟弹层。（页面体控件按可见槽取。）
+    await page.locator('.page-slot:not([hidden]) .icon-autosend').click()
+    await page.locator('.autosend-pop .opt-autosend-interval').fill('1500')
+    await page.locator('.autosend-pop .opt-autosend-interval').blur()
 
     // 写回是异步收口的（blur → update_options → set_settings 现读现写）：
     // 刷新前逐键等落盘，别把在途写回掐死在半路。
@@ -1216,31 +1237,30 @@ test.describe('各项记忆', () => {
       )
       .toBe('192.0.2.10:6100')
 
-    // 刷新：全部回来（串口连接是核心状态，刷新不关）。面板默认关，重开进
-    // 草稿读记忆：端口记忆是共享的一份（网络三型都写），最后写它的是上面
-    // UDP 草稿的本机口；远程主机历史喂草稿自己的 datalist。
+    // 刷新：全部回来（串口连接是核心状态，刷新不关）。重开 ⋯ 弹层读记忆：
+    // 端口记忆是共享的一份（网络三型都写），最后写它的是上面 UDP 表单的本机
+    // 口；远程主机历史喂表单自己的 datalist。
     await page.reload()
     await expect(page.locator('.status')).toHaveText('已连接')
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('tcp-client')
-    await expect(panel(page).locator('.conn-port')).toHaveValue(udpBindPort)
-    await expect(page.locator('#draft-remote-host-list option').first()).toHaveAttribute(
+    await openConnPop(page, '串口 ·')
+    await pop.locator('.conn-type').selectOption('tcp-client')
+    await expect(pop.locator('[data-conn-form="tcp-client"] .conn-port')).toHaveValue(udpBindPort)
+    await expect(page.locator('#remote-host-list option').first()).toHaveAttribute(
       'value',
       '127.0.0.1',
     )
-    await panel(page).locator('.conn-type').selectOption('udp')
+    await pop.locator('.conn-type').selectOption('udp')
     await expect(page.locator('#udp-remote-list option').first()).toHaveAttribute(
       'value',
       '192.0.2.10:6100',
     )
     // 自动换行间隔的记忆在「⋯」弹层（票 config-popup/03，⋯ 是全种类操作
     // 恒可点）；循环周期的记忆在闹钟弹层（票 config-popup/05）——此刻当前页
-    // （恢复的选中）多半未连，闹钟置灰点不开弹层，hidden 元素的值断言
-    // 不走可操作性检查，直接读。
+    // 串口连着，闹钟可用；hidden 元素的值断言不走可操作性检查，直接读。
     await page.keyboard.press('Escape')
-    await vis(page, '.icon-more').click()
+    await page.locator('.page-slot:not([hidden]) .icon-more').click()
     await expect(page.locator('.sr-more-pop .opt-wrap-interval')).toHaveValue('500')
-    await expect(vis(page, '.opt-autosend-interval')).toHaveValue('1500')
+    await expect(page.locator('.autosend-pop .opt-autosend-interval')).toHaveValue('1500')
   })
 })
 
@@ -1271,13 +1291,14 @@ test.describe('串口设备下拉的空态（票 sr-side-groups/02）', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
 
     // 空态由触发钮文案交代（终端页同款文案）：没有别的设备可选，弹层里也
-    // 只有一条空态说明。（面板默认关，reload 后重开进草稿——草稿的设备
-    // 下拉吃同一条扫描。）
-    await openSrDraft(page)
-    const device = panel(page).locator('.conn-device')
+    // 只有一条空态说明。（表单住页签「⋯」弹层，plus-direct-create/01 起
+    // 草稿退役——设备下拉吃同一条扫描。）
+    const pop = connPop(page)
+    await openConnPop(page, '收发')
+    const device = pop.locator('.conn-device')
     await expect(device).toHaveText('(未检测到串口设备)')
     await device.click()
-    await expect(panel(page).locator('.device-empty')).toHaveText('(未检测到串口设备)')
+    await expect(pop.locator('.device-empty')).toHaveText('(未检测到串口设备)')
   })
 })
 
@@ -1311,69 +1332,72 @@ test.describe('设备下拉候选层限高（票 device-pop-cap/01）', () => {
     })
     await page.reload()
     await expect(page.locator('.status')).toHaveText('已连接')
-    await openSrDraft(page)
-    const trigger = panel(page).locator('.conn-device')
+    const pop = connPop(page)
+    await openConnPop(page, '收发')
+    const trigger = pop.locator('.conn-device')
     // 触发钮文案靠左（2026-12-17 用户截图复核）：button 的 UA 样式居中，
     // 复刻 select 皮肤得显式压回靠左——设备路径不许缩在框正中。
     await expect(trigger).toHaveCSS('text-align', 'left')
     await trigger.click()
-    const pop = panel(page).locator('.device-pop')
-    await expect(pop).toBeVisible()
-    await expect(pop.locator('.device-option')).toHaveCount(12)
-    const box = await pop.boundingBox()
+    const devicePop = pop.locator('.device-pop')
+    await expect(devicePop).toBeVisible()
+    await expect(devicePop.locator('.device-option')).toHaveCount(12)
+    const box = await devicePop.boundingBox()
     expect(box, '弹层量不到高度').not.toBeNull()
     // 页面定的限高：184px 内容高 + 2px 描边。候选再多弹层也不许超过这档——
     // 原生 select 的候选高度归浏览器，正是本票要收走的。
     expect(box!.height).toBeLessThanOrEqual(186)
     // 超出的候选在层内滚动（内容高超出可视高，而不是把弹层撑高）。
-    expect(await pop.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    expect(await devicePop.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
   })
 })
 
-test.describe('面板高度随内容（票 config-popup/02 立的不变量，承载换成新建草稿——panel-create-draft/01）', () => {
+test.describe('连接弹层高度随内容（票 config-popup/02 立的不变量，宿主换页签「⋯」弹层——plus-direct-create/01）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('切类型：草稿（连接栏）高度随内容变化（不再锁高），主按钮随表单进流', async ({ shell }) => {
+  test('切类型：连接段（弹层）高度随内容变化（不再锁高），脚部按钮随表单进流', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
-    await openSrDraft(page)
+    const pop = connPop(page)
+    await openConnPop(page, '收发')
 
-    // 串口形态是行数最多的：以它为基准量草稿高。锁高随左栏退役（票面原文
+    // 串口形态是行数最多的：以它为基准量弹层高。锁高随左栏退役（票面原文
     // 「面板高度随内容」）——机器断言钉新不变量：切到行数少的网络模式高度
     // 变矮，切回串口复原。观感归人工核对。
-    const groupBox = () => panel(page).locator('.config-draft').boundingBox()
+    const groupBox = () => pop.boundingBox()
     const measure = async () => {
       const group = await groupBox()
-      const confirm = await panel(page).locator('.draft-confirm').boundingBox()
-      expect(group, '草稿量不到高度').not.toBeNull()
-      expect(confirm, '主按钮量不到位置').not.toBeNull()
+      const toggle = await pop.locator('.conn-toggle').boundingBox()
+      expect(group, '弹层量不到高度').not.toBeNull()
+      expect(toggle, '脚部按钮量不到位置').not.toBeNull()
       return {
         height: group!.height,
-        confirm: confirm!.y - group!.y,
+        confirm: toggle!.y - group!.y,
       }
     }
 
-    await expect(panel(page).locator('[data-conn-form="serial"]')).toBeVisible()
+    await expect(pop.locator('[data-conn-form="serial"]')).toBeVisible()
     const base = await measure()
 
-    // 切类型：行数比串口少的模式高度变矮，主按钮随表单上移；切回串口复原。
+    // 切类型：行数比串口少的模式高度变矮，脚部按钮随表单上移；切回串口复原。
     for (const kind of ['tcp-client', 'tcp-server', 'udp']) {
-      await panel(page).locator('.conn-type').selectOption(kind)
+      await pop.locator('.conn-type').selectOption(kind)
       const now = await measure()
       expect(now.height, `切到 ${kind} 高度没随内容变`).toBeLessThan(base.height)
-      expect(now.confirm, `切到 ${kind} 主按钮没随表单上移`).toBeLessThan(base.confirm)
+      expect(now.confirm, `切到 ${kind} 脚部按钮没随表单上移`).toBeLessThan(base.confirm)
     }
-    await panel(page).locator('.conn-type').selectOption('serial')
+    await pop.locator('.conn-type').selectOption('serial')
     const back = await measure()
     // 复原断言容 ±1.5px：六行分数行高随渲染环境字体栈浮动（CI runner 同
     // markup 切类型重渲染差过 ~1.4px，本机两次渲染一致才一直绿）；不变量
     // 是布局还原，不是逐位像素相等。变更方向的断言（上面的 toBeLessThan）
     // 差距是整行级，仍严格。
     expect(Math.abs(back.height - base.height), '切回串口高度没复原').toBeLessThanOrEqual(1.5)
-    expect(Math.abs(back.confirm - base.confirm), '切回串口主按钮没复原').toBeLessThanOrEqual(1.5)
+    expect(Math.abs(back.confirm - base.confirm), '切回串口脚部按钮没复原').toBeLessThanOrEqual(1.5)
+    await page.keyboard.press('Escape')
   })
 
-  test('数据发送顶行：行内控件同高、tcp-server 的「断开」按钮不把行撑高（草稿建一条 TCP Server 页看它的顶行）', async ({ shell }) => {
+  test('数据发送顶行：行内控件同高、tcp-server 的「断开」按钮不把行撑高（「+」建一条收发页、⋯ 弹层连 TCP Server 看它的顶行）', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
@@ -1381,8 +1405,7 @@ test.describe('面板高度随内容（票 config-popup/02 立的不变量，承
     // .client-disconnect）：顶行高度不随页面连接类型变（此前 tcp-server 的
     // 「断开」按钮自带 btn-secondary 的衬垫，行 30px，切别的类型又缩回
     // 22.6px，整行随类型跳）、tcp-server 页里「断开」按钮与编码下拉同高同位。
-    // 观感归人工核对。基准取串口页（草稿建的 TCP Server 页未选中时不算——
-    // 量的是可见槽）。
+    // 观感归人工核对。基准取串口页（TCP Server 页选中时量的是它的可见槽）。
     const headHeight = async () => {
       const head = await vis(page, '.send-area .options-row').boundingBox()
       expect(head, '数据发送顶行量不到高度').not.toBeNull()
@@ -1390,13 +1413,19 @@ test.describe('面板高度随内容（票 config-popup/02 立的不变量，承
     }
     const base = await headHeight()
 
-    // 草稿建一条 TCP Server 页（面板只管新建，panel-create-draft/01）：它
-    // 选中后顶行多出「断开」按钮——高度不变，按钮与编码下拉同高同位。
-    // 多页同挂，页面体控件按可见槽取。
-    await openSrDraft(page)
-    await panel(page).locator('.conn-type').selectOption('tcp-server')
-    await panel(page).locator('[data-conn-form="tcp-server"] .conn-port').fill('25800')
-    await panel(page).getByRole('button', { name: '新建并连接' }).click()
+    // 「+」菜单建一条收发页（选中）、⋯ 弹层里切 TCP Server 连上（监听打开
+    // 即建立；建页与连接分离，plus-direct-create/01）：它选中后顶行多出
+    // 「断开」按钮——高度不变，按钮与编码下拉同高同位。多页同挂，页面体
+    // 控件按可见槽取。
+    await openPlusMenu(page)
+    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
+    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toHaveClass(/tab-current/)
+    await openConnPop(page, '收发 2')
+    const pop = connPop(page)
+    await pop.locator('.conn-type').selectOption('tcp-server')
+    await pop.locator('[data-conn-form="tcp-server"] .conn-port').fill('25800')
+    await pop.locator('.conn-toggle').click()
+    await waitPageState(page, 'gui:1', 'open')
     await expect(page.locator('.tabbar .tab', { hasText: 'TCP Server ·' })).toBeVisible()
     const now = await headHeight()
     expect(now, '顶行高度随「断开」按钮变了').toBeCloseTo(base, 0)

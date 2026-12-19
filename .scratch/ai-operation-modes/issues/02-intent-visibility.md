@@ -1,6 +1,6 @@
 # 2: 意图申报——send 可选 intent 字段 + 外壳一行活动状态
 
-**Status:** resolved（aiom/02-intent-visibility 分支，待并）
+**Status:** resolved（2026-12-11，随 ai-operation-modes-integration 并入 main）
 
 **Spec:** `.scratch/ai-operation-modes/spec.md`
 

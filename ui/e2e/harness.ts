@@ -119,7 +119,7 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
       writeFileSync(
         settingsFile,
         JSON.stringify({
-          tabs: { keys: ['send_receive'], titles: ['收发'], current: 0 },
+          tabs: { keys: ['send_receive'], titles: ['收发 1'], current: 0 },
         }),
       )
     }
@@ -297,20 +297,20 @@ export async function waitPageState(page: Page, pageRef: string, want: string): 
     .toBe(want)
 }
 
-/** 新建一条不连的页面（票 panel-create-draft/01 起）：面板建页改草稿流——
- *  确认「新建并连接」必带一次连接尝试，夹具要的「不连的页」改走本地接口
+/** 新建一条不连的页面：建页入口是页签栏右端的「+」菜单（plus-direct-create/
+ *  01 点选直建），但夹具要的「不连的页」与「不惊动外壳视图态」仍走本地接口
  *  （票 18 借接口开页的先例）。新页签随 pages_changed 事件出现在界面上；
- *  面板的草稿流本身归 tab-shell/config-popup 的专属场景钉，这里不碰面板。 */
+ *  「+」菜单本身的建页流归 tab-shell/config-popup 的专属场景钉，这里不碰。 */
 export async function createPage(page: Page, kind: '收发页' | '终端页'): Promise<void> {
   await callMethod(page, 'new_page', { plugin: kind === '收发页' ? 'send_receive' : 'terminal' })
 }
 
-/** 经页签栏右端的「＋ 新建连接」开新建面板（票 panel-create-draft/02：菜单栏
- *  退役，唯一的入口在页签栏右端）；已开着就不再点——入口是开关，再点会收起
- *  （config-popup/01 的开合语义）。 */
-export async function openPanel(page: Page): Promise<void> {
-  if ((await page.locator('.config-panel').count()) === 0) {
-    await page.locator('.tab-new').click()
+/** 经页签栏右端的「+」开种类菜单（plus-direct-create/01：建页回归加号直建）；
+ *  已开着就不再点——加号是开关，再点会收起。菜单在页签栏里（CSS 锚在加号
+ *  正下方），点外收起豁免页签栏。 */
+export async function openPlusMenu(page: Page): Promise<void> {
+  if ((await page.locator('.tab-menu').count()) === 0) {
+    await page.locator('.tab-add').click()
   }
 }
 
@@ -326,11 +326,12 @@ export async function openConnPop(page: Page, title: string): Promise<void> {
   }
 }
 
-/** 收发页连串口：走本地接口直接 connect（面板只管新建——票 panel-create-draft/01
- *  职责分离后，面板里已存在页面的连接表单随承载撤出，夹具的「连上再断言数据」
- *  与界面路径解耦；connect 的界面语义归 tab-shell/config-popup 的草稿场景钉）。
+/** 收发页连串口：走本地接口直接 connect（建页入口是「+」菜单、连接段住页签
+ *  「⋯」弹层——plus-direct-create/01 与票 panel-create-draft/02 的形态，夹具的
+ *  「连上再断言数据」与界面路径解耦；connect 的界面语义归 tab-shell/config-
+ *  popup 与 sr 的弹层表单场景钉）。
  *  页面认启动页 gui:0（send-receive* 启动的唯一一条），开连接是异步的，等轮询
- *  落到已打开再回来。设备路径要进扫描清单（连接段的下拉与草稿下拉都吃扫描）：
+ *  落到已打开再回来。设备路径要进扫描清单（连接段的下拉与页面表单都吃扫描）：
  *  PTY 调试机由 routeSerialScanWithBoard 补进扫描回答（票 sr-side-groups/02）。 */
 export async function connectSerial(page: Page, device: string): Promise<void> {
   await callMethod(page, 'connect', { page: 'gui:0', conn_type: 'serial', open: true, device })

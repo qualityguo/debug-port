@@ -683,3 +683,146 @@ async fn the_selected_path_is_the_same_state_as_the_file_data_source_path() {
     std::fs::remove_dir_all(&dir).ok();
     instance.shutdown().await;
 }
+
+// ---- 保存当前数据与按大小拆分（2026-12-19 用户口径，终端页先落机制）----
+
+#[tokio::test]
+async fn save_snapshot_writes_the_text_verbatim_and_reports_bad_paths_with_reasons() {
+    let instance = start_with(Vec::new()).await;
+    let client = client(&instance).await;
+    call(&client, "new_page", json!({})).await;
+    let dir = temp_dir("snapshot");
+    let path = dir.join("终端日志_20261219_101010.txt");
+
+    let result = call(
+        &client,
+        "save_snapshot",
+        json!({
+            "page": "gui:0",
+            "path": path.to_string_lossy(),
+            "text": "第一行\n第二行\n",
+        }),
+    )
+    .await;
+    assert_eq!(result["path"], path.to_string_lossy().as_ref());
+    assert_eq!(
+        result["bytes"].as_u64().unwrap(),
+        "第一行\n第二行\n".len() as u64,
+        "回答带落盘字节数"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "第一行\n第二行\n",
+        "原文落盘"
+    );
+
+    // 再存一次 = 覆盖，不追加（快照语义：文件名里带了时间戳，不该长尾）。
+    call(
+        &client,
+        "save_snapshot",
+        json!({ "page": "gui:0", "path": path.to_string_lossy(), "text": "X" }),
+    )
+    .await;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "X");
+
+    // 空路径、打不开的路径都报错带原因（界面照错误提示，不静默）。
+    let error = call_err(
+        &client,
+        "save_snapshot",
+        json!({ "page": "gui:0", "path": "", "text": "x" }),
+    )
+    .await;
+    assert!(error.contains("请先选择保存位置"), "{error}");
+    let error = call_err(
+        &client,
+        "save_snapshot",
+        json!({
+            "page": "gui:0",
+            "path": dir.join("nope/x.txt").to_string_lossy(),
+            "text": "x",
+        }),
+    )
+    .await;
+    assert!(error.contains("保存当前数据失败"), "{error}");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn record_with_split_rotates_to_a_numbered_file_when_the_limit_is_hit() {
+    let (instance, mut board, client) = start_sr().await;
+    let dir = temp_dir("split");
+    let path = dir.join("big.log");
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": path.to_string_lossy() }),
+    )
+    .await;
+    // 拆分档走 record 的 split 参数（wire 的 RecordSplit）；机制在 RecordFile，
+    // 收发页的界面不提供这一档（保留现状），但通路照通——这里顺手把机制在
+    // 真实记录流里验一遍。
+    call(
+        &client,
+        "record",
+        json!({ "page": "gui:0", "on": true, "kind": "data", "split": "Mb10" }),
+    )
+    .await;
+
+    // 灌过 10 MiB 一点：64 KiB 一块灌 168 块（≈10.5 MiB）。数据文件每帧一行，
+    // 行尾换行也记账。回环上 TCP 会把整股流聚成一帧，所以「写满就换」的粒度
+    // 是一帧（可能远大于发送块）——这里只断言「原文件过了限额就不再收新的」
+    // 与「换出来的文件收后续」，不上界。
+    let chunk = [b'A'; 64 * 1024];
+    let total: u64 = 168 * chunk.len() as u64;
+    let limit = 10u64 * 1024 * 1024;
+    for _ in 0..168 {
+        board.write_all(&chunk).await.unwrap();
+    }
+
+    // 轮询拆分文件出现（换文件在跨限那一拍完成，新文件立即建出来）。
+    let rotated = dir.join("big-001.log");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        if rotated.exists() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "拆分一直没发生：-001 一直不在"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // 换出来之后的新字节都落新文件：追一小段做标记，等它出现在 -001 里。
+    board.write_all(b"ZZZZ").await.unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let text = std::fs::read_to_string(&rotated).unwrap_or_default();
+        if text.contains("ZZZZ") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "标记一直没落进换出来的文件：{text:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    record(&client, "gui:0", false, "data").await;
+
+    // 字节不丢：两份文件里的 A 总数 = 灌进去的总量（标记 ZZZZ 不含 A）。
+    let count_a = |p: &Path| -> u64 {
+        std::fs::read(p)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&byte| byte == b'A')
+            .count() as u64
+    };
+    assert_eq!(count_a(&path) + count_a(&rotated), total, "拆分不丢字节");
+    let main_size = std::fs::metadata(&path).unwrap().len();
+    assert!(main_size >= limit, "原文件写满过限额才换：{main_size}");
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}

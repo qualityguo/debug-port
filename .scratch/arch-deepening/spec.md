@@ -1,5 +1,6 @@
 # Spec: 架构加深三项 + ADR 回写（C1/C3/C5 + ADR 0003）
 
+Status: resolved（票 01–06 resolved，ADR 回写收口）
 日期：2026-12-09。来自架构走查（走查报告见对话记录，HTML 存 `/tmp/opencode/architecture-review-20261209-221111.html`）。走查对照过 ADR 0001–0006 与 GLOSSARY，均不冲突（ADR 0003 的条文偏离由票 04 回写解决）。拆票见 `issues/`。
 
 ## 问题

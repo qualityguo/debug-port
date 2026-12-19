@@ -1,5 +1,5 @@
 // 意图状态行的聚合（票 ai-operation-modes/02）：ai_input 事件流进来，状态行
-// 要的三个答案从这出——当前意图（无则不显示不留空行）、下一条意图来了替换、
+// 要的三个答案从这出——当前意图（无则状态行画空提示）、下一条意图来了替换、
 // 点开看到的近期带意图标记的命令历史。纯逻辑不碰 React，界面上就是一行字。
 //
 // 边界（票面立此存照）：不做侧栏/时间线/进度——历史只为「点开」这一个动作
@@ -22,11 +22,12 @@ export interface AiInputLike {
 
 /** 一个终端页一份：意图状态与近期历史，纯逻辑不碰 React。 */
 export class IntentStatus {
-  /** 现在显示的意图。null = 从没申报过，状态行整个不渲染（不留空行）。 */
+  /** 现在显示的意图。null = 从没申报过，状态行画空提示（「🤖 正在做：」
+      空着、不可点，2026-12-19 用户口径）。 */
   private current: string | null = null
   private readonly history: IntentEntry[] = []
 
-  /** 现在正在做的意图；null 是「不显示」的记号，别拿空串顶。 */
+  /** 现在正在做的意图；null 是「画空提示」的记号，别拿空串顶。 */
   get active(): string | null {
     return this.current
   }

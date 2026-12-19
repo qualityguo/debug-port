@@ -1,5 +1,6 @@
 # AI 写等待与白名单可见性
 
+Status: resolved（票 01 resolved）
 来源：实测会话（2026-12-11）。两个缺陷同属「审批门的人机回路」，合成一票处理。
 
 ## Problem Statement

@@ -1,5 +1,6 @@
 # Spec: 审批门编排抽成状态机（ADR 0007）
 
+Status: resolved（票 01 commit 1ad4428）
 日期：2026-12-11。来自架构评审（报告存 `/tmp/opencode/architecture-review-20261211-000000.html`）候选 1 的拷问共识。
 
 ## 问题

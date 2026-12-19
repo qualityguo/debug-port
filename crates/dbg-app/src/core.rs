@@ -26,9 +26,9 @@ use dbg_core::wire::{
     ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PageState,
     PagesResult, PendingApprovalsResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams,
     RecvResult, ReorderPagesParams, ReorderPagesResult, Request, ResolveApprovalParams,
-    ResolveApprovalResult, Response, ScreenParams, SelectPathParams, SendParams, SendResult,
-    SerialPortInfo, SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams,
-    SetTermSizeParams, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
+    ResolveApprovalResult, Response, SaveSnapshotParams, ScreenParams, SelectPathParams,
+    SendParams, SendResult, SerialPortInfo, SerialPortsResult, SetAiWriteAllowedParams,
+    SetSettingsParams, SetTermSizeParams, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -313,8 +313,6 @@ struct Core {
     pending_connects: Vec<PendingConnect>,
     /// 扣着没答的 recv：等新数据，或者等超时。
     parked_recvs: Vec<ParkedRecv>,
-    /// 每个种类开过几个页面，命名用（旧版 `_counters`）。
-    counters: HashMap<&'static str, usize>,
     /// 下一个页面会话的稳定键。
     next_key: u32,
     /// 全量设置：`get_settings`/`set_settings` 的状态，改了就落盘。
@@ -360,6 +358,7 @@ const METHODS: &[&str] = &[
     "list_dir",
     "select_path",
     "record",
+    "save_snapshot",
     "log",
     "get_settings",
     "set_settings",
@@ -406,6 +405,7 @@ page_params!(
     DisconnectClientParams,
     SelectPathParams,
     RecordParams,
+    SaveSnapshotParams,
     LogParams,
 );
 
@@ -449,7 +449,6 @@ impl Core {
             shells: Vec::new(),
             pending_connects: Vec::new(),
             parked_recvs: Vec::new(),
-            counters: HashMap::new(),
             next_key: 1,
             settings,
             settings_path,
@@ -468,7 +467,7 @@ impl Core {
     /// 启动配置的一个页面：种类按连接的样子定，开好就去连。
     fn open_startup_page(&mut self, spec: Spec) {
         let kind = PageKind::from_startup_spec(&spec);
-        let title = self.next_title(kind.key(), kind.title_root());
+        let title = self.next_title(kind.title_root());
         let key = PageKey(self.next_key);
         self.next_key += 1;
         let mut session = PageSession::new(key, kind, title);
@@ -494,14 +493,11 @@ impl Core {
                 continue;
             };
             let title = match tabs.titles.get(index) {
-                // 存下的标题原样应用；命名计数从它接着走（收发、收发 2 之后新建的
-                // 收发页叫收发 3）。
-                Some(title) => {
-                    self.note_restored_title(kind.key(), kind.title_root(), title);
-                    title.clone()
-                }
+                // 存下的标题原样应用（自动命名的结果）。占的编号扫现清单就知道，
+                // 不用另记一本账。
+                Some(title) => title.clone(),
                 // 档案缺了标题（keys 比 titles 长）：按命名规则补一个。
-                None => self.next_title(kind.key(), kind.title_root()),
+                None => self.next_title(kind.title_root()),
             };
             self.create_page(kind, title);
         }
@@ -511,7 +507,7 @@ impl Core {
     fn open_default_pages(&mut self) {
         for key in ["send_receive", "terminal"] {
             let kind = kind_from_key(key).expect("默认两页的 key 一定认识");
-            let title = self.next_title(kind.key(), kind.title_root());
+            let title = self.next_title(kind.title_root());
             self.create_page(kind, title);
         }
     }
@@ -523,36 +519,23 @@ impl Core {
         self.pages.push(PageSession::new(key, kind, title));
     }
 
-    /// 恢复的标题接回命名计数：精确的词根算 1，`词根 n`（n>1）算 n，
-    /// 别的形状不该有，不动计数。
-    fn note_restored_title(&mut self, key: &'static str, root: &str, title: &str) {
-        let n = if title == root {
-            Some(1)
-        } else {
-            title
-                .strip_prefix(root)
-                .and_then(|rest| rest.strip_prefix(' '))
-                .and_then(|n| n.parse::<usize>().ok())
-                .filter(|n| *n > 1)
-        };
-        if let Some(n) = n {
-            let counter = self.counters.entry(key).or_insert(0);
-            if n > *counter {
-                *counter = n;
-            }
+    /// 按种类取眼下没占用的最小编号命名，一律带序号：「词根 1」「词根 2」……
+    /// 第一个页签也显式带号（用户定的口径，票 page-title-number-reuse/01）。
+    /// 旧档里无号的词根（旧版首签叫「收发」不带号）也算占 1 号，见
+    /// [`title_number`]。占号从现清单的标题现扫，关掉的编号空出来就先补上——
+    /// 旧版只涨不落的计数器会让「关掉再开」一直往后数。
+    fn next_title(&self, root: &str) -> String {
+        let mut used: Vec<usize> = self
+            .pages
+            .iter()
+            .filter_map(|session| title_number(root, session.title()))
+            .collect();
+        used.sort_unstable();
+        let mut n = 1;
+        while used.contains(&n) {
+            n += 1;
         }
-    }
-
-    /// 按种类依次命名：第一个叫词根，之后带序号（旧版 add_page：收发、收发 2、终端、终端 2）。
-    fn next_title(&mut self, key: &'static str, root: &str) -> String {
-        let counter = self.counters.entry(key).or_insert(0);
-        *counter += 1;
-        let n = *counter;
-        if n == 1 {
-            root.to_owned()
-        } else {
-            format!("{root} {n}")
-        }
+        format!("{root} {n}")
     }
 
     async fn run(mut self, mut rx: mpsc::Receiver<ToCore>) {
@@ -970,6 +953,7 @@ impl Core {
             "list_dir" => self.list_dir(id, params),
             "select_path" => self.select_path(id, params),
             "record" => self.record(id, params),
+            "save_snapshot" => self.save_snapshot(id, params),
             "log" => self.log(id, params),
             "get_settings" => to_response(
                 id,
@@ -1608,7 +1592,7 @@ impl Core {
                 );
             }
         };
-        let title = self.next_title(kind.key(), kind.title_root());
+        let title = self.next_title(kind.title_root());
         // 新页面不自动连（旧版 add_page 也只是把页面开出来）。
         self.create_page(kind, title);
         let index = self.pages.len() - 1;
@@ -1768,6 +1752,19 @@ impl Core {
             params,
             |session, params: RecordParams, page_ref| {
                 session.command(PageCommand::Record(params), page_ref)
+            },
+        )
+    }
+
+    /// `save_snapshot`（2026-12-19 用户口径「保存当前数据」）：把界面送来的
+    /// 现有内容一次性写到界面挑的文件。只动本地文件，不碰连接。
+    fn save_snapshot(&mut self, id: Option<u64>, params: Value) -> Response {
+        self.page_request(
+            id,
+            "save_snapshot",
+            params,
+            |session, params: SaveSnapshotParams, _| {
+                session.save_snapshot(&params).map(|result| json!(result))
             },
         )
     }
@@ -1937,6 +1934,19 @@ fn settle_verdict(request: u64, mut asks: Vec<Ask>, guidance: String) {
 /// 第 `index` 个页面在方法参数里的写法。
 fn page_ref(index: usize) -> String {
     format!("gui:{index}")
+}
+
+/// 标题在词根编号里的序号（[`Core::next_title`] 补空位用）：精确的词根算 1
+/// （旧档的首签不带号），`词根 n`（n≥1）算 n，别的形状不算占用（None）。
+fn title_number(root: &str, title: &str) -> Option<usize> {
+    if title == root {
+        return Some(1);
+    }
+    title
+        .strip_prefix(root)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
 }
 
 /// 清单指纹的单页条目（收银台 [`Core::settle_and_reply`] 前后各比一整份）。

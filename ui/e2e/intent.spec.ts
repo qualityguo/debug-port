@@ -2,8 +2,9 @@
 // `send` 带 `intent`（这里照 MCP 服务的路数：没有 Origin 头的 WebSocket 就是
 // AI 外壳，核心按 AI 对待），事件先于回答广播（票 ai-input-visibility/02 的
 // 同一条广播路），界面跟着事件就地换行——下一条意图来了替换，缺意图的保持
-// 上一条；没申报过的不画意图按钮（票 ui-polish3/01 起：状态行并入「记录」
-// 开关，整行常驻渲染，无意图时只剩「记录」）。调试机那头是假板子。
+// 上一条；没申报过的不画可点的意图按钮，但空提示照画（票 ui-polish3/01 起：
+// 状态行并入「记录」开关整行常驻；2026-12-19 用户口径：默认态就有空的
+// 「🤖 正在做：」提示，格式与有意图时同一份）。调试机那头是假板子。
 
 import { expect, type Page } from '@playwright/test'
 import { test } from './harness'
@@ -88,7 +89,7 @@ const expectLine = (page: Page, text: string) =>
 test.describe('终端页的意图状态行', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('带意图显示、下一条替换、缺意图保持、点开看历史；无意图时不画意图按钮', async ({
+  test('带意图显示、下一条替换、缺意图保持、点开看历史；无意图时空提示照画', async ({
     shell,
   }) => {
     const { page, url } = shell
@@ -104,10 +105,14 @@ test.describe('终端页的意图状态行', () => {
       })
       .toContain('报时')
 
-    // 从没申报过：意图按钮不画；状态行整行常驻（票 ui-polish3/01），
-    // 「记录」勾选框照旧在。
-    await expect(page.locator('.ai-intent-line')).toHaveCount(0)
-    await expect(page.locator('.ai-intent .term-record-toggle')).toBeVisible()
+    // 从没申报过：意图提示空着画——空的「🤖 正在做：」，格式与有意图时同一
+    // 份（2026-12-19 用户口径）；不带 aria-expanded（不是可点的按钮，没有
+    // 历史可展开）。状态行整行常驻（票 ui-polish3/01），「记录」勾选框照旧在。
+    await expect(page.locator('.ai-intent-line')).toHaveText('🤖 正在做：', {
+      timeout: LINE_TIMEOUT,
+    })
+    await expect(page.locator('.ai-intent-line')).not.toHaveAttribute('aria-expanded')
+    await expect(page.locator('.ai-intent .term-download')).toBeVisible()
 
     // 带 intent 的 send：状态行显示该意图。
     await expect.poll(() => send(url, '确认目录结构')).toMatchObject({ ok: true })
@@ -127,5 +132,36 @@ test.describe('终端页的意图状态行', () => {
     await expect(history).toHaveCount(2, { timeout: LINE_TIMEOUT })
     await expect(history.first()).toContainText('确认目录结构')
     await expect(history.nth(1)).toContainText('ls')
+  })
+})
+
+test.describe('两页意图行对齐（2026-12-19 用户口径：收发页与终端页的 AI 行不跳位）', () => {
+  test('默认两页的意图行同位同高：切页签时这一行纹丝不动', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // 默认启动两页都在（收发 1 + 终端 1）。逐页量意图行与空提示的盒。
+    // 点页签后等新槽位的意图行现身再量——new_page/切页的渲染与回答是两拍。
+    const boxOf = async (tabText: string) => {
+      await page.locator('.tabbar .tab', { hasText: tabText }).click()
+      const slot = page.locator('.page-slot:not([hidden])')
+      await expect(slot.locator('.ai-intent')).toBeVisible()
+      const row = await slot.locator('.ai-intent').boundingBox()
+      const line = await slot.locator('.ai-intent-line').boundingBox()
+      expect(row).not.toBeNull()
+      expect(line).not.toBeNull()
+      return { row: row!, line: line! }
+    }
+    const term = await boxOf('终端')
+    const sr = await boxOf('收发')
+
+    // 同位同高（±1px 吸收亚像素）：行盒与「🤖 正在做：」的起笔都对得上。
+    // 上差曾是 2px（.term-page 顶衬 8px vs .send-receive 10px，切页签整行
+    // 跳一下），收口后与左右差、高差一起钉死。
+    expect(Math.abs(sr.row.y - term.row.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.row.x - term.row.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.row.height - term.row.height)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.line.y - term.line.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(sr.line.x - term.line.x)).toBeLessThanOrEqual(1)
   })
 })

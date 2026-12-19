@@ -2,7 +2,7 @@
 
 日期：2026-12-16。这是 sr-side-groups 的下一步收缩：左栏三组的承载位置再次收拢——连接进菜单栏弹出的面板，收发设置打散进两条卡头行。起因是开发机屏幕小，两条 ~200px 的常驻左栏把真正要看的日志和终端画面挤窄了。视觉与交互基准是布局预览页（v3，见 Further Notes）。
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-17，票 01–06 全部关票）
 
 ## Problem Statement
 

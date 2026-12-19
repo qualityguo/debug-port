@@ -1,6 +1,6 @@
 # 审批框观感与入口归位（人工反馈四条）
 
-Status: ready-for-agent
+Status: resolved（2026-12-11，commit 511f7c5 + 评审补丁 32340bb/2ae5295）
 日期：2026-12-11。来源：实测会话截图 + 维护者逐条反馈。四条都是审批框/入口布局的外壳层改动，合成一票处理。
 
 ## Problem Statement

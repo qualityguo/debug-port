@@ -1,6 +1,6 @@
 # 默认单实例：每用户一个默认实例，多实例显式命名
 
-Status: ready-for-agent
+Status: resolved（2026-12-11，commit 6a598ab + 评审补丁）
 日期：2026-12-11。grilling 两轮盘出的共识，根决策：默认路径零心智负担，隔离路径显式声明。
 
 ## Problem Statement

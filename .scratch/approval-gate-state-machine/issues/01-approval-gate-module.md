@@ -1,6 +1,6 @@
 # 1: 审批门编排抽成 approval_gate.rs 状态机
 
-**Status:** resolved（2026-12-11，代码在工作树，待提交——同分支混有先前的「空写直接拒」未提交改动，见 Comments）
+**Status:** resolved（2026-12-11，commit 1ad4428；「空写直接拒」随 9db1459 入库）
 
 **Spec:** `.scratch/approval-gate-state-machine/spec.md`（共识 + ADR 0007）
 

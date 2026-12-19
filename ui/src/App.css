@@ -198,83 +198,14 @@
    落点由外壳量锚点后给（App.tsx 的 placePop），坐标系是视口坐标——外壳占满
    视口且无内衬，正好同一个原点。 */
 
-/* 页面设置面板的宿主随菜单栏退役（票 panel-create-draft/02）：面板是页签栏
-   右端「＋ 新建连接」的弹层，落点由外壳给（内联 top/left），这里只留浮层
-   的皮与盒度量。max-height 钳在视口内，净空走 --pop-clearance（页签栏 + 状态
-   栏，见 :root 的注），超高时面板内部滚动。 */
-.config-panel {
-  position: absolute;
-  width: 340px;
-  max-height: calc(100vh - var(--pop-clearance));
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  background: var(--bg-menu);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--shadow);
-  z-index: 30;
-  font-size: 0.8rem;
-  animation: menu-in var(--transition-ui);
-}
+/* 「＋ 新建连接」的页面设置面板随草稿退役（plus-direct-create/01）：面板承载
+   （config-popup/02 过渡态）与草稿流（panel-create-draft/01）整体退场，建页
+   回归页签栏右端的「+」种类菜单（样式在下面 .tab-add/.tab-add-wrap/.tab-menu
+   一段，自旧版移植）；页签栏上的弹层只剩页签「⋯」的连接弹层。 */
 
-/* 面板顶部的「新建页面」区（页签行加号退役后并入这里）：两枚按钮一行等宽。 */
-.create-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-/* 建页按钮的盒度量（预览基准）：26px 高的通栏次按钮——比全局次按钮矮一档，
-   一行两枚放进 340px 的面板正合适。 */
-.create-grid .btn-secondary {
-  height: 26px;
-  box-sizing: border-box;
-  padding: 0 12px;
-  font-size: 0.8rem;
-}
-
-/* 种类选择器的按压态（票 panel-create-draft/01 评审纠正）：两枚按钮是常驻
-   选择器，选中的那枚亮出强调色浅底（照 .icon-btn-lit 的同款语言）——
-   「上面不改变」不等于「看不出谁被选中」，草稿在下面连接栏的时候得有出处。 */
-.create-grid .btn-secondary[aria-pressed='true'] {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-/* 分隔线：新建页面区与草稿之间。 */
-.panel-sep {
-  border-top: 1px solid var(--border);
-}
-
-/* 新建草稿（票 panel-create-draft/01）：面板打开默认就是这份表单（票
-   device-pop-cap/01：返回按钮与中性提示撤场，上面的种类 TAB 常驻切换）。
-   行式控件与主按钮全走两页面连接段的既有类（term-row/conn-form/btn-primary），
-   这里只补草稿自己的三样：根的纵排节奏照 .term-conn，头一行（标题）与
-   脚一行（「新建并连接」钉右）。 */
-.config-draft {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 0.8rem;
-}
-
-.config-draft-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.config-draft-foot {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 4px;
-}
-
-/* 标签栏（票 panel-create-draft/02，菜单栏退役）：页签栏 = 页签 + 右端新建
-   入口——入口（「＋ 新建连接」）钉右端，页签一组（.tab-tabs）吃掉剩下的宽。
+/* 标签栏（票 panel-create-draft/02，菜单栏退役）：页签栏 = 页签 + 跟在页签
+   后面的「+」——加号随页签走（2026-12-19 用户口径），没有页签就落在最左；
+   页签一组（.tab-tabs）按内容走，挤了才缩。
    ui-restyle-b §4.1：页签通高（align-items: stretch），2px 强调线落到栏底
    ——页签读作「页」，不读作浮在栏中的一排按钮；栏底与卡片同色，选中块的
    凹面（翻回 --bg）才成立。 */
@@ -288,15 +219,15 @@
   border-bottom: 1px solid var(--border);
 }
 
-/* 页签一组（票 panel-create-draft/02）：页签多时各自收缩（标题省略号），
-   右端的「＋」不被挤走。不用内部滚动——弹层挂在页签正下方（外壳的兄弟
-   节点），滚动容器会把落点算乱。role=tablist 落在这一组上：右端入口不是
-   页签，不该进页签的键盘组。 */
+/* 页签一组（票 panel-create-draft/02）：按内容走（加号跟在组后，2026-12-19
+   用户口径不钉右端），页签多时各自收缩（标题省略号）——「＋」跟在组后不被
+   挤走。不用内部滚动——弹层挂在页签正下方（外壳的兄弟节点），滚动容器会
+   把落点算乱。role=tablist 落在这一组上：「+」不是页签，不该进页签的键盘组。 */
 .tab-tabs {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -466,47 +397,110 @@
   color: var(--text);
 }
 
-/* 右端「＋ 新建连接」（票 panel-create-draft/02，原菜单栏入口的位置改名）：
-   入口钉右端、不被页签挤走。盒度量照退役的菜单栏入口钮（24px 高一档）。
-   不带 tab 类名 token（.tabbar .tab 数的是页签本体），也不叫 tab-add。 */
-.tab-new-wrap {
-  flex: none;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  padding-left: 8px;
+/* 跟在页签后的「+」（plus-direct-create/01，旧 tab-add 自 cc614cc~1 移植回归；
+   2026-12-19 起不钉右端，随页签走）：点开两项种类菜单直建（建页与连接分离，
+   首连走页签「⋯」）。与页签同样大小
+   （2026-12 直接指示：22px 小方钮在通高页签栏里读成异物）：通高几何归外壳
+   .tab-add-wrap（见下，照 .tab 那套），按钮 height:100% 撑满外壳内容区，
+   「+」字的竖直几何与页签文字一致；圆角归零——通高块带圆角会读成按钮，
+   页签那条 §4.1 判词同理。左右内衬取页签左内衬一档：点按区与页签同级观感，
+   宽随「+」字走。 */
+.tab-add {
+  appearance: none;
+  border: none;
+  background: none;
+  height: 100%;
+  border-radius: 0;
+  padding: 0 0.6rem;
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--transition-fast);
 }
 
-.tab-new {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  box-sizing: border-box;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-input);
+/* hover 底画在外壳上（2026-12 同指示）：悬停按钮必然悬停外壳，目标区是
+   整块页签大小；字色随外壳悬停翻到可读档。 */
+.tab-add-wrap:hover {
+  background: var(--hover);
+}
+
+.tab-add-wrap:hover .tab-add {
   color: var(--text);
-  font-size: 0.8rem;
-  cursor: pointer;
-  white-space: nowrap;
+}
+
+/* 加号的外壳：种类菜单的定位锚——菜单跟在加号正下方，不跟页签栏走。
+   通高几何照 .tab（2026-12 直接指示加号与页签同样大小）：2px 底边 +
+   负外距压到栏底，hover 底从内衬盒起画（页签同款，栏底灰线不被盖断）。 */
+.tab-add-wrap {
+  position: relative;
+  flex: none;
+  margin-bottom: -2px;
+  border-bottom: 2px solid transparent;
+  background-clip: padding-box;
   transition: background var(--transition-fast);
 }
 
-.tab-new:hover,
-.tab-new[aria-expanded='true'] {
+/* 加号的种类菜单（旧 tab-menu 移植）：收发页、终端页两项（指令页不在迁移
+   范围，不出现在菜单）。菜单留在加号壳里（没有输入件，页签栏的键盘语义
+   在 tabbar.tsx 的 onKeyDown 里拦住了菜单键），CSS 锚定、不走外壳的落点
+   折算。 */
+.tab-menu {
+  position: absolute;
+  /* 锚在加号正下方（验收反馈：锚在页签栏右缘会跑到窗口最右，离加号很远）。
+     左缘对齐加号、往右展开——「+」跟在页签后面（2026-12-19 用户口径），
+     大多数时候在视口左半边，往右展开不出窗；被页签推到右缘时由 tabbar 量
+     出来翻成往左（下面 [data-menu-flip] 规则）。 */
+  top: 100%;
+  left: 0;
+  /* 钳制在视口内：菜单自窗口顶部向下展开，超高时内部滚动，绝不越过视口底。 */
+  max-height: calc(100vh - 100% - 0.5rem);
+  overflow-y: auto;
+  /* 壳只有加号那么宽，绝对定位会被收缩到把菜单项的文字竖排——宽度照内容走。
+     min-width 96px（ui-restyle-b §4.12）：两三个字的项贴着边框像标签。 */
+  width: max-content;
+  min-width: 96px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  /* 内衬 4px（ui-restyle-b §4.12）：项文字不再直接怼在边框上。 */
+  padding: 4px;
+  box-shadow: var(--shadow);
+  z-index: 10;
+  /* 弹出的微过渡（ui-polish2/04）：100ms 淡入加轻微下落，响应「展开了」。
+     播放与初始态分开写——挂动画类即可，卸载是硬切（可接受，动画不加拖泥）。 */
+  animation: menu-in var(--transition-ui);
+}
+
+/* 三份对比后的唯一差异声明归位本菜单：文字不折行——壳收缩时宁可超宽
+   不竖排，与上面 width: max-content 双保险。 */
+.tab-menu button {
+  white-space: nowrap;
+}
+
+/* 「+」被页签推到视口右缘、右缘外的空隙放不下菜单时（tabbar 量的，挂在
+   加号壳上），翻成往左展开：右缘对齐加号，菜单不出窗。 */
+.tab-add-wrap[data-menu-flip] .tab-menu {
+  left: auto;
+  right: 0;
+}
+
+.tab-menu button:hover {
   background: var(--hover);
 }
 
 /* 页签「⋯」的连接弹层（票 panel-create-draft/02）：挂在本页签正下方（落点
    由外壳量出来给，内联 top/left），皮肤照「＋ 新建连接」的面板同款（菜单底、
-   描边、圆角、阴影、menu-in 微过渡），宽 340px，净空同 --pop-clearance，
+   描边、圆角、阴影、menu-in 微过渡），宽 18rem，净空同 --pop-clearance，
    超高内部滚动。 */
 .conn-pop {
   position: absolute;
-  width: 340px;
+  /* 18rem（2026-12-19 用户反馈「太宽」收窄；与「保存」面板同宽，行式表单
+     的标签 3.2em + 控件吃余宽在 288px 里装得下）。落点由外壳量锚点给，
+     宽度只归这里。 */
+  width: 18rem;
   max-height: calc(100vh - var(--pop-clearance));
   overflow-y: auto;
   display: flex;
@@ -881,9 +875,11 @@
   }
 }
 
-/* 菜单项一条（ui-restyle-b §4.12）：终端菜单/右键菜单两处同一套项样式，
-   项 24px 高 + 4px 圆角——高度原靠 padding + 行高撑到约 27，
-   内衬 0 10px 原左右 19.2 / 14.4 / 12.8。 */
+/* 菜单项一条（ui-restyle-b §4.12）：加号菜单/终端菜单/右键菜单三处同一套
+   项样式（plus-direct-create/01 起加号菜单回归，合并原样恢复三处），项
+   24px 高 + 4px 圆角——高度原靠 padding + 行高撑到约 27，内衬 0 10px 原
+   左右 19.2 / 14.4 / 12.8。 */
+.tab-menu button,
 .term-menu > button,
 .context-menu button {
   appearance: none;
@@ -954,13 +950,16 @@
 }
 
 /* 终端页（左栏退役，票 config-popup/02）：整行只剩「记录」挂点加黑色终端。
-   ui-restyle-b §4.10：页内间距收到 10px。 */
+   ui-restyle-b §4.10：页内间距收到 10px。根内衬与收发页同一份（10px 12px
+   12px，§4.5 钦定收发页的这份；2026-12-19 用户口径：两页的 AI 意图行要对齐
+   ——意图行是两页正文第一行，顶衬不一致切页签就跳 2px。这里原来的 8px
+   顶衬是改版前遗留，§4.10 只调了 gap 没复查它）。 */
 .term-page {
   flex: 1;
   min-height: 0;
   display: flex;
   gap: 10px;
-  padding: 8px 12px 12px;
+  padding: 10px 12px 12px;
 }
 
 /* 左栏退役（票 config-popup/02）：两页侧栏的外框规则随 aside 一起删——正文
@@ -981,11 +980,10 @@
 }
 
 .sr-group-title,
-.term-group-title,
-.panel-title {
+.term-group-title {
   /* 两页分组标题同体（ui-restyle-b §4.3）：不再靠字号变大分层，600 字重 +
-     0.06em 字距 + 上方细线（原左栏语言；现在「⋯」弹层与页面设置面板的
-     分组标题（config-popup/01：新建页面/连接）同一份语言）。 */
+     0.06em 字距 + 上方细线（原左栏语言；现在「⋯」弹层的分组标题同一份
+     语言——面板的 panel-title 随草稿退役，plus-direct-create/01）。 */
   font-weight: 600;
   color: var(--text-muted);
   font-size: var(--font-size-group);
@@ -1062,17 +1060,18 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 /* 参数控件的聚焦态（票 ui-polish/04）：连接表单里贴边一圈强调色，键盘或
    鼠标进来都看得见焦点在哪。环色走「线」支线（ui-restyle-b §4.11）：
    accent 作填充够亮、作 1px 线在深色下只有 2.46:1，换专管线的
-   --accent-line。offset -1px 贴边不改动。连接段与设置组进了面板
-   （config-popup/02）后，选择器从 .term-page/.sr-conn 换成面板范围。 */
+   --accent-line。offset -1px 贴边不改动。连接段住页签「⋯」弹层（票 02），
+   作用域认段落自己的根类（.sr-conn/.term-conn）——弹层里、就地渲染都在
+   这两棵子树下。 */
 .sr-conn select:focus-visible,
 .sr-conn input:focus-visible,
-.config-panel select:focus-visible,
-.config-panel input:focus-visible {
+.term-conn select:focus-visible,
+.term-conn input:focus-visible {
   outline: 1px solid var(--accent-line);
   outline-offset: -1px;
 }
 
-.config-panel input[type='password'] {
+.term-conn input[type='password'] {
   appearance: none;
 }
 
@@ -1112,7 +1111,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 .sr-conn .device-trigger:focus-visible,
-.config-panel .device-trigger:focus-visible {
+.term-conn .device-trigger:focus-visible {
   outline: 1px solid var(--accent-line);
   outline-offset: -1px;
 }
@@ -1148,7 +1147,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 /* 候选行是真实 button：点选即 onChange，焦点进层后方向键导航。选中档亮
-   强调色（照 create-grid 选中钮的同款语言），悬停/键盘焦点同一份浅底。 */
+   强调色（accent 浅底的同款语言，原 create-grid 选中钮那一档），悬停/键盘焦点同一份浅底。 */
 .device-option {
   display: block;
   width: 100%;
@@ -1285,6 +1284,13 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   text-underline-offset: 3px;
 }
 
+/* 默认态的空提示（2026-12-19 用户口径）：AI 没申报过意图，这一行也先把
+   「🤖 正在做：」空着画出来——格式与有意图时同一份（同字号、同色、同
+   内衬），只是不可点（没有历史可展开），指针不装手型。 */
+.ai-intent-line-empty {
+  cursor: default;
+}
+
 .ai-intent-history {
   /* 悬浮展开：面板浮在状态行正下方，盖在终端上，收起后终端纹丝不动。
      超高内部滚动，阴影与边界和右键菜单同一档语言。 */
@@ -1324,8 +1330,9 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 /* 「记录」勾选框（票 ui-polish3/01：挂在状态行 .ai-intent 里，位置不随有没有
-   意图跳来跳去）。钉行右端（人工反馈：终端页/收发页都一样，与「🤖 正在做」
-   并列时也在最右，不跟着意图文字走）。 */
+   意图跳来跳去）。钉行右端（人工反馈：与「🤖 正在做」并列时也在最右，不跟着
+   意图文字走）。收发页保留现状（2026-12-19 用户口径）；终端页的同位置已换成
+   下载图标 +「保存」面板（.term-download/.record-pop），这一条只剩收发页在用。 */
 .term-record {
   display: flex;
   align-items: center;
@@ -1338,6 +1345,90 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 
 .term-record:hover {
   color: var(--text);
+}
+
+/* 终端页的「保存」入口（2026-12-19 用户口径，记录勾选框退役）：下载图标
+   钉行右端（原「记录」的位置不动），按钮本体走卡头那段 .icon-btn/.icon-btn-lit
+   （24px、muted→hover 翻字色、记录中亮 accent）——这里只补两件事：吃掉行内
+   剩余宽钉到最右、面板的定位锚语义由 .ai-intent 自己的 relative 提供。 */
+.term-download {
+  margin-left: auto;
+  flex: none;
+}
+
+/* 「保存」面板（2026-12-19 用户口径）：挂在意图行正下方、右缘对齐图标，
+   盖在终端上不推走任何东西。皮肤照「⋯」连接弹层那套（conn-pop 同款：
+   菜单底、描边、8px 圆角、阴影、menu-in 微过渡）；宽收在 18rem——两段
+   都是紧凑行式（用户反馈 24rem 太长）。 */
+.record-pop {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0.2rem;
+  z-index: 30;
+  width: 18rem;
+  max-width: calc(100vw - 2rem);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 0.8rem;
+  color: var(--text);
+  text-align: left;
+  animation: menu-in var(--transition-ui);
+}
+
+.record-pop-title {
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* 「保存当前数据」的一行：说明文字在左（余宽，窄面板里自然折两行）、
+   「开始保存」并列在右（2026-12-19 用户反馈；原是文字垫底 + 脚部钮）。 */
+.record-now-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 说明文字：muted 小一号，只作说明不参与交互。 */
+.record-pop-note {
+  flex: 1;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+/* 两段的分隔线（图里那条细线）：主题变量的细描边档。 */
+.record-pop-rule {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+
+/* 行式表单：标签在左（4.5em，两条行对齐）、控件吃余宽；浏览钮与「开始
+   保存」并列在行尾（2026-12-19 用户反馈：拆分档和按钮同一行）。 */
+.record-live-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.record-live-row > span {
+  flex: none;
+  width: 4.5em;
+  color: var(--text-muted);
+}
+
+.record-live-row input,
+.record-live-row select {
+  flex: 1;
+  min-width: 0;
 }
 
 .terminal-wrap {
@@ -1979,7 +2070,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 /* 定时发送弹层（票 config-popup/05）锚在闹钟图标下：浮层两级表面的菜单档
-   （--bg-menu 底 + --border 描边 + --shadow 投影，照 .config-panel 同款），
+   （--bg-menu 底 + --border 描边 + --shadow 投影，照 .conn-pop 同款），
    弹出微过渡沿用 menu-in。 */
 .autosend-anchor {
   position: relative;
@@ -2259,6 +2350,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 
 /* 菜单/右键菜单项的键盘焦点：描边之外再给一层 hover 同款浅底，
    方向键走到哪一眼可见。 */
+.tab-menu button:focus-visible,
 .term-menu > button:focus-visible,
 .context-menu button:focus-visible {
   outline: none;

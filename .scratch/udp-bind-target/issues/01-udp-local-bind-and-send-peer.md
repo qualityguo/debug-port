@@ -1,6 +1,6 @@
 # 01: UDP 本机 bind 与发送目标接线
 
-Status: ready-for-agent
+Status: resolved（2026-12-16，commit e0683c3）
 
 spec: `.scratch/udp-bind-target/spec.md`（背景与决策全在 spec，本票只列落点）。
 

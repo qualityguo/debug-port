@@ -1,5 +1,5 @@
 // 终端页的可用性接线（票 ui-availability/03）：置灰消费 usabilityOf 的判定——
-// 断开/连接中「记录」开关真 disabled；串口/SSH 表单在断开与已连接都可编辑、
+// 断开/连接中「保存」入口真 disabled；串口/SSH 表单在断开与已连接都可编辑、
 // 只有连接中置灰（票 panel-create-draft/02：连接段住页签「⋯」弹层，已连接
 // 不再折叠成摘要——表单照常可改）；连接中记录开关置灰。在这里只看首帧渲染的
 // disabled 属性（判定本身的矩阵归 usability.test.ts），交互归 e2e
@@ -59,9 +59,9 @@ function rowControlTag(html: string, text: string): string {
 }
 
 describe('终端页可用性接线（票 ui-availability/03）', () => {
-  it('closed：记录开关 disabled，连接表单（模式/设备/波特率/主机）可编辑', () => {
+  it('closed：保存入口 disabled，连接表单（模式/设备/波特率/主机）可编辑', () => {
     const html = renderPage()
-    expect(controlTag(html, 'term-record-toggle')).toMatch(/\sdisabled[=\s/>]/)
+    expect(controlTag(html, 'term-download')).toMatch(/\sdisabled[=\s/>]/)
     for (const cls of ['term-mode', 'term-port']) {
       expect(controlTag(html, cls), cls).not.toMatch(/\sdisabled[=\s/>]/)
     }
@@ -72,20 +72,20 @@ describe('终端页可用性接线（票 ui-availability/03）', () => {
     expect(rowControlTag(ssh, '密码')).not.toMatch(/\sdisabled[=\s/>]/)
   })
 
-  it('open：已连接时表单照常可改（票 panel-create-draft/02）——不折叠成摘要，记录开关可点；connecting 保持表单态、参数与脚部按钮置灰', () => {
+  it('open：已连接时表单照常可改（票 panel-create-draft/02）——不折叠成摘要，保存入口可点；connecting 保持表单态、参数与脚部按钮置灰', () => {
     const open = renderPage({ state: 'open' })
     // 不折叠（sr-side-groups/03 / ui-polish2/03 的「打开后收成摘要」在页签
-    // 「⋯」弹层里退役）：模式/设备在场而且可编辑，记录开关可用。
+    // 「⋯」弹层里退役）：模式/设备在场而且可编辑，保存入口可用。
     for (const cls of ['term-mode', 'term-port']) {
       expect(controlTag(open, cls), `open 态 ${cls} 应在场`).not.toBe('')
       expect(controlTag(open, cls), `open 态 ${cls} 应可编辑`).not.toMatch(/\sdisabled[=\s/>]/)
     }
     expect(open).not.toContain('term-summary')
     expect(open).toContain('term-state')
-    expect(controlTag(open, 'term-record-toggle')).not.toMatch(/\sdisabled[=\s/>]/)
-    // 连接中照旧：表单不收起，参数置灰，脚部按钮置灰，记录开关置灰。
+    expect(controlTag(open, 'term-download')).not.toMatch(/\sdisabled[=\s/>]/)
+    // 连接中照旧：表单不收起，参数置灰，脚部按钮置灰，保存入口置灰。
     const connecting = renderPage({ state: 'connecting' })
-    expect(controlTag(connecting, 'term-record-toggle')).toMatch(/\sdisabled[=\s/>]/)
+    expect(controlTag(connecting, 'term-download')).toMatch(/\sdisabled[=\s/>]/)
     expect(controlTag(connecting, 'term-port'), 'connecting 态表单同样在场').not.toBe('')
     expect(controlTag(connecting, 'term-mode')).toMatch(/\sdisabled[=\s/>]/)
     expect(controlTag(connecting, 'term-open')).toMatch(/\sdisabled[=\s/>]/)

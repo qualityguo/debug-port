@@ -1,6 +1,6 @@
 # 04 无障碍与质感收尾（键盘、微过渡、文案）
 
-Status: ready-for-agent
+Status: resolved（2026-12-10，commit be5af76）
 
 合并的审查条目：#12（键盘可达性）、#5（微过渡 + reduced-motion）、#13（文案打磨）。
 
