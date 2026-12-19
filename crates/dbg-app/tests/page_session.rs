@@ -752,7 +752,7 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
         .await
         .unwrap();
 
-    // 首次启动的默认两页在（收发、终端），命名计数从它们接着走。
+    // 首次启动的默认两页在（收发、终端），编号被它们占着。
     // 不给种类：旧版按第一个页面种类取默认（收发页）。
     let first = call(&client, "new_page", serde_json::json!({})).await;
     assert_eq!(first["id"], "gui:2");
@@ -764,7 +764,7 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
         "send/recv/wait_for/screen/log_export 都用这个 gui: id"
     );
 
-    // 按种类依次命名：收发 3、终端 2、终端 3（旧版 add_page 的计数器）。
+    // 按种类补最小编号：收发 3、终端 2、终端 3（旧版 add_page 的命名规则）。
     let second = call(
         &client,
         "new_page",
@@ -801,7 +801,7 @@ async fn new_page_defaults_to_send_receive_and_names_by_kind() {
 }
 
 #[tokio::test]
-async fn new_page_continues_the_kind_counters_from_startup_pages() {
+async fn new_page_takes_the_next_free_number_after_the_startup_pages() {
     let fixture = start().await;
     let client = fixture.client().await;
 
@@ -913,6 +913,53 @@ async fn close_page_on_a_missing_page_is_an_error_not_a_crash() {
     // 报错之后核心照常服务，页面一张不少。
     assert!(client.call("ping", serde_json::json!({})).await.ok);
     assert_eq!(pages(&client).await.len(), 2);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn new_page_fills_freed_numbers_after_close() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 启动的两条终端页占了 1、2 号。关掉「终端 2」再开终端页：编号补空位，
+    // 还是「终端 2」——不是只涨不落的「终端 3」。
+    call(
+        &client,
+        "close_page",
+        serde_json::json!({ "page": "gui:1" }),
+    )
+    .await;
+    let refilled = call(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "terminal" }),
+    )
+    .await;
+    assert_eq!(refilled["id"], "gui:1");
+    assert_eq!(refilled["title"], "终端 2", "关掉的编号先补上");
+
+    // 同种类关光再开：编号数回开头，从词根重新起，不带序号。
+    call(
+        &client,
+        "close_page",
+        serde_json::json!({ "page": "gui:0" }),
+    )
+    .await;
+    call(
+        &client,
+        "close_page",
+        serde_json::json!({ "page": "gui:0" }),
+    )
+    .await;
+    let fresh = call(
+        &client,
+        "new_page",
+        serde_json::json!({ "plugin": "terminal" }),
+    )
+    .await;
+    assert_eq!(fresh["id"], "gui:0");
+    assert_eq!(fresh["title"], "终端", "编号数回开头，不是接着往下数");
 
     fixture.instance.shutdown().await;
 }

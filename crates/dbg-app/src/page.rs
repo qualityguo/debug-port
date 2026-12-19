@@ -526,14 +526,6 @@ impl PageKind {
         }
     }
 
-    /// 种类的 key，`plugin` 字段和命名计数都用它（旧版 plugin_key）。
-    pub fn key(&self) -> &'static str {
-        match self {
-            PageKind::SendReceive { .. } => "send_receive",
-            PageKind::Terminal { .. } => "terminal",
-        }
-    }
-
     /// 默认标题的词根（旧版页面种类的 title）。
     pub fn title_root(&self) -> &'static str {
         match self {

@@ -153,7 +153,8 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     await expect(confirm).toBeHidden()
     await expect(connected).toBeVisible()
 
-    // 确认才断开并关。命名计数不回收：再开的终端页叫终端 3（旧版 add_page 语义）。
+    // 确认才断开并关。命名回收：终端页关光了，再开的一条叫回「终端」
+    // （编号数回开头，不接着往下数）。
     await connected.locator('.tab-close').click()
     await confirm.getByRole('button', { name: '确认' }).click()
     await expect(connected).toHaveCount(0)
@@ -163,7 +164,7 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     // 确认框从头到尾没替远程关闭弹过。
     await createPage(page, '终端页')
     // 经接口把它连上（gui:0）：连接后页签文本是摘要（config-popup/02），
-    // 「终端 3」不再是页签文本——它刚被建页选中，按选中态认。
+    // 「终端」不再是页签文本——它刚被建页选中，按选中态认。
     const fresh = page.locator('.tabbar .tab.tab-current')
     await expect(fresh).toBeVisible()
     await callMethod(page, 'connect', {

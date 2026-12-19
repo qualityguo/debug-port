@@ -850,9 +850,9 @@ async fn a_restart_rebuilds_the_pages_from_settings_tabs() {
         "恢复出来的页面不该自己连"
     );
 
-    // 命名计数接着存下的标题走：再开一条终端页叫终端 2，不是终端。
+    // 恢复的「终端」占着 1 号：再开一条终端页叫终端 2，不是终端。
     let created = call(&client, "new_page", json!({ "plugin": "terminal" })).await;
-    assert_eq!(created["title"], "终端 2", "命名接着恢复的页面往下数");
+    assert_eq!(created["title"], "终端 2", "占着的编号不重发，空位才补");
 
     instance.shutdown().await;
 }
