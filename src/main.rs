@@ -181,7 +181,12 @@ async fn run(args: ServeArgs, open_browser: bool) -> anyhow::Result<()> {
     .await?;
     println!("本地接口：{}", instance.url());
     // 先把 Ctrl+C 接住：调起浏览器要经 interop 起进程，这一两百毫秒里按了 Ctrl+C 也该走收尾。
+    // SIGTERM 一起接住（票 sigterm-leftover-instance/01）：kill 默认把进程直接
+    // 掐死，发现文件没人删——MCP 懒重连连着死地址，看门狗放弃后无人拉起。
+    // 两个信号走同一条收尾（instance.shutdown：核心退出，监督任务删发现文件）。
     let ctrl_c = tokio::signal::ctrl_c();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM 监听注册得上");
 
     if open_browser {
         match browser(&instance.url()) {
@@ -199,7 +204,10 @@ async fn run(args: ServeArgs, open_browser: bool) -> anyhow::Result<()> {
         }
     }
 
-    ctrl_c.await?;
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = term.recv() => {}
+    }
     instance.shutdown().await;
     Ok(())
 }

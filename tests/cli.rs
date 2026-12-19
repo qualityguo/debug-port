@@ -146,6 +146,15 @@ fn press_ctrl_c(serve: &Serve) {
     assert!(signaled.success(), "SIGINT 没发出去");
 }
 
+/// 给它发 SIGTERM（kill 的默认信号；票 sigterm-leftover-instance/01 的场景）。
+fn send_sigterm(serve: &Serve) {
+    let signaled = Command::new("kill")
+        .args([&serve.0.id().to_string()])
+        .status()
+        .expect("发得出 SIGTERM");
+    assert!(signaled.success(), "SIGTERM 没发出去");
+}
+
 fn ping_request(id: u64) -> WsMessage {
     let request = Request {
         id: Some(id),
@@ -236,6 +245,29 @@ fn serve_exits_on_ctrl_c_while_a_shell_is_still_connected() {
     assert!(
         matches!(closed, None | Some(Err(_)) | Some(Ok(WsMessage::Close(_)))),
         "{closed:?}"
+    );
+    sweep_instances(&dir);
+}
+
+#[test]
+fn serve_exits_on_sigterm_and_removes_the_discovery_file() {
+    let (mut serve, dir) = Serve::start_isolated("serve-sigterm");
+
+    let url = first_url(serve.0.stdout.take().unwrap());
+    let (_addr, _token) = split_url(&url);
+    // 实例活着，发现文件在。
+    let file = dbg_app::discovery::instance_path(&dir, None);
+    assert!(file.exists(), "起实例后该有发现文件");
+
+    // kill（SIGTERM）走与 Ctrl+C 同一条收尾（票 sigterm-leftover-instance/01）：
+    // 此前默认信号直接掐死进程，发现文件没人删——MCP 懒重连连着死地址，
+    // 看门狗放弃后无人拉起。
+    send_sigterm(&serve);
+    let status = serve.finish();
+    assert!(status.success(), "退出状态是 {status}");
+    assert!(
+        !file.exists(),
+        "SIGTERM 收尾该删掉发现文件，不能留死文件坑懒重连"
     );
     sweep_instances(&dir);
 }

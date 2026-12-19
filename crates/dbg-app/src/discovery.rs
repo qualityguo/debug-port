@@ -202,6 +202,13 @@ pub fn read_instance(dir: &Path, name: Option<&str>) -> Option<InstanceInfo> {
     read_slot(&instance_path(dir, name)).filter(InstanceInfo::is_alive)
 }
 
+/// 读出**死了主人**的发现文件（文件在，pid 已不在）：残留死文件是「摘掉它」
+/// 的依据——[`read_instance`] 对死文件返回 None，懒重连看不见它，看门狗放弃
+/// 后没人摘就永远占着坑（票 sigterm-leftover-instance/01）。
+pub fn read_stale(dir: &Path, name: Option<&str>) -> Option<InstanceInfo> {
+    read_slot(&instance_path(dir, name)).filter(|info| !info.is_alive())
+}
+
 /// 某个实例（按名字）的发现文件在且主人活着。
 pub fn is_instance_alive(dir: &Path, name: Option<&str>) -> bool {
     read_instance(dir, name).is_some()

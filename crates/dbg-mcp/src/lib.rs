@@ -385,19 +385,54 @@ impl DebugPortMcp {
         }
         let name = self.instance_name.as_deref();
         if let Some(instance) = dbg_app::discovery::read_instance(&self.instance_dir, name) {
-            let url = instance.url();
-            if let Ok(client) =
-                dbg_app::client::LocalClient::connect(instance.addr, &instance.token).await
-            {
-                let client = std::sync::Arc::new(client);
-                *self.conn.write().await = Connection {
-                    client: Some(client.clone()),
-                    gui_url: Some(url),
-                };
+            if let Some(client) = self.bind(&instance).await {
                 return Ok(client);
+            }
+            // 活文件却连不上：连接在路上断等，报「实例没起来」如旧。
+            return Err(McpError::internal_error(no_instance_note(name), None));
+        }
+        // 文件不在，或在但主人死了（票 sigterm-leftover-instance/01 的现场：
+        // kill -9 或崩溃后残留发现文件——read_instance 对死文件返回 None，
+        // 懒重连从此只会报「实例没起来」，看门狗放弃后无人摘文件、无人拉起，
+        // 只能人工删。死文件在这里自愈：摘掉、触发一次拉起、复位放弃标志，
+        // 「杀实例 → 再调工具」能自己爬起来。
+        if dbg_app::discovery::read_stale(&self.instance_dir, name).is_some() {
+            let _ =
+                std::fs::remove_file(dbg_app::discovery::instance_path(&self.instance_dir, name));
+            tracing::info!("发现文件里的实例已经死了：摘掉过期文件，尝试重新拉起");
+            self.watchdog.lock().expect("看门狗状态锁").reset();
+            if let Some(config) = self.restart.clone() {
+                autostart::maybe_autostart(&config);
+                // 拉起是异步的，给一小段就绪窗：本地 serve 起得快，这一把调用
+                // 多半能自己接上；真起不来，下一把工具调用还会再试。
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+                while tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    if let Some(fresh) = dbg_app::discovery::read_instance(&self.instance_dir, name)
+                        && let Some(client) = self.bind(&fresh).await
+                    {
+                        return Ok(client);
+                    }
+                }
             }
         }
         Err(McpError::internal_error(no_instance_note(name), None))
+    }
+
+    /// 连上并绑住一个实例（懒连接与自愈重连共用一份接线）。
+    async fn bind(
+        &self,
+        instance: &dbg_app::discovery::InstanceInfo,
+    ) -> Option<std::sync::Arc<dbg_app::client::LocalClient>> {
+        let client = dbg_app::client::LocalClient::connect(instance.addr, &instance.token)
+            .await
+            .ok()?;
+        let client = std::sync::Arc::new(client);
+        *self.conn.write().await = Connection {
+            client: Some(client.clone()),
+            gui_url: Some(instance.url()),
+        };
+        Some(client)
     }
 
     /// 连接层失败的结构判别：比错误码不比文案（票 03）。`LocalClient` 连不上
@@ -1156,6 +1191,118 @@ mod tests {
         assert!(
             service.conn.read().await.gui_url.is_none(),
             "没连上就不该有 gui_url"
+        );
+        instance.shutdown().await;
+    }
+
+    /// 一个确认已死的 pid：起个立即退出的子进程并收尸，pid 就空了。
+    fn dead_pid() -> u32 {
+        let mut child = std::process::Command::new("true")
+            .spawn()
+            .expect("起得出 true");
+        child.wait().expect("收得了尸");
+        child.id()
+    }
+
+    #[tokio::test]
+    async fn 懒重连对死文件自愈_摘过期文件_复位放弃标志() {
+        // 票 sigterm-leftover-instance/01 的现场：kill -9 后残留的死 pid 发现
+        // 文件，看门狗此前已放弃。没有拉起编排（restart=None）时摘文件+复位，
+        // 人工起新实例的路能接上。
+        let dir = instance_dir();
+        dbg_app::discovery::write(
+            &dir,
+            None,
+            &dbg_app::discovery::InstanceInfo {
+                pid: dead_pid(),
+                id: "stale".to_owned(),
+                addr: "127.0.0.1:1".parse().unwrap(),
+                token: "stale".to_owned(),
+                name: None,
+            },
+        )
+        .unwrap();
+        let service = DebugPortMcp::connect_instance_with_restart(
+            &dir,
+            None,
+            Clock::Real(std::time::Instant::now()),
+            None,
+        )
+        .await
+        .unwrap();
+        service.watchdog().lock().unwrap().gave_up = true;
+
+        let error = match service.ensure_client().await {
+            Err(error) => error,
+            Ok(_) => panic!("死文件连不上，要报实例没起来"),
+        };
+        assert!(error.message.contains(autostart::SWITCH_ENV), "{error:?}");
+        assert!(
+            dbg_app::discovery::read_instance(&dir, None).is_none(),
+            "过期的发现文件该被摘掉"
+        );
+        assert!(
+            !service.watchdog().lock().unwrap().gave_up,
+            "放弃标志复位：人工起新实例后看门狗能接上"
+        );
+    }
+
+    #[tokio::test]
+    async fn 懒重连对死文件自愈_触发拉起后接上新实例() {
+        let dir = instance_dir();
+        let instance = start_instance_in(&dir).await;
+        // 活实例的发现信息存下，文件换成死 pid 的残留（kill -9 的现场）。
+        let alive = dbg_app::discovery::read_instance(&dir, None).expect("实例信息在");
+        dbg_app::discovery::write(
+            &dir,
+            None,
+            &dbg_app::discovery::InstanceInfo {
+                pid: dead_pid(),
+                id: "stale".to_owned(),
+                addr: "127.0.0.1:1".parse().unwrap(),
+                token: "stale".to_owned(),
+                name: None,
+            },
+        )
+        .unwrap();
+        // 假拉起：把活实例的信息写回文件（等同拉起了一个真能连的实例）。
+        let write_dir = dir.clone();
+        let write_info = alive.clone();
+        let restart = autostart::Config {
+            instance_dir: dir.clone(),
+            instance_name: None,
+            log_dir: dir.join("logs"),
+            env: std::sync::Arc::new(|key: &str| {
+                (key == autostart::SWITCH_ENV || key == "DISPLAY").then(|| "1".to_owned())
+            }),
+            now: std::sync::Arc::new(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs_f64()
+            }),
+            sleep: std::sync::Arc::new(|_| {}),
+            launch: std::sync::Arc::new(move |_command: &[String], _log: &std::path::Path| {
+                dbg_app::discovery::write(&write_dir, None, &write_info).unwrap();
+                Ok(424242)
+            }),
+        };
+        let service = DebugPortMcp::connect_instance_with_restart(
+            &dir,
+            None,
+            Clock::Real(std::time::Instant::now()),
+            Some(restart),
+        )
+        .await
+        .unwrap();
+        service.watchdog().lock().unwrap().gave_up = true;
+
+        let client = service.ensure_client().await.expect("自愈后要接上实例");
+        let pages = client.call("pages", serde_json::json!({})).await;
+        assert!(pages.ok, "接上的就是活着的那一个实例");
+        assert!(
+            !service.watchdog().lock().unwrap().gave_up,
+            "看门狗的放弃标志该被复位"
         );
         instance.shutdown().await;
     }
