@@ -1,6 +1,6 @@
 // 「保存」面板的纯逻辑单测（termSave.ts）：文件名、缓冲转文本、拆分档。
 import { describe, expect, it } from 'vitest'
-import { SPLIT_OPTIONS, dumpLines, terminalLogName } from './termSave'
+import { SPLIT_OPTIONS, dumpLines, logStampName, srLogName, terminalLogName } from './termSave'
 
 describe('terminalLogName', () => {
   it('文件名是 终端日志_年月日_时分秒.txt，两位补零', () => {
@@ -9,6 +9,15 @@ describe('terminalLogName', () => {
     )
     expect(terminalLogName(new Date(2027, 0, 2, 23, 59, 59))).toBe(
       '终端日志_20270102_235959.txt',
+    )
+  })
+})
+
+describe('srLogName / logStampName', () => {
+  it('收发页同款时刻格式，根字换「收发日志」；泛化版根字随参数', () => {
+    expect(srLogName(new Date(2026, 11, 19, 9, 3, 7))).toBe('收发日志_20261219_090307.txt')
+    expect(logStampName('任意根', new Date(2026, 11, 19, 9, 3, 7))).toBe(
+      '任意根_20261219_090307.txt',
     )
   })
 })

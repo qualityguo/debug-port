@@ -97,6 +97,7 @@ async fn list_dir_lists_entries_and_reports_a_bad_directory_with_the_reason() {
     let dir = temp_dir("list");
     std::fs::create_dir(dir.join("child")).unwrap();
     std::fs::write(dir.join("payload.bin"), [0xAA]).unwrap();
+    std::fs::write(dir.join(".hidden"), [0x00]).unwrap();
 
     let result = call(
         &client,
@@ -109,7 +110,13 @@ async fn list_dir_lists_entries_and_reports_a_bad_directory_with_the_reason() {
         .iter()
         .map(|entry| entry["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["child", "payload.bin"], "目录在前，同类按名字排");
+    // 隐藏文件（`.` 开头）不列——对话框是挑保存位置的（2026-12-19 用户反馈）；
+    // 手敲隐藏名不受限，这只管清单。
+    assert_eq!(
+        names,
+        ["child", "payload.bin"],
+        "目录在前，同类按名字排，隐藏文件不列"
+    );
     assert_eq!(entries[0]["is_dir"], true);
     assert_eq!(
         PathBuf::from(entries[0]["path"].as_str().unwrap()),

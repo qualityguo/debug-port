@@ -41,7 +41,7 @@ test.describe('「+」建页：点选直建，建页与连接分离（plus-direc
     await expect(created.locator('.tab-dot')).toHaveClass(/tab-dot-closed/)
 
     // 首连两步（已接受的成本，spec 用户故事 4）：⋯ 弹层里填 SSH 凭据点连接。
-    await created.locator('.tab-more').click()
+    await created.locator('.tab-conn').click()
     const pop = page.locator('.conn-pop')
     await expect(pop).toBeVisible()
     await pop.locator('.term-mode').selectOption('ssh')
@@ -52,11 +52,11 @@ test.describe('「+」建页：点选直建，建页与连接分离（plus-direc
     await pop.locator('[name="ssh-password"]').fill(ssh!.password)
     await pop.locator('.term-open').click()
 
-    // 连接照参数建立（开连接是异步的）；连上后页签文本直接换成「类型 · 目标」
-    // 摘要（config-popup/02），不再是「终端 2」。不认 id——场景只建过这一条，
+    // 连接照参数建立（开连接是异步的）；页签文本恒页名（2026-12-19 用户口径：
+    // 连接状态不进标题），连没连看连接点翻绿。不认 id——场景只建过这一条，
     // 新页的 gui:N 顺着核心的清单走。
     await waitPageState(page, 'gui:1', 'open')
-    await expect(page.locator('.tabbar .tab.tab-current .tab-title')).toContainText('SSH ·', {
+    await expect(page.locator('.tabbar .tab.tab-current .tab-title')).toContainText('终端', {
       timeout: 15_000,
     })
     // 弹层里如实跟着走（头部翻「已打开」）；点外收起——弹层内的按键止于
@@ -110,9 +110,9 @@ test.describe('「+」建页：点选直建，建页与连接分离（plus-direc
       .poll(() => page.evaluate(() => (document.activeElement as HTMLElement).textContent))
       .toBe('终端页')
     // 菜单里的方向键不串到页签栏的换页签（stopPropagation）：选中还是启动页
-    // （ssh 启动页连着，页签文本是「SSH · …」摘要，config-popup/02）。
+    // （ssh 启动页连着，页签文本恒页名「终端 1」，2026-12-19 用户口径）。
     await page.keyboard.press('ArrowLeft')
-    await expect(page.locator('.tabbar .tab.tab-current')).toHaveText(/SSH ·/)
+    await expect(page.locator('.tabbar .tab.tab-current')).toHaveText(/终端 1/)
 
     // Enter 建页（聚焦项的原生激活；焦点停在「终端页」上）：建出「终端 2」
     // 并选中，菜单收起。
@@ -131,10 +131,10 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     const { page, ssh } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // SSH 启动页一上来就连（板子是假板子）：一条已连接的标签。连接后页签
-    // 文本 =「类型 · 目标」摘要（config-popup/02），认准 SSH 那条。
-    const connected = page.locator('.tabbar .tab', { hasText: 'SSH ·' })
-    await expect(connected).toBeVisible()
+    // SSH 启动页一上来就连（板子是假板子）：一条已连接的标签。页签文本恒
+    // 页名（2026-12-19 用户口径：连接状态不进标题），连没连看连接点翻绿。
+    const connected = page.locator('.tabbar .tab').first()
+    await expect(connected.locator('.tab-conn .tab-dot')).toHaveClass(/tab-dot-open/)
 
     // 未连接直接关：新开一条不连的终端页（gui:1），点它的 × 不弹确认，标签直接没了。
     await createPage(page, '终端页')
@@ -321,8 +321,8 @@ test.describe('同一种页面种类可以开多个，每个标签一套独立�
     }
 
     // 第一条：报时行先证流帧在进，键入 hi⏎ 得到板子回显。（第一条是 SSH
-    // 启动页，一上来就连：页签文本是「SSH · …」摘要，config-popup/02。）
-    await page.locator('.tabbar .tab', { hasText: 'SSH ·' }).click()
+    // 启动页，一上来就连：页签文本恒页名「终端 1」，连接看页签连接点翻绿。）
+    await page.locator('.tabbar .tab', { hasText: '终端 1' }).click()
     await waitText('slot0-报时', firstScreen, '报时')
     // 点进终端画面再键入：点页签聚焦的是页签块（panel-create-draft/01 起夹具
     // 建页不换选中——旧流程「建页自动选中」顺带替这条场景触发了终端重聚焦，
@@ -339,9 +339,9 @@ test.describe('同一种页面种类可以开多个，每个标签一套独立�
     expect(await secondScreen.textContent()).not.toContain('you typed it')
     expect(await secondScreen.textContent()).not.toContain('报时')
 
-    // 切回第一条（SSH 启动页连着，页签是「SSH · …」摘要，config-popup/02）：
+    // 切回第一条（SSH 启动页连着，页签文本恒页名「终端 1」）：
     // 画面还在自己的槽里，没被第二条挤掉。
-    await page.locator('.tabbar .tab', { hasText: 'SSH ·' }).click()
+    await page.locator('.tabbar .tab', { hasText: '终端 1' }).click()
     await waitText('slot0-切回', firstScreen, 'you typed it')
   })
 })

@@ -47,19 +47,15 @@ const Tabbar = ({
           aria-selected={page.key === current}
           onClick={() => onSelect(page.key)}
         >
-          <span
-            className={`tab-dot tab-dot-${page.conn === true ? 'open' : 'closed'}`}
-            aria-hidden="true"
-          />
-          <span
-            className={`tab-title${page.conn === true ? ' tab-title-conn' : ''}`}
-            title={page.title}
-          >
+          <button type="button" className="tab-conn" aria-label="此页的连接" aria-expanded={false} title="此页的连接：改参数、断开">
+            <span
+              className={`tab-dot tab-dot-${page.conn === true ? 'open' : 'closed'}`}
+              aria-hidden="true"
+            />
+          </button>
+          <span className="tab-title" title={page.title}>
             {page.title}
           </span>
-          <button type="button" className="tab-more" aria-label="此页的连接" aria-expanded={false} title="此页的连接：改参数、断开">
-            ⋯
-          </button>
           <button className="tab-close" aria-label={`关闭 ${page.title}`}>×</button>
         </div>
       ))}
@@ -310,12 +306,16 @@ function Preview() {
       </section>
       <footer className="statusbar">
         <span className="status state-pill state-pill-open">已连接</span>
-        {/* 收发计数迁状态栏（票 config-popup/03）：紧跟核心连接药丸。 */}
+        {/* 当前页连接药丸（2026-12-19 用户口径）：左簇第二位，先是内核、再是页面。 */}
+        <span className="page-status state-pill state-pill-open">已打开 /dev/ttyUSB0</span>
+        {/* 临时提示钉正中固定槽位（2026-12-19 用户口径）。 */}
+        <span className="notice notice-ok">已新建「串口 /dev/ttyUSB0」</span>
+        {/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
+            免问白名单左边——临时提示钉正中，计数理论上在它右边）。 */}
         <span className="counters">
           收 <span className="rx-count">12 340</span> · 发 <span className="tx-count">6</span>
           <button className="clear-counters btn-ghost" title="收发计数清零">清零</button>
         </span>
-        <span className="notice notice-ok">已新建「串口 /dev/ttyUSB0」</span>
         <div className="exemptions-standalone">
           <button className="btn-ghost approval-exemptions-toggle">免问白名单（1）</button>
         </div>

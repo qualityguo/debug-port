@@ -1683,7 +1683,9 @@ impl Core {
     }
 
     /// `list_dir`：列一个目录的条目，供界面做自己的文件选择对话框（ADR 0005）。
-    /// 不给路径从家目录开始；目录在前、同类按名字排，界面不用再排。
+    /// 不给路径从家目录开始；目录在前、同类按名字排，界面不用再排。隐藏文件
+    /// （`.` 开头）不列（2026-12-19 用户反馈：对话框是挑保存位置的，不是文件
+    /// 管理器）——文件名框的手敲输入不受限，敲了隐藏名照样能用。
     fn list_dir(&self, id: Option<u64>, params: Value) -> Response {
         let params: ListDirParams = match serde_json::from_value(params) {
             Ok(params) => params,
@@ -1710,9 +1712,14 @@ impl Core {
                     );
                 }
             };
+            let name = entry.file_name();
+            // 隐藏文件不进清单（`.` 开头的约定；`.`/`..` 本就不从 read_dir 出来）。
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
             let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
             listed.push(DirEntry {
-                name: entry.file_name().to_string_lossy().into_owned(),
+                name: name.to_string_lossy().into_owned(),
                 path: entry.path().to_string_lossy().into_owned(),
                 is_dir,
             });

@@ -238,7 +238,7 @@ test.describe('页签状态点：每页各一颗，随自己的连接三态（�
 
     // SSH 启动页一上来就连（调试机是假件）：它的状态点是绿的，色值是浅色
     // 基准的 --ok #1a7f37（点带 50ms 的换色微过渡，poll 等它落定）。
-    const sshTab = page.locator('.tabbar .tab', { hasText: 'SSH ·' })
+    const sshTab = page.locator('.tabbar .tab', { hasText: '终端 1' })
     const sshDot = sshTab.locator('.tab-dot')
     await expect(sshDot).toHaveClass(/tab-dot-open/, { timeout: 15_000 })
     const dotColor = (locator: ReturnType<Page['locator']>) =>
@@ -272,7 +272,7 @@ test.describe('页签状态点：每页各一颗，随自己的连接三态（�
     // （10.255.255.1 不应答）——TCP Client 是唯一异步建立的连接，握手在途的
     // 几秒里页面停在 connecting（spawn_guard，票 03 的「connecting 瞬态」实物）。
     await waitTabsSettled(page, 1)
-    const sshDot = page.locator('.tabbar .tab', { hasText: 'SSH ·' }).locator('.tab-dot')
+    const sshDot = page.locator('.tabbar .tab', { hasText: '终端 1' }).locator('.tab-dot')
     await expect(sshDot).toHaveClass(/tab-dot-open/, { timeout: 15_000 })
     await createPage(page, '收发页')
     await expect(page.locator('.tabbar .tab')).toHaveCount(2)
@@ -305,7 +305,7 @@ test.describe('页签状态点：每页各一颗，随自己的连接三态（�
 test.describe('已存在页面的连接不进「+」菜单（职责分离），页签摘要照走（config-popup/02 的页签半边）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('夹具连串口（页面连接归连接管理入口/接口）：页签变「串口 · 目标」、帧日志进页；「+」菜单里没有这页的连接表单；两页正文无左栏、占满整行', async ({ shell }) => {
+  test('夹具连串口（页面连接归连接管理入口/接口）：页签文本恒页名（摘要在悬停全文）、帧日志进页；「+」菜单里没有这页的连接表单；两页正文无左栏、占满整行', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
@@ -325,16 +325,12 @@ test.describe('已存在页面的连接不进「+」菜单（职责分离），�
     // 连上（夹具走接口——连接的界面路径是页签「⋯」弹层，sr/票 02 的场景钉）。
     await connectSerial(page, board.path)
 
-    // 页签变摘要（等宽类挂上、title 给全文）；「+」菜单里没有这页的连接表单、
-    // 没有摘要——菜单只有两项种类按钮（建页与连接分离）。
-    const tab = page.locator('.tabbar .tab', { hasText: '串口 ·' })
+    // 页签文本恒页名（2026-12-19 用户口径：连接状态不进标题）；「类型 · 目标」
+    // 摘要退到悬停全文（title 属性）。等宽档随摘要进标题一起退役。
+    const tab = page.locator('.tabbar .tab', { hasText: '收发' })
     await expect(tab).toBeVisible()
-    await expect(tab.locator('.tab-title')).toContainText(`串口 · ${board.path}`)
-    await expect(tab.locator('.tab-title')).toHaveClass(/tab-title-conn/)
-    const mono = await tab
-      .locator('.tab-title')
-      .evaluate((el) => getComputedStyle(el).fontFamily)
-    expect(mono).toContain('ui-monospace')
+    await expect(tab.locator('.tab-title')).toContainText('收发')
+    await expect(tab.locator('.tab-title')).not.toHaveClass(/tab-title-conn/)
     await expect(tab.locator('.tab-title')).toHaveAttribute('title', `串口 · ${board.path}`)
     await openPlusMenu(page)
     const menu = page.locator('.tab-menu')
@@ -481,10 +477,10 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
   })
 })
 
-test.describe('状态栏收发计数（票 config-popup/03）', () => {
+test.describe('状态栏收发计数（票 config-popup/03；2026-12-19 用户口径回右簇、免问白名单左边）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('状态栏紧跟核心连接药丸显「收 N · 发 M」+ 清零：计数随收发增长、清零归零；卡头不再有计数', async ({ shell }) => {
+  test('状态栏右簇免问白名单左边显「收 N · 发 M」+ 清零：计数随收发增长、清零归零；卡头不再有计数', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
@@ -492,12 +488,16 @@ test.describe('状态栏收发计数（票 config-popup/03）', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
 
-    // 位置：计数组紧跟状态药丸（在临时提示槽之前）。
+    // 位置：右簇里、免问白名单左边（临时提示钉正中，计数理论上在它右边）；
+    // 和左簇也拉开了（页面连接药丸的右缘在计数左缘之前）。
     const counters = page.locator('.statusbar .counters')
-    const pillBox = await page.locator('.statusbar .status').boundingBox()
+    const exemptionsBox = await page.locator('.approval-exemptions-toggle').boundingBox()
     const countersBox = await counters.boundingBox()
-    expect(pillBox).not.toBeNull()
+    const pillBox = await page.locator('.statusbar .page-status').boundingBox()
+    expect(exemptionsBox).not.toBeNull()
     expect(countersBox).not.toBeNull()
+    expect(pillBox).not.toBeNull()
+    expect(countersBox!.x + countersBox!.width).toBeLessThanOrEqual(exemptionsBox!.x + 1)
     expect(countersBox!.x).toBeGreaterThanOrEqual(pillBox!.x + pillBox!.width - 1)
 
     // 计数随收发增长（数据取核心既有 rx_count/tx_count，轮询带着来）。
@@ -553,12 +553,12 @@ test.describe('终端页计数隐藏（票 config-popup/03）', () => {
 test.describe('「+」菜单不承载终端页的连接段（职责分离）；键入回显照常（M0）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('SSH 启动页连着：「+」菜单里没有这页的连接段（摘要/表单都不在），键入回显照常；断开重连归页签「⋯」', async ({ shell }) => {
+  test('SSH 启动页连着：「+」菜单里没有这页的连接段（摘要/表单都不在），键入回显照常；断开重连归页签连接点', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // SSH 启动页一上来就连（调试机是假件）：这页页签的状态点是绿的。
-    const sshDot = page.locator('.tabbar .tab', { hasText: 'SSH ·' }).locator('.tab-dot')
+    // SSH 启动页一上来就连（调试机是假件）：这页页签的连接点是绿的。
+    const sshDot = page.locator('.tabbar .tab', { hasText: '终端 1' }).locator('.tab-dot')
     await expect(sshDot).toHaveClass(/tab-dot-open/, { timeout: 15_000 })
 
     // 菜单只管新建：这页的连接段（摘要/「修改（先断开）」）不在菜单里——
@@ -638,7 +638,7 @@ test.describe('收发分区显示（票 config-popup/04）', () => {
     await expect(page.locator('.receive-text')).toHaveValue(/split-me/)
   })
 
-  test('两栏计数与状态栏计数同源：随收发增长、清零一起归零', async ({ shell }) => {
+  test('两栏计数与核心计数同源：随收发增长、clear_counters 清零一起归零', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
@@ -647,21 +647,15 @@ test.describe('收发分区显示（票 config-popup/04）', () => {
     await connectSerial(page, board.path)
     await openSplit(page)
 
-    // 计数随收发增长：状态栏与两栏头上同一组数字（同取核心 rx_count/tx_count）。
-    const counters = page.locator('.statusbar .counters')
+    // 计数随收发增长（两栏头上取核心 rx_count/tx_count；2026-12-19 用户口径
+    // 起状态栏不再显计数，同源断言直接对两栏）。
     await page.locator('.send-text').fill('count-split')
     await page.locator('.send-button').click()
-    await expect.poll(() => counters.locator('.tx-count').innerText(), { timeout: 10_000 }).not.toBe('0')
-    const txTotal = await counters.locator('.tx-count').innerText()
-    const rxTotal = await counters.locator('.rx-count').innerText()
-    expect(rxTotal).not.toBe('0')
-    await expect(paneCount(page, '发')).toHaveText(txTotal)
-    await expect(paneCount(page, '收')).toHaveText(rxTotal)
+    await expect.poll(() => paneCount(page, '发').innerText(), { timeout: 10_000 }).not.toBe('0')
+    await expect(paneCount(page, '收')).not.toHaveText('0')
 
-    // 清零走现有 clear_counters：状态栏与两栏四组数字一起归零。
-    await counters.locator('.clear-counters').click()
-    await expect(counters.locator('.rx-count')).toHaveText('0')
-    await expect(counters.locator('.tx-count')).toHaveText('0')
+    // 清零走现有 clear_counters（夹具走接口——状态栏不再有清零钮）：两栏一起归零。
+    await callMethod(page, 'clear_counters', { page: 'gui:0' })
     await expect(paneCount(page, '收')).toHaveText('0')
     await expect(paneCount(page, '发')).toHaveText('0')
   })
@@ -734,7 +728,7 @@ test.describe('「+」菜单开着时终端照常滚（spec story 43——票 co
   test('终端页菜单开着：假调试机每两秒报时照常进画面，菜单全程不收', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
-    await expect(page.locator('.tabbar .tab', { hasText: 'SSH ·' }).locator('.tab-dot')).toHaveClass(
+    await expect(page.locator('.tabbar .tab', { hasText: '终端 1' }).locator('.tab-dot')).toHaveClass(
       /tab-dot-open/,
       { timeout: 15_000 },
     )
@@ -766,27 +760,27 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
-    const more = page.locator('.tabbar .tab', { hasText: '串口 ·' }).locator('.tab-more')
+    const more = page.locator('.tabbar .tab', { hasText: '收发 1' }).locator('.tab-conn')
 
     // 默认关；「⋯」是开关：开、再点收。
     await expect(page.locator('.conn-pop')).toHaveCount(0)
-    await openConnPop(page, '串口 ·')
+    await openConnPop(page, '收发 1')
     await expect(page.locator('.conn-pop')).toBeVisible()
     await more.click()
     await expect(page.locator('.conn-pop')).toHaveCount(0)
 
     // Esc 收（照面板的收起机制）。
-    await openConnPop(page, '串口 ·')
+    await openConnPop(page, '收发 1')
     await page.keyboard.press('Escape')
     await expect(page.locator('.conn-pop')).toHaveCount(0)
 
     // 点外收：状态栏的 pointerdown 算外点。
-    await openConnPop(page, '串口 ·')
+    await openConnPop(page, '收发 1')
     await page.locator('.statusbar').click()
     await expect(page.locator('.conn-pop')).toHaveCount(0)
 
     // 弹层里的点击不误关（面板同款语义）：点头部的药丸不算外点。
-    await openConnPop(page, '串口 ·')
+    await openConnPop(page, '收发 1')
     await page.locator('.conn-pop .conn-state').click()
     await expect(page.locator('.conn-pop')).toBeVisible()
 
@@ -843,8 +837,8 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     // 连接建立：页签变摘要、状态点翻绿；弹层里如实跟着走（头部翻「已打开」，
     // 脚部换「断开连接」）。
     await waitPageState(page, 'gui:0', 'open')
-    await expect(page.locator('.tabbar .tab', { hasText: '串口 ·' })).toBeVisible()
-    await expect(page.locator('.tabbar .tab', { hasText: '串口 ·' }).locator('.tab-dot')).toHaveClass(
+    await expect(page.locator('.tabbar .tab', { hasText: '收发 1' })).toBeVisible()
+    await expect(page.locator('.tabbar .tab', { hasText: '收发 1' }).locator('.tab-dot')).toHaveClass(
       /tab-dot-open/,
     )
     await expect(pop.locator('.conn-state')).toHaveText(/已打开/)
@@ -871,14 +865,12 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 
     const dir = mkdtempSync(join(tmpdir(), 'dbg-e2e-connpop-'))
     try {
-      // 开日志记录（页面的现有流程：勾「记录」→ 类型 → 文件对话框）。
+      // 开日志记录（2026-12-19 用户口径：图标 → 面板 → 填路径开始保存）。
       const target = join(dir, 'conn-pop.log')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-dialog').locator('.record-kind-log').click()
-      const dialog = vis(page, '.file-dialog')
-      await dialog.locator('.file-dialog-name').fill(target)
-      await dialog.locator('.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-live-path').fill(target)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
       await expect(page.locator('.notice')).toContainText('记录中')
 
       // 发一句，等它落盘（记录文件的既有通路）。
@@ -889,7 +881,7 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
       // 弹层里改波特率：选完即按新值重连（核心对「只改参数、目标不变」不会
       // 自己重连——票 04，所以界面走显式两步）。
       const wireBefore = wire.length
-      await openConnPop(page, '串口 ·')
+      await openConnPop(page, '收发 1')
       await page.locator('.conn-pop .serial-baud').selectOption('9600')
       await waitPageState(page, 'gui:0', 'open')
 
@@ -913,14 +905,14 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 
       // 收起弹层再发（点外收是弹层的既有语义，别拿发送的 pointerdown 考它）：
       // PTY 回声照旧收发，记录续写同一份文件（before 之后是 after，两行都在），
-      // 勾还勾着、没弹「记录已停止」——核心对断开不关记录文件。
+      // 图标还亮着、没弹「已停止记录」——核心对断开不关记录文件。
       await page.keyboard.press('Escape')
       await page.locator('.send-text').fill('after')
       await page.locator('.send-button').click()
       await expect.poll(() => readFileSync(target, 'utf8')).toContain('[TX][GBK]after')
       expect(readFileSync(target, 'utf8')).toContain('[TX][GBK]before')
-      await expect(vis(page, '.opt-record')).toBeChecked()
-      await expect(page.locator('.notice')).not.toContainText('记录已停止')
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
+      await expect(page.locator('.notice')).not.toContainText('已停止记录')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -934,10 +926,11 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
 
-    await openConnPop(page, '串口 ·')
+    await openConnPop(page, '收发 1')
     const pop = page.locator('.conn-pop')
     await pop.locator('.conn-toggle').click()
-    await waitPageState(page, 'gui:0', 'closed')
+    // 断开偶尔慢过 expect.poll 的默认 5 秒（机器忙时 PTY 拆链要排队），放宽到 15 秒。
+    await waitPageState(page, 'gui:0', 'closed', 15_000)
     await expect(page.locator('.tabbar .tab', { hasText: '收发' }).locator('.tab-dot')).toHaveClass(
       /tab-dot-closed/,
     )
@@ -960,7 +953,7 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 
     // 开它的弹层：头部是这页的名字，表单在场（没看过一眼的页面也有外壳——
     // 弹层开着时页面连接必在，不然「连接」会静默落空）。
-    await fresh.locator('.tab-more').click()
+    await fresh.locator('.tab-conn').click()
     const pop = page.locator('.conn-pop')
     await expect(pop.locator('.conn-pop-target')).not.toHaveText(/收发/)
     await expect(pop.locator('.term-mode')).toBeVisible()
@@ -990,7 +983,7 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     })
     await waitPageState(page, 'gui:0', 'open')
 
-    await openConnPop(page, 'TCP Server ·')
+    await openConnPop(page, '收发 1')
     const portInput = page.locator('.conn-pop [name="tcp-listen-port"]')
     const current = page.locator('.tabbar .tab.tab-current')
     const before = await current.textContent()
@@ -1024,7 +1017,7 @@ test.describe('页签「⋯」弹层的几何：靠右的页签钳在视口内�
     }
     await expect(page.locator('.tabbar .tab')).toHaveCount(4)
     const lastTab = page.locator('.tabbar .tab').last()
-    await lastTab.locator('.tab-more').click()
+    await lastTab.locator('.tab-conn').click()
     const pop = await page.locator('.conn-pop').boundingBox()
     const tabbar = await page.locator('.tabbar').boundingBox()
     const tab = await lastTab.boundingBox()

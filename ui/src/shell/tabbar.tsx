@@ -2,21 +2,24 @@
 // 2026-12-19 用户口径：「+」不再钉页签栏右端，跟在最后一条页签后面走，
 // 没有页签就落在最左）：
 // 页签栏 = 页签 + 跟在页签后的「+」。
-// 每个页签「[状态点] [标题] [⋯] [×]」：
-// - 状态点是这页自己的连接三态（绿=已连接、黄=连接中、灰=未连接），与状态
-//   药丸同源同义；
-// - 「⋯」= 这一页的连接：点开是挂在本页签正下方的非模态弹层（状态药丸 +
+// 每个页签「[连接点] [标题] [×]」（2026-12-19 用户口径：状态点替代「⋯」——
+// 亮的这颗点就是这一页的连接三态，点它开连接弹层，状态与入口同一件东西；
+// 「⋯」原贴着 ×，两颗小钮挤右缘误点关页，退役）：
+// - 连接点 = 这页自己的连接三态（绿=已连接、黄=连接中、灰=未连接，与状态
+//   药丸同源同义）兼弹层入口：点开是挂在本页签正下方的非模态弹层（状态药丸 +
 //   参数表单 + 脚部按钮），非当前页也能开、能操作，不切页——所以它的点击与
 //   键盘事件都止于自己（页签的点击是选页、Enter/Space 也是选页）；
 // - × 留在页签上管关页。
+// 页签文本恒页名（2026-12-19 用户口径：连接状态不进标题）——「类型 · 目标」
+// 摘要只住悬停全文与连接弹层，不进页签可见文本。
 // 「+」= 新建（plus-direct-create/01，旧 tab-add 回归）：点开两项种类菜单
 // （收发页/终端页，旧 tab-menu），点选即 new_page、菜单收起——建页与连接分离，
-// 首连走该页页签的「⋯」。菜单标记与键盘行为（Esc/方向键/role=menu）照旧版
+// 首连走该页页签的连接点。菜单标记与键盘行为（Esc/方向键/role=menu）照旧版
 // （cc614cc~1 移植）：挂了 menu 角色就要给键盘行为。
 //
 // 纯展示组件：不碰窗口、不建效果，开关/拖动/落点都由外壳经回调决定（外壳
 // 在 node 环境渲染不了——readToken 读 window——页签的渲染断言落在这里）。
-// 「⋯」的弹层本体不在这棵 React 树里（弹层里的按键不得切页签、选页签，
+// 连接点的弹层本体不在这棵 React 树里（弹层里的按键不得切页签、选页签，
 // draggable 页签会抢输入框选字），是外壳里本组件的兄弟节点；「+」的种类菜单
 // 没有输入件、只有两项按钮，照旧版留在加号壳里（CSS 锚在加号正下方）。
 import type { DragEvent, KeyboardEvent, MouseEvent, Ref } from 'react'
@@ -28,7 +31,7 @@ export interface TabbarProps {
   pages: ReadonlyArray<PageInfo>
   /** 选中的页面（稳定 key）；一个页面都没有是 null。 */
   currentKey: number | null
-  /** 哪个页签的「⋯」弹层开着（稳定 key）；都没开是 null。 */
+  /** 哪个页签的连接弹层开着（稳定 key）；都没开是 null。 */
   connOpenKey: number | null
   /** 「+」的种类菜单开着没有。 */
   menuOpen: boolean
@@ -39,7 +42,7 @@ export interface TabbarProps {
   onSelect: (key: number) => void
   /** 方向键换页签（页签栏的键盘语义）：-1 左、+1 右。 */
   onMove: (delta: number) => void
-  /** 点「⋯」：开/收这一页的连接弹层（不切页）。 */
+  /** 点连接点：开/收这一页的连接弹层（不切页）。 */
   onToggleConn: (key: number) => void
   /** 点「+」：开/收种类菜单。 */
   onToggleMenu: () => void
@@ -55,7 +58,7 @@ export interface TabbarProps {
   barRef?: Ref<HTMLElement>
 }
 
-/** 「⋯」的悬停提示：没连过是「填参数、连接」，连着（或在路上）是「改参数、断开」。 */
+/** 连接点的悬停提示：没连过是「填参数、连接」，连着（或在路上）是「改参数、断开」。 */
 const moreTitle = (state: PageInfo['state']): string =>
   state === 'closed' ? '此页的连接：填参数、连接' : '此页的连接：改参数、断开'
 
@@ -143,10 +146,12 @@ export function Tabbar({
           页签栏不滚动。 */}
       <div className="tab-tabs" role="tablist">
         {pages.map((page, index) => {
-          // 页签连接摘要（config-popup/02）：连接打开后文本 =「类型 · 目标」，
-          // 未连接维持页名；折算收口在 shell/tabSummary（纯逻辑，单测钉着）。
+          // 页签文本恒页名（2026-12-19 用户口径：连接状态不进标题——连没连
+          // 由连接点的三态色说话）。「类型 · 目标」摘要退到悬停全文（title
+          // 属性，超长截断的兜底）与连接弹层；折算仍收口在 shell/tabSummary
+          // （纯逻辑，单测钉着）。
           const opened = page.state === 'open'
-          const tabText = opened ? tabSummaryText(page.conn_type, page.target) : page.title
+          const tabTip = opened ? tabSummaryText(page.conn_type, page.target) : page.title
           const classes = ['tab']
           if (page.key === currentKey) {
             classes.push('tab-current')
@@ -192,22 +197,14 @@ export function Tabbar({
                 }
               }}
             >
-              {/* 状态点：取这一页的连接三态（与状态药丸同源同义），纯图形。 */}
-              <span className={`tab-dot tab-dot-${page.state}`} aria-hidden="true" />
-              {/* 等宽与省略号走 .tab-title-conn（连接态才有）：超长摘要截断，
-                  悬停 title 给全文（既有 .tab-title 的限宽规则接管）。 */}
-              <span
-                className={`tab-title${opened ? ' tab-title-conn' : ''}`}
-                title={tabText}
-              >
-                {tabText}
-              </span>
-              {/* 「⋯」= 这一页的连接。点击与键盘事件都止于自己：页签的点击是
-                  选页（非当前页也能开、不切页），页签的 Enter/Space 也是选页且
-                  preventDefault 会取消按钮自己的键盘激活。 */}
+              {/* 连接点（2026-12-19 用户口径：状态点替代「⋯」）：亮的这颗点
+                  就是这一页的连接三态，点它开连接弹层——状态与入口是同一件
+                  东西，页签上少一颗钮。点击与键盘事件都止于自己：页签的点击
+                  是选页（非当前页也能开、不切页），页签的 Enter/Space 也是
+                  选页且 preventDefault 会取消按钮自己的键盘激活。 */}
               <button
                 type="button"
-                className="tab-more"
+                className="tab-conn"
                 aria-label="此页的连接"
                 aria-haspopup="dialog"
                 aria-expanded={connOpenKey === page.key}
@@ -227,8 +224,13 @@ export function Tabbar({
                   }
                 }}
               >
-                ⋯
+                <span className={`tab-dot tab-dot-${page.state}`} aria-hidden="true" />
               </button>
+              {/* 可见文本恒页名；悬停全文：连接打开时是「类型 · 目标」摘要，
+                  没连是页名。超长省略号由 .tab-title 的限宽规则接管。 */}
+              <span className="tab-title" title={tabTip}>
+                {page.title}
+              </span>
               <button
                 className="tab-close"
                 aria-label={`关闭 ${page.title}`}

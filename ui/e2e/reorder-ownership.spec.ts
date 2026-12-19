@@ -27,12 +27,12 @@ import { expect, type Page } from '@playwright/test'
 import { callMethod, connectSerial, createPage, startFakeBoard, test, waitPageState, type Shell } from './harness'
 
 /** 标题恰好是这几个字的标签（tab-shell 同款）：标签块里还有个 ×，整块文本不是纯标题。
- *  只对未连接的页成立——连接后的页签文本是「类型 · 目标」摘要（config-popup/02），
- *  原页名不再可作定位符，那些用 tabAt 按位认（次序在测试里已知，不改语义）。 */
+ *  页签文本恒页名（2026-12-19 用户口径：连接状态不进标题），连没连都成立；
+ *  既存的按位认（tabAt，次序在测试里已知）保留不改语义。 */
 const tabOf = (page: Page, title: string) =>
   page.locator(`.tab:has(.tab-title:text-is("${title}"))`)
 
-/** 位置认标签：连接中的页面（页签已变摘要）按次序取。 */
+/** 位置认标签：按次序取（既存场景保留；页名恒定后其实多可用 tabOf）。 */
 const tabAt = (page: Page, index: number) => page.locator('.tabbar .tab').nth(index)
 
 /** 页面的连接段住页签「⋯」的弹层（票 02；plus-direct-create/01 起新建归
@@ -84,8 +84,7 @@ async function waitTabsSettled(page: Page): Promise<void> {
           'pages',
           {},
         )
-        // 比对走 title 属性全文（App 挂的最终文本）：连接中的页签是摘要
-        // （config-popup/02），核心侧按连接状态折算同一文案。
+        // 比对走 title 属性全文（连接=摘要、断开=页名，界面折算同一文案）：
         const core = (answer.result?.pages ?? [])
           .slice()
           .sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))
@@ -166,8 +165,9 @@ async function twoEchoingTerminals(
   // 加开终端 2：次序 [终端, 终端 2]。先点开它（外壳的每页连接在首 activated
   // 才接上，晚到的字节流不回放）再经接口连第二台调试机，开场横幅才接得住。
   await createPage(page, '终端页')
-  // 第一条（SSH 启动页）连着：页签是「SSH · …」摘要；第二条还没连，仍是页名。
-  await expect(tabTitles(page).first()).toContainText('SSH · ssh://root@')
+  // 第一条（SSH 启动页）连着、第二条还没连：页签文本恒页名（2026-12-19 用户
+  // 口径：连接状态不进标题），连没连看连接点翻绿。
+  await expect(tabTitles(page).first()).toHaveText('终端 1')
   await expect(tabTitles(page).nth(1)).toHaveText('终端 2')
   await tabOf(page, '终端 2').click()
 
@@ -184,9 +184,9 @@ async function twoEchoingTerminals(
   await waitPageState(page, 'gui:1', 'open')
   await expect.poll(async () => termText(page), { timeout: 20_000 }).toContain('ready')
 
-  // 各打标记：标签「终端」下敲 A（等报时证明流帧在进），标签「终端 2」下敲 B。
+  // 各打标记：标签「终端 1」下敲 A（等报时证明流帧在进），标签「终端 2」下敲 B。
   // 回声各回各的调试机，标记各进各的画面。两条页签都连上了（gui:1 经接口连，
-  // gui:0 启动页一上来就连）：文本是「SSH · 目标」摘要，按位认（config-popup/02）。
+  // gui:0 启动页一上来就连）：文本恒页名，按位认照旧。
   await tabAt(page, 0).click()
   await expect.poll(async () => termText(page), { timeout: 20_000 }).toContain('报时')
   await typeLine(page, 'swap-mark-A')
@@ -216,8 +216,8 @@ test.describe('拖拽换位后内容归属：两个终端页', () => {
     try {
       const summaries = await twoEchoingTerminals(shell, procs)
 
-      // 拖拽交换：终端 拖到 终端 2 上，次序翻转（两条都连着，页签是摘要，
-      // 按位认；翻转后的 title 属性全文跟着换，config-popup/02）。
+      // 拖拽交换：终端 1 拖到 终端 2 上，次序翻转（两条都连着：悬停全文仍是
+      // 「类型 · 目标」摘要，expectTabTexts 认的就是它；可见文本恒页名）。
       await tabAt(page, 0).dragTo(tabAt(page, 1))
       await expectTabTexts(page, [summaries.b, summaries.a])
 
@@ -288,7 +288,7 @@ test.describe('拖拽换位后内容归属：两个收发页', () => {
         .toContain('[RX][GBK]sr-mark-B')
       expect(await srText(page)).not.toContain('sr-mark-A')
 
-      // 拖拽交换：收发 拖到 收发 2 上（两条都连着：页签是摘要，按位认）。
+      // 拖拽交换：收发 1 拖到 收发 2 上（两条都连着：悬停全文仍是摘要）。
       await tabAt(page, 0).dragTo(tabAt(page, 1))
       await expectTabTexts(page, [
         `TCP Client · 127.0.0.1:${echo.port}`,
@@ -358,7 +358,8 @@ test.describe('拖拽换位后内容归属：混合排布', () => {
       await typeLine(page, 'mix-term-A')
       await expect.poll(async () => termText(page), { timeout: 15_000 }).toContain('mix-term-A')
 
-      // 拖拽换位：收发 拖到 终端 上，次序 [收发, 终端]。
+      // 拖拽换位：收发 1 拖到 终端 1 上，次序 [收发 1, 终端 1]（两条都连着：
+      // 悬停全文仍是摘要）。
       await tabAt(page, 1).dragTo(tabAt(page, 0))
       await expectTabTexts(page, [
         `TCP Client · 127.0.0.1:${echo.port}`,
@@ -456,12 +457,13 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     await sendSr(page, 'dc-mark')
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
 
-    // 第一次换位：收发 1 拖到 终端 1 上（收发 1 连着，页签是摘要，按位认）。
+    // 第一次换位：收发 1 拖到 终端 1 上（悬停全文：连着的收发 1 是摘要、
+    // 没连的终端 1 是页名——expectTabTexts 认的就是它）。
     await tabAt(page, 0).dragTo(tabAt(page, 1))
     await expectTabTexts(page, ['终端 1', `串口 · ${board.path}`])
 
-    // 连接状态跟对页面：终端 1 标签下是已关闭（页签维持页名），收发 1 标签下是
-    // 已打开（页签是摘要）且标记还在。
+    // 连接状态跟对页面：两个标签下连接点的三态各归各（终端 1 灰、收发 1 绿），
+    // 标记还在收发 1 名下。
     await tabOf(page, '终端 1').click()
     await expect(tabOf(page, '终端 1')).toBeVisible()
     await tabAt(page, 1).click()

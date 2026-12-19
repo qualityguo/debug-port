@@ -60,6 +60,15 @@ const STATUS_PILL: Record<Status, 'open' | 'connecting' | 'closed'> = {
   disconnected: 'closed',
 }
 
+/** 当前页连接药丸的三态文案（2026-12-19 用户口径：常驻最下行正中，与外壳↔
+ *  内核的那颗拉开——两类连接各说各的；页签与窗口标题都不再带状态）。词与
+ *  弹层头部的 STATE_TEXT 同一套（已打开/连接中…/已关闭，界面一种表达）。 */
+const PAGE_STATUS_TEXT: Record<PageInfo['state'], string> = {
+  open: '已打开',
+  connecting: '连接中…',
+  closed: '已关闭',
+}
+
 /** pages 回答里的页面清单；字段缺了就空（评审 D：同一形状此前抄了两处）。 */
 const pagesOf = (result: unknown): PageInfo[] =>
   ((result as { pages?: PageInfo[] } | null)?.pages ?? []) as PageInfo[]
@@ -323,7 +332,7 @@ export default function App() {
     if (bar === null) {
       return
     }
-    const anchor = bar.querySelector<HTMLElement>('.tab-more[aria-expanded="true"]')
+    const anchor = bar.querySelector<HTMLElement>('.tab-conn[aria-expanded="true"]')
     const pop = connSlot
     if (anchor === null || pop === null) {
       return
@@ -444,16 +453,13 @@ export default function App() {
     }
   }
 
-  // 浏览器标签的标题跟当前页与核心连接状态走（ui-polish2/03）：多窗口切换
-  // 不靠猜，断连在后台标签上一眼可见。
+  // 浏览器标签的标题跟当前页走：`页名 — debug-port`。2026-12-19 用户口径：
+  // 连接状态不再进标题（ui-polish2/03 的 ⚠/… 状态符退役）——外壳↔内核的
+  // 三态住状态栏（药丸+文案，断连另有「刷新」一步动作）。
   useEffect(() => {
-    const stateMark = status === 'connected' ? '' : status === 'connecting' ? '… ' : '⚠ '
     const pageTitle = pages.find((page) => page.key === current)?.title
-    document.title =
-      (stateMark !== '' ? `${stateMark}` : '') +
-      (pageTitle !== undefined ? `${pageTitle} — ` : '') +
-      'debug-port'
-  }, [status, pages, current])
+    document.title = (pageTitle !== undefined ? `${pageTitle} — ` : '') + 'debug-port'
+  }, [pages, current])
 
   // 设置写回（票 19）：新建、关闭、排序、选中变化都把 tabs 折算好写回
   // `set_settings`——先读全量再改 tabs，别动别的键。写回时机：清单或选中
@@ -720,9 +726,9 @@ export default function App() {
     })
   }
 
-  // 收发计数清零（票 config-popup/03，自数据日志卡头迁状态栏）：走现有
-  // clear_counters 通路零改动，整栏（票 04 分栏后两栏）计数一起清。置灰沿用
-  // 可用性矩阵（清零属操作区，只在当前页已打开时可点）。
+  // 收发计数清零（票 config-popup/03）：走现有 clear_counters 通路零改动，
+  // 整栏（票 04 分栏后两栏）计数一起清。置灰沿用可用性矩阵（清零属操作区，
+  // 只在当前页已打开时可点）。
   const clearCounters = () => {
     const page = currentPage
     const connection = connectionRef.current
@@ -850,27 +856,27 @@ export default function App() {
             刷新
           </button>
         )}
-        {/* 收发计数迁状态栏（票 config-popup/03）：数据日志卡头的计数与清零
-            移除，这里紧跟核心连接药丸显示当前收发页的「收 N · 发 M」+ 清零；
-            终端页（与没有页面）时整组不渲染——不显示无意义的数字（spec
-            story 37）。计数取核心既有 rx_count/tx_count（轮询的页面清单带着
-            来，通路零改动），清零走现有 clear_counters。 */}
-        {currentPage?.plugin === 'send_receive' && (
-          <span className="counters">
-            收 <span className="rx-count">{currentPage.rx_count}</span> · 发{' '}
-            <span className="tx-count">{currentPage.tx_count}</span>
-            <button
-              className="clear-counters btn-ghost"
-              disabled={currentPage.state !== 'open'}
-              title="收发计数清零"
-              onClick={clearCounters}
-            >
-              清零
-            </button>
+        {/* 当前页的连接状态（2026-12-19 用户口径：常驻最下行，紧跟外壳↔内核
+            的那颗——顺序先是内核、再是页签对应的连接，两类连接各说各的；页签
+            与窗口标题都不再带状态）。皮走 .state-pill 同一份三态（点+文字）；
+            已打开带目标（已打开 /dev/ttyUSB0），长目标串 CSS 截断、悬停全文。
+            没有页面时不渲染（没有「这一页」可说）；状态跟当前选中的页走。 */}
+        {currentPage && (
+          <span
+            className={`page-status state-pill state-pill-${currentPage.state}`}
+            title={
+              currentPage.target !== ''
+                ? `${PAGE_STATUS_TEXT[currentPage.state]} ${currentPage.target}`
+                : undefined
+            }
+          >
+            {PAGE_STATUS_TEXT[currentPage.state]}
+            {currentPage.target !== '' ? ` ${currentPage.target}` : ''}
           </span>
         )}
-        {/* 临时提示是异步进的界面，aria-live 让屏幕阅读器也听得到
-            （web-design-guidelines 审查）。 */}
+        {/* 临时提示（2026-12-19 用户口径：钉在最下行正中的固定槽位——左簇
+            是两颗常驻连接药丸，正中只给「只显示一会」的提示）。异步进的
+            界面，aria-live 让屏幕阅读器也听得到（web-design-guidelines 审查）。 */}
         {notice !== null && (
           <span aria-live="polite" className={`notice notice-${notice.tone}`}>
             {notice.text}
@@ -886,6 +892,26 @@ export default function App() {
           >
             ⏳ {approvals.length} 条待批
           </button>
+        )}
+        {/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
+            免问白名单左边——临时提示钉正中，计数理论上在它右边）。只显当前
+            收发页的「收 N · 发 M」+ 清零，终端页（与没有页面）时整组不渲染
+            ——不显示无意义的数字（spec story 37）。计数取核心既有
+            rx_count/tx_count（轮询的页面清单带着来，通路零改动），清零走现有
+            clear_counters。 */}
+        {currentPage?.plugin === 'send_receive' && (
+          <span className="counters">
+            收 <span className="rx-count">{currentPage.rx_count}</span> · 发{' '}
+            <span className="tx-count">{currentPage.tx_count}</span>
+            <button
+              className="clear-counters btn-ghost"
+              disabled={currentPage.state !== 'open'}
+              title="收发计数清零"
+              onClick={clearCounters}
+            >
+              清零
+            </button>
+          </span>
         )}
         {/* 豁免白名单的独立入口（票 ai-write-waiting）：不再挂在审批框里——
             没有待批、总闸开着时也能查看与清理本会话授权过的豁免。 */}

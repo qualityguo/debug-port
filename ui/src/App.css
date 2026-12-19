@@ -302,15 +302,6 @@
   white-space: nowrap;
 }
 
-/* 页签连接摘要（票 config-popup/02）：连接打开后页签文本 =「类型 · 目标」，
-   等宽一档（预览基准 v3 的 .tab-title.mono）——目标串（设备路径、host:port、
-   ssh://…）本身就是等宽语义的。限宽与省略号照旧：超长摘要截断，全文悬停
-   可见（title 由 App 挂摘要全文）。 */
-.tab-title-conn {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
-
 .tab-close {
   appearance: none;
   border: none;
@@ -344,9 +335,10 @@
   color: var(--danger);
 }
 
-/* 页签状态点（票 panel-create-draft/02，原菜单栏入口的那颗状态点改作每
-   页签一颗）：与状态药丸同源同义——取这一页自己的连接三态，色走药丸三态的
-   同一份主题变量：已打开绿、连接中黄、已关闭灰（灰就落在基色上）。 */
+/* 页签连接点（票 panel-create-draft/02，原菜单栏入口的那颗状态点改作每
+   页签一颗；2026-12-19 用户口径起兼连接弹层的入口）：与状态药丸同源同义——
+   取这一页自己的连接三态，色走药丸三态的同一份主题变量：已打开绿、连接中
+   黄、已关闭灰（灰就落在基色上）。 */
 .tab-dot {
   flex: none;
   width: 8px;
@@ -364,15 +356,15 @@
   background: var(--warn);
 }
 
-/* 「⋯」= 这一页的连接（票 panel-create-draft/02）：与数据日志卡头的「⋯」
-   是同一枚图标、同一个意思（本元素的更多选项）。平时次要色（弱档只给图形），
-   当前页签上回到可读档——与 × 同一套淡法；悬停/展开给底。不靠悬停才出现，
-   aria-expanded 让屏幕阅读器也知道开没开。 */
-.tab-more {
+/* 连接点 = 状态点兼连接入口（2026-12-19 用户口径：状态点替代「⋯」——点它
+   开这一页的连接弹层，票 panel-create-draft/02 的非模态语义照旧）。点的三态
+   色由上面的 .tab-dot 家族给（状态自己说话，不再有「⋯」时代的字色淡法）；
+   悬停/展开给一块圆底示可点。不靠悬停才出现，aria-expanded 让屏幕阅读器
+   也知道开没开。 */
+.tab-conn {
   appearance: none;
   border: none;
   background: none;
-  color: var(--text-faint);
   font-size: 0.9rem;
   line-height: 1;
   flex: none;
@@ -384,17 +376,12 @@
   justify-content: center;
   padding: 0;
   cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
+  transition: background var(--transition-fast);
 }
 
-.tab-current .tab-more {
-  color: var(--text-muted);
-}
-
-.tab-more:hover,
-.tab-more[aria-expanded='true'] {
+.tab-conn:hover,
+.tab-conn[aria-expanded='true'] {
   background: var(--hover);
-  color: var(--text);
 }
 
 /* 跟在页签后的「+」（plus-direct-create/01，旧 tab-add 自 cc614cc~1 移植回归；
@@ -758,7 +745,8 @@
    不依赖审批框开着——面板挂在按钮上方，锚点是它自己的 wrapper。 */
 .exemptions-standalone {
   position: relative;
-  margin-left: auto;
+  /* auto 边距挪去了 .statusbar .counters（右簇整簇靠右，计数贴免问白名单
+     左边）；这里的 relative 是豁免弹层的定位锚，留着。 */
 }
 
 .exemptions-standalone .exemptions-popover {
@@ -1329,37 +1317,20 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   word-break: break-all;
 }
 
-/* 「记录」勾选框（票 ui-polish3/01：挂在状态行 .ai-intent 里，位置不随有没有
-   意图跳来跳去）。钉行右端（人工反馈：与「🤖 正在做」并列时也在最右，不跟着
-   意图文字走）。收发页保留现状（2026-12-19 用户口径）；终端页的同位置已换成
-   下载图标 +「保存」面板（.term-download/.record-pop），这一条只剩收发页在用。 */
-.term-record {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  /* 靠右是这个组件唯一的排版约定（票 0e509ac 定下的位置不动）。 */
-  margin-left: auto;
-}
-
-.term-record:hover {
-  color: var(--text);
-}
-
-/* 终端页的「保存」入口（2026-12-19 用户口径，记录勾选框退役）：下载图标
-   钉行右端（原「记录」的位置不动），按钮本体走卡头那段 .icon-btn/.icon-btn-lit
-   （24px、muted→hover 翻字色、记录中亮 accent）——这里只补两件事：吃掉行内
-   剩余宽钉到最右、面板的定位锚语义由 .ai-intent 自己的 relative 提供。 */
+/* 「保存」面板的入口（2026-12-19 用户口径，记录勾选框退役）：下载图标
+   钉行右端（原「记录」的位置不动），终端页与收发页同一份——按钮本体走
+   卡头那段 .icon-btn/.icon-btn-lit（24px、muted→hover 翻字色、记录中亮
+   accent）——这里只补两件事：吃掉行内剩余宽钉到最右、面板的定位锚语义
+   由 .ai-intent 自己的 relative 提供。 */
 .term-download {
   margin-left: auto;
   flex: none;
 }
 
-/* 「保存」面板（2026-12-19 用户口径）：挂在意图行正下方、右缘对齐图标，
-   盖在终端上不推走任何东西。皮肤照「⋯」连接弹层那套（conn-pop 同款：
-   菜单底、描边、8px 圆角、阴影、menu-in 微过渡）；宽收在 18rem——两段
-   都是紧凑行式（用户反馈 24rem 太长）。 */
+/* 「保存」面板（2026-12-19 用户口径，两页同一份）：挂在意图行正下方、
+   右缘对齐图标，盖在内容上不推走任何东西。皮肤照「⋯」连接弹层那套
+   （conn-pop 同款：菜单底、描边、8px 圆角、阴影、menu-in 微过渡）；
+   宽收在 18rem——两段都是紧凑行式（用户反馈 24rem 太长）。 */
 .record-pop {
   position: absolute;
   top: calc(100% + 2px);
@@ -1527,6 +1498,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
    （ui-polish2/02）。底色用面板色（借鉴 VS Code 的状态栏）：与页面区一档
    之差，界面的下边界感。 */
 .statusbar {
+  position: relative;            /* 临时提示的正中锚（.notice 的绝对槽位） */
   display: flex;
   align-items: center;
   gap: 10px;                     /* 原 1rem */
@@ -1543,14 +1515,34 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   flex: none;
 }
 
-/* 收发计数迁状态栏（票 config-popup/03）：核心连接药丸之后「收 N · 发 M」
-   + 清零，只显当前收发页的（终端页整组不渲染）。字号贴药丸档；数字落正文
-   色、标签落 muted，tabular-nums 让计数跳动不抖宽；清零照状态栏按钮的
+/* 当前页的连接状态药丸（2026-12-19 用户口径）：常驻左簇第二位（先是外壳↔
+   内核、再是页签对应的连接），皮走 .state-pill 三态那份；只补长目标串的
+   截断（ssh://root@host:22 这类），悬停全文由 App 挂在 title 上。 */
+.page-status {
+  flex: none;
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 临时提示：看得出来，不挡视线（新提示顶掉旧的，到时自动消失）。
+   限宽省略（ui-polish2/01）：核心的错误原话可能很长。语义档（ui-polish2/02）：
+   成功的绿、提示的黄、失败的红。2026-12-19 用户口径起钉在最下行正中的
+   固定槽位（原 flex:1 占栏内余宽那版退役，ui-restyle-b/02 §3.4）。 */
+/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
+   免问白名单左边——临时提示钉正中，计数理论上在它右边）。「收 N · 发 M」
+   只显当前收发页的（终端页整组不渲染）。字号贴药丸档；数字落正文色、标签
+   落 muted，tabular-nums 让计数跳动不抖宽；清零照状态栏按钮的
    「淡字 + hover 才显形」。计数字号/间距与药丸的协调归人工核对清单。 */
 .statusbar .counters {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* 右簇的推手（2026-12-19 用户口径）：auto 边距从免问白名单挪到计数组——
+     计数起整簇（计数/清零/待批/免问白名单/AI/退出）靠右，计数正好贴着
+     免问白名单的左边。 */
+  margin-left: auto;
   flex: none;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -1561,13 +1553,14 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   color: var(--text);
 }
 
-/* 临时提示：看得出来，不挡视线（新提示顶掉旧的，到时自动消失）。
-   限宽省略（ui-polish2/01）：核心的错误原话可能很长。语义档（ui-polish2/02）：
-   成功的绿、提示的黄、失败的红。栏里唯一的 flex:1（票 ui-restyle-b/02，§3.4）：
-   窗口变窄时提示先被省略，其余项不压缩、不换行。 */
 .notice {
-  flex: 1;
-  min-width: 0;
+  /* 2026-12-19 用户口径：钉在最下行正中的固定槽位（position 由 .statusbar
+     的 relative 锚定）——左簇是两颗常驻连接药丸，正中只给「只显示一会」
+     的提示；绝对定位所以来去都不挤动左右簇。 */
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 40rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2514,43 +2507,6 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 .file-dialog-row button:hover:not(:disabled) {
-  background: var(--hover);
-}
-
-/* 记录类型选择弹窗（票 22：旧版 send_receive.py 的「数据文件/日志文件」）。
-   表面归一 modal 档（ui-restyle-b §4.12）：8px 圆角 + 细描边 + 投影，
-   原 4px + --border-strong 且没有投影。 */
-.record-kind-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 18rem;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px;
-  box-shadow: var(--shadow);
-}
-
-.record-kind-row {
-  display: flex;
-  gap: 8px;
-}
-
-.record-kind-row button {
-  appearance: none;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: none;
-  color: var(--text);
-  height: 24px;
-  box-sizing: border-box;
-  padding: 0 12px;
-  cursor: pointer;
-  font-size: 0.8rem;
-}
-
-.record-kind-row button:hover {
   background: var(--hover);
 }
 

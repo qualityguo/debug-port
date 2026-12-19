@@ -69,6 +69,13 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
     expect(ruleBody('App.css', '.state-pill-closed::before')).toContain('var(--text-faint)')
     expect(ruleBody('App.css', '.state-pill-connecting::before')).toContain('var(--warn)')
     expect(ruleBody('App.css', '.state-pill-open::before')).toContain('var(--ok)')
+    // 当前页的连接药丸（2026-12-19 用户口径：常驻左簇第二位，先是内核、再是
+    // 页面对应的连接）皮走同一份三态；长目标串截断、悬停全文。
+    expect(ruleBody('App.css', '.page-status')).toMatch(/flex\s*:\s*none/)
+    expect(ruleBody('App.css', '.page-status')).toMatch(/text-overflow\s*:\s*ellipsis/)
+    // 临时提示钉正中固定槽位（绝对定位，来去不挤动左右簇）。
+    expect(ruleBody('App.css', '.notice')).toMatch(/position\s*:\s*absolute/)
+    expect(ruleBody('App.css', '.notice')).toMatch(/left\s*:\s*50%/)
   })
 
   it('断开遮罩用主题化的半透明色铺底', () => {
@@ -134,7 +141,7 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
 describe('收发分区显示（票 config-popup/04：两栏的层次机器缝——观感归人工）', () => {
   // 分栏的机器缝照本文件先例：钉不变量。小标题要落 muted（层次靠字色轻一档）、
   // 分隔线是主题变量的虚线（票面人工观察项「虚线分隔的层次」的深浅两主题
-  // 前提）、计数数字 tabular-nums（状态栏 .counters 的同款防抖宽）。
+  // 前提）、计数数字 tabular-nums（发送卡头字节计数的同款防抖宽）。
   it('两栏小标题落 muted、分隔线走主题变量的虚线', () => {
     const body = ruleBody('App.css', '.log-pane-head')
     expect(body).toContain('color: var(--text-muted)')
@@ -246,18 +253,16 @@ describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役
     }
   })
 
-  it('每页签一颗状态点，三态色各走各的主题变量（未连灰、连接中黄、已连绿——原入口状态点的同一份变量）', () => {
+  it('连接点（状态点兼入口，2026-12-19 用户口径「⋯」退役）：悬停/展开给圆底示可点；三态色仍走 .tab-dot 家族', () => {
+    expect(ruleBody('App.css', '.tab-conn')).toContain('cursor: pointer')
+    expect(ruleBody('App.css', '.tab-conn:hover,\n.tab-conn[aria-expanded=\'true\']')).toContain(
+      'var(--hover)',
+    )
+    // 「⋯」的字色档（faint/muted 两级淡法）跟着图形一起退役：点靠状态色说话。
+    expect(readSrc('App.css')).not.toContain('.tab-more')
     expect(ruleBody('App.css', '.tab-dot')).toContain('var(--text-faint)')
     expect(ruleBody('App.css', '.tab-dot-connecting')).toContain('var(--warn)')
     expect(ruleBody('App.css', '.tab-dot-open')).toContain('var(--ok)')
-  })
-
-  it('「⋯」与 × 同一套淡法：平时弱档、当前页签回到可读档、悬停/展开给底', () => {
-    expect(ruleBody('App.css', '.tab-more')).toContain('color: var(--text-faint)')
-    expect(ruleBody('App.css', '.tab-current .tab-more')).toContain('color: var(--text-muted)')
-    expect(ruleBody('App.css', '.tab-more:hover,\n.tab-more[aria-expanded=\'true\']')).toContain(
-      'var(--hover)',
-    )
   })
 
   it('「+」跟在页签后面走（2026-12-19 用户口径）：页签组按内容走、挤了各自收缩，加号不被挤走、页签栏不滚动', () => {
@@ -395,12 +400,14 @@ describe('卡头图标、「⋯」弹层与状态栏计数（票 config-popup/03
     expect(pop).toMatch(/z-index\s*:/)
   })
 
-  it('卡头的计数/清零规则随迁出退场；状态栏计数档跟进（数字落正文色、标签 muted）', () => {
+  it('卡头的计数/清零规则随迁出退场；状态栏计数档回右簇（右簇推手是计数组的 auto 边距，免问白名单那颗不再带）', () => {
     expect(readSrc('App.css')).not.toContain('.sr-card-head .counters')
     expect(readSrc('App.css')).not.toContain('.sr-card-head .btn-ghost')
     const counters = ruleBody('App.css', '.statusbar .counters')
     expect(counters).toMatch(/display\s*:\s*inline-flex/)
     expect(counters).toMatch(/font-variant-numeric\s*:\s*tabular-nums/)
+    expect(counters).toMatch(/margin-left\s*:\s*auto/)
+    expect(ruleBody('App.css', '.exemptions-standalone')).not.toMatch(/margin-left/)
   })
 })
 

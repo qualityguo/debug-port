@@ -150,13 +150,13 @@ describe('页签栏：页签 + 右端「+」（票 panel-create-draft/02、plus-
     expect(html).not.toContain('指令页')
   })
 
-  it('页签结构 [状态点] [标题] [⋯] [×]：三态各一颗点（绿=已连接、黄=连接中、灰=未连接），点不进可及名', () => {
+  it('页签结构 [连接点] [标题] [×]（2026-12-19 用户口径：状态点替代「⋯」，点状态点开连接弹层）：三态各一颗点（绿=已连接、黄=连接中、灰=未连接），点不进可及名', () => {
     const [closed, connecting, opened] = tabs(renderTabbar()) as [string, string, string]
     expect(closed).toContain('<span class="tab-dot tab-dot-closed" aria-hidden="true"></span>')
     expect(connecting).toContain('<span class="tab-dot tab-dot-connecting" aria-hidden="true"></span>')
     expect(opened).toContain('<span class="tab-dot tab-dot-open" aria-hidden="true"></span>')
     for (const tab of [closed, connecting, opened]) {
-      const marks = ['class="tab-dot', 'class="tab-title', 'class="tab-more"', 'class="tab-close"']
+      const marks = ['class="tab-conn"', 'class="tab-dot', 'class="tab-title', 'class="tab-close"']
       let last = -1
       for (const mark of marks) {
         const at = tab.indexOf(mark)
@@ -164,14 +164,17 @@ describe('页签栏：页签 + 右端「+」（票 panel-create-draft/02、plus-
         last = at
       }
     }
-    // 标题照旧：连上的页签是「类型 · 目标」摘要（title 给全文），没连的是页名。
+    // 标题恒页名（2026-12-19 用户口径：连接状态不进标题）；「类型 · 目标」
+    // 摘要退到悬停全文（title 属性），没连的悬停也是页名。
     expect(opened).toContain('title="SSH · ssh://root@10.0.0.5:22"')
     expect(closed).toContain('title="收发"')
+    expect(opened).not.toContain('SSH · ssh://root@10.0.0.5:22</span>')
+    expect(opened).toContain('>终端 2</span>')
   })
 
-  it('「⋯」= 这一页的连接：aria-expanded 只在弹层开着的那枚上为 true，aria-controls 指向弹层；悬停提示按连接态给', () => {
+  it('连接点 = 这一页的连接：aria-expanded 只在弹层开着的那枚上为 true，aria-controls 指向弹层；悬停提示按连接态给', () => {
     const html = renderTabbar({ connOpenKey: 2 })
-    const expanded = [...html.matchAll(/<button[^>]*class="tab-more"[^>]*>/g)].map((match) => match[0])
+    const expanded = [...html.matchAll(/<button[^>]*class="tab-conn"[^>]*>/g)].map((match) => match[0])
     expect(expanded).toHaveLength(3)
     expect(expanded.map((tag) => /aria-expanded="(\w+)"/.exec(tag)?.[1])).toEqual([
       'false',

@@ -284,16 +284,19 @@ export function callMethod<R = unknown>(
 }
 
 /** 轮询某个页面的连接三态，等它落到 `want`（开连接是异步的）。 */
-export async function waitPageState(page: Page, pageRef: string, want: string): Promise<void> {
+export async function waitPageState(page: Page, pageRef: string, want: string, timeout?: number): Promise<void> {
   await expect
-    .poll(async () => {
-      const answer = await callMethod<{ pages: { id: string; state: string }[] }>(
-        page,
-        'pages',
-        {},
-      )
-      return answer.result?.pages?.find((p) => p.id === pageRef)?.state
-    })
+    .poll(
+      async () => {
+        const answer = await callMethod<{ pages: { id: string; state: string }[] }>(
+          page,
+          'pages',
+          {},
+        )
+        return answer.result?.pages?.find((p) => p.id === pageRef)?.state
+      },
+      timeout === undefined ? undefined : { timeout },
+    )
     .toBe(want)
 }
 
@@ -315,13 +318,13 @@ export async function openPlusMenu(page: Page): Promise<void> {
 }
 
 /** 点某页签上的「⋯」开它的连接弹层（票 panel-create-draft/02：这一页的连接
- *  ——状态药丸 + 参数表单 + 脚部按钮）；已开着就不再点——「⋯」是开关，再点
+ *  ——状态药丸 + 参数表单 + 脚部按钮）；已开着就不再点——连接点是开关，再点
  *  会收起。非当前页也能开（不切页）。 */
 export async function openConnPop(page: Page, title: string): Promise<void> {
   if ((await page.locator('.conn-pop').count()) === 0) {
     await page
       .locator('.tabbar .tab', { hasText: title })
-      .locator('.tab-more')
+      .locator('.tab-conn')
       .click()
   }
 }

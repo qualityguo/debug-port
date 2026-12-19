@@ -62,11 +62,11 @@ function baudControl(html: string): string {
  *  的折叠），操作区亮。在这里只看首帧渲染的 disabled 属性（判定本身的矩阵归
  *  usability.test.ts），交互归 e2e config-popup.spec。 */
 describe('收发页可用性接线（票 ui-availability/02）', () => {
-  it('closed：操作区（发送框/记录/发送侧图标与弹层控件/发送按钮）disabled，连接参数区（类型选择/波特率）可编辑', () => {
+  it('closed：操作区（发送框/保存图标/发送侧图标与弹层控件/发送按钮）disabled，连接参数区（类型选择/波特率）可编辑', () => {
     const html = renderPage()
     for (const cls of [
       'send-text',
-      'opt-record',
+      'term-download',
       'icon-send-file',
       'icon-send-escape',
       'icon-send-newline',
@@ -97,7 +97,7 @@ describe('收发页可用性接线（票 ui-availability/02）', () => {
     expect(open).not.toContain('term-summary')
     for (const cls of [
       'send-text',
-      'opt-record',
+      'term-download',
       'icon-send-file',
       'icon-send-escape',
       'icon-send-newline',
@@ -364,15 +364,17 @@ describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板
   })
 })
 
-describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录」挂行右端）', () => {
-  it('无意图时画空提示（不可点的「🤖 正在做：」空着，2026-12-19 用户口径），「记录」勾选框常驻且不再待在数据日志的选项行里', () => {
+describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「保存」图标挂行右端）', () => {
+  it('无意图时画空提示（不可点的「🤖 正在做：」空着，2026-12-19 用户口径），「保存」下载图标常驻且不再待在数据日志的选项行里', () => {
     const html = renderPage()
     // 没申报过：意图提示空着画——格式与有意图时同一份（同一个 ai-intent-line
     // 类），只是不带按钮的展开行为（没有历史可展开）。
     expect(html).toContain('class="ai-intent-line ai-intent-line-empty"')
     expect(html).toContain('🤖 正在做：')
     expect(html).not.toContain('<button class="ai-intent-line"')
-    expect(controlTag(html, 'opt-record')).toMatch(/\sdisabled[=\s/>]/)
+    // 「保存」入口是下载图标（终端页同款），首帧（closed）置灰。
+    expect(controlTag(html, 'term-download')).toMatch(/\sdisabled[=\s/>]/)
+    expect(html).not.toContain('opt-record')
     // 「记录」搬出接收区：receive-area 的选项行里不再有 opt-record。
     const receiveStart = html.indexOf('class="receive-area')
     const receiveEnd = html.indexOf('class="splitter', receiveStart)

@@ -89,7 +89,7 @@ test.describe('记录类型选择', () => {
   // 同上：操作区在连接开着时才可用（票 ui-availability/02）。
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('记录类型选择照旧版：勾选「记录」后弹类型选择（两个按钮：数据文件/日志文件），选完进对话框挑位置', async ({
+  test('记录类型收进「保存」面板的实时保存行：记录类型下拉（数据文件/日志文件两个选项），路径经文件夹钮挑位置（对话框建议名收发日志_时间.txt），开始保存即开记录', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -100,27 +100,30 @@ test.describe('记录类型选择', () => {
     await connectSerial(page, board.path)
 
     await withFiles({}, async (dir) => {
-      // 勾「记录」：先弹类型选择，两个按钮（旧版 send_receive.py 的弹窗语义）。
-      await vis(page, '.opt-record').click()
-      const kindDialog = vis(page, '.record-kind-dialog')
-      await expect(kindDialog).toBeVisible()
-      await expect(kindDialog.locator('.record-kind-data')).toBeVisible()
-      await expect(kindDialog.locator('.record-kind-log')).toBeVisible()
+      // 图标点开面板：实时保存行里有记录类型下拉，两个选项（旧版类型弹窗的
+      // 两个语义收进一行）。
+      await vis(page, '.term-download').click()
+      const pop = vis(page, '.record-pop')
+      await expect(pop).toBeVisible()
+      const kinds = await pop.locator('.record-kind option').allTextContents()
+      expect(kinds).toEqual(['数据文件', '日志文件'])
 
-      // 选「日志文件」：类型弹窗收起，进文件对话框挑位置（界面建议 recv.log）。
-      await kindDialog.locator('.record-kind-log').click()
-      await expect(kindDialog).not.toBeVisible()
+      // 选「日志文件」：文件夹钮进文件对话框挑位置（界面建议名收发日志_年月日
+      // _时分秒.txt——不再是指定的 recv.log）。
+      await pop.locator('.record-kind').selectOption('log')
+      await pop.locator('.record-live-browse').click()
       const dialog = vis(page, '.file-dialog')
       await expect(dialog).toBeVisible()
-      await expect(dialog.locator('.file-dialog-name')).toHaveValue('recv.log')
+      await expect(dialog.locator('.file-dialog-name')).toHaveValue(/收发日志_\d{8}_\d{6}\.txt/)
 
-      // 挑好位置：记录开起来（勾保持勾着），核心按这个路径建了文件（追加打开
+      // 挑好位置回面板，开始保存：图标亮，核心按这个路径建了文件（追加打开
       // 就建；没有调试机，内容先空着）。
       const target = join(dir, 'record-a.log')
       await dialog.locator('.file-dialog-name').fill(target)
       await dialog.locator('.file-dialog-ok').click()
       await expect(dialog).not.toBeVisible()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await pop.locator('.record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
       await expect(page.locator('.notice')).toContainText('记录中')
       await expect.poll(() => existsSync(target)).toBe(true)
     })
@@ -130,7 +133,7 @@ test.describe('记录类型选择', () => {
 test.describe('收发页记录流程', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('收发页记录流程：选好路径后核心实时落盘；取消选择则「记录」自动取消勾选；再勾选重新选', async ({
+  test('收发页记录流程：填路径开始保存核心实时落盘；面板收层不开始、空路径被拒并提示', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -141,23 +144,23 @@ test.describe('收发页记录流程', () => {
     await connectSerial(page, board.path)
 
     await withFiles({}, async (dir) => {
-      // 取消选择：类型弹窗点取消，勾弹回；再勾选重新选，文件对话框点取消，勾也弹回。
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-cancel').click()
-      await expect(vis(page, '.opt-record')).not.toBeChecked()
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await vis(page, '.file-dialog-cancel').click()
-      await expect(vis(page, '.file-dialog')).not.toBeVisible()
-      await expect(vis(page, '.opt-record')).not.toBeChecked()
+      // 面板收层不算开始：Esc 收掉面板，图标不亮（老「取消则勾弹回」语义的
+      // 面板版——没开始就什么都没发生）。
+      await vis(page, '.term-download').click()
+      await page.keyboard.press('Escape')
+      await expect(vis(page, '.record-pop')).toHaveCount(0)
+      await expect(page.locator('.term-download')).not.toHaveClass(/icon-btn-lit/)
 
-      // 再勾选重新选：这次选到底，发一段，核心实时落盘。
+      // 空路径点开始保存：被拒并提示（老「未选路径被拒并提示」语义）。
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.notice')).toContainText('请先选择保存路径')
+
+      // 这次选到底：路径填进输入框，开始保存，发一段，核心实时落盘。
       const target = join(dir, 'record-b.log')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await vis(page, '.file-dialog-name').fill(target)
-      await vis(page, '.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.record-pop .record-live-path').fill(target)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
       await vis(page, '.send-text').fill('live-one')
       await vis(page, '.send-button').click()
       await expect
@@ -297,11 +300,11 @@ test.describe('落盘内容', () => {
     await withFiles({}, async (dir) => {
       // 数据文件：只存原始数据（TX 原文一行、RX 回显一行，没有时间戳前缀）。
       const dataFile = join(dir, 'record-data.bin')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-data').click()
-      await vis(page, '.file-dialog-name').fill(dataFile)
-      await vis(page, '.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-kind').selectOption('data')
+      await vis(page, '.record-pop .record-live-path').fill(dataFile)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
       await vis(page, '.send-text').fill('one')
       await vis(page, '.send-button').click()
       await expect
@@ -315,13 +318,16 @@ test.describe('落盘内容', () => {
         .toBe('one\none\n')
 
       // 日志文件：每行带时间戳、方向、字符集；显示日志模式关着也一样带。
-      await vis(page, '.opt-record').uncheck()
+      // 发送那几下把面板点外收掉了（点外收是弹层的既有语义），重开面板再
+      // 停止保存（老「取消勾选」），换档换路径开下一段。
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-live-stop').click()
+      await expect(page.locator('.term-download')).not.toHaveClass(/icon-btn-lit/)
       const logFile = join(dir, 'record-log.log')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await vis(page, '.file-dialog-name').fill(logFile)
-      await vis(page, '.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.record-pop .record-kind').selectOption('log')
+      await vis(page, '.record-pop .record-live-path').fill(logFile)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
       await vis(page, '.send-text').fill('two')
       await vis(page, '.send-button').click()
       await expect
@@ -360,11 +366,10 @@ test.describe('暂停期间的记录', () => {
 
     await withFiles({}, async (dir) => {
       const target = join(dir, 'pause-record.log')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await vis(page, '.file-dialog-name').fill(target)
-      await vis(page, '.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-live-path').fill(target)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
 
       // 暂停前：RX 帧照常落盘。
       await vis(page, '.send-text').fill('one')
@@ -413,22 +418,23 @@ test.describe('路径保留', () => {
     await connectSerial(page, board.path)
 
     await withFiles({}, async (dir) => {
-      // 先用记录流程把路径选进去（选到一半就够：路径存核心）。
+      // 先用记录流程把路径选进去：填路径、开始保存、停止保存（路径存核心，
+      // 记录开过一轮再停，跟老「选到一半就够」等价）。
       const target = join(dir, 'kept-path.log')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await vis(page, '.file-dialog-name').fill(target)
-      await vis(page, '.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
-      await vis(page, '.opt-record').uncheck()
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-live-path').fill(target)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
+      await vis(page, '.record-pop .record-live-stop').click()
+      await expect(page.locator('.term-download')).not.toHaveClass(/icon-btn-lit/)
 
-      // 刷新网页（外壳重开，核心还在）：勾记录再走到对话框，路径还在文件框里。
+      // 刷新网页（外壳重开，核心还在）：再开面板，路径框里还是它（打开面板
+      // 那一拍核心 selected_path 种进路径框）。
       await page.reload()
       await expect(page.locator('.status')).toHaveText('已连接')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await expect(vis(page, '.file-dialog-name')).toHaveValue(target, { timeout: 10_000 })
-      await vis(page, '.file-dialog-cancel').click()
+      await vis(page, '.term-download').click()
+      await expect(vis(page, '.record-pop .record-live-path')).toHaveValue(target, { timeout: 10_000 })
+      await page.keyboard.press('Escape')
 
       // 数据源用同一份路径：对话框里也是它。（图标在数据发送卡头上，票
       // config-popup/05。）
@@ -444,7 +450,7 @@ test.describe('路径保留', () => {
 test.describe('刷新后的勾选框如实', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('刷新后勾选框如实：核心在记录 → 勾着且路径可见；取消流程照旧；再勾不撞「已在记录中」', async ({
+  test('刷新后图标如实：核心在记录 → 图标亮着且路径可见；停止照旧；再开始不撞「已在记录中」', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -455,34 +461,32 @@ test.describe('刷新后的勾选框如实', () => {
     await connectSerial(page, board.path)
 
     await withFiles({}, async (dir) => {
-      // 先把记录开起来（对话框流程照票 22）。
+      // 先把记录开起来（面板流程：填路径、开始保存）。
       const target = join(dir, 'kept-recording.log')
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await vis(page, '.file-dialog-name').fill(target)
-      await vis(page, '.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-live-path').fill(target)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
       await expect(page.locator('.notice')).toContainText('记录中')
 
-      // 刷新网页（外壳重开，核心还在记录）：勾选框如实勾着，状态栏没有
-      // 「已在记录中」的报错——人重新核对时勾选框不再说谎。
+      // 刷新网页（外壳重开，核心还在记录）：图标如实亮着，状态栏没有
+      // 「已在记录中」的报错——人重新核对时图标不再说谎。
       await page.reload()
       await expect(page.locator('.status')).toHaveText('已连接')
-      await expect(vis(page, '.opt-record')).toBeChecked({ timeout: 10_000 })
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/, { timeout: 10_000 })
       await expect(page.locator('.notice')).toHaveCount(0)
 
-      // 取消流程照旧：取消勾选，核心停记录。
-      await vis(page, '.opt-record').uncheck()
-      await expect(vis(page, '.opt-record')).not.toBeChecked()
-      await expect(page.locator('.notice')).toContainText('记录已停止')
+      // 停止照旧：面板里翻停止保存，核心停记录。
+      await vis(page, '.term-download').click()
+      await vis(page, '.record-pop .record-live-stop').click()
+      await expect(page.locator('.term-download')).not.toHaveClass(/icon-btn-lit/)
+      await expect(page.locator('.notice')).toContainText('已停止记录')
 
-      // 再勾选：路径还在（核心 selected_path），对话框如实带着它；保存即开，
+      // 再开始：路径还在（面板打开时核心 selected_path 种进路径框）；保存即开，
       // 不撞「已在记录中」。
-      await vis(page, '.opt-record').click()
-      await vis(page, '.record-kind-log').click()
-      await expect(vis(page, '.file-dialog-name')).toHaveValue(target)
-      await vis(page, '.file-dialog-ok').click()
-      await expect(vis(page, '.opt-record')).toBeChecked()
+      await expect(vis(page, '.record-pop .record-live-path')).toHaveValue(target)
+      await vis(page, '.record-pop .record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
       await expect(page.locator('.notice')).toContainText(`记录中：${target}`)
       await expect(page.locator('.notice')).not.toContainText('已在记录中，先停止记录')
     })

@@ -187,7 +187,7 @@ test.describe('终端页：连接语义', () => {
     const fresh = shell.page.locator('.tabbar .tab', { hasText: '终端 2' })
     await expect(fresh).toHaveClass(/tab-current/)
     await expect(fresh.locator('.tab-dot')).toHaveClass(/tab-dot-closed/)
-    await fresh.locator('.tab-more').click()
+    await fresh.locator('.tab-conn').click()
     const pop = shell.page.locator('.conn-pop')
     await pop.locator('.term-mode').selectOption('ssh')
     await pop.locator('[name="ssh-host"]').fill(shell.boardAddr?.split(':')[0] ?? '')
