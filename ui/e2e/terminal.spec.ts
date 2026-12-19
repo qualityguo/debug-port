@@ -9,7 +9,7 @@
 import { expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { callMethod, openPanel, test, waitPageState } from './harness'
+import { callMethod, openConnPop, openPlusMenu, test, waitPageState } from './harness'
 import type { Shell } from './harness'
 
 const rowsText = async (shell: Shell): Promise<string> =>
@@ -112,30 +112,28 @@ function autoApprove(url: string) {
 test.describe('终端页：连接表单双模式', () => {
   test.use({ startup: { kind: 'serial' } })
 
-  test('连接表单双模式：串口模式（参数与收发页一致）与 SSH 模式（主机/端口/用户/密码，密码密文显示，默认 127.0.0.1 / 22 / root / 空）——面板的新建终端页草稿同款', async ({
+  test('连接表单双模式：串口模式（参数与收发页一致）与 SSH 模式（主机/端口/用户/密码，密码密文显示，默认 127.0.0.1 / 22 / root / 空）——页签「⋯」弹层的连接表单（草稿退役，plus-direct-create/01）', async ({
     shell,
   }) => {
     const page = shell.page
     await expect(page.locator('.status')).toHaveText('已连接')
-    // 页面自己的连接段暂无宿主（panel-create-draft/01 职责分离：面板只管新建，
-    // 断开/改配置归连接管理入口，票 02）——表单语义在面板的「新建终端页」草稿
-    // 里钉（同一份皮与默认值）。
-    await openPanel(page)
-    const panel = page.locator('#config-panel')
-    await panel.getByRole('button', { name: '终端页' }).click()
-    await expect(panel.locator('.term-mode')).toHaveValue('serial')
-    await expect(panel.locator('.term-port')).toBeVisible()
-    await expect(panel.locator('label.term-row', { hasText: '波特率' }).locator('select')).toHaveValue('115200')
-    await expect(panel.locator('label.term-row', { hasText: '数据位' }).locator('select')).toHaveValue('8')
-    await expect(panel.locator('label.term-row', { hasText: '停止位' }).locator('select')).toHaveValue('1')
-    await expect(panel.locator('label.term-row', { hasText: '校验位' }).locator('select')).toHaveValue('none')
-    await expect(panel.locator('label.term-row', { hasText: '流控' }).locator('select')).toHaveValue('none')
+    // 表单语义住页签「⋯」弹层（票 02 的宿主；plus-direct-create/01 起草稿
+    // 退役，这里是唯一的表单浮层）——串口/SSH 双模式与默认值在这层钉。
+    const pop = page.locator('.conn-pop')
+    await openConnPop(page, '终端')
+    await expect(pop.locator('.term-mode')).toHaveValue('serial')
+    await expect(pop.locator('.term-port')).toBeVisible()
+    await expect(pop.locator('label.term-row', { hasText: '波特率' }).locator('select')).toHaveValue('115200')
+    await expect(pop.locator('label.term-row', { hasText: '数据位' }).locator('select')).toHaveValue('8')
+    await expect(pop.locator('label.term-row', { hasText: '停止位' }).locator('select')).toHaveValue('1')
+    await expect(pop.locator('label.term-row', { hasText: '校验位' }).locator('select')).toHaveValue('none')
+    await expect(pop.locator('label.term-row', { hasText: '流控' }).locator('select')).toHaveValue('none')
     // 切到 SSH：四行凭据，密码密文。
-    await panel.locator('.term-mode').selectOption('ssh')
-    await expect(panel.locator('label.term-row', { hasText: '主机' }).locator('input')).toHaveValue('127.0.0.1')
-    await expect(panel.locator('label.term-row', { hasText: '端口' }).locator('input')).toHaveValue('22')
-    await expect(panel.locator('label.term-row', { hasText: '用户' }).locator('input')).toHaveValue('root')
-    const password = panel.locator('label.term-row', { hasText: '密码' }).locator('input')
+    await pop.locator('.term-mode').selectOption('ssh')
+    await expect(pop.locator('label.term-row', { hasText: '主机' }).locator('input')).toHaveValue('127.0.0.1')
+    await expect(pop.locator('label.term-row', { hasText: '端口' }).locator('input')).toHaveValue('22')
+    await expect(pop.locator('label.term-row', { hasText: '用户' }).locator('input')).toHaveValue('root')
+    const password = pop.locator('label.term-row', { hasText: '密码' }).locator('input')
     await expect(password).toHaveValue('')
     expect(await password.getAttribute('type')).toBe('password')
   })
@@ -153,9 +151,9 @@ test.describe('终端页：SSH 记忆', () => {
   test.use({ startup: { kind: 'ssh' } })
 
   test('SSH 记忆：记住主机、端口、用户，密码不落盘', async ({ shell }) => {
-    // 启动页带着凭据连上了：记忆已经写回设置。断开/改配置的表单路径随面板
-    // 职责分离撤出（票 panel-create-draft/01，归票 02）——记忆与不落盘看落盘
-    // 的最终事实（设置文件），刷新后的外壳如实读回。
+    // 启动页带着凭据连上了：记忆已经写回设置。断开/改配置的表单路径住页签
+    // 「⋯」弹层（票 02；plus-direct-create/01 起草稿退役）——记忆与不落盘看
+    // 落盘的最终事实（设置文件），刷新后的外壳如实读回。
     await waitOpen(shell)
     const path = join(shell.configDir, 'debug-port', 'settings.json')
     const settings = JSON.parse(readFileSync(path, 'utf8')) as {
@@ -181,19 +179,22 @@ test.describe('终端页：连接语义', () => {
 
   test('认证失败得到提示并回已关闭', async ({ shell }) => {
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 草稿新建一条终端页对拒收密码的板子（面板只管新建——panel-create-draft/01；
-    // 已有页面的重连归连接管理入口，票 02）：确认「新建并连接」必带一次连接
-    // 尝试，握不上手——建出的页面留在已关闭、页签保留不回滚。
-    await openPanel(shell.page)
-    const panel = shell.page.locator('#config-panel')
-    await panel.getByRole('button', { name: '终端页' }).click()
-    await panel.locator('.term-mode').selectOption('ssh')
-    await panel.locator('[name="ssh-host"]').fill(shell.boardAddr?.split(':')[0] ?? '')
-    await panel.locator('[name="ssh-port"]').fill(shell.boardAddr?.split(':')[1] ?? '')
-    await panel.locator('[name="ssh-user"]').fill('root')
-    await panel.locator('[name="ssh-password"]').fill('nope')
-    await panel.getByRole('button', { name: '新建并连接' }).click()
-    await expect(shell.page.locator('.tabbar .tab', { hasText: '终端 2' })).toBeVisible()
+    // 「+」菜单建一条终端页（点选直建、不带连接尝试——plus-direct-create/01），
+    // ⋯ 弹层里填凭据点「连接」对拒收密码的板子：握不上手——建出的页面留在
+    // 已关闭、页签保留不回滚。
+    await openPlusMenu(shell.page)
+    await shell.page.locator('.tab-menu').getByRole('menuitem', { name: '终端页' }).click()
+    const fresh = shell.page.locator('.tabbar .tab', { hasText: '终端 2' })
+    await expect(fresh).toHaveClass(/tab-current/)
+    await expect(fresh.locator('.tab-dot')).toHaveClass(/tab-dot-closed/)
+    await fresh.locator('.tab-more').click()
+    const pop = shell.page.locator('.conn-pop')
+    await pop.locator('.term-mode').selectOption('ssh')
+    await pop.locator('[name="ssh-host"]').fill(shell.boardAddr?.split(':')[0] ?? '')
+    await pop.locator('[name="ssh-port"]').fill(shell.boardAddr?.split(':')[1] ?? '')
+    await pop.locator('[name="ssh-user"]').fill('root')
+    await pop.locator('[name="ssh-password"]').fill('nope')
+    await pop.locator('.term-open').click()
     await waitPageState(shell.page, 'gui:1', 'closed')
     // 错误提示先到（3 秒后自动消失），页面如实回已关闭、页签保留。
     await expect(shell.page.locator('.notice')).toContainText('认证失败', { timeout: 10_000 })

@@ -245,11 +245,12 @@ describe('页签栏与弹层宿主（票 panel-create-draft/02：菜单栏退役
     expect(wrap).toMatch(/margin-bottom\s*:\s*-2px/)
     expect(wrap).toMatch(/border-bottom\s*:\s*2px solid transparent/)
     const menu = ruleBody('App.css', '.tab-menu')
-    // 锚在加号正下方（top:100%）；宽度照内容走（壳只有加号那么宽，绝对定位
-    // 会被收缩到把菜单项的文字竖排）；视口钳制竖向兜底。
+    // 锚在加号正下方（top:100%）；右缘对齐加号（right:0——加号钉右端，往左
+    // 展开不探出视口）；宽度照内容走（壳只有加号那么宽，绝对定位会被收缩到
+    // 把菜单项的文字竖排）；视口钳制竖向兜底。
     expect(menu).toMatch(/position\s*:\s*absolute/)
     expect(menu).toMatch(/top\s*:\s*100%/)
-    expect(menu).toMatch(/left\s*:\s*0/)
+    expect(menu).toMatch(/right\s*:\s*0/)
     expect(menu).toMatch(/max-height\s*:\s*calc\(100vh - 100% - 0\.5rem\)/)
     expect(menu).toMatch(/width\s*:\s*max-content/)
     expect(menu).toMatch(/min-width\s*:\s*96px/)
