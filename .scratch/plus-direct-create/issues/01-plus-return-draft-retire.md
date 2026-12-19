@@ -1,7 +1,7 @@
 # 01: 页签行恢复「+」直建，草稿面板退役
 
 **Type:** feature
-**Status:** ready-for-agent
+**Status:** resolved
 
 Spec: `.scratch/plus-direct-create/spec.md`（背景、翻转缘由、用户故事全在 spec，本票只列落点）
 
@@ -20,3 +20,4 @@ Spec: `.scratch/plus-direct-create/spec.md`（背景、翻转缘由、用户故�
 - **实现记录（2026-12-19，plus-direct-create-ticket-01，tip 76fa0cc）**：三笔落地——①页签行「+」回归（tabbar 恢复 tab-add/tab-add-wrap/tab-menu，标记与键盘行为自 `cc614cc~1` 移植；菜单留在加号壳里 CSS 锚定，菜单键 stopPropagation 不串页签栏的方向键换页；加号上 Down/Up 进菜单补齐 story 3 的入口半边）；②外壳接线：openPop 的面板位换「+」菜单位（互斥集不变），addPage 点选即 new_page→选中→收菜单，draft/confirmDraft/shellCall/面板锚定量算全撤，`draftCreate.tsx`/`configPanel.tsx`+单测退役——`mountInPanel`/`PanelSlots`（页面段落 portal 进 ⋯ 弹层的活机制）搬去新户 `shell/panelSlots.tsx`；外点收层选择器 `.config-panel`→`.tab-menu`（页签栏豁免照旧）；空壳指引改指「标签栏的加号」（旧版原文）；③e2e 迁移批：七个 spec 的面板/草稿场景改「+」菜单流与 ⋯ 弹层连接表单（明细见 commit 76fa0cc）。对移植样式的唯一偏离：菜单锚定 `left:0`→`right:0`——加号自票 02 起钉页签栏右端，旧版左对齐会把菜单整体探出视口右缘 69px（当年不溢出是因为旧版加号不钉右端）；themeCss 的样式钉与 e2e 几何断言同步改钉。TDD：tabbar/themeCss/popPosition 三处先红后绿。验收：tsc -b / eslint 干净；vitest 35 文件 316 例（基线 36 文件 322 例：configPanel.test 随组件退役 -6、popPosition 右对齐例 -1、tabbar 菜单例 +1）；playwright 全量 117 passed（基线 115，tab-shell 草稿一场景改写为菜单三场景 +2）。人工观察项：菜单两项的观感与落点（preview.html 有静态样例）、「+」通高 hover 底、故事 4 的两步首连成本是否可接受。
 
 - 翻转 panel-create-draft/01「点选不再直接冒页签」的裁定，缘由与决定见本 feature spec 的 Problem Statement；`panel-create-draft/spec.md` Comments 的对向记录已随本 feature 立项补上。
+- **关票 + 合并落点（2026-12-19，协调者）**：merge commit `1e7248d`（integration 分支 `plus-direct-create`，`--no-ff` 并入 `plus-direct-create-ticket-01` tip `76fa0cc`，无冲突）；实现 tip `76fa0cc`。合并后体检：tsc -b 干净、vitest 35 文件 316 例全绿（playwright 沿票分支 117 passed）。偏离四条与人工观察项见上一条实现记录，照单全收。
