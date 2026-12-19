@@ -50,3 +50,13 @@
 - TDD：先写七场景对旧壳跑红（4 红在缺的行为上、1 红在写错的核心文案预期上、2 绿为回归钉），实现后转绿。
 - `cd ui && npm run build`（含 `tsc -b`）绿；`npx eslint src/` 零告警；`npx vitest run` 328 条全绿。
 - 定向 e2e：`npx playwright test approval.spec.ts tab-shell.spec.ts` 21 条全绿（新 7 + 既有 approval 4 回归 + tab-shell 10 回归）。核心/wire/MCP 零改动；cargo 增量重编仅嵌新 ui/dist，日志里的 ts-rs/serde 解析警告为基线既有噪声，未动。
+
+### 2026-12-19 评审修复轮 Comment（code-review 收口，分支 `afp/01-review-fixes`，基于 57d1796）：
+
+code-review 两轴结论：Standards 轴 0 条硬违规、3 条判断题（e2e 场景地基逐字重复、框弹出断言同型散抄、`resolveApproval` 收单号再反查单据）；Spec 轴无缺失、无越界。评审明说不是问题的三处不修：story 11 无专门 e2e（spec 测试清单未列）、`preview.tsx` 夹具同步、eslint-disable 注释。本轮修复：
+
+- **e2e 地基与断言收拢**（`ui/e2e/approval.spec.ts` 新 describe）：六个场景重复的「waitLive + 建收发页 + 点『收发 1』页签 + 断言选中」五行地基提为 describe 级 `openSecondTab(page)`，逐字复制六份的建页注释归入 helper 注释一处；`approvalBox(page).locator('.approval-text')).toHaveText(...)` 的同型断言收成小型断言函数 `expectApprovalText(page, text)`，场景里的意图各自留在原位。顺带清掉 describe 头注释里与实际相反的「建页自动选中」一句（勘误后的口径以 helper 注释为准）。
+- **`resolveApproval` 改收整张审批单**（`ui/src/App.tsx`）：签名改 `resolveApproval(approval, choice)`——三个调用点（允许、拒绝两颗按钮与键盘 effect）手上本来就有 `approval`，删掉 `approvals.find` 按单号反查与 `target !== undefined` 守卫，目标页在不在清单的守卫只剩 `pageOfKey(pages, approval.page) !== null` 一道。键盘 effect 的依赖数组与 eslint-disable 注释不用动（`approval` 本就在依赖里，`pages` 照旧）。
+- **「目标页先关掉再批」与 spec 字面场景的差异及理由**：spec 测试清单写「目标页先关掉**再批**的场景断言不切且无异常」，e2e 实现的是勘察注释给出的确定性外显行为——批前经本地接口 `close_page` 关页 → 核心「页面关」落定路先把单据作废落拒（AI 侧收「这条待批的写作废」）→ 框收起、界面不切页、连接健在。「再批」这一步实际发生不了：单据已由核心收走，框里没有可批的东西；外壳侧的陈旧单据守卫只护核心事件未到的竞态窗口（几行代码在，码审兜底）——按既有裁决不为它造抖动 e2e。断言口径「不切且无异常」与 spec 字面要求一致。
+
+验证：`npx tsc -b` 绿；`npx eslint src/` 零告警；`npx vitest run` 328 条全绿；定向 e2e `npx playwright test approval.spec.ts tab-shell.spec.ts` 21 条全绿。

@@ -508,7 +508,7 @@ export default function App() {
   // 审批框三选（票 ai-operation-modes/01）：把选择发给核心，单据由
   // approval_resolved 事件收起；失败送状态栏提示。（定义在键盘 effect 之前，
   // 避免访问先于声明的引用失效问题。）
-  const resolveApproval = (request: number, choice: ApprovalChoice) => {
+  const resolveApproval = (approval: PendingApproval, choice: ApprovalChoice) => {
     const connection = connectionRef.current
     if (connection === null) {
       return
@@ -519,14 +519,11 @@ export default function App() {
     // 守卫：目标页已被关（key 不在清单里）就不切，界面不跳空；已在本页时
     // setSelected 同值，React 免渲染、票 19 的设置写回也不触发。selected 是
     // 外壳本地态，只切做裁决的这个窗口，别的窗口各自不动。
-    if (choice !== 'deny') {
-      const target = approvals.find((each) => each.request === request)?.page
-      if (target !== undefined && pageOfKey(pages, target) !== null) {
-        setSelected(target)
-      }
+    if (choice !== 'deny' && pageOfKey(pages, approval.page) !== null) {
+      setSelected(approval.page)
     }
     connection
-      .call('resolve_approval', { request, choice })
+      .call('resolve_approval', { request: approval.request, choice })
       .then((answer: Response) => {
         if (!answer.ok) {
           throw new Error(answer.error ?? '没说原因')
@@ -572,10 +569,7 @@ export default function App() {
         return
       }
       // Enter 批的就是当下勾选状态下的允许：勾了「本次不再询问」即 allow-class。
-      resolveApproval(
-        approval.request,
-        choice === 'allow-once' && approvalAgain ? 'allow-class' : choice,
-      )
+      resolveApproval(approval, choice === 'allow-once' && approvalAgain ? 'allow-class' : choice)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -1043,14 +1037,14 @@ export default function App() {
               <button
                 className="approval-allow-once btn-primary"
                 onClick={() =>
-                  resolveApproval(approval.request, approvalAgain ? 'allow-class' : 'allow-once')
+                  resolveApproval(approval, approvalAgain ? 'allow-class' : 'allow-once')
                 }
               >
                 允许
               </button>
               <button
                 className="approval-deny"
-                onClick={() => resolveApproval(approval.request, 'deny')}
+                onClick={() => resolveApproval(approval, 'deny')}
               >
                 拒绝
               </button>

@@ -212,25 +212,31 @@ test.describe('豁免白名单的独立入口（票 ai-write-waiting）', () => 
 test.describe('批准后自动切到目标页（票 approval-follow-page/01）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  // 场景地基：send 写死目标页 gui:0（启动页「终端 1」）；人先经夹具起第二个
-  // 页签「收发 1」（建页自动选中，tab-shell 的既有语义）——「当前选中的页签」
-  // 就离开了目标页。页签选中断言照 tab-shell.spec：.tabbar .tab.tab-current .tab-title。
+  // 页签选中断言照 tab-shell.spec：.tabbar .tab.tab-current .tab-title。
   const currentTabTitle = (page: Page) => page.locator('.tabbar .tab.tab-current .tab-title')
+
+  // 场景地基（前六个场景共用）：send 写死目标页 gui:0（启动页「终端 1」）；人经
+  // 夹具起第二个页签「收发 1」再点上——本地接口建页不自动选中（选中的是人的
+  // 偏好），点完「当前选中的页签」就离开了目标页，这正是用户故事里「人在收发页
+  // 看日志」的动作。
+  const openSecondTab = async (page: Page) => {
+    await waitLive(page)
+    await createPage(page, '收发页')
+    await page.locator('.tabbar .tab', { hasText: '收发 1' }).click()
+    await expect(currentTabTitle(page)).toHaveText('收发 1', { timeout: WAIT })
+  }
+
+  // 框弹出断言（各场景同型收拢）：没人批之前 send 扣着不答，框上的原文就是送出去的那条写。
+  const expectApprovalText = (page: Page, text: string) =>
+    expect(approvalBox(page).locator('.approval-text')).toHaveText(text, { timeout: WAIT })
 
   test('在第二个页签上点「允许」：选中的页签切回目标页，写入落地看得见', async ({ shell }) => {
     const { page, url } = shell
-    await waitLive(page)
-    await createPage(page, '收发页')
-    // 本地接口建页不自动选中（选中的是人的偏好）：人点上第二个页签——
-    // 这正是用户故事里「人在收发页看日志」的动作。
-    await page.locator('.tabbar .tab', { hasText: '收发 1' }).click()
-    await expect(currentTabTitle(page)).toHaveText('收发 1', { timeout: WAIT })
+    await openSecondTab(page)
 
     // 没人批之前框先弹出来，目标页带着标题（搭车小项）：批前就能对上号是哪个页签。
     const pending = send(url, 'uname -a')
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('uname -a', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'uname -a')
     await expect(approvalBox(page)).toContainText('写入页面：终端 1')
 
     // 批准：回答兑现、框收起，选中的页签切回目标页——页面都挂着（隐藏不卸载），
@@ -246,17 +252,10 @@ test.describe('批准后自动切到目标页（票 approval-follow-page/01）',
 
   test('键盘 Enter 批准：同样切到目标页', async ({ shell }) => {
     const { page, url } = shell
-    await waitLive(page)
-    await createPage(page, '收发页')
-    // 本地接口建页不自动选中（选中的是人的偏好）：人点上第二个页签——
-    // 这正是用户故事里「人在收发页看日志」的动作。
-    await page.locator('.tabbar .tab', { hasText: '收发 1' }).click()
-    await expect(currentTabTitle(page)).toHaveText('收发 1', { timeout: WAIT })
+    await openSecondTab(page)
 
     const pending = send(url, 'whoami')
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('whoami', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'whoami')
     // 框开着即聚焦框体（一键化）：Enter 就是全局批准键，与鼠标批行为一致。
     await page.keyboard.press('Enter')
     await expect.poll(() => pending).toMatchObject({ ok: true })
@@ -266,17 +265,10 @@ test.describe('批准后自动切到目标页（票 approval-follow-page/01）',
 
   test('勾「本次不再询问」再点允许：同样切到目标页', async ({ shell }) => {
     const { page, url } = shell
-    await waitLive(page)
-    await createPage(page, '收发页')
-    // 本地接口建页不自动选中（选中的是人的偏好）：人点上第二个页签——
-    // 这正是用户故事里「人在收发页看日志」的动作。
-    await page.locator('.tabbar .tab', { hasText: '收发 1' }).click()
-    await expect(currentTabTitle(page)).toHaveText('收发 1', { timeout: WAIT })
+    await openSecondTab(page)
 
     const pending = send(url, 'df -h')
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('df -h', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'df -h')
     await approvalBox(page).locator('.approval-again input').check()
     await approvalBox(page).locator('.approval-allow-once').click()
     await expect.poll(() => pending).toMatchObject({ ok: true })
@@ -286,17 +278,10 @@ test.describe('批准后自动切到目标页（票 approval-follow-page/01）',
 
   test('点「拒绝」不切页', async ({ shell }) => {
     const { page, url } = shell
-    await waitLive(page)
-    await createPage(page, '收发页')
-    // 本地接口建页不自动选中（选中的是人的偏好）：人点上第二个页签——
-    // 这正是用户故事里「人在收发页看日志」的动作。
-    await page.locator('.tabbar .tab', { hasText: '收发 1' }).click()
-    await expect(currentTabTitle(page)).toHaveText('收发 1', { timeout: WAIT })
+    await openSecondTab(page)
 
     const pending = send(url, 'whoami')
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('whoami', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'whoami')
     await approvalBox(page).locator('.approval-deny').click()
     await expect
       .poll(async () => (await pending).error ?? '', { timeout: WAIT })
@@ -308,17 +293,10 @@ test.describe('批准后自动切到目标页（票 approval-follow-page/01）',
 
   test('「暂不处理」不切页；从状态栏「N 条待批」唤回再批照样切（story 12）', async ({ shell }) => {
     const { page, url } = shell
-    await waitLive(page)
-    await createPage(page, '收发页')
-    // 本地接口建页不自动选中（选中的是人的偏好）：人点上第二个页签——
-    // 这正是用户故事里「人在收发页看日志」的动作。
-    await page.locator('.tabbar .tab', { hasText: '收发 1' }).click()
-    await expect(currentTabTitle(page)).toHaveText('收发 1', { timeout: WAIT })
+    await openSecondTab(page)
 
     const pending = send(url, 'uname -a')
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('uname -a', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'uname -a')
     // 暂不处理只收框：单据挂着，页签不动。
     await approvalBox(page).locator('.approval-collapse').click()
     await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
@@ -326,9 +304,7 @@ test.describe('批准后自动切到目标页（票 approval-follow-page/01）',
 
     // 状态栏的待批提示唤回框，这时批准：切页行为不丢。
     await page.locator('.approval-summon').click()
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('uname -a', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'uname -a')
     await approvalBox(page).locator('.approval-allow-once').click()
     await expect.poll(() => pending).toMatchObject({ ok: true })
     await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
@@ -337,17 +313,10 @@ test.describe('批准后自动切到目标页（票 approval-follow-page/01）',
 
   test('目标页先关掉：单据由核心收起，界面不切页、无异常', async ({ shell }) => {
     const { page, url } = shell
-    await waitLive(page)
-    await createPage(page, '收发页')
-    // 本地接口建页不自动选中（选中的是人的偏好）：人点上第二个页签——
-    // 这正是用户故事里「人在收发页看日志」的动作。
-    await page.locator('.tabbar .tab', { hasText: '收发 1' }).click()
-    await expect(currentTabTitle(page)).toHaveText('收发 1', { timeout: WAIT })
+    await openSecondTab(page)
 
     const pending = send(url, 'uname -a')
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('uname -a', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'uname -a')
     // 关掉目标页：审批框的幕布盖着页签，界面路径点不到 ×——夹具借本地接口
     // 关页（票 18 借接口开页的先例；确认框交互归 tab-shell 的专属场景）。
     await callMethod(page, 'close_page', { page: 'gui:0' })
@@ -368,9 +337,7 @@ test.describe('批准后自动切到目标页（票 approval-follow-page/01）',
     await expect(currentTabTitle(page)).toHaveText('终端 1', { timeout: WAIT })
 
     const pending = send(url, 'uname -a')
-    await expect(approvalBox(page).locator('.approval-text')).toHaveText('uname -a', {
-      timeout: WAIT,
-    })
+    await expectApprovalText(page, 'uname -a')
     await approvalBox(page).locator('.approval-allow-once').click()
     await expect.poll(() => pending).toMatchObject({ ok: true })
     await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
