@@ -1010,7 +1010,7 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
 test.describe('页签「⋯」弹层的几何：靠右的页签钳在视口内（票 panel-create-draft/02）', () => {
   test.use({ viewport: { width: 900, height: 600 } })
 
-  test('靠右的页签：弹层钳在视口内（宽 340px，右缘不出窗）', async ({ shell }) => {
+  test('靠右的页签：弹层钳在视口内（宽 18rem，右缘不出窗）', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 

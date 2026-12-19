@@ -1024,15 +1024,13 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
             <div className="record-pop" role="dialog" aria-label="保存终端数据">
               <section className="record-now">
                 <h3 className="record-pop-title">保存当前数据</h3>
-                <p className="record-pop-note">
-                  把终端里现有的内容一次性保存到文件。文件名自动生成（终端日志_年月日_时分秒.txt）。
-                </p>
-                <div className="record-pop-foot">
+                <div className="record-now-row">
+                  <p className="record-pop-note">把终端里现有的内容一次性保存到文件。</p>
                   <button
                     className="record-save-now btn-primary"
                     onClick={() => setSaveDialog('now')}
                   >
-                    保存…
+                    开始保存
                   </button>
                 </div>
               </section>
@@ -1063,7 +1061,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
                     </svg>
                   </button>
                 </label>
-                <label className="record-live-row">
+                <div className="record-live-row">
                   <span>按大小拆分</span>
                   <select
                     className="record-split"
@@ -1077,10 +1075,11 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
                       </option>
                     ))}
                   </select>
-                </label>
-                <div className="record-pop-foot">
                   {recording ? (
-                    <button className="record-live-stop btn-secondary" onClick={() => stopLive()}>
+                    <button
+                      className="record-live-stop btn-secondary"
+                      onClick={() => stopLive()}
+                    >
                       停止保存
                     </button>
                   ) : (
@@ -1154,7 +1153,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
               ? terminalLogName(new Date())
               : livePath !== ''
                 ? livePath
-                : (info.selected_path ?? '终端日志.txt')
+                : terminalLogName(new Date())
           }
           listDir={listDir}
           onPick={(path) => void (saveDialog === 'now' ? saveNow(path) : pickLivePath(path))}

@@ -493,11 +493,14 @@
 
 /* 页签「⋯」的连接弹层（票 panel-create-draft/02）：挂在本页签正下方（落点
    由外壳量出来给，内联 top/left），皮肤照「＋ 新建连接」的面板同款（菜单底、
-   描边、圆角、阴影、menu-in 微过渡），宽 340px，净空同 --pop-clearance，
+   描边、圆角、阴影、menu-in 微过渡），宽 18rem，净空同 --pop-clearance，
    超高内部滚动。 */
 .conn-pop {
   position: absolute;
-  width: 340px;
+  /* 18rem（2026-12-19 用户反馈「太宽」收窄；与「保存」面板同宽，行式表单
+     的标签 3.2em + 控件吃余宽在 288px 里装得下）。落点由外壳量锚点给，
+     宽度只归这里。 */
+  width: 18rem;
   max-height: calc(100vh - var(--pop-clearance));
   overflow-y: auto;
   display: flex;
@@ -1355,13 +1358,14 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 
 /* 「保存」面板（2026-12-19 用户口径）：挂在意图行正下方、右缘对齐图标，
    盖在终端上不推走任何东西。皮肤照「⋯」连接弹层那套（conn-pop 同款：
-   菜单底、描边、8px 圆角、阴影、menu-in 微过渡），宽 24rem 装下两段。 */
+   菜单底、描边、8px 圆角、阴影、menu-in 微过渡）；宽收在 18rem——两段
+   都是紧凑行式（用户反馈 24rem 太长）。 */
 .record-pop {
   position: absolute;
   top: calc(100% + 2px);
   right: 0.2rem;
   z-index: 30;
-  width: 24rem;
+  width: 18rem;
   max-width: calc(100vw - 2rem);
   display: flex;
   flex-direction: column;
@@ -1383,9 +1387,18 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   font-weight: 600;
 }
 
-/* 「保存当前数据」的说明文字：muted 小一号，只作说明不参与交互。 */
+/* 「保存当前数据」的一行：说明文字在左（余宽，窄面板里自然折两行）、
+   「开始保存」并列在右（2026-12-19 用户反馈；原是文字垫底 + 脚部钮）。 */
+.record-now-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 说明文字：muted 小一号，只作说明不参与交互。 */
 .record-pop-note {
-  margin: 0 0 8px;
+  flex: 1;
+  margin: 0;
   color: var(--text-muted);
   font-size: 0.75rem;
   line-height: 1.5;
@@ -1398,12 +1411,12 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   margin: 0;
 }
 
-/* 行式表单：标签在左（4.5em，两条行对齐）、控件吃余宽；浏览钮是图标钮。 */
+/* 行式表单：标签在左（4.5em，两条行对齐）、控件吃余宽；浏览钮与「开始
+   保存」并列在行尾（2026-12-19 用户反馈：拆分档和按钮同一行）。 */
 .record-live-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
 }
 
 .record-live-row > span {
@@ -1416,12 +1429,6 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 .record-live-row select {
   flex: 1;
   min-width: 0;
-}
-
-/* 脚部按钮行：右对齐（图里「保存…」「开始保存」都在右下角）。 */
-.record-pop-foot {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .terminal-wrap {

@@ -97,27 +97,31 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
     expect(ruleBody('App.css', '.send-receive')).toMatch(/padding\s*:\s*10px 12px 12px/)
   })
 
-  it('终端页「保存」面板（2026-12-19 用户口径，记录勾选框退役）：图标钉行右端、面板挂意图行正下方右对齐，皮肤照连接弹层那套', () => {
+  it('终端页「保存」面板（2026-12-19 用户口径，记录勾选框退役）：图标钉行右端、面板挂意图行正下方右对齐，皮肤照连接弹层那套；两段并列行（用户反馈收窄）', () => {
     // 图标吃行内余宽钉最右（原「记录」的位置）；按钮本体走 .icon-btn 家族
     // （合同在上面卡头那段钉过），这里钉它在意图行里的位置约定。
     expect(ruleBody('App.css', '.term-download')).toMatch(/margin-left\s*:\s*auto/)
     // 面板：意图行正下方（top:100%+2px）、右缘对齐图标、盖在终端上（z-index）、
-    // 菜单底+描边+8px 圆角+阴影+menu-in——与 conn-pop 同一份弹层语言。
+    // 菜单底+描边+8px 圆角+阴影+menu-in——与 conn-pop 同一份弹层语言；
+    // 宽 18rem（用户反馈 24rem 太长）。
     const pop = ruleBody('App.css', '.record-pop')
     expect(pop).toMatch(/position\s*:\s*absolute/)
     expect(pop).toMatch(/top\s*:\s*calc\(100% \+ 2px\)/)
     expect(pop).toMatch(/right\s*:\s*0\.2rem/)
+    expect(pop).toMatch(/width\s*:\s*18rem/)
     expect(pop).toContain('background: var(--bg-menu)')
     expect(pop).toContain('border: 1px solid var(--border)')
     expect(pop).toMatch(/border-radius\s*:\s*8px/)
     expect(pop).toContain('box-shadow: var(--shadow)')
     expect(pop).toMatch(/animation\s*:\s*menu-in/)
-    // 行式表单：标签固定宽、控件吃余宽（两条行对齐）；脚部按钮右对齐。
+    // 「保存当前数据」一段：说明文字与「开始保存」并列一行（文字吃余宽）。
+    expect(ruleBody('App.css', '.record-now-row')).toMatch(/display\s*:\s*flex/)
+    expect(ruleBody('App.css', '.record-pop-note')).toMatch(/flex\s*:\s*1/)
+    // 行式表单：标签固定宽、控件吃余宽（两条行对齐）。
     expect(ruleBody('App.css', '.record-live-row > span')).toMatch(/width\s*:\s*4\.5em/)
     expect(ruleBody('App.css', '.record-live-row input,\n.record-live-row select')).toMatch(
       /flex\s*:\s*1/,
     )
-    expect(ruleBody('App.css', '.record-pop-foot')).toMatch(/justify-content\s*:\s*flex-end/)
   })
 
   it('xterm 自带的黑底（.xterm-viewport）盖成主题的终端底色', () => {
