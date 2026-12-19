@@ -211,7 +211,7 @@ test.describe('终端页：连接语义（远端断开）', () => {
     // 核心发现远端断了，页面回已关闭；状态栏提示说清原因（按秒轮询看见），
     // 页签摘要退回页名。
     await expect(shell.page.locator('.notice')).toContainText('远程主机关闭了连接', { timeout: 10_000 })
-    await expect(shell.page.locator('.tabbar .tab .tab-title')).toHaveText('终端')
+    await expect(shell.page.locator('.tabbar .tab .tab-title')).toHaveText('终端 1')
     await waitPageState(shell.page, 'gui:0', 'closed')
   })
 })

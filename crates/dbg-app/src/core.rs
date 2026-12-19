@@ -517,11 +517,11 @@ impl Core {
         self.pages.push(PageSession::new(key, kind, title));
     }
 
-    /// 按种类取眼下没占用的最小编号命名：第一个叫词根，之后带序号
-    /// （旧版 add_page：收发、收发 2、终端、终端 2）。旧版只涨不落的计数器
-    /// 在「关掉再开」后会把编号一直往上推——关光同种类再开，单剩一条也叫
-    /// 「终端 2」，用户报的就是这个。这里改成补空位：占号从现清单的标题
-    /// 现扫（[`title_number`]），关掉的编号空出来就先补上。
+    /// 按种类取眼下没占用的最小编号命名，一律带序号：「词根 1」「词根 2」……
+    /// 第一个页签也显式带号（用户定的口径，票 page-title-number-reuse/01）。
+    /// 旧档里无号的词根（旧版首签叫「收发」不带号）也算占 1 号，见
+    /// [`title_number`]。占号从现清单的标题现扫，关掉的编号空出来就先补上——
+    /// 旧版只涨不落的计数器会让「关掉再开」一直往后数。
     fn next_title(&self, root: &str) -> String {
         let mut used: Vec<usize> = self
             .pages
@@ -533,11 +533,7 @@ impl Core {
         while used.contains(&n) {
             n += 1;
         }
-        if n == 1 {
-            root.to_owned()
-        } else {
-            format!("{root} {n}")
-        }
+        format!("{root} {n}")
     }
 
     async fn run(mut self, mut rx: mpsc::Receiver<ToCore>) {
@@ -1924,8 +1920,8 @@ fn page_ref(index: usize) -> String {
     format!("gui:{index}")
 }
 
-/// 标题在词根编号里的序号（[`Core::next_title`] 补空位用）：精确的词根算 1，
-/// `词根 n`（n>1）算 n，别的形状不算占用（None）。
+/// 标题在词根编号里的序号（[`Core::next_title`] 补空位用）：精确的词根算 1
+/// （旧档的首签不带号），`词根 n`（n≥1）算 n，别的形状不算占用（None）。
 fn title_number(root: &str, title: &str) -> Option<usize> {
     if title == root {
         return Some(1);
@@ -1934,7 +1930,7 @@ fn title_number(root: &str, title: &str) -> Option<usize> {
         .strip_prefix(root)
         .and_then(|rest| rest.strip_prefix(' '))
         .and_then(|n| n.parse::<usize>().ok())
-        .filter(|n| *n > 1)
+        .filter(|n| *n >= 1)
 }
 
 /// 清单指纹的单页条目（收银台 [`Core::settle_and_reply`] 前后各比一整份）。

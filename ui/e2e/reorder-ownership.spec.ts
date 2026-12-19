@@ -264,10 +264,10 @@ test.describe('拖拽换位后内容归属：两个收发页', () => {
       await expect(page.locator('.status')).toHaveText('已连接')
 
       // 加开收发 2（接口建页，不连的页——「+」菜单建页的专属场景归
-      // tab-shell/config-popup），再点回收发连 PTY 回声调试机（夹具走接口）。
+      // tab-shell/config-popup），再点回收发 1 连 PTY 回声调试机（夹具走接口）。
       await createPage(page, '收发页')
       await expect(tabOf(page, '收发 2')).toBeVisible()
-      await tabOf(page, '收发').click()
+      await tabOf(page, '收发 1').click()
       await connectSerial(page, board.path)
 
       // 收发打标记 A：TX 与回声 RX 都落在自己的日志里。
@@ -340,11 +340,11 @@ test.describe('拖拽换位后内容归属：混合排布', () => {
     try {
       await expect(page.locator('.status')).toHaveText('已连接')
 
-      // ssh 启动页只有「终端」一条：接口加开收发页（不连的页，「+」菜单
+      // ssh 启动页只有「终端 1」一条：接口加开收发页（不连的页，「+」菜单
       // 建页的专属场景归 tab-shell/config-popup），连本机 TCP 回声服务，打标记 B。
       await createPage(page, '收发页')
-      await expect(tabOf(page, '收发')).toBeVisible()
-      await tabOf(page, '收发').click()
+      await expect(tabOf(page, '收发 1')).toBeVisible()
+      await tabOf(page, '收发 1').click()
       await connectTcpClient(page, 'gui:1', '127.0.0.1', echo.port)
       await sendSr(page, 'mix-sr-B')
       await expect
@@ -450,20 +450,20 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     // 加开终端页（一直不连，断开态）；收发页连 PTY 回声调试机并打一个标记
     // （夹具走接口——连接段住 ⋯ 弹层，夹具与界面路径解耦）。
     await createPage(page, '终端页')
-    await expect(tabOf(page, '终端')).toBeVisible()
-    await tabOf(page, '收发').click()
+    await expect(tabOf(page, '终端 1')).toBeVisible()
+    await tabOf(page, '收发 1').click()
     await connectSerial(page, board.path)
     await sendSr(page, 'dc-mark')
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
 
-    // 第一次换位：收发 拖到 终端 上（收发连着，页签是摘要，按位认）。
+    // 第一次换位：收发 1 拖到 终端 1 上（收发 1 连着，页签是摘要，按位认）。
     await tabAt(page, 0).dragTo(tabAt(page, 1))
-    await expectTabTexts(page, ['终端', `串口 · ${board.path}`])
+    await expectTabTexts(page, ['终端 1', `串口 · ${board.path}`])
 
-    // 连接状态跟对页面：终端标签下是已关闭（页签维持页名），收发标签下是
+    // 连接状态跟对页面：终端 1 标签下是已关闭（页签维持页名），收发 1 标签下是
     // 已打开（页签是摘要）且标记还在。
-    await tabOf(page, '终端').click()
-    await expect(tabOf(page, '终端')).toBeVisible()
+    await tabOf(page, '终端 1').click()
+    await expect(tabOf(page, '终端 1')).toBeVisible()
     await tabAt(page, 1).click()
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
 
@@ -472,7 +472,7 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
     // 「清单里出现带 reason 的页」认（场景里只有拔出的串口页会有）。断开
     // 状态下再换位。
     board.unplug()
-    await expectTabTexts(page, ['终端', '收发'])
+    await expectTabTexts(page, ['终端 1', '收发 1'])
     await expect
       .poll(
         async () =>
@@ -482,16 +482,16 @@ test.describe('拖拽换位后内容归属：断开状态下拖拽', () => {
         { timeout: 15_000 },
       )
       .toBe(true)
-    await tabOf(page, '终端').dragTo(tabOf(page, '收发'))
-    await expect(tabTitles(page)).toHaveText(['收发', '终端'])
+    await tabOf(page, '终端 1').dragTo(tabOf(page, '收发 1'))
+    await expect(tabTitles(page)).toHaveText(['收发 1', '终端 1'])
 
-    // 状态仍跟对页面：收发标签下是断开（页签是页名、标记的画面也还在），
-    // 终端标签下还是它自己的已关闭。
-    await tabOf(page, '收发').click()
-    await expect(tabOf(page, '收发')).toBeVisible()
+    // 状态仍跟对页面：收发 1 标签下是断开（页签是页名、标记的画面也还在），
+    // 终端 1 标签下还是它自己的已关闭。
+    await tabOf(page, '收发 1').click()
+    await expect(tabOf(page, '收发 1')).toBeVisible()
     await expect.poll(async () => srText(page), { timeout: 15_000 }).toContain('[RX][GBK]dc-mark')
-    await tabOf(page, '终端').click()
-    await expect(tabOf(page, '终端')).toBeVisible()
+    await tabOf(page, '终端 1').click()
+    await expect(tabOf(page, '终端 1')).toBeVisible()
   })
 })
 

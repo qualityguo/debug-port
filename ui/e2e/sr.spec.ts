@@ -272,7 +272,7 @@ test.describe('连接三态显示与调试机拔出', () => {
     await expect(page.locator('.status')).toHaveText('已连接')
     // 未连接：页签维持页名（面板只管新建——panel-create-draft/01 职责分离，
     // 三态看页签摘要与状态栏提示，不再看面板里的药丸）。
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发')
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发 1')
 
     // 连上（夹具走接口）：页签变摘要。
     await connectSerial(page, board.path)
@@ -281,7 +281,7 @@ test.describe('连接三态显示与调试机拔出', () => {
     // 拔出调试机：连接自动回已关闭，页签退回页名，状态栏有提示（带原因）。
     board.unplug()
     await expect(page.locator('.notice')).toContainText('连接已断开', { timeout: 15_000 })
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发', { timeout: 15_000 })
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText('收发 1', { timeout: 15_000 })
   })
 })
 

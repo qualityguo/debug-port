@@ -153,7 +153,7 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     await expect(confirm).toBeHidden()
     await expect(connected).toBeVisible()
 
-    // 确认才断开并关。命名回收：终端页关光了，再开的一条叫回「终端」
+    // 确认才断开并关。命名回收：终端页关光了，再开的一条叫回「终端 1」
     // （编号数回开头，不接着往下数）。
     await connected.locator('.tab-close').click()
     await confirm.getByRole('button', { name: '确认' }).click()
@@ -164,7 +164,7 @@ test.describe('关闭已连接的标签先弹确认；MCP 远程关闭不弹', (
     // 确认框从头到尾没替远程关闭弹过。
     await createPage(page, '终端页')
     // 经接口把它连上（gui:0）：连接后页签文本是摘要（config-popup/02），
-    // 「终端」不再是页签文本——它刚被建页选中，按选中态认。
+    // 「终端 1」不再是页签文本——它刚被建页选中，按选中态认。
     const fresh = page.locator('.tabbar .tab.tab-current')
     await expect(fresh).toBeVisible()
     await callMethod(page, 'connect', {
@@ -190,18 +190,18 @@ test.describe('标签可拖动排序', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 默认两页 + 面板加开一条收发页：三张页签。
+    // 默认两页（收发 1、终端 1）+ 面板加开一条收发页：三张页签。
     await createPage(page, '收发页')
     await expect(tabOf(page, '收发 2')).toBeVisible()
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端', '收发 2'])
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发 1', '终端 1', '收发 2'])
 
-    // 把「终端」拖到最前：标签次序变了，页面随之移动。
-    await tabOf(page, '终端').dragTo(tabOf(page, '收发'))
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['终端', '收发', '收发 2'])
+    // 把「终端 1」拖到最前：标签次序变了，页面随之移动。
+    await tabOf(page, '终端 1').dragTo(tabOf(page, '收发 1'))
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['终端 1', '收发 1', '收发 2'])
 
     // 再拖到末尾（落在收发 2 上）。
-    await tabOf(page, '终端').dragTo(tabOf(page, '收发 2'))
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '收发 2', '终端'])
+    await tabOf(page, '终端 1').dragTo(tabOf(page, '收发 2'))
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发 1', '收发 2', '终端 1'])
   })
 })
 
@@ -209,9 +209,9 @@ test.describe('首次启动默认开收发页和终端页两个标签', () => {
   test('首次启动默认开收发页和终端页两个标签', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
-    // 空白设置 + 不带 CLI 启动页：装好就能用，默认两页。
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
-    await expect(tabOf(page, '收发')).toHaveClass(/tab-current/)
+    // 空白设置 + 不带 CLI 启动页：装好就能用，默认两页（首签也带序号）。
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发 1', '终端 1'])
+    await expect(tabOf(page, '收发 1')).toHaveClass(/tab-current/)
   })
 })
 
@@ -229,9 +229,9 @@ test.describe('重启恢复上次的标签、标题和当前选中项', () => {
       try {
         await page.goto(first.url)
         await expect(page.locator('.status')).toHaveText('已连接')
-        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
-        await tabOf(page, '终端').click()
-        await expect(tabOf(page, '终端')).toHaveClass(/tab-current/)
+        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发 1', '终端 1'])
+        await tabOf(page, '终端 1').click()
+        await expect(tabOf(page, '终端 1')).toHaveClass(/tab-current/)
         // 写回落盘才走（写回时机在外壳，轮设置文件等它）。
         await expect
           .poll(async () => {
@@ -256,8 +256,8 @@ test.describe('重启恢复上次的标签、标题和当前选中项', () => {
       try {
         await page.goto(second.url)
         await expect(page.locator('.status')).toHaveText('已连接')
-        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
-        await expect(tabOf(page, '终端')).toHaveClass(/tab-current/)
+        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发 1', '终端 1'])
+        await expect(tabOf(page, '终端 1')).toHaveClass(/tab-current/)
       } finally {
         await second.stop()
       }
@@ -274,7 +274,7 @@ test.describe('状态栏临时提示', () => {
 
     // 关一条没连的标签：提示报出来（操作有反馈；建页的「已新建」提示随
     // 草稿流归 config-popup 的确认场景，这里只钉提示槽的机制）。
-    await tabOf(page, '终端').locator('.tab-close').click()
+    await tabOf(page, '终端 1').locator('.tab-close').click()
     const notice = page.locator('.notice')
     await expect(notice).toBeVisible()
     await expect(notice).toContainText('已关闭')
@@ -351,10 +351,10 @@ test.describe('把标签全部关掉，空壳不被拦', () => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 首次默认两页都没连：逐个 × 直接关，没有确认框拦着。
-    await tabOf(page, '收发').locator('.tab-close').click()
-    await expect(tabOf(page, '收发')).toHaveCount(0)
-    await tabOf(page, '终端').locator('.tab-close').click()
+    // 首次默认两页（收发 1、终端 1）都没连：逐个 × 直接关，没有确认框拦着。
+    await tabOf(page, '收发 1').locator('.tab-close').click()
+    await expect(tabOf(page, '收发 1')).toHaveCount(0)
+    await tabOf(page, '终端 1').locator('.tab-close').click()
     await expect(page.locator('.tabbar .tab')).toHaveCount(0)
     await expect(page.locator('.confirm')).toHaveCount(0)
 

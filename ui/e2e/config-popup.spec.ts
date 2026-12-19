@@ -42,8 +42,8 @@ const waitTabsSettled = async (page: Page, want: number) => {
 
 /** 加一条不连的终端页并等它的页签出现（票 panel-create-draft/01 起夹具的
  *  接口建页先例）。send-receive* 起步恢复的清单恰好一条收发页：先等它落定，
- *  再数基线——新页签就是清单里多出来的那条，名字按核心的命名计数走，不猜
- *  （这条实例没开过终端页，建出来就叫「终端」，不是「终端 2」）。 */
+ *  再数基线——新页签就是清单里多出来的那条，名字按核心的命名规则走，不猜
+ *  （这条实例没开过终端页，建出来就叫「终端 1」）。 */
 async function addTerminalTab(page: Page) {
   await waitTabsSettled(page, 1)
   const before = await page.locator('.tabbar .tab').count()
@@ -176,7 +176,7 @@ test.describe('「+」菜单点选建页：新页签选中、菜单收起、页�
 
     // 页签行右端「+」在场（旧版回归）；起步恢复的清单恰好两条。
     await expect(page.locator('.tabbar .tab-add')).toBeVisible()
-    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '终端'])
+    await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发 1', '终端 1'])
 
     // 点选即建：菜单收起，「收发 2」接在后面并选中。
     await openPlusMenu(page)
@@ -190,8 +190,8 @@ test.describe('「+」菜单点选建页：新页签选中、菜单收起、页�
     await expect(created).toBeVisible()
     await expect(created).toHaveClass(/tab-current/)
     await expect(titles).toHaveCount(3)
-    await expect(titles.nth(0)).toHaveText('收发')
-    await expect(titles.nth(1)).toHaveText('终端')
+    await expect(titles.nth(0)).toHaveText('收发 1')
+    await expect(titles.nth(1)).toHaveText('终端 1')
     await expect(titles.nth(2)).toHaveText('收发 2')
 
     // 页面未连接（建页与连接分离）：状态点灰、页签维持页名（不冒摘要）。
@@ -269,7 +269,7 @@ test.describe('页签状态点：每页各一颗，随自己的连接三态（�
     await callMethod(page, 'connect', { page: 'gui:1', open: false })
     await waitPageState(page, 'gui:1', 'closed')
     await expect(srTab.locator('.tab-dot')).toHaveClass(/tab-dot-closed/)
-    await expect(srTab.locator('.tab-title')).toHaveText('收发')
+    await expect(srTab.locator('.tab-title')).toHaveText('收发 1')
     await expect(page.locator('.tabbar .tab')).toHaveCount(2)
   })
 })

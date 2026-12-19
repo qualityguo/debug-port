@@ -119,7 +119,7 @@ export async function startServe(options: ServeOptions): Promise<ServeHandle> {
       writeFileSync(
         settingsFile,
         JSON.stringify({
-          tabs: { keys: ['send_receive'], titles: ['收发'], current: 0 },
+          tabs: { keys: ['send_receive'], titles: ['收发 1'], current: 0 },
         }),
       )
     }

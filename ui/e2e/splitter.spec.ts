@@ -67,7 +67,7 @@ test.describe('分隔条的位置被记住（所有页面共用最后调的那�
 
         // 再开一条收发页：共用说的是「所有页面」。
         await callMethod(page, 'new_page', { plugin: 'send_receive' })
-        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发', '收发 2'])
+        await expect(page.locator('.tabbar .tab .tab-title')).toHaveText(['收发 1', '收发 2'])
 
         // 拖一把：接收区往下压，高度真的变了。
         await dragSplitter(page, 120)
@@ -82,7 +82,7 @@ test.describe('分隔条的位置被记住（所有页面共用最后调的那�
         // 刷新保留：同一份设置回来，位置还在。
         await page.reload()
         await expect(page.locator('.status')).toHaveText('已连接')
-        await page.locator('.tab:has(.tab-title:text-is("收发"))').click()
+        await page.locator('.tab:has(.tab-title:text-is("收发 1"))').click()
         await expect.poll(receiveHeight.bind(null, page)).toBeCloseTo(afterDrag, 0)
       } finally {
         await first.stop()

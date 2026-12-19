@@ -40,7 +40,24 @@
 
 ## Comments
 
-### 实现记录（2026-12-19）
+### 实现记录（2026-12-10 → 2026-12-19，两次收口）
 
-`cargo test -p dbg-app` 全绿（240 通过，含新增补位用例），
-`cargo clippy -p dbg-app --all-targets` 无警告（顺带消掉了 `key` 的 dead_code）。
+**第一段（2026-12-19 上午，`2c093f5`）**：补位机制落地。`cargo test -p dbg-app` 全绿
+（240 通过），`cargo clippy -p dbg-app --all-targets` 无警告（顺带消掉了 `key` 的 dead_code）。
+
+**第二段（2026-12-19，用户定的口径）**：第一个页签也显式带序号——「收发 1」「终端 1」
+起，不再有无号的词根。`next_title` 恒走 `词根 n`；`title_number` 放宽到 n≥1
+（否则自产的「词根 1」不占号，补位会重号）。旧档的无号首签（「收发」）恢复时
+原样保留、仍算占 1 号——升级后的老档案不重命名，新建接 2 号。
+
+- Rust 断言翻新 8 处（page_session ×4、tab_shell ×4，含 `cli_startup_pages_beat_…`
+  的 CLI 启动页标题）；自造夹具标题（core.rs/page.rs/page_ref.rs 的测试助手）不走
+  `next_title`，不动。
+- e2e：精确标题断言翻新（tab-shell/config-popup/splitter/reorder-ownership/sr/terminal）；
+  `hasText` 子串定位器不受影响。harness 的 send-receive* 夹具档案里种的旧式
+  `titles: ['收发']` 改 `['收发 1']`——恢复原样应用，夹具不换就一直是旧名。
+  教训：断言带第二参数（`toHaveText('收发', { timeout })`）会从
+  `toHaveText('收发')` 的扫尾 grep 里漏掉，最后靠全套 e2e 兜住。
+- 验证：`cargo test -p dbg-app`（240）与 `-p dbg-mcp` 全绿，`tsc -b` 过，
+  Playwright 全套 117 用例全绿（e2e 起的 `target/debug/debug-port` 需 `cargo build`
+  重编，第一次跑挂 6 个全是旧二进制）。

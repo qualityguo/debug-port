@@ -150,9 +150,9 @@ async fn pages_reports_terminal_pages_truthfully() {
     let [serial, ssh] = listed.as_slice() else {
         panic!("两条页面：{listed:?}");
     };
-    // 串口终端页：id 按位置编，标题按种类依次命名（旧版 add_page）。
+    // 串口终端页：id 按位置编，标题按种类补最小编号（一律带序号）。
     assert_eq!(serial.id, "gui:0");
-    assert_eq!(serial.title, "终端");
+    assert_eq!(serial.title, "终端 1");
     assert_eq!(serial.plugin, "terminal");
     assert_eq!(serial.conn_type, "serial");
     assert_eq!(
@@ -198,7 +198,7 @@ async fn pages_reports_a_send_receive_page_truthfully() {
         panic!("一条页面：{listed:?}");
     };
     assert_eq!(page.id, "gui:0");
-    assert_eq!(page.title, "收发");
+    assert_eq!(page.title, "收发 1");
     assert_eq!(page.plugin, "send_receive");
     assert_eq!(page.conn_type, "tcp-server");
     assert!(page.target.starts_with("127.0.0.1:"), "{}", page.target);
@@ -805,7 +805,8 @@ async fn new_page_takes_the_next_free_number_after_the_startup_pages() {
     let fixture = start().await;
     let client = fixture.client().await;
 
-    // 启动已开了两条终端页：再来一条终端页叫终端 3，收发页从「收发」起。
+    // 启动已开了两条终端页（终端 1、终端 2）：再来一条终端页叫终端 3，
+    // 收发页还没开过，从「收发 1」起。
     let terminal = call(
         &client,
         "new_page",
@@ -814,7 +815,7 @@ async fn new_page_takes_the_next_free_number_after_the_startup_pages() {
     .await;
     assert_eq!(terminal["title"], "终端 3");
     let send_receive = call(&client, "new_page", serde_json::json!({})).await;
-    assert_eq!(send_receive["title"], "收发");
+    assert_eq!(send_receive["title"], "收发 1");
 
     fixture.instance.shutdown().await;
 }
@@ -939,7 +940,7 @@ async fn new_page_fills_freed_numbers_after_close() {
     assert_eq!(refilled["id"], "gui:1");
     assert_eq!(refilled["title"], "终端 2", "关掉的编号先补上");
 
-    // 同种类关光再开：编号数回开头，从词根重新起，不带序号。
+    // 同种类关光再开：编号数回开头，叫回「终端 1」。
     call(
         &client,
         "close_page",
@@ -959,7 +960,7 @@ async fn new_page_fills_freed_numbers_after_close() {
     )
     .await;
     assert_eq!(fresh["id"], "gui:0");
-    assert_eq!(fresh["title"], "终端", "编号数回开头，不是接着往下数");
+    assert_eq!(fresh["title"], "终端 1", "编号数回开头，不是接着往下数");
 
     fixture.instance.shutdown().await;
 }
