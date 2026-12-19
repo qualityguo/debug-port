@@ -513,6 +513,18 @@ export default function App() {
     if (connection === null) {
       return
     }
+    // 批准后跟到目标页（票 approval-follow-page/01）：鼠标、键盘 Enter、勾
+    // 「本次不再询问」三条批准路都汇进这个函数，切一处就条条一致。只有允许
+    // 才切——拒绝是拒绝，不打扰人手头的事（暂不处理只收框，根本不进这里）。
+    // 守卫：目标页已被关（key 不在清单里）就不切，界面不跳空；已在本页时
+    // setSelected 同值，React 免渲染、票 19 的设置写回也不触发。selected 是
+    // 外壳本地态，只切做裁决的这个窗口，别的窗口各自不动。
+    if (choice !== 'deny') {
+      const target = approvals.find((each) => each.request === request)?.page
+      if (target !== undefined && pageOfKey(pages, target) !== null) {
+        setSelected(target)
+      }
+    }
     connection
       .call('resolve_approval', { request, choice })
       .then((answer: Response) => {
@@ -567,8 +579,8 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- resolveApproval 随渲染重建，捕获当下这份即可
-  }, [approvalOpen, approvals, approvalAgain])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resolveApproval 随渲染重建，捕获当下这份即可（它读 pages 做守卫，清单变了也重挂）
+  }, [approvalOpen, approvals, approvalAgain, pages])
 
   // 豁免白名单（票 01 评审；ai-write-waiting 解耦）：面板开着时查一次现状
   // （首查与清除后的重查都到这）。不再以审批框开着为前提——状态栏的独立
@@ -998,8 +1010,14 @@ export default function App() {
             tabIndex={-1}
             autoFocus
           >
+            {/* 目标页带标题（票 approval-follow-page/01）：框上原来的数字是
+                页面 key，人读不出对应哪个页签——标题取外壳的页面清单，批前
+                就对上号；清单里对不上号（批准前页面刚被关）退回裸序号兜底。
+                HEX 写的标注保留：原文怎么读是批准的关键信息，标题替代的只是
+                那个裸序号。 */}
             <p>
-              AI 想往「{approval.is_hex ? 'HEX' : '文本'}」写入第 {approval.page} 页：
+              写入页面：{pageOfKey(pages, approval.page)?.title ?? `第 ${approval.page} 页`}
+              {approval.is_hex ? '（HEX）' : ''}：
             </p>
             <pre className="approval-text">{approval.text}</pre>
             {/* AI 申报的意图（票 ai-operation-modes/02）：有就显示，把盲批变知情批。 */}

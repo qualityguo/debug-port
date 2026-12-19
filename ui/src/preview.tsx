@@ -239,7 +239,7 @@ const Dialogs = () => (
   <>
     <div className="confirm-backdrop">
       <div className="confirm approval-dialog" role="dialog" aria-modal="true" aria-label="审批框样例">
-        <p>AI 想往「HEX」写入第 1 页：</p>
+        <p>写入页面：SSH · ssh://root@192.168.1.20:22（HEX）：</p>
         <pre className="approval-text">AT+CWJAP="ssid","password"\r\n</pre>
         <p className="approval-intent">🤖 意图：配置模组连上测试热点</p>
         <p className="approval-hint">还有 0 条待批（Enter 批准，Esc 拒绝）</p>
