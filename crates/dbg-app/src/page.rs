@@ -13,7 +13,7 @@ use dbg_core::tap::StreamLog;
 use dbg_core::wire::{
     ClearScreenParams, ClearScreenResult, ConnectParams, LogResult, PageInfo, PageState,
     RecordKind, RecordParams, RecordResult, SaveSnapshotParams, SaveSnapshotResult, ScreenResult,
-    SendParams, SendResult, SetTermSizeParams, SetTermSizeResult,
+    SendParams, SendResult, SerialParamsInfo, SetTermSizeParams, SetTermSizeResult,
 };
 
 use crate::record::RecordFile;
@@ -212,6 +212,23 @@ fn send_receive_type(label: &str) -> Result<SendReceiveType, String> {
     }
 }
 
+/// [`PageSession::refill_send_receive`] 的回报：这次调用把页面配置动了哪一半。
+/// 目标（网络 host/port）与串口五参数分开数——两半都算「动了」，连接开着调用
+/// 方都要先断旧连接重连（票 panel-create-draft/04：原先参数只变不算，已连接
+/// 页面拿到 ok 却不重连）。
+#[derive(Default)]
+struct Refilled {
+    target: bool,
+    serial_params: bool,
+}
+
+impl Refilled {
+    /// 动没动：任一半动了都算。
+    fn changed(&self) -> bool {
+        self.target || self.serial_params
+    }
+}
+
 /// `connect` 里网络目标的端口：必填，0 不算端口（旧版界面拦非法端口的接口侧等价）。
 fn connect_net_port(params: &ConnectParams) -> Result<u16, String> {
     match params.port {
@@ -306,6 +323,36 @@ fn matches_kind(kind: &PageKind, want: SendReceiveType) -> bool {
     match kind {
         PageKind::SendReceive { mode, .. } => mode.kind() == want,
         PageKind::Terminal { .. } => false,
+    }
+}
+
+/// 串口参数折算成读回的 wire 形状（标签与 `connect` 收的同一套，读回的值可以
+/// 直接喂回去；票 panel-create-draft/06）。
+fn serial_params_info(params: &SerialParams) -> SerialParamsInfo {
+    SerialParamsInfo {
+        baud: params.baud,
+        data_bits: match params.data_bits {
+            DataBits::Five => 5,
+            DataBits::Six => 6,
+            DataBits::Seven => 7,
+            DataBits::Eight => 8,
+        },
+        stop_bits: match params.stop_bits {
+            StopBits::One => 1,
+            StopBits::Two => 2,
+        },
+        parity: match params.parity {
+            Parity::None => "none",
+            Parity::Odd => "odd",
+            Parity::Even => "even",
+        }
+        .to_owned(),
+        flow_control: match params.flow_control {
+            FlowControl::None => "none",
+            FlowControl::Hardware => "rtscts",
+            FlowControl::Software => "xonxoff",
+        }
+        .to_owned(),
     }
 }
 
@@ -712,6 +759,21 @@ impl PageSession {
             PageKind::SendReceive { sr, .. } => (sr.recording(), sr.send_file()),
             PageKind::Terminal { .. } => (self.terminal_record.is_some(), false),
         };
+        // 页面当前生效的串口五参数（票 panel-create-draft/06）：串口模式的页面
+        // 才带（连接表单的读回半边）；网络与 SSH 页面是 None。
+        let serial_params = match &self.kind {
+            PageKind::SendReceive {
+                mode: SendReceiveMode::Serial,
+                serial,
+                ..
+            } => Some(serial_params_info(&serial.params)),
+            PageKind::Terminal {
+                mode: TermMode::Serial,
+                serial,
+                ..
+            } => Some(serial_params_info(&serial.params)),
+            _ => None,
+        };
         PageInfo {
             id,
             // 稳定 key（票 reorder-stable-identity/01）：会话自己的，随页面信息下发。
@@ -732,6 +794,7 @@ impl PageSession {
             send_text,
             recording,
             send_file,
+            serial_params,
         }
     }
 
@@ -1212,8 +1275,6 @@ impl PageSession {
     /// 终端页先切 serial/ssh 并填凭据；指定设备时不在列表里就补进去再选，
     /// 换设备或换目标先断旧连接；最后按 `open` 开关连接。
     pub fn connect(&mut self, params: &ConnectParams, core: &CoreHandle) -> Result<bool, String> {
-        // 这次调用动手前的目标：收发页用它判断目标/参数动没动（动了且开着，旧连接先断）。
-        let before = self.current_device();
         // conn_type：收发页切四型，终端页切串口/SSH（换型都先断开旧连接）。
         if let Some(conn_type) = &params.conn_type {
             if matches!(self.kind, PageKind::SendReceive { .. }) {
@@ -1265,9 +1326,10 @@ impl PageSession {
             .device
             .as_ref()
             .is_some_and(|device| Some(device.as_str()) != current.as_deref());
-        // 收发页的目标或参数在这次调用里变了也算换（旧版「换设备或换模式先断旧连接」）；
+        // 收发页的目标或参数在这次调用里变了都算换（旧版「换设备或换模式先断旧
+        // 连接」；参数只变也重连是票 panel-create-draft/04 的修正，原先只认目标）。
         // 终端页的凭据改动不算换（M0 起的语义，下次打开才生效）。
-        let changed = refilled && current != before;
+        let changed = refilled.changed();
         if self.is_open() && (need_switch || changed) {
             self.disconnect(); // 换设备/换目标先断开旧连接
         }
@@ -1310,32 +1372,42 @@ impl PageSession {
     }
 
     /// 收发页在同型下补填目标与串口参数：给了 host/port 就换网络目标，
-    /// 给了波特率等就换串口参数（等同人在界面上填写）。回来动没动——
-    /// 动了且连接开着，调用方先断旧连接（旧版换设备/换模式的同一语义）。
-    /// 终端页没有这些（返回没动）。
-    fn refill_send_receive(&mut self, params: &ConnectParams) -> Result<bool, String> {
-        let PageKind::SendReceive { mode, serial, .. } = &mut self.kind else {
-            return Ok(false);
-        };
-        let mut changed = false;
-        if let SendReceiveMode::TcpClient(net)
-        | SendReceiveMode::TcpServer(net)
-        | SendReceiveMode::Udp(net) = mode
-        {
-            if let Some(host) = &params.host {
-                net.host = host.clone();
-                changed = true;
-            }
-            if let Some(port) = params.port {
-                if port == 0 {
-                    return Err("端口非法：端口必须是 1..65535 的整数".to_owned());
+    /// 给了波特率等就换串口参数（等同人在界面上填写）。回来动了哪一半
+    /// （[`Refilled`]）——动了且连接开着，调用方先断旧连接（旧版换设备/换模式
+    /// 的同一语义）。终端页串口模式同样吃五参数（旧版 open_port 用表单五样
+    /// 开连接，terminal.py 同语义，票 panel-create-draft/05）；SSH 模式不收
+    /// （凭据有自己的路，照旧「下次打开才生效」，M0 起的语义）。
+    fn refill_send_receive(&mut self, params: &ConnectParams) -> Result<Refilled, String> {
+        let mut refilled = Refilled::default();
+        match &mut self.kind {
+            PageKind::SendReceive { mode, serial, .. } => {
+                if let SendReceiveMode::TcpClient(net)
+                | SendReceiveMode::TcpServer(net)
+                | SendReceiveMode::Udp(net) = mode
+                {
+                    if let Some(host) = &params.host {
+                        // 按值比（票 panel-create-draft/04）：同值的幂等 connect（AI 常用
+                        // 来「确保连着」）不算「动了」，免得惹出无谓重连。
+                        refilled.target |= net.host != *host;
+                        net.host = host.clone();
+                    }
+                    if let Some(port) = params.port {
+                        if port == 0 {
+                            return Err("端口非法：端口必须是 1..65535 的整数".to_owned());
+                        }
+                        refilled.target |= net.port != port;
+                        net.port = port;
+                    }
                 }
-                changed |= net.port != port;
-                net.port = port;
+                refilled.serial_params |= serial.apply_params(params)?;
+            }
+            PageKind::Terminal { mode, serial, .. } => {
+                if matches!(mode, TermMode::Serial) {
+                    refilled.serial_params |= serial.apply_params(params)?;
+                }
             }
         }
-        changed |= serial.apply_params(params)?;
-        Ok(changed)
+        Ok(refilled)
     }
 
     /// 当前连的是什么（旧版 `current_device`）：串口设备路径，SSH 是 ssh:// 形状。
@@ -1689,5 +1761,204 @@ mod tests {
         };
         assert_eq!(serial.baud, 115_200);
         assert_eq!(serial.data_bits, DataBits::Eight);
+    }
+
+    /// 把会话摆进已打开态（不真开连接：单测只看 connect 的断开/重连决策，
+    /// `open_connection` 真去开设备是后台守护的事，测试不参合）。
+    fn open_session(session: &mut PageSession) {
+        let (writer, _writer_rx) = mpsc::unbounded_channel();
+        session.phase = Phase::Open { writer };
+    }
+
+    /// 已打开的页面只改串口参数（设备不动）:断旧重连（票 panel-create-draft/04）。
+    /// 旧实现把「动没动」拿目标串重新推导，串口五参数不在目标里 → 不断开也不
+    /// toggle，回答 ok 但新参数要等下次开关才生效（AI 侧静默失败）。
+    #[tokio::test]
+    async fn connect_changing_only_serial_params_reopens_an_open_page() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::send_receive(SendReceiveMode::Serial),
+            "收发".to_owned(),
+        );
+        session
+            .connect(
+                &connect_params(|p| p.device = Some("/dev/ttyTEST".to_owned())),
+                &core,
+            )
+            .unwrap();
+        open_session(&mut session);
+
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.device = Some("/dev/ttyTEST".to_owned());
+                    p.baud = Some(9600);
+                    p.open = true;
+                }),
+                &core,
+            )
+            .unwrap();
+
+        assert!(
+            !session.is_open(),
+            "只改参数也该断旧连接重连，不该还挂着旧连接"
+        );
+        let Some(Spec::Serial(serial)) = session.connection_spec() else {
+            panic!("串口页的 spec 该是串口");
+        };
+        assert_eq!(serial.baud, 9600, "重连按新参数建");
+    }
+
+    /// 幂等的 connect（同参数再来一遍，「确保连着」的常用法）不许拆开着的连接。
+    #[tokio::test]
+    async fn connect_with_unchanged_serial_params_leaves_an_open_page_connected() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::send_receive(SendReceiveMode::Serial),
+            "收发".to_owned(),
+        );
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.device = Some("/dev/ttyTEST".to_owned());
+                    p.baud = Some(115_200);
+                }),
+                &core,
+            )
+            .unwrap();
+        open_session(&mut session);
+
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.device = Some("/dev/ttyTEST".to_owned());
+                    p.baud = Some(115_200);
+                    p.open = true;
+                }),
+                &core,
+            )
+            .unwrap();
+
+        assert!(session.is_open(), "参数没变不该拆连接重连");
+    }
+
+    /// 网络目标按值比较：host/port 同值的幂等 connect（哪怕都给了）不拆连接，
+    /// 真变了才重连（票 panel-create-draft/04：host 原先「给了就算变」，全靠
+    /// 目标串兜着才没拆；分开回报后必须按值比，否则幂等 connect 无谓重连）。
+    #[tokio::test]
+    async fn connect_network_target_compares_by_value_not_by_presence() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::send_receive(SendReceiveMode::TcpClient(NetTarget {
+                host: String::new(),
+                port: 0,
+            })),
+            "收发".to_owned(),
+        );
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.host = Some("127.0.0.1".to_owned());
+                    p.port = Some(1);
+                }),
+                &core,
+            )
+            .unwrap();
+        open_session(&mut session);
+
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.host = Some("127.0.0.1".to_owned());
+                    p.port = Some(1);
+                    p.open = true;
+                }),
+                &core,
+            )
+            .unwrap();
+        assert!(session.is_open(), "host/port 同值的幂等 connect 不该拆连接");
+
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.port = Some(2);
+                    p.open = true;
+                }),
+                &core,
+            )
+            .unwrap();
+        assert!(!session.is_open(), "目标真变了该断旧连接重连");
+    }
+
+    /// 终端页串口模式也吃 connect 的五参数（票 panel-create-draft/05：旧版
+    /// open_port 用表单五样开连接，新版此前只发设备，参数是摆设）。
+    #[tokio::test]
+    async fn connect_changing_only_serial_params_reopens_an_open_terminal_page() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::from_startup_spec(&Spec::Serial(SerialSpec {
+                port: "/dev/ttyTEST".to_owned(),
+                baud: 9600,
+                data_bits: DataBits::Eight,
+                parity: Parity::None,
+                stop_bits: StopBits::One,
+                flow_control: FlowControl::None,
+            })),
+            "终端".to_owned(),
+        );
+        open_session(&mut session);
+
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.device = Some("/dev/ttyTEST".to_owned());
+                    p.baud = Some(115_200);
+                    p.open = true;
+                }),
+                &core,
+            )
+            .unwrap();
+
+        assert!(
+            !session.is_open(),
+            "终端页只改参数也该断旧连接重连，不该还挂着旧连接"
+        );
+        let Some(Spec::Serial(serial)) = session.connection_spec() else {
+            panic!("串口模式的终端页 spec 该是串口");
+        };
+        assert_eq!(serial.baud, 115_200, "重连按新参数建");
+    }
+
+    /// 终端页 SSH 模式不收串口参数（凭据有自己的路，照旧「下次打开才生效」）。
+    #[tokio::test]
+    async fn connect_serial_params_on_an_ssh_terminal_page_change_nothing() {
+        let (core, _rx) = crate::core::test_handle();
+        let mut session = PageSession::new(
+            PageKey(1),
+            PageKind::from_startup_spec(&Spec::Ssh(SshSpec {
+                host: "127.0.0.1".to_owned(),
+                port: 22,
+                user: "root".to_owned(),
+                password: String::new(),
+            })),
+            "终端".to_owned(),
+        );
+        open_session(&mut session);
+
+        session
+            .connect(
+                &connect_params(|p| {
+                    p.baud = Some(9600);
+                    p.open = true;
+                }),
+                &core,
+            )
+            .unwrap();
+
+        assert!(session.is_open(), "SSH 页不受串口参数影响，不该被拆连接");
     }
 }

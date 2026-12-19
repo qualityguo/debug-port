@@ -5,8 +5,9 @@
 // `ssh://[user@]host:port`），SSH 那条再用 terminalForm.sshTarget 的正向
 // 折算做往返。
 import { describe, expect, it } from 'vitest'
-import { seedFromTarget } from './connTarget'
+import { seedFromTarget, seedSerialParams } from './connTarget'
 import { sshTarget } from './terminalForm'
+import type { PageInfo } from '../generated/PageInfo'
 
 describe('seedFromTarget：核心目标串折算成连接表单的播种', () => {
   it('串口：目标就是设备路径', () => {
@@ -64,5 +65,25 @@ describe('seedFromTarget：核心目标串折算成连接表单的播种', () =>
     expect(seedFromTarget('ssh', 'root@192.168.1.20:22')).toBeNull()
     // 不认识的类型不发明形状。
     expect(seedFromTarget('can', '/dev/ttyUSB0')).toBeNull()
+  })
+})
+
+describe('seedSerialParams：页面信息的串口五参数折算成表单值（票 panel-create-draft/06）', () => {
+  it('串口页：五样按表单形状折算（数值转字符串，标签原样）', () => {
+    const page = {
+      serial_params: { baud: 9600, data_bits: 7, stop_bits: 2, parity: 'even', flow_control: 'rtscts' },
+    } as PageInfo
+    expect(seedSerialParams(page)).toEqual({
+      baud: '9600',
+      dataBits: '7',
+      stopBits: '2',
+      parity: 'even',
+      flowControl: 'rtscts',
+    })
+  })
+
+  it('网络与 SSH 页没有串口参数：null（表单保持默认）', () => {
+    expect(seedSerialParams({} as PageInfo)).toBeNull()
+    expect(seedSerialParams({ serial_params: null } as PageInfo)).toBeNull()
   })
 })

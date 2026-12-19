@@ -405,6 +405,49 @@ async fn connect_toggles_the_connection_open_and_closed() {
 }
 
 #[tokio::test]
+async fn serial_params_read_back_from_the_page_info() {
+    let fixture = start().await;
+    let client = fixture.client().await;
+
+    // 启动页按 spec 的 115200 8N1 连着：读回如实（票 panel-create-draft/06）。
+    // SSH 页不带串口参数。
+    let listed = pages(&client).await;
+    let [serial, ssh] = listed.as_slice() else {
+        panic!("夹具该是串口 + SSH 两页");
+    };
+    let before = serial.serial_params.as_ref().expect("串口页带参数读回");
+    assert_eq!(before.baud, 115_200);
+    assert_eq!((before.data_bits, before.stop_bits), (8, 1));
+    assert_eq!(
+        (before.parity.as_str(), before.flow_control.as_str()),
+        ("none", "none")
+    );
+    assert!(ssh.serial_params.is_none(), "SSH 页不带串口参数");
+
+    // connect 改波特率（同设备）：断旧重连成立（票 04），读回跟着翻新。
+    call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "device": fixture.serial_board.slave_path().to_string_lossy(),
+            "baud": 9600,
+            "open": true,
+        }),
+    )
+    .await;
+    let after = wait_until_page(&client, "波特率读回 9600", |page| {
+        page.serial_params
+            .as_ref()
+            .is_some_and(|params| params.baud == 9600)
+    })
+    .await;
+    assert_eq!(after.state, PageState::Open);
+
+    fixture.instance.shutdown().await;
+}
+
+#[tokio::test]
 async fn connect_switches_devices_disconnecting_the_old_connection_first() {
     let mut fixture = start().await;
     let client = fixture.client().await;

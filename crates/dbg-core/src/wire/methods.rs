@@ -80,6 +80,26 @@ pub struct PageInfo {
     /// 文件数据源开着（收发页；终端页没有发送框，恒 false）。
     #[serde(default)]
     pub send_file: bool,
+    /// 页面当前生效的串口五参数（票 panel-create-draft/06）：连接表单的读回
+    /// 半边，界面挂载播种、AI 改完参数的核实都靠它。串口模式的页面才带
+    /// （收发页与终端页的串口连接）；网络与 SSH 页面是 `null`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_params: Option<SerialParamsInfo>,
+}
+
+/// 页面当前生效的串口五参数。标签与 `connect` 收的同一套（校验
+/// `none`/`odd`/`even`，流控 `none`/`rtscts`/`xonxoff`）：读回的值可以
+/// 原样喂回 `connect`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SerialParamsInfo {
+    pub baud: u32,
+    /// 数据位 5/6/7/8。
+    pub data_bits: u8,
+    /// 停止位 1 或 2。
+    pub stop_bits: u8,
+    pub parity: String,
+    pub flow_control: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

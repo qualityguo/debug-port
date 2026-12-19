@@ -12,6 +12,8 @@
 // - ssh：`ssh://[user@]host:port`（terminalForm.sshTarget 的逆）。
 
 import { splitRemote } from './sendReceive/logic'
+import type { SerialConnectForm } from './sendReceive/logic'
+import type { PageInfo } from '../generated/PageInfo'
 
 /** 目标串拆出来的表单字段：哪几样有值就看连接种类（串口只有 device，SSH 多
  *  一个 user）。 */
@@ -54,4 +56,23 @@ export function seedFromTarget(connType: string, target: string): ConnTargetSeed
     return parseSshTarget(target)
   }
   return null
+}
+
+/**
+ * 页面信息里的串口五参数（票 panel-create-draft/06）折算成表单值。串口模式
+ * 的页面才带（网络与 SSH 页面是 null），非串口页调用方保持表单默认——表单
+ * 从此如实反映核心那头连着的参数，不再对着默认值说谎。
+ */
+export function seedSerialParams(page: PageInfo): SerialConnectForm | null {
+  const params = page.serial_params
+  if (!params) {
+    return null
+  }
+  return {
+    baud: String(params.baud),
+    dataBits: String(params.data_bits),
+    stopBits: String(params.stop_bits),
+    parity: params.parity,
+    flowControl: params.flow_control,
+  }
 }

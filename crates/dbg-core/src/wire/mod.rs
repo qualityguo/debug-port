@@ -25,7 +25,7 @@ pub use methods::{
     RecordParams, RecordResult, RecordSplit, RecvParams, RecvResult, ReorderPagesParams,
     ReorderPagesResult, ResolveApprovalParams, ResolveApprovalResult, SaveSnapshotParams,
     SaveSnapshotResult, ScreenParams, ScreenResult, SelectPathParams, SelectPathResult,
-    SendChecksum, SendParams, SendResult, SerialPortInfo, SerialPortsResult,
+    SendChecksum, SendParams, SendResult, SerialParamsInfo, SerialPortInfo, SerialPortsResult,
     SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams, SetTermSizeResult,
     SettingsResult, Theme, ThemeResult, UpdateOptionsParams, UpdateOptionsResult,
 };

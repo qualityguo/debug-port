@@ -24,7 +24,7 @@ import { SPLIT_OPTIONS, dumpLines, terminalLogName } from './termSave'
 import { usePageShell } from './usePageShell'
 import { mountInPanel, type PanelSlots } from './panelSlots'
 import { tabSummaryText } from './tabSummary'
-import { seedFromTarget, type ConnTargetSeed } from './connTarget'
+import { seedFromTarget, seedSerialParams, type ConnTargetSeed } from './connTarget'
 import { DeviceSelect, SerialParamRows } from './connFields'
 import {
   deviceOptions,
@@ -35,6 +35,7 @@ import {
   DEFAULT_STOP_BITS,
 } from './serialOptions'
 import type { SerialConnectForm } from './sendReceive/logic'
+import { serialConnectParams } from './sendReceive/logic'
 import { parseSshPort, unifyNewlines } from './terminalForm'
 import { usabilityOf } from './usability'
 import { gridFromContentBox, xtermCellHeight } from './termGrid'
@@ -396,17 +397,19 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   const [ports, setPorts] = useState<SerialPortInfo[]>([])
   const [device, setDevice] = useState(mountSeed?.device ?? '')
   // 串口五参数收成一个表单对象（票 panel-create-draft/01：与收发页/新建草稿
-  // 共用 SerialParamRows 的形状，serialConnectParams 的形参也是它）；本页的
-  // 串口连接只发设备（参数由核心按默认建立，页面的既有语义不变，票 05），五样
-  // 照旧只作表单态展示——不进 connect，也不算表单改动（票 02：「选完即重连」
-  // 与「按新参数重连」都不为它们出）。
-  const [serialParams, setSerialParams] = useState<SerialConnectForm>({
-    baud: DEFAULT_BAUD,
-    dataBits: DEFAULT_DATA_BITS,
-    stopBits: DEFAULT_STOP_BITS,
-    parity: DEFAULT_PARITY,
-    flowControl: DEFAULT_FLOW_CONTROL,
-  })
+  // 共用 SerialParamRows 的形状，serialConnectParams 的形参也是它）。五样随
+  // connect 生效（票 panel-create-draft/05：旧版 open_port 就用表单五样，
+  // 此前只发设备是回归）——挂载时从核心读回播种（票 panel-create-draft/06），
+  // 之后表单是「下次连接用哪套参数」的事实来源。
+  const [serialParams, setSerialParams] = useState<SerialConnectForm>(
+    seedSerialParams(page) ?? {
+      baud: DEFAULT_BAUD,
+      dataBits: DEFAULT_DATA_BITS,
+      stopBits: DEFAULT_STOP_BITS,
+      parity: DEFAULT_PARITY,
+      flowControl: DEFAULT_FLOW_CONTROL,
+    },
+  )
   // SSH 凭据：默认 127.0.0.1 / 22 / root / 空（旧版输入框的缺省）；这页自己连过
   // 的从目标播种（票 02），其余等设置读回来覆盖前三样（ready）。
   const [sshHost, setSshHost] = useState(mountSeed?.host ?? '127.0.0.1')
@@ -618,8 +621,8 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   }
 
   /** 按表单连接（「连接」；页签「⋯」弹层的脚部按钮，票 panel-create-draft/02）。
-   *  接线照旧：串口只发设备（票 05），SSH 带凭据。回答 ok 即成功，清表单
-   *  改动标记。 */
+   *  串口带设备与五样参数（票 panel-create-draft/05：参数随 connect 生效），
+   *  SSH 带凭据。回答 ok 即成功，清表单改动标记。 */
   const connectWithForm = async (): Promise<void> => {
     const connection = connectionRef.current
     if (connection === null) {
@@ -630,11 +633,14 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
         notifyRef.current('打开失败：未选择串口设备')
         return
       }
+      // 五样参数照表单进 connect（票 panel-create-draft/05）：数值类的换数在
+      // serialConnectParams。只改参数时核心自己断旧重连（票 04 的判定）。
       const answer = await connection.call('connect', {
         page: pageId(),
         open: true,
         conn_type: 'serial',
         device,
+        ...serialConnectParams(serialParams),
       })
       applyAnswer(answer)
       if (answer.ok) {
@@ -678,14 +684,18 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     await connectWithForm()
   }
 
-  // ---- 表单的改动入口：都置改动标记。串口五参数不算（只作展示，不进 connect，
-  //  票 05）。 ----
+  // ---- 表单的改动入口：都置改动标记。串口五参数自票 panel-create-draft/05
+  //  起随 connect 生效，同样算改动（「按新参数重连」为它们出）。 ----
   const editMode = (value: 'serial' | 'ssh') => {
     setMode(value)
     setDirty(true)
   }
   const editDevice = (value: string) => {
     setDevice(value)
+    setDirty(true)
+  }
+  const editSerialParams = (patch: Partial<SerialConnectForm>) => {
+    setSerialParams((prev) => ({ ...prev, ...patch }))
     setDirty(true)
   }
   const editSshHost = (value: string) => {
@@ -881,12 +891,12 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
               </div>
               {/* 五参数行收口在 connFields 的 SerialParamRows（票
                   panel-create-draft/01：与收发页/新建草稿同一份 JSX，选项表
-                  归 serialOptions 的一份）；本页的串口连接只发设备，五样照旧
-                  只作表单态展示（上面 state 处的注释）。 */}
+                  归 serialOptions 的一份）；五样自票 panel-create-draft/05
+                  起随 connect 生效（上面 state 处的注释）。 */}
               <SerialParamRows
                 value={serialParams}
                 disabled={!usability.params}
-                onChange={(patch) => setSerialParams((prev) => ({ ...prev, ...patch }))}
+                onChange={editSerialParams}
               />
             </>
           ) : (

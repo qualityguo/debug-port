@@ -22,7 +22,7 @@ import { mountInPanel, type PanelSlots } from '../panelSlots'
 import { useOutsideDismiss } from '../useOutsideDismiss'
 import { srLogName, SPLIT_OPTIONS } from '../termSave'
 import { tabSummaryText, connTypeLabel } from '../tabSummary'
-import { seedFromTarget, type ConnTargetSeed } from '../connTarget'
+import { seedFromTarget, seedSerialParams, type ConnTargetSeed } from '../connTarget'
 import { DeviceSelect, SerialParamRows } from '../connFields'
 import {
   deviceOptions,
@@ -142,13 +142,17 @@ export function SendReceivePage({
   // 表单保持默认。与 TerminalPage 的同名段同形：一处改动两处同改。
   const [mountSeed] = useState(() => seedFromTarget(page.conn_type, page.target))
   const [device, setDevice] = useState(mountSeed?.device ?? '')
-  const [serialParams, setSerialParams] = useState<SerialConnectForm>({
-    baud: DEFAULT_BAUD,
-    dataBits: DEFAULT_DATA_BITS,
-    stopBits: DEFAULT_STOP_BITS,
-    parity: DEFAULT_PARITY,
-    flowControl: DEFAULT_FLOW_CONTROL,
-  })
+  // 串口五参数同样从核心读回播种（票 panel-create-draft/06）：spec 起的页
+  // 用的什么参数，表单就显示什么，不再拿默认值冒充现状。
+  const [serialParams, setSerialParams] = useState<SerialConnectForm>(
+    seedSerialParams(page) ?? {
+      baud: DEFAULT_BAUD,
+      dataBits: DEFAULT_DATA_BITS,
+      stopBits: DEFAULT_STOP_BITS,
+      parity: DEFAULT_PARITY,
+      flowControl: DEFAULT_FLOW_CONTROL,
+    },
+  )
   // 网络目标按类型各归各位：TCP Client 是「远程」，TCP Server / UDP 是「本机」。
   const [remoteHost, setRemoteHost] = useState(
     page.conn_type === 'tcp-client' ? (mountSeed?.host ?? '') : '',
