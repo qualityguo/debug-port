@@ -1658,30 +1658,34 @@ export function SendReceivePage({
         >
         <div className="options-row sr-card-head">
           {/* 左侧 = 内容语义（票 config-popup/03）：标题 + 编码 + 字符集两下拉
-              原地（票 sr-relayout/03 的形态不变），文字标签去、语义挪进 title
-              （悬停补「编码」/「字符集」两字）。 */}
+              原地（票 sr-relayout/03 的形态不变），文字标签照数据发送卡头的
+              式样（label 文本 + 空格 + 下拉，2026-12-19 用户口径）。 */}
           <span className="sr-card-title">数据日志</span>
-          <EncodingSelect
-            className="rx-encoding"
-            title="编码"
-            hex={hex}
-            onEncoding={(on) => {
-              setHex(on)
-              void updateOptions({ hex: on })
-            }}
-          />
-          <select
-            className="rx-charset"
-            title="字符集"
-            value={rxCharset}
-            onChange={(event) => {
-              setRxCharset(event.target.value)
-              void updateOptions({ rx_charset: event.target.value })
-            }}
-          >
-            <option value="gbk">GBK</option>
-            <option value="utf-8">UTF8</option>
-          </select>
+          <label>
+            编码{' '}
+            <EncodingSelect
+              className="rx-encoding"
+              hex={hex}
+              onEncoding={(on) => {
+                setHex(on)
+                void updateOptions({ hex: on })
+              }}
+            />
+          </label>
+          <label>
+            字符集{' '}
+            <select
+              className="rx-charset"
+              value={rxCharset}
+              onChange={(event) => {
+                setRxCharset(event.target.value)
+                void updateOptions({ rx_charset: event.target.value })
+              }}
+            >
+              <option value="gbk">GBK</option>
+              <option value="utf-8">UTF8</option>
+            </select>
+          </label>
           {/* 右侧整组靠右（票 config-popup/03，预览基准 v3）：首个图标
               margin-left:auto 吃掉剩余空间。四枚全是现有收发选项的重新安家，
               通路（update_options）零改动——暂停（两态：显示中 ⏸ 灰、暂停 ▶
@@ -1907,8 +1911,9 @@ export function SendReceivePage({
             </select>
           </label>
           {/* 发送设置已进卡头行（票 sr-side-groups/01 撤出顶行 → 票 config-popup/05
-              图标化回来）：顶行 = 标题 + 编码 + 字符集 + 连接栏（TCP Server/
-              UDP 的现有挂点）+ 图标组 + 文件名小片 + 条数计数（最右）。 */}
+              图标化回来）：顶行 = 左簇「标题 + 编码 + 字符集」+ 右簇「连接栏
+              （TCP Server/UDP 的现有挂点）+ 图标组 + 文件名小片」（条数计数
+              退役，2026-12-19 用户口径——发送字节数看状态栏「收 N · 发 M」）。 */}
           {/* 发送目标与发送框同窗格（票 sr-relayout/03）：TCP Server 的客户端
               栏、UDP 的远程主机栏挂顶行（margin-left: auto 钉右端）；与本组
               图标共存时栏在前（票 config-popup/05，图标组的 auto 让给栏）。 */}
@@ -2099,12 +2104,6 @@ export function SendReceivePage({
               </button>
             </span>
           )}
-          {/* 条数计数（票 config-popup/05）钉顶行最右：发送字节计数（page.tx_count
-              的现有通路；「收 N · 发 M」的权威对在状态栏——票 config-popup/03，
-              这里是发送卡头的就近反馈，定时发送时看得见增长）。 */}
-          <span className="counters send-counters" title="发送计数（字节）">
-            发送 <span className="send-tx-count">{page.tx_count}</span>
-          </span>
         </div>
         {/* 发送框行（票 sr-side-groups/01）：发送框与发送按钮同行——按钮钉行
             最右，与发送框同高（Qt 原版竖排发送按钮：固定宽、高度随框伸缩）。

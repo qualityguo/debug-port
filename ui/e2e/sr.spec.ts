@@ -545,8 +545,8 @@ test.describe('卡片顶行（票 sr-relayout/03；计数/清零迁状态栏归 
     // 卡头「⋯」弹层里（票 config-popup/03）。
     await page.locator('.icon-more').click()
     await expect(page.locator('.sr-more-pop .opt-wrap')).toBeChecked()
-    // 计数与清零在场可用（状态栏那份，票 config-popup/03；数据发送卡头另有
-    // 条数计数作就近反馈——票 config-popup/05）。
+    // 计数与清零在场可用（状态栏那份，票 config-popup/03；发送卡头的条数
+    // 计数已退役——2026-12-19 用户口径，收发字节数只看状态栏这一份）。
     await expect(page.locator('.statusbar .counters')).toBeVisible()
     await expect(page.locator('.statusbar .clear-counters')).toBeEnabled()
   })
@@ -639,7 +639,7 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     await expect(page.locator('.ai-intent-history li').first()).toContainText('核对收发意图行')
   })
 
-  test('卡片顶行结构（票 sr-side-groups/01 瘦身 + 票 config-popup/03/05 图标化）：「数据日志」卡头=标题+编码/字符集+右端四枚图标；「数据发送」卡头=标题+编码/字符集+图标组+条数计数（最右）；面板只剩连接段；发送按钮挪进发送框行', async ({
+  test('卡片顶行结构（票 sr-side-groups/01 瘦身 + 票 config-popup/03/05 图标化）：「数据日志」卡头=标题+编码/字符集+右端四枚图标；「数据发送」卡头=标题+编码/字符集+右端图标组（条数计数退役）；面板只剩连接段；发送按钮挪进发送框行', async ({
     shell,
   }) => {
     const { page } = shell
@@ -671,7 +671,8 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     }
 
     // 数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 图标组
-    // （转义/回车/校验/文件/闹钟）→ 条数计数（最右）；定时弹层默认收起。
+    // （转义/回车/校验/文件/闹钟，整组靠右）；条数计数退役（2026-12-19 用户
+    // 口径），定时弹层默认收起。
     const sendHead = page.locator('.send-area .options-row.sr-card-head')
     await expect(sendHead.locator('.sr-card-title')).toHaveText('数据发送')
     await expect(sendHead.locator('.tx-encoding')).toBeVisible()
@@ -680,7 +681,7 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     for (const sel of ['.icon-send-escape', '.icon-send-newline', '.opt-checksum', '.icon-send-file', '.icon-autosend']) {
       await expect(sendHead.locator(sel)).toBeVisible()
     }
-    await expect(sendHead.locator('.counters.send-counters')).toBeVisible()
+    await expect(sendHead.locator('.counters.send-counters')).toHaveCount(0)
     await expect(page.locator('.autosend-pop')).toBeHidden()
     // 发送按钮在发送框行，不在卡头；旧面板组的勾选框形态不许残留。
     await expect(sendHead.locator('.send-button')).toHaveCount(0)
@@ -923,7 +924,7 @@ test.describe('发送卡头图标（票 config-popup/05）', () => {
     await expect(page.locator('.icon-send-file')).not.toHaveClass(/lit/)
   })
 
-  test('定时发送：闹钟开弹层（启用 + 周期），启用后图标亮、按周期真发（条数计数增长），停用后停止；点外/Esc 收弹层', async ({
+  test('定时发送：闹钟开弹层（启用 + 周期），启用后图标亮、按周期真发（状态栏发计数增长），停用后停止；点外/Esc 收弹层', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -942,14 +943,14 @@ test.describe('发送卡头图标（票 config-popup/05）', () => {
     await expect(pop).toContainText('启用定时发送')
     await expect(pop).toContainText('周期')
 
-    // 短周期启用：图标常亮，条数计数（发送字节数）持续增长。
+    // 短周期启用：图标常亮，状态栏发计数（同一 tx_count 字段）持续增长。
     await pop.locator('.opt-autosend-interval').fill('100')
     await pop.locator('.opt-autosend-interval').blur()
     await pop.locator('.opt-autosend').check()
     await expect(page.locator('.icon-autosend')).toHaveClass(/lit/)
-    const running = await page.locator('.send-counters .send-tx-count').innerText()
+    const running = await page.locator('.statusbar .counters .tx-count').innerText()
     await expect
-      .poll(() => page.locator('.send-counters .send-tx-count').innerText(), { timeout: 10_000 })
+      .poll(() => page.locator('.statusbar .counters .tx-count').innerText(), { timeout: 10_000 })
       .not.toBe(running)
 
     // 点外收弹层（收层不停发送）；再开回来停用：图标熄灭、计数冻结。
@@ -963,9 +964,9 @@ test.describe('发送卡头图标（票 config-popup/05）', () => {
     await pop.locator('.opt-autosend').uncheck()
     await expect(page.locator('.icon-autosend')).toHaveAttribute('aria-pressed', 'false')
     await page.waitForTimeout(600)
-    const stopped = await page.locator('.send-counters .send-tx-count').innerText()
+    const stopped = await page.locator('.statusbar .counters .tx-count').innerText()
     await page.waitForTimeout(400)
-    expect(await page.locator('.send-counters .send-tx-count').innerText()).toBe(stopped)
+    expect(await page.locator('.statusbar .counters .tx-count').innerText()).toBe(stopped)
 
     // Esc 兜底收弹层（此刻弹层还开着——上面「点外收层→重开→停用」没收层）。
     await expect(pop).toBeVisible()

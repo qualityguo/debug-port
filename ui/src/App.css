@@ -1530,6 +1530,18 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
    限宽省略（ui-polish2/01）：核心的错误原话可能很长。语义档（ui-polish2/02）：
    成功的绿、提示的黄、失败的红。2026-12-19 用户口径起钉在最下行正中的
    固定槽位（原 flex:1 占栏内余宽那版退役，ui-restyle-b/02 §3.4）。 */
+/* 右簇容器（2026-12-19 用户口径）：待批/计数/清零/免问白名单/AI 写/退出
+   的共同外壳，整簇吃 auto 边距贴右端——成员全是条件渲染，推手挂容器上
+   就不怕成员缺席（此前 auto 在计数组上，终端页没计数右簇就瘪回左边）。
+   内部间距照状态栏自己的 gap。 */
+.statusbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex: none;
+}
+
 /* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
    免问白名单左边——临时提示钉正中，计数理论上在它右边）。「收 N · 发 M」
    只显当前收发页的（终端页整组不渲染）。字号贴药丸档；数字落正文色、标签
@@ -1539,10 +1551,8 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  /* 右簇的推手（2026-12-19 用户口径）：auto 边距从免问白名单挪到计数组——
-     计数起整簇（计数/清零/待批/免问白名单/AI/退出）靠右，计数正好贴着
-     免问白名单的左边。 */
-  margin-left: auto;
+  /* 推手挪去 .statusbar-right（2026-12-19 用户口径）：计数在不在场，
+     右簇（终端页 = 免问白名单/AI/退出）都贴右端。 */
   flex: none;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

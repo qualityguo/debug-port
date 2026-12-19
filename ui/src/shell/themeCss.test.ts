@@ -400,13 +400,16 @@ describe('卡头图标、「⋯」弹层与状态栏计数（票 config-popup/03
     expect(pop).toMatch(/z-index\s*:/)
   })
 
-  it('卡头的计数/清零规则随迁出退场；状态栏计数档回右簇（右簇推手是计数组的 auto 边距，免问白名单那颗不再带）', () => {
+  it('卡头的计数/清零规则随迁出退场；状态栏计数档回右簇（右簇推手是 .statusbar-right 容器的 auto 边距——成员全条件渲染，推手不挂成员上，免问白名单那颗与计数组都不带）', () => {
     expect(readSrc('App.css')).not.toContain('.sr-card-head .counters')
     expect(readSrc('App.css')).not.toContain('.sr-card-head .btn-ghost')
+    const right = ruleBody('App.css', '.statusbar-right')
+    expect(right).toMatch(/display\s*:\s*inline-flex/)
+    expect(right).toMatch(/margin-left\s*:\s*auto/)
     const counters = ruleBody('App.css', '.statusbar .counters')
     expect(counters).toMatch(/display\s*:\s*inline-flex/)
     expect(counters).toMatch(/font-variant-numeric\s*:\s*tabular-nums/)
-    expect(counters).toMatch(/margin-left\s*:\s*auto/)
+    expect(counters).not.toMatch(/margin-left/)
     expect(ruleBody('App.css', '.exemptions-standalone')).not.toMatch(/margin-left/)
   })
 })

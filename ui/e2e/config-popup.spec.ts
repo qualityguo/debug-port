@@ -544,6 +544,14 @@ test.describe('终端页计数隐藏（票 config-popup/03）', () => {
     await expect(page.locator('.statusbar .counters')).toHaveCount(0)
     await expect(page.locator('.statusbar .status')).toBeVisible()
 
+    // 右簇不瘪（2026-12-19 用户口径）：终端页没计数，免问白名单/AI 写/退出
+    // 照样贴状态栏右端——推手挂在 .statusbar-right 容器上，不随成员缺席。
+    const statusBarBox = await page.locator('.statusbar').boundingBox()
+    const exitBox = await page.locator('.statusbar .exit').boundingBox()
+    expect(statusBarBox).not.toBeNull()
+    expect(exitBox).not.toBeNull()
+    expect(statusBarBox!.x + statusBarBox!.width - exitBox!.x - exitBox!.width).toBeLessThan(12)
+
     // 切回收发页：计数组回来。
     await page.locator('.tabbar .tab', { hasText: '收发' }).click()
     await expect(counters).toBeVisible()

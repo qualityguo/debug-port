@@ -882,79 +882,86 @@ export default function App() {
             {notice.text}
           </span>
         )}
-        {/* 一键化（票 01 评审）：框收起了单据还在挂——状态栏常驻待批提示，
-            点击唤回审批框。 */}
-        {approvals.length > 0 && !approvalOpen && (
-          <button
-            className="approval-summon"
-            onClick={() => setApprovalOpen(true)}
-            aria-label={`唤起审批框，${approvals.length} 条待批`}
-          >
-            ⏳ {approvals.length} 条待批
-          </button>
-        )}
-        {/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
-            免问白名单左边——临时提示钉正中，计数理论上在它右边）。只显当前
-            收发页的「收 N · 发 M」+ 清零，终端页（与没有页面）时整组不渲染
-            ——不显示无意义的数字（spec story 37）。计数取核心既有
-            rx_count/tx_count（轮询的页面清单带着来，通路零改动），清零走现有
-            clear_counters。 */}
-        {currentPage?.plugin === 'send_receive' && (
-          <span className="counters">
-            收 <span className="rx-count">{currentPage.rx_count}</span> · 发{' '}
-            <span className="tx-count">{currentPage.tx_count}</span>
+        {/* 右簇容器（2026-12-19 用户口径）：待批 → 计数/清零 → 免问白名单 →
+            AI 写 → 退出，整簇吃 auto 边距贴右端。成员全是条件渲染（收发页
+            才有计数、有单据才有待批），推手挂容器上就不怕成员缺席——此前
+            auto 在计数组上，终端页没有计数，右簇就瘪回左边。容器内间距照
+            状态栏的 10px。 */}
+        <div className="statusbar-right">
+          {/* 一键化（票 01 评审）：框收起了单据还在挂——状态栏常驻待批提示，
+              点击唤回审批框。 */}
+          {approvals.length > 0 && !approvalOpen && (
             <button
-              className="clear-counters btn-ghost"
-              disabled={currentPage.state !== 'open'}
-              title="收发计数清零"
-              onClick={clearCounters}
+              className="approval-summon"
+              onClick={() => setApprovalOpen(true)}
+              aria-label={`唤起审批框，${approvals.length} 条待批`}
             >
-              清零
+              ⏳ {approvals.length} 条待批
             </button>
-          </span>
-        )}
-        {/* 豁免白名单的独立入口（票 ai-write-waiting）：不再挂在审批框里——
-            没有待批、总闸开着时也能查看与清理本会话授权过的豁免。 */}
-        <div className="exemptions-standalone">
-          <button
-            className="btn-ghost approval-exemptions-toggle"
-            onClick={() => {
-              // 弹层一次只开一个（票 panel-create-draft/02）：这个浮层要开时，
-              // 页签栏的弹层收掉、各页面的卡头弹层跟着纪元收——这个浮层没有
-              // 外点收层，互斥只能在这一拍显式做。
-              if (!exemptions.open) {
-                setOpenPop(null)
-                setPopupEpoch((epoch) => epoch + 1)
-              }
-              exemptionsPanel.toggle()
-            }}
-            aria-expanded={exemptions.open}
-            title="本会话内免审批的命令类别（重启清空）"
-          >
-            免问白名单（{exemptions.classes.length}）
-          </button>
-          {exemptions.open && (
-            <div className="exemptions-popover">
-              <ExemptionsList classes={exemptions.classes} onClear={clearExemptions} />
-            </div>
           )}
-        </div>
-        {/* 两个全局开关归一处（原在页签行）：AI 写是安全总闸，退出是全局
-            操作，作用域都是整个应用，归状态栏。页签行只放页签。 */}
-        {aiAllowed !== null && (
-          <button
-            className={`ai-toggle btn-ghost${aiAllowed ? '' : ' ai-toggle-blocked'}`}
-            onClick={toggleAiWrite}
-            aria-pressed={!aiAllowed}
-            title="全局屏蔽 AI 对调试机的写操作（send 类工具）；只挡 AI，人的操作不受影响"
-          >
-            {aiAllowed ? 'AI 写：允许' : 'AI 写：已屏蔽'}
+          {/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
+              免问白名单左边——临时提示钉正中，计数理论上在它右边）。只显当前
+              收发页的「收 N · 发 M」+ 清零，终端页（与没有页面）时整组不渲染
+              ——不显示无意义的数字（spec story 37）。计数取核心既有
+              rx_count/tx_count（轮询的页面清单带着来，通路零改动），清零走现有
+              clear_counters。 */}
+          {currentPage?.plugin === 'send_receive' && (
+            <span className="counters">
+              收 <span className="rx-count">{currentPage.rx_count}</span> · 发{' '}
+              <span className="tx-count">{currentPage.tx_count}</span>
+              <button
+                className="clear-counters btn-ghost"
+                disabled={currentPage.state !== 'open'}
+                title="收发计数清零"
+                onClick={clearCounters}
+              >
+                清零
+              </button>
+            </span>
+          )}
+          {/* 豁免白名单的独立入口（票 ai-write-waiting）：不再挂在审批框里——
+              没有待批、总闸开着时也能查看与清理本会话授权过的豁免。 */}
+          <div className="exemptions-standalone">
+            <button
+              className="btn-ghost approval-exemptions-toggle"
+              onClick={() => {
+                // 弹层一次只开一个（票 panel-create-draft/02）：这个浮层要开时，
+                // 页签栏的弹层收掉、各页面的卡头弹层跟着纪元收——这个浮层没有
+                // 外点收层，互斥只能在这一拍显式做。
+                if (!exemptions.open) {
+                  setOpenPop(null)
+                  setPopupEpoch((epoch) => epoch + 1)
+                }
+                exemptionsPanel.toggle()
+              }}
+              aria-expanded={exemptions.open}
+              title="本会话内免审批的命令类别（重启清空）"
+            >
+              免问白名单（{exemptions.classes.length}）
+            </button>
+            {exemptions.open && (
+              <div className="exemptions-popover">
+                <ExemptionsList classes={exemptions.classes} onClear={clearExemptions} />
+              </div>
+            )}
+          </div>
+          {/* 两个全局开关归一处（原在页签行）：AI 写是安全总闸，退出是全局
+              操作，作用域都是整个应用，归状态栏。页签行只放页签。 */}
+          {aiAllowed !== null && (
+            <button
+              className={`ai-toggle btn-ghost${aiAllowed ? '' : ' ai-toggle-blocked'}`}
+              onClick={toggleAiWrite}
+              aria-pressed={!aiAllowed}
+              title="全局屏蔽 AI 对调试机的写操作（send 类工具）；只挡 AI，人的操作不受影响"
+            >
+              {aiAllowed ? 'AI 写：允许' : 'AI 写：已屏蔽'}
+            </button>
+          )}
+          <button className="exit btn-ghost" onClick={() => setConfirmExit(true)}
+                  title="退出 debug-port（会关闭所有页面和连接）">
+            退出
           </button>
-        )}
-        <button className="exit btn-ghost" onClick={() => setConfirmExit(true)}
-                title="退出 debug-port（会关闭所有页面和连接）">
-          退出
-        </button>
+        </div>
       </footer>
       {confirmClose !== null && (
         <div className="confirm-backdrop">

@@ -185,7 +185,8 @@ const SendReceivePage = () => (
             </select>
           </label>
           {/* 发送设置图标组（票 config-popup/05）：转义/回车常亮开关、校验紧凑
-              下拉、文件图标、定时发送闹钟，条数计数钉最右。 */}
+              下拉、文件图标、定时发送闹钟（整组靠右；条数计数退役，
+              2026-12-19 用户口径）。 */}
           <span className="send-head-icons">
             <button type="button" className="icon-btn icon-send-escape" title="解析转义（发送前解析 \n \t \x.. 转义）" aria-pressed={false}>
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -220,9 +221,6 @@ const SendReceivePage = () => (
                 <path d="M6 1.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
             </button>
-          </span>
-          <span className="counters send-counters" title="发送计数（字节）">
-            发送 <span className="send-tx-count">6</span>
           </span>
         </div>
         <textarea className="send-text" defaultValue="ATZ\r\n" />
@@ -310,14 +308,19 @@ function Preview() {
         <span className="page-status state-pill state-pill-open">已打开 /dev/ttyUSB0</span>
         {/* 临时提示钉正中固定槽位（2026-12-19 用户口径）。 */}
         <span className="notice notice-ok">已新建「串口 /dev/ttyUSB0」</span>
-        {/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
-            免问白名单左边——临时提示钉正中，计数理论上在它右边）。 */}
-        <span className="counters">
-          收 <span className="rx-count">12 340</span> · 发 <span className="tx-count">6</span>
-          <button className="clear-counters btn-ghost" title="收发计数清零">清零</button>
-        </span>
-        <div className="exemptions-standalone">
-          <button className="btn-ghost approval-exemptions-toggle">免问白名单（1）</button>
+        {/* 右簇容器（2026-12-19 用户口径）：整簇吃 auto 贴右端，成员缺席不瘪。 */}
+        <div className="statusbar-right">
+          {/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
+              免问白名单左边——临时提示钉正中，计数理论上在它右边）。 */}
+          <span className="counters">
+            收 <span className="rx-count">12 340</span> · 发 <span className="tx-count">6</span>
+            <button className="clear-counters btn-ghost" title="收发计数清零">清零</button>
+          </span>
+          <div className="exemptions-standalone">
+            <button className="btn-ghost approval-exemptions-toggle">免问白名单（1）</button>
+          </div>
+          <button className="ai-toggle btn-ghost">AI 写：允许</button>
+          <button className="exit btn-ghost">退出</button>
         </div>
       </footer>
       <Dialogs />

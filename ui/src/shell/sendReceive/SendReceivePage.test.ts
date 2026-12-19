@@ -447,13 +447,18 @@ describe('数据日志卡头（票 config-popup/03：图标化 + 计数/清零�
     expect(controlTag(html, 'icon-more')).toMatch(/aria-expanded="false"/)
   })
 
-  it('下拉去文字标签，语义挪进 title（「编码」/「字符集」不再作可见文本）', () => {
+  it('编码/字符集两下拉带文字标签（照数据发送卡头式样：label 文本 + 空格 + 下拉，2026-12-19 用户口径）', () => {
     const html = renderPage()
     const head = logHead(html)
-    expect(controlTag(html, 'rx-encoding')).toMatch(/\stitle="编码"/)
-    expect(controlTag(html, 'rx-charset')).toMatch(/\stitle="字符集"/)
-    expect(head).not.toContain('>编码')
-    expect(head).not.toContain('>字符集')
+    expect(head).toContain('>编码')
+    expect(head).toContain('>字符集')
+    // 标签在各自下拉前面（同一 label 里，文本先于控件）。
+    const encodingLabel = head.indexOf('>编码')
+    expect(encodingLabel).toBeGreaterThan(0)
+    expect(head.indexOf('class="rx-encoding"')).toBeGreaterThan(encodingLabel)
+    const charsetLabel = head.indexOf('>字符集')
+    expect(charsetLabel).toBeGreaterThan(0)
+    expect(head.indexOf('class="rx-charset"')).toBeGreaterThan(charsetLabel)
   })
 
   it('图标挂现有选项的重新安家：旧勾选框类名不残留（暂停/锁定/日志模式换成图标，换行控件进「⋯」弹层——弹层默认关，首帧不在 DOM）', () => {
@@ -465,12 +470,14 @@ describe('数据日志卡头（票 config-popup/03：图标化 + 计数/清零�
     expect(html).not.toContain('class="sr-more-pop"')
   })
 
-  it('计数与清零不在数据日志卡头（迁状态栏，归外壳）：日志卡头里不再有这组缝（数据发送卡头的条数计数是票 config-popup/05 的另一份，不在此列）', () => {
+  it('计数与清零不在数据日志卡头（迁状态栏，归外壳）：日志卡头里不再有这组缝；数据发送卡头的条数计数也退役了（2026-12-19 用户口径），发送字节数只看状态栏', () => {
     const html = renderPage()
     const head = logHead(html)
     for (const cls of ['counters', 'rx-count', 'tx-count', 'clear-counters']) {
       expect(head, cls).not.toContain(`class="${cls}`)
     }
+    expect(html).not.toContain('class="send-counters"')
+    expect(html).not.toContain('class="send-tx-count"')
   })
 })
 
@@ -515,7 +522,7 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
     expect(hasMillisecondText(html.replace(/title="[^"]*"/g, ''))).toBe(false)
   })
 
-  it('数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 图标组（转义→回车→校验→文件→闹钟）→ 条数计数（最右）；发送按钮仍不在本行', () => {
+  it('数据发送顶行（票 config-popup/05 重排）：标题 → 编码 → 字符集 → 图标组（转义→回车→校验→文件→闹钟）；条数计数退役（2026-12-19 用户口径，右簇只剩图标组+文件名小片）、发送按钮仍不在本行', () => {
     const html = renderPage()
     expect(html).not.toContain('class="opt-send-hex"')
     expect(html).not.toContain('class="opt-send-ascii"')
@@ -535,7 +542,6 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
       'class="opt-checksum"',
       'class="icon-send-file"',
       'class="icon-autosend"',
-      'class="send-counters"',
     ]
     let last = -1
     for (const mark of marks) {
@@ -586,7 +592,7 @@ describe('卡片顶行与发送框行（票 sr-side-groups/01：顶行瘦身、�
 // ---- 票 config-popup/05：数据发送卡头行图标化。转义/回车是常亮图标开关，
 //  自动校验是紧凑下拉（选项表不变），文件是图标 + 选中后的文件名小片
 //  （「×」取消数据源），闹钟图标开「启用定时发送 + 周期」弹层（现有循环
-//  发送 + 周期的重新安家），条数计数钉最右（现有 tx 字节计数通路）。交互
+//  发送 + 周期的重新安家；条数计数退役，2026-12-19 用户口径）。交互
 //  （点亮、弹层开收、定时真发、小片清除）归 e2e sr.spec，这里钉首帧形态。 ----
 describe('发送卡头图标（票 config-popup/05）', () => {
   /** 数据发送卡头行整段（卡头到发送框行之前）。 */
@@ -627,25 +633,11 @@ describe('发送卡头图标（票 config-popup/05）', () => {
     expect(popAt, '定时发送弹层缺了').toBeGreaterThan(0)
     const popTag = head.slice(head.lastIndexOf('<div', popAt), head.indexOf('>', popAt) + 1)
     expect(popTag, '弹层默认应收起').toContain('hidden')
-    const pop = head.slice(popAt, head.indexOf('class="send-counters"', popAt))
+    const pop = head.slice(popAt)
     expect(pop).toContain('class="opt-autosend"')
     expect(pop).toContain('class="opt-autosend-interval"')
     expect(pop).toContain('启用定时发送')
     expect(pop).toContain('周期')
-  })
-
-  it('条数计数钉顶行最右（现有 tx 字节计数通路）：发送 N，排在图标组之后', () => {
-    const html = renderPage({ tx_count: 42 })
-    const head = sendHead(html)
-    const countersAt = classAt(head, 'send-counters')
-    expect(countersAt, '条数计数缺了').toBeGreaterThan(0)
-    expect(countersAt).toBeGreaterThan(classAt(head, 'icon-autosend'))
-    const counters = head.slice(countersAt, head.indexOf('</span>', countersAt))
-    expect(counters).toContain('发送')
-    expect(counters.replace(/<!-- -->/g, '')).toContain('42')
-    // 内层类名是 send-tx-count 不是 tx-count：后者是数据日志卡头计数的缝
-    // （e2e 的既有定位零改动，两处计数不共用一个钩子）。
-    expect(counters).toContain('class="send-tx-count"')
   })
 
   it('文件数据源开着时（page.send_file）：图标亮（lit + aria-pressed）+ 文件名小片在场——小片显文件名末段、title 悬停全文，「×」是取消钮', () => {
@@ -666,7 +658,7 @@ describe('发送卡头图标（票 config-popup/05）', () => {
     expect(controlTag(head, 'icon-send-file')).toMatch(/aria-pressed="false"/)
   })
 
-  it('TCP Server 客户端栏 / UDP 远程主机栏仍挂顶行（现有挂点不动），排在本组图标之前；条数计数仍在最右', () => {
+  it('TCP Server 客户端栏 / UDP 远程主机栏仍挂顶行（现有挂点不动），排在本组图标之前（栏带 auto 钉右端、图标组的 auto 让给栏——右簇「栏→图标组→文件名小片」一串贴右）', () => {
     for (const connType of ['tcp-server', 'udp'] as const) {
       const html = renderPage({ conn_type: connType })
       const head = sendHead(html)
@@ -675,7 +667,6 @@ describe('发送卡头图标（票 config-popup/05）', () => {
       expect(barAt, `${barMark} 缺了`).toBeGreaterThan(0)
       expect(barAt).toBeGreaterThan(head.indexOf('class="tx-charset"'))
       expect(classAt(head, 'send-head-icons')).toBeGreaterThan(barAt)
-      expect(classAt(head, 'send-counters')).toBeGreaterThan(classAt(head, 'send-head-icons'))
     }
   })
 })
