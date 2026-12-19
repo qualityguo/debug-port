@@ -18,7 +18,7 @@ import { FileDialog } from '../FileDialog'
 import { IntentStatus, type IntentEntry } from '../intentStatus'
 import { usePageShell } from '../usePageShell'
 import type { NoticeTone } from '../notice'
-import { mountInPanel, type PanelSlots } from '../configPanel'
+import { mountInPanel, type PanelSlots } from '../panelSlots'
 import { useOutsideDismiss } from '../useOutsideDismiss'
 import { tabSummaryText, connTypeLabel } from '../tabSummary'
 import { seedFromTarget, type ConnTargetSeed } from '../connTarget'
@@ -95,7 +95,7 @@ interface Props {
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
   /** 面板内容槽（票 config-popup/02 立的承载）：undefined = 没给槽位（renderToString
    *  的单测环境，段落位内直渲染）；null = 没有宿主，不渲染；对象 = portal 进
-   *  对应槽。三态折算收口在 configPanel 的 mountInPanel（评审修复，两页面共用
+   *  对应槽。三态折算收口在 panelSlots 的 mountInPanel（评审修复，两页面共用
    *  一份）。票 panel-create-draft/02 起宿主是本页页签「⋯」的弹层：外壳只给
    *  弹层开着的那一页传槽，其余页面恒传 null。 */
   panelSlots?: PanelSlots | null

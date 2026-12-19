@@ -19,7 +19,7 @@ import { pageOfKey } from './pagePos'
 import { useEchoHighlight } from './echoHighlight'
 import { IntentStatus, type IntentEntry } from './intentStatus'
 import { usePageShell } from './usePageShell'
-import { mountInPanel, type PanelSlots } from './configPanel'
+import { mountInPanel, type PanelSlots } from './panelSlots'
 import { tabSummaryText } from './tabSummary'
 import { seedFromTarget, type ConnTargetSeed } from './connTarget'
 import { DeviceSelect, SerialParamRows } from './connFields'
@@ -77,7 +77,7 @@ interface Props {
   notify: (text: string, durationMs?: number, tone?: NoticeTone) => void
   /** 面板内容槽（票 config-popup/02 立的承载）：undefined = 没给槽位（renderToString
    *  的单测环境，连接段落内直渲染）；null = 没有宿主，不渲染；对象 = 连接段
-   *  portal 进槽。三态折算收口在 configPanel 的 mountInPanel（评审修复，两页面
+   *  portal 进槽。三态折算收口在 panelSlots 的 mountInPanel（评审修复，两页面
    *  共用一份）。票 panel-create-draft/02 起宿主是本页页签「⋯」的弹层：外壳
    *  只给弹层开着的那一页传槽，其余页面恒传 null。 */
   panelSlots?: PanelSlots | null
