@@ -1,6 +1,6 @@
 # 1: 批准 AI 写入后自动切到目标页面（含框上页面标题）
 
-**Status:** claimed（2026-12-19，实现分支走 `approval-follow-page` 集成线）
+**Status:** resolved（2026-12-19，commit 591634f）
 
 **Spec:** `.scratch/approval-follow-page/spec.md`
 
@@ -19,18 +19,34 @@
 
 ## Acceptance
 
-- [ ] 人在第二个页签上，AI 往 `gui:0`（终端页）发必弹审批的写：点「允许」→ 选中的页签切回目标页（e2e）。
-- [ ] 键盘 Enter 批准 → 同样切（e2e）。
-- [ ] 勾「本次不再询问」再允许 → 同样切（e2e）。
-- [ ] 「拒绝」不切（e2e）；「暂不处理」不切，从状态栏「N 条待批」唤回再批 → 切（e2e，story 12）。
-- [ ] 目标页先关掉：单据由核心收起、界面不切页、无异常（e2e）；外壳侧陈旧单据守卫在码（审查兜底）。
-- [ ] 本来就在目标页：批完选中不动、不闪不抖（e2e 断言 tab-current 不变即可）。
-- [ ] 审批框显示目标页标题（对得上清单时），人批前就能对上号（e2e）。
-- [ ] 不加单元测试（spec Testing Decisions 维护者确认：几行守卫，抽纯函数收益为负）。
-- [ ] `npx tsc -b`、eslint 无新告警、vitest、定向 e2e（approval.spec.ts + tab-shell.spec.ts 回归）全绿。
+- [x] 人在第二个页签上，AI 往 `gui:0`（终端页）发必弹审批的写：点「允许」→ 选中的页签切回目标页（e2e）。
+- [x] 键盘 Enter 批准 → 同样切（e2e）。
+- [x] 勾「本次不再询问」再允许 → 同样切（e2e）。
+- [x] 「拒绝」不切（e2e）；「暂不处理」不切，从状态栏「N 条待批」唤回再批 → 切（e2e，story 12）。
+- [x] 目标页先关掉：单据由核心收起、界面不切页、无异常（e2e）；外壳侧陈旧单据守卫在码（审查兜底）。
+- [x] 本来就在目标页：批完选中不动、不闪不抖（e2e 断言 tab-current 不变即可）。
+- [x] 审批框显示目标页标题（对得上清单时），人批前就能对上号（e2e）。
+- [x] 不加单元测试（spec Testing Decisions 维护者确认：几行守卫，抽纯函数收益为负）。
+- [x] `npx tsc -b`、eslint 无新告警、vitest、定向 e2e（approval.spec.ts + tab-shell.spec.ts 回归）全绿。
 
 ## Notes
 
 - 用词按 GLOSSARY：页面/页签/审批单/审批门/外壳。审批框 aria-label 与三选按钮定位器沿用（approval-dialog-polish、ai-operation-modes/01 的既有断言不能破）。
 - 预览夹具若画了审批框要同步（`ui/src/preview.tsx` 在库、`ui/src/bPreview.tsx` dev-only 不入库）。
 - 全量测试、提交、推远程等用户发话再动（本会话既定流程）。
+
+## Comments
+
+实现（分支 `afp/01-approve-follow-page`，基线 8b6fbee，commit 591634f）：
+
+- **切页挂 `resolveApproval` 一处**（`ui/src/App.tsx`）：三颗按钮、键盘 Enter/Esc、勾「本次不再询问」折算全走它，切一处三条批准路天然一致。发裁决前同步切——`choice !== 'deny'` 才切（暂不处理只收框 `setApprovalOpen(false)`，结构上不进这里）；守卫 `pageOfKey(pages, target) !== null`（批准前页面被关就不切，界面不跳空——核心「页面关」落定路之外的竞态窗口防线）；已在本页时 `setSelected` 同值 React 免渲染，票 19 的设置写回不触发，没写多余代码。`selected` 是外壳本地态，只切做裁决的窗口（story 9 结构兑现）。
+- **键盘 effect 依赖补 `pages`**：守卫读的是当下清单，清单变了重挂监听（eslint-disable 的注释同步说明）。
+- **框上目标页带标题**：「AI 想往『文本』写入第 1 页：」改「写入页面：<标题>（HEX）：」——标题取 `pageOfKey(pages, approval.page)?.title`，清单对不上号退回「第 N 页」兜底（兜底路 e2e 排不出来，码审兜底）；HEX 标注保留，原文怎么读是批准的关键信息。`preview.tsx` 夹具的审批框样例同步（bPreview.tsx 已不存在，无需动）。
+- **e2e 七场景**（`ui/e2e/approval.spec.ts` 新 describe「批准后自动切到目标页」，红-绿走完：切页与标题四条在旧壳上红、三条守卫场景先绿作回归钉）：鼠标允许（含框上「写入页面：终端 1」断言、批后 xterm 看见命令回显）、键盘 Enter、勾免问三条批准路断言切回目标页；拒绝不切；暂不处理不切、状态栏 `.approval-summon` 唤回再批照样切（story 12）；目标页先关——经本地接口 `close_page`（审批框幕布盖着页签，界面路径点不到 ×；确认框交互归 tab-shell），断言 AI 侧收 `PAGE_CLOSED_GUIDANCE`（「这条待批的写作废」，与调查注释预判的「不要原样重发」不同——红跑里纠的）、框收起、界面不切页、`已连接` 健在；本就在目标页批完 tab-current 不动。页签选中断言照 tab-shell.spec 的 `.tabbar .tab.tab-current .tab-title`。
+- **场景勘误**：本地接口 `new_page` 建页**不**自动选中（自动选中是「+」菜单界面路的事），首跑红在前提上——场景改成建页后人点第二个页签，恰是用户故事「人在收发页看日志」的动作。
+
+验证：
+
+- TDD：先写七场景对旧壳跑红（4 红在缺的行为上、1 红在写错的核心文案预期上、2 绿为回归钉），实现后转绿。
+- `cd ui && npm run build`（含 `tsc -b`）绿；`npx eslint src/` 零告警；`npx vitest run` 328 条全绿。
+- 定向 e2e：`npx playwright test approval.spec.ts tab-shell.spec.ts` 21 条全绿（新 7 + 既有 approval 4 回归 + tab-shell 10 回归）。核心/wire/MCP 零改动；cargo 增量重编仅嵌新 ui/dist，日志里的 ts-rs/serde 解析警告为基线既有噪声，未动。
