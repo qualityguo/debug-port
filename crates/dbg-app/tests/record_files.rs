@@ -819,11 +819,7 @@ async fn record_with_split_rotates_to_a_numbered_file_when_the_limit_is_hit() {
             .filter(|&byte| byte == b'A')
             .count() as u64
     };
-    assert_eq!(
-        count_a(&path) + count_a(&rotated),
-        total,
-        "拆分不丢字节"
-    );
+    assert_eq!(count_a(&path) + count_a(&rotated), total, "拆分不丢字节");
     let main_size = std::fs::metadata(&path).unwrap().len();
     assert!(main_size >= limit, "原文件写满过限额才换：{main_size}");
 

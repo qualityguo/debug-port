@@ -919,10 +919,7 @@ async fn the_first_run_defaults_to_a_send_receive_and_a_terminal_page() {
     let listed = pages(&client).await;
     assert_eq!(
         sketch(&listed),
-        [
-            "收发 1(send_receive@closed)",
-            "终端 1(terminal@closed)"
-        ],
+        ["收发 1(send_receive@closed)", "终端 1(terminal@closed)"],
         "user story 10：装好就能用，默认两页（首签也带序号）"
     );
 

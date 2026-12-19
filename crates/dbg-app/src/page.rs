@@ -801,7 +801,10 @@ impl PageSession {
     /// `save_snapshot`（2026-12-19 用户口径「保存当前数据」）：把界面送来的
     /// 现有内容一次性写到文件。文件名与位置界面定（终端日志_年月日_时分秒.txt
     /// 经文件对话框挑），这里只管落盘——新建或覆盖，不追加；空路径报错带原因。
-    pub fn save_snapshot(&mut self, params: &SaveSnapshotParams) -> Result<SaveSnapshotResult, String> {
+    pub fn save_snapshot(
+        &mut self,
+        params: &SaveSnapshotParams,
+    ) -> Result<SaveSnapshotResult, String> {
         if params.path.is_empty() {
             return Err("请先选择保存位置".to_owned());
         }

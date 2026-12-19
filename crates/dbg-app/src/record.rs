@@ -61,15 +61,16 @@ impl RecordFile {
                 break;
             }
         }
-        let path = next.ok_or_else(|| {
-            io::Error::other("拆分编号用完了（9999 个文件）")
-        })?;
+        let path = next.ok_or_else(|| io::Error::other("拆分编号用完了（9999 个文件）"))?;
         self.file = OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&path)
             .map_err(|error| {
-                io::Error::new(error.kind(), format!("开下一个拆分文件失败（{path:?}）: {error}"))
+                io::Error::new(
+                    error.kind(),
+                    format!("开下一个拆分文件失败（{path:?}）: {error}"),
+                )
             })?;
         self.written = 0;
         Ok(())
@@ -151,7 +152,8 @@ mod tests {
 
     /// 一块测试自己的临时目录：进程号隔开并发的测试，跑完各自收掉。
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dbg-record-test-{}-{tag}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("dbg-record-test-{}-{tag}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -162,10 +164,19 @@ mod tests {
         let f = |s: &str| s.replace('/', "\\");
         #[cfg(not(windows))]
         let f = |s: &str| s.to_owned();
-        assert_eq!(split_path("/tmp/a.log", 1), PathBuf::from(f("/tmp/a-001.log")));
-        assert_eq!(split_path("/tmp/a.log", 12), PathBuf::from(f("/tmp/a-012.log")));
+        assert_eq!(
+            split_path("/tmp/a.log", 1),
+            PathBuf::from(f("/tmp/a-001.log"))
+        );
+        assert_eq!(
+            split_path("/tmp/a.log", 12),
+            PathBuf::from(f("/tmp/a-012.log"))
+        );
         assert_eq!(split_path("/tmp/a", 2), PathBuf::from(f("/tmp/a-002")));
-        assert_eq!(split_path("/tmp/a.b.log", 3), PathBuf::from(f("/tmp/a.b-003.log")));
+        assert_eq!(
+            split_path("/tmp/a.b.log", 3),
+            PathBuf::from(f("/tmp/a.b-003.log"))
+        );
     }
 
     #[test]
@@ -195,7 +206,10 @@ mod tests {
         // ——新文件立刻建出来（空着），下一笔从它起步。
         file.write_text("7890").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "1234567890");
-        assert_eq!(std::fs::read_to_string(dir.join("term-001.txt")).unwrap(), "");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("term-001.txt")).unwrap(),
+            ""
+        );
 
         file.write_text("AB").unwrap();
         let rotated = dir.join("term-001.txt");
