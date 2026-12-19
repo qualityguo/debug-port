@@ -485,7 +485,7 @@ export default function App() {
         settings: { ...settings, tabs: tabsFor(pages, selectedIndex) },
       })
     }
-    // 过跨写者串行队列（票 panel-create-draft/03）：与页面的 saver 写同
+    // 过跨写者串行队列：与页面的 saver 写同
     // 一条全序，读/写两拍不再被别的写者从中间插进去。
     void serializeSettingsWrite(write).catch(() => {})
   }, [ready, status, pages, selectedIndex])
