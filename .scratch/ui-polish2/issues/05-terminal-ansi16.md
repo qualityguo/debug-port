@@ -1,6 +1,6 @@
 # 05 终端 ANSI 16 色主题化
 
-Status: ready-for-agent
+Status: resolved（2026-12-10，commit be5af76）
 
 审查条目 #8。现状终端只配前景/背景/光标/选区/滚动条，ANSI 16 色全落 xterm 默认
 调色板——彩色日志（ls --color、日志等级色）与整体配色脱节。

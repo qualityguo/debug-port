@@ -8,7 +8,7 @@
 
 **最终形态**：真实调试主战场是 SSH 终端页，命令是自由文本、帧是命令的间接后果，危险无法枚举——所以**默认必问**，方向是「登记安全才免问」而非「枚举危险才拦」。
 
-**Status:** ready-for-agent（拆票见 `issues/`）
+**Status:** resolved（2026-12-11，票 01/02 随 ai-operation-modes-integration 并入 main）
 
 ## Problem Statement
 

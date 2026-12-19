@@ -1,6 +1,6 @@
 # 01 界面样式一致性一批修（纯 CSS）
 
-Status: ready-for-agent
+Status: resolved（2026-12-10，commit be5af76）
 
 合并的审查条目：#14（裸按钮）、#22（标签溢出）、#23（状态栏溢出）、#1+9（字体栈
 三处漂移）、#15（勾选框颜色）、#4（emoji 图标）、#11（connecting 无色）、#7（恒黑

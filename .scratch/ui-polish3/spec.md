@@ -2,7 +2,7 @@
 
 日期：2026-12-12。人（维护者）实测使用后提的三点反馈，外加一点现场追问的补充，合成一张打磨票。纯外壳（界面）调整，**核心零改动**。
 
-**Status:** ready-for-agent
+**Status:** resolved（票 01–04 关票；05 为后续 needs-triage）
 
 ## Problem Statement
 

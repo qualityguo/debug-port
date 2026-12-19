@@ -2,7 +2,7 @@
 
 日期：2026-12-12。这是 sr-relayout 的方向修正：撤回票 03「设置打散到卡片顶行」的摆放，回到 Qt 参照版（`/home/ghq/qt/debug-assistant` 收发页）的左栏三组形态。串口连接照终端页连接栏做到一样，其余连接类型风格类似。
 
-**Status:** ready-for-agent
+**Status:** resolved（票 01–04 全部 resolved）
 
 ## Problem Statement
 

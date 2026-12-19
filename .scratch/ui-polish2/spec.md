@@ -1,6 +1,6 @@
 # ui-polish2：界面观感与语言二轮打磨
 
-Status: ready-for-agent
+Status: resolved（2026-12-10，commit be5af76，工单 01–06）
 
 ## Problem Statement
 

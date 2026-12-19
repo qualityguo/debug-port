@@ -2,7 +2,7 @@
 
 日期：2026-12-12。来源：`docs/界面改版方案-B.md`（设计规格全文，含逐组件最终形态、对比度实测表、参考实现跑法）。人 review 该文档后决定立项；实施以该文档为准，本 spec 是它的用户视角与验收摘要。
 
-**Status:** ready-for-agent
+**Status:** resolved（票 01–04 全部 resolved）
 
 ## Problem Statement
 

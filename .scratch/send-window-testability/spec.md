@@ -1,5 +1,6 @@
 # Spec: 外壳半边的 send 窗口续问——可测化
 
+Status: resolved（票 01 2026-12-11）
 日期：2026-12-11。来自架构评审（本轮，报告存 `/tmp/opencode/architecture-review-20261211-000000.html`）候选 1 的拷问记录。
 
 ## 问题

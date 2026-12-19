@@ -1,6 +1,6 @@
 # 06 接收区高频追加批量化
 
-Status: ready-for-agent
+Status: resolved（2026-12-10，commit be5af76）
 
 审查条目 #19。现状每帧 `page_log` 都 `trimDisplay(prev + text, 2MB)`——高吞吐
 （92 万波特率刷屏）时对最长 2MB 字符串每秒做几十次拼接+裁剪，界面卡顿。
