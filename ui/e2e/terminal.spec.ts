@@ -523,8 +523,14 @@ test.describe('记录行并入意图行（票 ui-polish3/01）', () => {
     const { page } = shell
     await waitOpen(shell)
     // 常驻渲染：AI 没申报意图时这一行也在，「记录」直接可见（位置不再随意图
-    // 跳来跳去）；原来只放「记录」的 term-bar 行已经不存在。
+    // 跳来跳去）；意图提示空着画——空的「🤖 正在做：」，格式与有意图时同一
+    // 份（2026-12-19 用户口径），不可点；原来只放「记录」的 term-bar 行已经
+    // 不存在。
     await expect(page.locator('.term-main .ai-intent')).toBeVisible()
+    await expect(page.locator('.term-main .ai-intent .ai-intent-line')).toHaveText('🤖 正在做：')
+    await expect(page.locator('.term-main .ai-intent .ai-intent-line')).not.toHaveAttribute(
+      'aria-expanded',
+    )
     await expect(page.locator('.term-main .ai-intent .term-record-toggle')).toBeVisible()
     await expect(page.locator('.term-bar')).toHaveCount(0)
   })

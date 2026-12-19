@@ -365,10 +365,13 @@ describe('左栏退役（票 config-popup/02：连接段与设置组迁进面板
 })
 
 describe('AI 意图行（票 sr-relayout/01：终端页机制照搬，「记录」挂行右端）', () => {
-  it('无意图时不画意图按钮，「记录」勾选框常驻且不再待在数据日志的选项行里', () => {
+  it('无意图时画空提示（不可点的「🤖 正在做：」空着，2026-12-19 用户口径），「记录」勾选框常驻且不再待在数据日志的选项行里', () => {
     const html = renderPage()
-    // 没申报过：意图按钮不画（终端页同语义），整行只剩「记录」。
-    expect(html).not.toContain('class="ai-intent-line"')
+    // 没申报过：意图提示空着画——格式与有意图时同一份（同一个 ai-intent-line
+    // 类），只是不带按钮的展开行为（没有历史可展开）。
+    expect(html).toContain('class="ai-intent-line ai-intent-line-empty"')
+    expect(html).toContain('🤖 正在做：')
+    expect(html).not.toContain('<button class="ai-intent-line"')
     expect(controlTag(html, 'opt-record')).toMatch(/\sdisabled[=\s/>]/)
     // 「记录」搬出接收区：receive-area 的选项行里不再有 opt-record。
     const receiveStart = html.indexOf('class="receive-area')

@@ -1481,12 +1481,13 @@ export function SendReceivePage({
 
       {/* ---- 右收发面板（票 sr-relayout/01）：AI 意图行 →「数据日志」卡 →
           分隔条 →「数据发送」卡，纵向三段；三段不带边框线，靠底色与间距
-          分层。意图行复用终端页机制与类名，「记录」挂行右端（无意图时
-          不画意图按钮、「记录」常驻，票 ui-polish3/01 的同行语义）。左栏
-          退役（票 config-popup/02）后它占满整行。 ---- */}
+          分层。意图行复用终端页机制与类名，「记录」挂行右端（「🤖 正在做：」
+          提示默认态就画——2026-12-19 用户口径：空的提示，格式与有意图时
+          同一份；申报了意图才换成可点的按钮，「记录」常驻，票 ui-polish3/01
+          的同行语义）。左栏退役（票 config-popup/02）后它占满整行。 ---- */}
       <div className="sr-panes">
         <div className="ai-intent">
-          {intentView.active !== null && (
+          {intentView.active !== null ? (
             <button
               className="ai-intent-line"
               title="AI 申报的当前意图，点开看近期带意图的命令"
@@ -1495,6 +1496,12 @@ export function SendReceivePage({
             >
               🤖 正在做：{intentView.active}
             </button>
+          ) : (
+            /* 空提示：不可点（没有历史可展开），指针不装手型（CSS 的
+               ai-intent-line-empty 档）。 */
+            <span className="ai-intent-line ai-intent-line-empty" title="AI 还没申报意图">
+              🤖 正在做：
+            </span>
           )}
           {intentView.active !== null && intentOpen && intentView.entries.length > 0 && (
             <ul className="ai-intent-history" role="list">

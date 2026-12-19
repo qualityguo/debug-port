@@ -87,6 +87,10 @@ describe('terminal visual polish (票 ui-polish/04)', () => {
 
   it('工具栏与终端区之间有细分割线（票 ui-polish3/01：意图行兼工具条，term-bar 已撤）', () => {
     expect(ruleBody('App.css', '.ai-intent')).toContain('border-bottom: 1px solid var(--border)')
+    // 默认态的空提示（2026-12-19 用户口径）：无意图也画「🤖 正在做：」，格式
+    // 与有意图时同一份——空档只收掉指针，不改字号字色。
+    expect(ruleBody('App.css', '.ai-intent-line')).toMatch(/color\s*:\s*var\(--ai-echo\)/)
+    expect(ruleBody('App.css', '.ai-intent-line-empty')).toMatch(/cursor\s*:\s*default/)
   })
 
   it('xterm 自带的黑底（.xterm-viewport）盖成主题的终端底色', () => {

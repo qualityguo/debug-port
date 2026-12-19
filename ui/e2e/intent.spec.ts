@@ -2,8 +2,9 @@
 // `send` 带 `intent`（这里照 MCP 服务的路数：没有 Origin 头的 WebSocket 就是
 // AI 外壳，核心按 AI 对待），事件先于回答广播（票 ai-input-visibility/02 的
 // 同一条广播路），界面跟着事件就地换行——下一条意图来了替换，缺意图的保持
-// 上一条；没申报过的不画意图按钮（票 ui-polish3/01 起：状态行并入「记录」
-// 开关，整行常驻渲染，无意图时只剩「记录」）。调试机那头是假板子。
+// 上一条；没申报过的不画可点的意图按钮，但空提示照画（票 ui-polish3/01 起：
+// 状态行并入「记录」开关整行常驻；2026-12-19 用户口径：默认态就有空的
+// 「🤖 正在做：」提示，格式与有意图时同一份）。调试机那头是假板子。
 
 import { expect, type Page } from '@playwright/test'
 import { test } from './harness'
@@ -88,7 +89,7 @@ const expectLine = (page: Page, text: string) =>
 test.describe('终端页的意图状态行', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('带意图显示、下一条替换、缺意图保持、点开看历史；无意图时不画意图按钮', async ({
+  test('带意图显示、下一条替换、缺意图保持、点开看历史；无意图时空提示照画', async ({
     shell,
   }) => {
     const { page, url } = shell
@@ -104,9 +105,13 @@ test.describe('终端页的意图状态行', () => {
       })
       .toContain('报时')
 
-    // 从没申报过：意图按钮不画；状态行整行常驻（票 ui-polish3/01），
-    // 「记录」勾选框照旧在。
-    await expect(page.locator('.ai-intent-line')).toHaveCount(0)
+    // 从没申报过：意图提示空着画——空的「🤖 正在做：」，格式与有意图时同一
+    // 份（2026-12-19 用户口径）；不带 aria-expanded（不是可点的按钮，没有
+    // 历史可展开）。状态行整行常驻（票 ui-polish3/01），「记录」勾选框照旧在。
+    await expect(page.locator('.ai-intent-line')).toHaveText('🤖 正在做：', {
+      timeout: LINE_TIMEOUT,
+    })
+    await expect(page.locator('.ai-intent-line')).not.toHaveAttribute('aria-expanded')
     await expect(page.locator('.ai-intent .term-record-toggle')).toBeVisible()
 
     // 带 intent 的 send：状态行显示该意图。

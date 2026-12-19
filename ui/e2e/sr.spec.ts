@@ -576,7 +576,7 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     await page.keyboard.press('Escape')
   })
 
-  test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时不画意图按钮、「记录」常驻', async ({
+  test('意图行：AI 意图行横在收发面板顶部、右端带「记录」（记录勾选框不再在数据日志顶行）；无意图时空提示照画、「记录」常驻', async ({
     shell,
   }) => {
     const { page, board, url } = shell
@@ -585,10 +585,12 @@ test.describe('意图行与卡片顶行结构（票 sr-relayout/01·03·04）', 
     }
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 意图行容器常驻；无意图时意图按钮不画、「记录」勾选框照旧在行右端
+    // 意图行容器常驻；无意图时意图提示空着画——空的「🤖 正在做：」，格式与
+    // 有意图时同一份（2026-12-19 用户口径）、「记录」勾选框照旧在行右端
     // （机制本身（替换/保持/历史浮层）已在终端页 intent.spec 钉住）。
     await expect(page.locator('.sr-panes .ai-intent')).toBeVisible()
-    await expect(page.locator('.ai-intent-line')).toHaveCount(0)
+    await expect(page.locator('.sr-panes .ai-intent-line')).toHaveText('🤖 正在做：')
+    await expect(page.locator('.sr-panes .ai-intent-line')).not.toHaveAttribute('aria-expanded')
     await expect(page.locator('.ai-intent .term-record .opt-record')).toBeVisible()
     await expect(page.locator('.ai-intent .opt-record')).not.toBeChecked()
 

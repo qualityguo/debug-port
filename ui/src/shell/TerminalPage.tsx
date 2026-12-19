@@ -900,11 +900,12 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
       <div className="term-main">
         {/* 状态行（票 ui-polish3/01，原意图行 ai-operation-modes/02）：常驻渲染——
             「记录」勾选框并入这一行，撤掉原来只放「记录」的 term-bar 行，终端
-            多出一行高度；AI 申报了意图才画「🤖 正在做：…」按钮，与「记录」同
-            容器。点开在下方浮出近期带意图标记的命令——浮层绝对定位盖在终端上，
-            不推走这一行与屏幕（ui-polish3）。 */}
+            多出一行高度；「🤖 正在做：」提示默认态就画（2026-12-19 用户口径：
+            空的提示，格式与有意图时同一份），AI 申报了意图才换成可点的按钮，
+            与「记录」同容器。点开在下方浮出近期带意图标记的命令——浮层绝对
+            定位盖在终端上，不推走这一行与屏幕（ui-polish3）。 */}
         <div className="ai-intent">
-          {intentView.active !== null && (
+          {intentView.active !== null ? (
             <button
               className="ai-intent-line"
               title="AI 申报的当前意图，点开看近期带意图的命令"
@@ -913,6 +914,12 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
             >
               🤖 正在做：{intentView.active}
             </button>
+          ) : (
+            /* 空提示：不可点（没有历史可展开），指针不装手型（CSS 的
+               ai-intent-line-empty 档）。 */
+            <span className="ai-intent-line ai-intent-line-empty" title="AI 还没申报意图">
+              🤖 正在做：
+            </span>
           )}
           {intentView.active !== null && intentOpen && intentView.entries.length > 0 && (
             <ul className="ai-intent-history" role="list">

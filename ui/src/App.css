@@ -1278,6 +1278,13 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   text-underline-offset: 3px;
 }
 
+/* 默认态的空提示（2026-12-19 用户口径）：AI 没申报过意图，这一行也先把
+   「🤖 正在做：」空着画出来——格式与有意图时同一份（同字号、同色、同
+   内衬），只是不可点（没有历史可展开），指针不装手型。 */
+.ai-intent-line-empty {
+  cursor: default;
+}
+
 .ai-intent-history {
   /* 悬浮展开：面板浮在状态行正下方，盖在终端上，收起后终端纹丝不动。
      超高内部滚动，阴影与边界和右键菜单同一档语言。 */
