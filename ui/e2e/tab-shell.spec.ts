@@ -1,91 +1,126 @@
 // 票 19 的场景。场景约定（docs/场景约定.md）：对齐清单（方案第 6 节）「标签壳」
 // 段一条非纯外观要点 = 一条场景，名字贴清单原文。接口层的断言归接缝 1
 // （crates/dbg-app/tests/tab_shell.rs），场景只断言界面上的表现。
+// plus-direct-create/01：建页入口改回页签栏右端的「+」（两项种类菜单，点选直
+// 建、建页与连接分离）——原「面板建页」的草稿场景改写为菜单流（菜单建页、
+// Esc/点外无痕、键盘方向键、建页后 ⋯ 首连）。
 
 import { expect, type Page } from '@playwright/test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { callMethod, createPage, startServe, test, waitPageState } from './harness'
+import { callMethod, createPage, openPlusMenu, startServe, test, waitPageState } from './harness'
 
 /** 标题恰好是这几个字的标签：标签块里还有个 ×，整块文本不是纯标题。 */
 const tabOf = (page: Page, title: string) =>
   page.locator(`.tab:has(.tab-title:text-is("${title}"))`)
 
-test.describe('面板建页：选种类进草稿，参数确认才建页（panel-create-draft/01）', () => {
+test.describe('「+」建页：点选直建，建页与连接分离（plus-direct-create/01）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('面板只管新建：打开默认展开收发页草稿（票 device-pop-cap/01），两枚种类 TAB 一换、下面的连接栏跟着刷新；点页签面板不跟；确认「新建并连接」建页并按参数连上', async ({ shell }) => {
+  test('「+」点开两项菜单，点选即建页：新页签自动选中、菜单收起、页面未连接——首连走这页的「⋯」', async ({ shell }) => {
     const { page, ssh } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // ssh 启动页只有「终端」一条；「＋ 新建连接」在页签栏右端（票
-    // panel-create-draft/02，菜单栏退役）——读作新建入口。
-    await page.locator('.tab-new').click()
-    const panel = page.locator('.config-panel')
-    await expect(panel).toBeVisible()
-    await expect(panel.getByRole('button', { name: '收发页' })).toBeVisible()
-    await expect(panel.getByRole('button', { name: '终端页' })).toBeVisible()
+    // ssh 启动页只有「终端」一条；「+」在页签栏右端。菜单两项：收发页、
+    // 终端页；指令页不出现在菜单（迁移范围不含指令页）。
+    await openPlusMenu(page)
+    const menu = page.locator('.tab-menu')
+    await expect(menu).toBeVisible()
+    await expect(menu.getByRole('menuitem')).toHaveText(['收发页', '终端页'])
+    await expect(menu).not.toContainText('指令页')
     await expect(page.locator('.tabbar .tab')).toHaveCount(1)
 
-    // 打开默认就是展开的收发页草稿（票 device-pop-cap/01：返回按钮与中性
-    // 提示撤场；面板只管新建，不冒当前页的连接段——职责分离，草稿不跟页签走）。
-    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
-    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'true')
-    await expect(panel.locator('.term-summary')).toHaveCount(0)
-    await expect(panel.locator('.conn-type')).toBeVisible()
-
-    // 点「终端页」不建页：页签还是一条，两枚 TAB 原地不动（选中的按压态
-    // 亮出、另一枚不亮），下面的连接栏换成新建终端页的草稿。串口默认
-    // 没选设备：确认按钮置灰。
-    await panel.getByRole('button', { name: '终端页' }).click()
-    await expect(page.locator('.tabbar .tab')).toHaveCount(1)
-    await expect(panel.locator('[data-draft-kind="terminal"]')).toBeVisible()
-    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'false')
-    await expect(panel.getByRole('button', { name: '终端页' })).toHaveAttribute('aria-pressed', 'true')
-    await expect(panel.locator('.term-mode')).toBeVisible()
-    await expect(panel.getByRole('button', { name: '新建并连接' })).toBeDisabled()
-
-    // 换一枚（双页 TAB）：连接栏跟着刷新——草稿换成新建收发页的（类型下拉
-    // 四格在场），按压态跟着换，上面原地不动。
-    await panel.getByRole('button', { name: '收发页' }).click()
-    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
-    await expect(panel.locator('.conn-type')).toBeVisible()
-    await expect(panel.locator('[data-draft-kind="terminal"]')).toHaveCount(0)
-    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'true')
-    await expect(panel.getByRole('button', { name: '终端页' })).toHaveAttribute('aria-pressed', 'false')
-
-    // 点页签，面板不跟（职责分离）：草稿原地留着，页签选中照常换（ssh 启动
-    // 页只有一条终端——借接口加一条不连的收发页来点）。
-    await callMethod(page, 'new_page', { plugin: 'send_receive' })
-    await expect(page.locator('.tabbar .tab', { hasText: '收发' })).toBeVisible()
-    await page.locator('.tabbar .tab', { hasText: '收发' }).click()
-    await expect(page.locator('.tabbar .tab', { hasText: '收发' })).toHaveClass(/tab-current/)
-    await expect(panel).toBeVisible()
-    await expect(panel.locator('[data-draft-kind="send_receive"]')).toBeVisible()
-    await expect(panel.getByRole('button', { name: '收发页' })).toHaveAttribute('aria-pressed', 'true')
-
-    // 草稿确认：SSH 到假调试机——填凭据点「新建并连接」，新页签「终端 2」
-    // 出现并自动选中，面板随手收起（建完即用），连接照草稿参数建立。
-    await panel.getByRole('button', { name: '终端页' }).click()
-    await panel.locator('.term-mode').selectOption('ssh')
-    const [host = '', port = ''] = ssh!.target.split(':')
-    await panel.locator('[name="ssh-host"]').fill(host)
-    await panel.locator('[name="ssh-port"]').fill(port)
-    await panel.locator('[name="ssh-user"]').fill('root')
-    await panel.locator('[name="ssh-password"]').fill(ssh!.password)
-    await panel.getByRole('button', { name: '新建并连接' }).click()
+    // 点选就新建：新页签「终端 2」出现并自动选中，菜单随手收起；页面未连接
+    // （建页与连接分离）——状态点是灰的、页签维持页名。
+    await menu.getByRole('menuitem', { name: '终端页' }).click()
+    await expect(menu).toHaveCount(0)
     const created = page.locator('.tabbar .tab', { hasText: '终端 2' })
     await expect(created).toBeVisible()
     await expect(created).toHaveClass(/tab-current/)
-    await expect(page.locator('.config-panel')).toHaveCount(0)
+    await expect(created.locator('.tab-dot')).toHaveClass(/tab-dot-closed/)
+
+    // 首连两步（已接受的成本，spec 用户故事 4）：⋯ 弹层里填 SSH 凭据点连接。
+    await created.locator('.tab-more').click()
+    const pop = page.locator('.conn-pop')
+    await expect(pop).toBeVisible()
+    await pop.locator('.term-mode').selectOption('ssh')
+    const [host = '', port = ''] = ssh!.target.split(':')
+    await pop.locator('[name="ssh-host"]').fill(host)
+    await pop.locator('[name="ssh-port"]').fill(port)
+    await pop.locator('[name="ssh-user"]').fill('root')
+    await pop.locator('[name="ssh-password"]').fill(ssh!.password)
+    await pop.locator('.term-open').click()
 
     // 连接照参数建立（开连接是异步的）；连上后页签文本直接换成「类型 · 目标」
-    // 摘要（config-popup/02），不再是「终端 2」。不认 id——场景里借接口加过
-    // 一条页签，新页的 gui:N 顺着核心的清单走。
+    // 摘要（config-popup/02），不再是「终端 2」。不认 id——场景只建过这一条，
+    // 新页的 gui:N 顺着核心的清单走。
+    await waitPageState(page, 'gui:1', 'open')
     await expect(page.locator('.tabbar .tab.tab-current .tab-title')).toContainText('SSH ·', {
       timeout: 15_000,
     })
+    // 弹层里如实跟着走（头部翻「已打开」）；点外收起——弹层内的按键止于
+    // 弹层（连接段根上的 stopPropagation），Esc 在焦点落弹层里时收不动，
+    // 外点是明路。
+    await expect(pop.locator('.term-state')).toHaveText(/已打开/)
+    await page.locator('.statusbar').click()
+    await expect(pop).toHaveCount(0)
+  })
+
+  test('Esc、点外收起菜单：不建页、无痕迹（菜单本来就是纯视图态）', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    // Esc 收起：菜单没了，页签一条没多。
+    await openPlusMenu(page)
+    await expect(page.locator('.tab-menu')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.tab-menu')).toHaveCount(0)
+    await expect(page.locator('.tabbar .tab')).toHaveCount(1)
+
+    // 点外收起（状态栏）：同样不建页。
+    await openPlusMenu(page)
+    await expect(page.locator('.tab-menu')).toBeVisible()
+    await page.locator('.statusbar').click()
+    await expect(page.locator('.tab-menu')).toHaveCount(0)
+    await expect(page.locator('.tabbar .tab')).toHaveCount(1)
+  })
+
+  test('方向键在两项间移动，Enter 建页（菜单的键盘语义，旧版 ui-polish2/04）', async ({ shell }) => {
+    const { page } = shell
+    await expect(page.locator('.status')).toHaveText('已连接')
+
+    await openPlusMenu(page)
+    // 加号上按方向键进菜单：Down 落第一项、Up 落最后一项。
+    await page.locator('.tab-add').press('ArrowDown')
+    await expect
+      .poll(() => page.evaluate(() => (document.activeElement as HTMLElement).textContent))
+      .toBe('收发页')
+    await page.keyboard.press('ArrowDown')
+    await expect
+      .poll(() => page.evaluate(() => (document.activeElement as HTMLElement).textContent))
+      .toBe('终端页')
+    // 两项之间循环：再 Down 回到第一项，Up 又回末项。
+    await page.keyboard.press('ArrowDown')
+    await expect
+      .poll(() => page.evaluate(() => (document.activeElement as HTMLElement).textContent))
+      .toBe('收发页')
+    await page.keyboard.press('ArrowUp')
+    await expect
+      .poll(() => page.evaluate(() => (document.activeElement as HTMLElement).textContent))
+      .toBe('终端页')
+    // 菜单里的方向键不串到页签栏的换页签（stopPropagation）：选中还是启动页
+    // （ssh 启动页连着，页签文本是「SSH · …」摘要，config-popup/02）。
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.locator('.tabbar .tab.tab-current')).toHaveText(/SSH ·/)
+
+    // Enter 建页（聚焦项的原生激活；焦点停在「终端页」上）：建出「终端 2」
+    // 并选中，菜单收起。
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.tab-menu')).toHaveCount(0)
+    await expect(tabOf(page, '终端 2')).toBeVisible()
+    await expect(tabOf(page, '终端 2')).toHaveClass(/tab-current/)
+    await expect(page.locator('.tabbar .tab')).toHaveCount(2)
   })
 })
 
@@ -327,5 +362,6 @@ test.describe('把标签全部关掉，空壳不被拦', () => {
   })
 })
 
-// 加号种类菜单钳制在视口内的场景随菜单退役（config-popup/01）：面板的
-// 锚点/右对齐/视口钳制几何归 config-popup.spec.ts 同款场景。
+// 「+」菜单锚在加号正下方（CSS，plus-direct-create/01）：旧版加号菜单的视口
+// 钳制场景随当年菜单退役一并退场（面板几何的钳制断言归 config-popup.spec 的
+// 连接弹层场景）；菜单竖向的 max-height 钳制由 themeCss 的样式钉与人工核对管。

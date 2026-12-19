@@ -1,6 +1,7 @@
-// 页签栏的渲染（票 panel-create-draft/02）：页签栏 = 页签 + 右端新建入口。每
-// 个页签「[状态点] [标题] [⋯] [×]」——状态点三态、「⋯」的 aria-expanded 是票面
-// Testing 点名要 vitest 钉的两样。环境是 node，renderToString 只看首帧；开关、
+// 页签栏的渲染（票 panel-create-draft/02；plus-direct-create/01 右端入口改回
+// 「+」种类菜单）：页签栏 = 页签 + 右端「+」。每个页签「[状态点] [标题] [⋯] [×]」
+// ——状态点三态、「⋯」的 aria-expanded、「+」菜单的两项标记是票面点名要 vitest
+// 钉的几样。环境是 node，renderToString 只看首帧；开关、键盘（Esc/方向键）、
 // 拖动、落点这些交互归 e2e（config-popup.spec / tab-shell.spec）。
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -47,13 +48,14 @@ function renderTabbar(overrides: Partial<TabbarProps> = {}): string {
       ],
       currentKey: 1,
       connOpenKey: null,
-      newOpen: false,
+      menuOpen: false,
       dragKey: null,
       dropKey: null,
       onSelect: noop,
       onMove: noop,
       onToggleConn: noop,
-      onToggleNew: noop,
+      onToggleMenu: noop,
+      onAddPage: noop,
       onClose: noop,
       onDragStart: noop,
       onDragEnter: noop,
@@ -79,23 +81,43 @@ const tabs = (html: string): string[] => {
 
 type TabbarProps = Parameters<typeof Tabbar>[0]
 
-describe('页签栏：页签 + 右端新建入口（票 panel-create-draft/02）', () => {
-  it('页签行是一组 role=tablist，页签在里面按清单次序；右端一枚「＋ 新建连接」', () => {
+describe('页签栏：页签 + 右端「+」（票 panel-create-draft/02、plus-direct-create/01）', () => {
+  it('页签行是一组 role=tablist，页签在里面按清单次序；右端一枚「+」（默认收起，悬停提示/可及名照旧版「新建页面」）', () => {
     const html = renderTabbar()
     expect(html.startsWith('<header class="tabbar"')).toBe(true)
     const listAt = html.indexOf('class="tab-tabs" role="tablist"')
     expect(listAt).toBeGreaterThan(0)
     expect(listAt).toBeLessThan(html.indexOf('role="tab"'))
     expect(tabs(html)).toHaveLength(3)
-    // 右端入口：文字、默认收起、aria-controls 指向新建面板的 id。
-    const newAt = html.indexOf('class="tab-new"')
-    const entry = html.slice(html.lastIndexOf('<button', newAt), html.indexOf('＋ 新建连接</button>') + '＋ 新建连接</button>'.length)
-    expect(entry).toContain('class="tab-new"')
+    // 右端入口：文字「+」、默认收起、可及名与悬停提示是旧版的「新建页面」。
+    const addAt = html.indexOf('class="tab-add"')
+    expect(addAt).toBeGreaterThan(0)
+    const entry = html.slice(html.lastIndexOf('<button', addAt), html.indexOf('+</button>', addAt) + '+</button>'.length)
+    expect(entry).toContain('class="tab-add"')
     expect(entry).toContain('aria-expanded="false"')
-    expect(entry).toContain('aria-controls="config-panel"')
-    // 入口不带 tab 类名 token（.tabbar .tab 数的是页签本体），也不叫 tab-add。
-    expect(/class="([^"]*)"/.exec(entry)?.[1]!.split(/\s+/)).toEqual(['tab-new'])
-    expect(html).not.toContain('tab-add')
+    expect(entry).toContain('aria-haspopup="menu"')
+    expect(entry).toContain('title="新建页面"')
+    expect(entry).toContain('aria-label="新建页面"')
+    // 入口不带 tab 类名 token（.tabbar .tab 数的是页签本体）；
+    // 「＋ 新建连接」的旧入口（tab-new）与面板宿主（config-panel）不许回来。
+    expect(/class="([^"]*)"/.exec(entry)?.[1]!.split(/\s+/)).toEqual(['tab-add'])
+    expect(html).not.toContain('tab-new')
+    expect(html).not.toContain('config-panel')
+    // 菜单默认不渲染（关闭态没有 tab-menu 节点）。
+    expect(html).not.toContain('tab-menu')
+  })
+
+  it('「+」的种类菜单开着：role=menu 两项按序「收发页」「终端页」（指令页不在迁移范围），入口 aria-expanded=true', () => {
+    const html = renderTabbar({ menuOpen: true })
+    expect(/class="tab-add"[^>]*aria-expanded="true"/.test(html)).toBe(true)
+    const menuAt = html.indexOf('class="tab-menu" role="menu"')
+    expect(menuAt).toBeGreaterThan(html.indexOf('class="tab-add"'))
+    const menu = html.slice(menuAt, html.indexOf('</div>', html.indexOf('终端页', menuAt)))
+    const items = [...menu.matchAll(/<button[^>]*role="menuitem"[^>]*>([^<]*)<\/button>/g)].map(
+      (match) => match[1],
+    )
+    expect(items).toEqual(['收发页', '终端页'])
+    expect(html).not.toContain('指令页')
   })
 
   it('页签结构 [状态点] [标题] [⋯] [×]：三态各一颗点（绿=已连接、黄=连接中、灰=未连接），点不进可及名', () => {
@@ -134,10 +156,6 @@ describe('页签栏：页签 + 右端新建入口（票 panel-create-draft/02）
     expect(expanded[0]).toContain('title="此页的连接：填参数、连接"')
     expect(expanded[1]).toContain('title="此页的连接：改参数、断开"')
     expect(expanded[2]).toContain('title="此页的连接：改参数、断开"')
-  })
-
-  it('「＋ 新建连接」的弹层开着：入口 aria-expanded=true', () => {
-    expect(renderTabbar({ newOpen: true })).toContain('class="tab-new" aria-expanded="true"')
   })
 
   it('选中的页签带 tab-current；× 还在页签上管关页（aria-label 认页名）', () => {

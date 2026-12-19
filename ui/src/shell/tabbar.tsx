@@ -1,14 +1,22 @@
-// 页签栏（票 panel-create-draft/02）：页签栏 = 页签 + 右端新建入口。
-//
-// 票 config-popup/01 立的薄菜单栏退役——一整行只放一个「页面设置」按钮，小屏上
-// 不划算；唯一的入口并进页签栏右端，改名「＋ 新建连接」，按钮还在右上角、
-// 矮一行，页面区多出那一行。每个页签「[状态点] [标题] [⋯] [×]」：
+// 页签栏（票 panel-create-draft/02；plus-direct-create/01 右端入口改回「+」）：
+// 页签栏 = 页签 + 右端「+」。
+// 每个页签「[状态点] [标题] [⋯] [×]」：
 // - 状态点是这页自己的连接三态（绿=已连接、黄=连接中、灰=未连接），与状态
-//   药丸同源同义——原入口上那一颗只跟当前页，现在每页各一颗；
+//   药丸同源同义；
 // - 「⋯」= 这一页的连接：点开是挂在本页签正下方的非模态弹层（状态药丸 +
 //   参数表单 + 脚部按钮），非当前页也能开、能操作，不切页——所以它的点击与
 //   键盘事件都止于自己（页签的点击是选页、Enter/Space 也是选页）；
 // - × 留在页签上管关页。
+// 右端「+」= 新建（plus-direct-create/01，旧 tab-add 回归）：点开两项种类菜单
+// （收发页/终端页，旧 tab-menu），点选即 new_page、菜单收起——建页与连接分离，
+// 首连走该页页签的「⋯」。菜单标记与键盘行为（Esc/方向键/role=menu）照旧版
+// （cc614cc~1 移植）：挂了 menu 角色就要给键盘行为。
+//
+// 纯展示组件：不碰窗口、不建效果，开关/拖动/落点都由外壳经回调决定（外壳
+// 在 node 环境渲染不了——readToken 读 window——页签的渲染断言落在这里）。
+// 「⋯」的弹层本体不在这棵 React 树里（弹层里的按键不得切页签、选页签，
+// draggable 页签会抢输入框选字），是外壳里本组件的兄弟节点；「+」的种类菜单
+// 没有输入件、只有两项按钮，照旧版留在加号壳里（CSS 锚在加号正下方）。
 //
 // 纯展示组件：不碰窗口、不建效果，开关/拖动/落点都由外壳经回调决定（外壳
 // 在 node 环境渲染不了——readToken 读 window——页签的渲染断言落在这里）。
@@ -24,8 +32,8 @@ export interface TabbarProps {
   currentKey: number | null
   /** 哪个页签的「⋯」弹层开着（稳定 key）；都没开是 null。 */
   connOpenKey: number | null
-  /** 「＋ 新建连接」的弹层开着没有。 */
-  newOpen: boolean
+  /** 「+」的种类菜单开着没有。 */
+  menuOpen: boolean
   /** 拖动排序的视觉反馈：拖动中的页签、落点页签。 */
   dragKey: number | null
   dropKey: number | null
@@ -35,8 +43,10 @@ export interface TabbarProps {
   onMove: (delta: number) => void
   /** 点「⋯」：开/收这一页的连接弹层（不切页）。 */
   onToggleConn: (key: number) => void
-  /** 点「＋ 新建连接」：开/收新建面板。 */
-  onToggleNew: () => void
+  /** 点「+」：开/收种类菜单。 */
+  onToggleMenu: () => void
+  /** 点菜单项：按种类直建新页（new_page、选中、收菜单都归外壳）。 */
+  onAddPage: (kind: 'send_receive' | 'terminal') => void
   /** 点 ×：关页（连接没断的先确认——归外壳）。 */
   onClose: (page: PageInfo) => void
   onDragStart: (key: number, index: number) => void
@@ -55,13 +65,14 @@ export function Tabbar({
   pages,
   currentKey,
   connOpenKey,
-  newOpen,
+  menuOpen,
   dragKey,
   dropKey,
   onSelect,
   onMove,
   onToggleConn,
-  onToggleNew,
+  onToggleMenu,
+  onAddPage,
   onClose,
   onDragStart,
   onDragEnter,
@@ -79,6 +90,37 @@ export function Tabbar({
       event.preventDefault()
       onMove(1)
     }
+  }
+  // 「+」的种类菜单（旧 tab-menu 移植）：Esc 收起、方向键在两项之间移动
+  // （ui-polish2/04）——挂了 menu 角色就要给键盘行为。菜单里的按键全在菜单里
+  // 消化（stopPropagation）：页签栏的方向键是换页签，不能被菜单里的键串到。
+  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    event.stopPropagation()
+    if (event.key === 'Escape') {
+      onToggleMenu()
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const items = event.currentTarget.querySelectorAll<HTMLElement>('button')
+      if (items.length === 0) {
+        return
+      }
+      const activeIndex = Array.prototype.indexOf.call(items, document.activeElement)
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      const nextItem = items[(activeIndex + delta + items.length) % items.length]
+      nextItem?.focus()
+    }
+  }
+  // 菜单开着时方向键从「+」进菜单（spec story 3 的入口半边）：Down 落第一项、
+  // Up 落最后一项；同样拦住，别让页签栏的方向键换页。
+  const onAddKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!menuOpen || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    const items = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('.tab-menu button')
+    const item = event.key === 'ArrowDown' ? items?.[0] : items?.[items.length - 1]
+    item?.focus()
   }
   return (
     <header className="tabbar" ref={barRef} onKeyDown={onBarKeyDown}>
@@ -186,19 +228,32 @@ export function Tabbar({
           )
         })}
       </div>
-      {/* 右端：唯一的新建入口（原菜单栏的「页面设置」，改名）。弹层是外壳里
-          的兄弟节点，这里只放按钮（外壳量它的位置给弹层落点）。 */}
-      <div className="tab-new-wrap">
+      {/* 右端：「+」= 新建（plus-direct-create/01，旧 tab-add 回归）。种类菜单
+          照旧版留在加号壳里（.tab-add-wrap 相对定位，菜单 CSS 锚在正下方）——
+          开合状态归外壳（openPop 的互斥位），这里只画与转发。 */}
+      <div className="tab-add-wrap">
         <button
           type="button"
-          className="tab-new"
-          aria-expanded={newOpen}
-          aria-controls="config-panel"
-          title="新建一个页面并连接"
-          onClick={onToggleNew}
+          className="tab-add"
+          onClick={onToggleMenu}
+          onKeyDown={onAddKeyDown}
+          title="新建页面"
+          aria-label="新建页面"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
         >
-          ＋ 新建连接
+          +
         </button>
+        {menuOpen && (
+          <div className="tab-menu" role="menu" onKeyDown={onMenuKeyDown}>
+            <button type="button" role="menuitem" onClick={() => onAddPage('send_receive')}>
+              收发页
+            </button>
+            <button type="button" role="menuitem" onClick={() => onAddPage('terminal')}>
+              终端页
+            </button>
+          </div>
+        )}
       </div>
     </header>
   )

@@ -3,7 +3,7 @@
 // 页面区按种类渲染、退出入口的完整对齐场景由 19–23 各自积累。
 
 import { expect } from '@playwright/test'
-import { callMethod, openPanel, test } from './harness'
+import { callMethod, openConnPop, test } from './harness'
 
 test.describe('冒烟：开壳后状态栏到「已连接」', () => {
   test('开壳后状态栏到「已连接」', async ({ shell }) => {
@@ -49,20 +49,21 @@ test.describe('冒烟：--ssh 启动页', () => {
 })
 
 test.describe('冒烟：收发页占位', () => {
-  test('收发页显示连接区与已关闭态（票 20 的表单落地后替掉占位断言）', async ({ shell }) => {
-    // 外壳还没有加号（票 19），页面区路由得有别的办法见到收发页：经接口开一页，
-    // 刷新让外壳重取页面列表（页面列表事件广播也是票 19 的）。
+  test('收发页显示连接区与已关闭态（连接段住页签「⋯」的弹层——plus-direct-create/01 后唯一的表单宿主）', async ({ shell }) => {
+    // 外壳还没有界面建页路径时（票 19），页面区路由得有别的办法见到收发页：
+    // 经接口开一页，刷新让外壳重取页面列表（页面列表事件广播也是票 19 的）。
     await callMethod(shell.page, 'new_page', { plugin: 'send_receive' })
     await shell.page.reload()
     await expect(shell.page.locator('.status')).toHaveText('已连接')
-    // 标签栏可见收发页；面板只管新建（panel-create-draft/01 职责分离）——
-    // 选中收发 2 开面板，里面默认是展开的新建收发页草稿（票 device-pop-cap/01），
-    // 没有这页的连接段（已存在页面的连接归票 02 的连接管理入口）。
+    // 标签栏可见收发页；选中收发 2 开它的「⋯」弹层：连接区在场、状态是
+    // 已关闭（这一页的连接段——plus-direct-create/01 起草稿面板退役，
+    // ⋯ 弹层是唯一的表单宿主）。
     await shell.page.locator('.tabbar .tab', { hasText: '收发 2' }).click()
-    await openPanel(shell.page)
-    await expect(shell.page.locator('#config-panel [data-draft-kind="send_receive"]')).toBeVisible()
-    await expect(shell.page.locator('#config-panel .conn-state')).toHaveCount(0)
+    await openConnPop(shell.page, '收发 2')
+    await expect(shell.page.locator('.conn-pop .conn-state')).toBeVisible()
+    await expect(shell.page.locator('.conn-pop .conn-state')).toHaveText(/已关闭/)
     await expect(shell.page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
+    await shell.page.keyboard.press('Escape')
   })
 })
 

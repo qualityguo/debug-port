@@ -16,8 +16,8 @@ import { connectSerial, test, waitPageState, type Shell } from './harness'
 const rowsText = async (shell: Shell): Promise<string> =>
   (await shell.page.locator('.xterm-rows').textContent()) ?? ''
 
-/** 等页面连接到「已打开」（面板只管新建——panel-create-draft/01 职责分离，
- *  连接状态看接口清单）。 */
+/** 等页面连接到「已打开」（连接状态看接口清单——连接段住页签「⋯」弹层，
+ *  plus-direct-create/01 起草稿面板退役，夹具与界面路径解耦）。 */
 async function waitOpen(shell: Shell): Promise<void> {
   await expect(shell.page.locator('.status')).toHaveText('已连接')
   await waitPageState(shell.page, 'gui:0', 'open')
@@ -37,8 +37,8 @@ async function withFiles<T>(files: Record<string, Buffer | string>, body: (dir: 
 }
 
 /** 可见页面槽里的控件：多个页面同时挂着时（没选中的隐藏），不误中隐藏那份。
- *  （「记录」勾选框与对话框仍在页面里；「文件数据源」等收发设置在面板上——
- *  config-popup/02。） */
+ *  （「记录」勾选框与对话框仍在页面里；「文件数据源」等收发设置在卡头上
+ *  ——config-popup/05。） */
 function vis(page: Page, selector: string) {
   return page.locator(`.page-slot:not([hidden]) ${selector}`)
 }
@@ -181,11 +181,8 @@ test.describe('终端页记录', () => {
   }) => {
     await withFiles({}, async (dir) => {
       const { page } = shell
-      // 等连接开起来、调试机在说话（报时行每两秒一条）。waitOpen 开着面板，
-      // 「记录」勾选框在页面体上（意图行右端）会被面板盖住——先收起。
+      // 等连接开起来、调试机在说话（报时行每两秒一条）。
       await waitOpen(shell)
-      await shell.page.keyboard.press('Escape')
-      await expect(shell.page.locator('.config-panel')).toHaveCount(0)
       await expect.poll(async () => rowsText(shell), { timeout: 20_000 }).toContain('报时')
 
       // 终端页没有数据文件类型：数据文件的选项在界面上不存在。
@@ -472,10 +469,6 @@ test.describe('终端页记录刷新', () => {
     await withFiles({}, async (dir) => {
       const { page } = shell
       await waitOpen(shell)
-      // 「记录」勾选框在页面体上（意图行右端），开着的面板会盖住它——先收起
-      // （config-popup/01 的外点语义；不收就点不进去）。
-      await page.keyboard.press('Escape')
-      await expect(page.locator('.config-panel')).toHaveCount(0)
       const target = join(dir, 'term-kept.log')
       await page.locator('.term-record input').click()
       const dialog = page.locator('.term-page .file-dialog')
@@ -484,11 +477,9 @@ test.describe('终端页记录刷新', () => {
       await dialog.locator('.file-dialog-ok').click()
       await expect(page.locator('.term-record input')).toBeChecked()
 
-      // 刷新网页：核心还在记录，终端页的勾选框如实勾着（票 26）。勾选框在
-      // 页面体上，waitOpen 开着的面板会盖住它——先收起再点。
+      // 刷新网页：核心还在记录，终端页的勾选框如实勾着（票 26）。
       await page.reload()
       await waitOpen(shell)
-      await shell.page.keyboard.press('Escape')
       await expect(page.locator('.term-record input')).toBeChecked({ timeout: 10_000 })
     })
   })
