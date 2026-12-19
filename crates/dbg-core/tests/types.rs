@@ -13,12 +13,12 @@ use dbg_core::wire::{
     DisconnectClientParams, DisconnectClientResult, ExemptionsResult, ListDirParams, ListDirResult,
     LogParams, LogResult, NewPageParams, NewPageResult, PageId, PageInfo, PageState, PagesResult,
     PendingApprovalInfo, PendingApprovalsResult, ReadAtParams, ReadAtResult, RecordKind,
-    RecordParams, RecordResult, RecvParams, RecvResult, ReorderPagesParams, ReorderPagesResult,
-    Request, ResolveApprovalParams, ResolveApprovalResult, Response, ScreenParams, ScreenResult,
-    SelectPathParams, SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo,
-    SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams,
-    SetTermSizeResult, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
-    UpdateOptionsResult,
+    RecordParams, RecordResult, RecordSplit, RecvParams, RecvResult, ReorderPagesParams,
+    ReorderPagesResult, Request, ResolveApprovalParams, ResolveApprovalResult, Response,
+    SaveSnapshotParams, SaveSnapshotResult, ScreenParams, ScreenResult, SelectPathParams,
+    SelectPathResult, SendChecksum, SendParams, SendResult, SerialPortInfo, SerialPortsResult,
+    SetAiWriteAllowedParams, SetSettingsParams, SetTermSizeParams, SetTermSizeResult,
+    SettingsResult, Theme, ThemeResult, UpdateOptionsParams, UpdateOptionsResult,
 };
 use ts_rs::TS;
 
@@ -104,6 +104,9 @@ fn the_typescript_types_in_the_ui_match_the_rust_types() {
     check::<RecordKind>(generated("RecordKind"));
     check::<RecordParams>(generated("RecordParams"));
     check::<RecordResult>(generated("RecordResult"));
+    check::<RecordSplit>(generated("RecordSplit"));
+    check::<SaveSnapshotParams>(generated("SaveSnapshotParams"));
+    check::<SaveSnapshotResult>(generated("SaveSnapshotResult"));
     check::<LogParams>(generated("LogParams"));
     check::<LogResult>(generated("LogResult"));
     check::<SerialPortInfo>(generated("SerialPortInfo"));

@@ -212,13 +212,19 @@ impl SendReceiveState {
         self.udp_remote.as_deref()
     }
 
-    /// 开始记录：追加打开选中的路径。打不开就报错，状态不变。
-    pub fn start_record(&mut self, path: &str, kind: RecordKind) -> Result<(), String> {
+    /// 开始记录：追加打开选中的路径。打不开就报错，状态不变。`limit` 是按
+    /// 大小拆分的单文件限额（None = 不拆分，一路写到底；机制在 RecordFile）。
+    pub fn start_record(
+        &mut self,
+        path: &str,
+        kind: RecordKind,
+        limit: Option<u64>,
+    ) -> Result<(), String> {
         if self.record.is_some() {
             return Err("已在记录中，先停止记录".to_owned());
         }
         self.record = Some(SendReceiveRecord {
-            file: RecordFile::open(path)?,
+            file: RecordFile::open_split(path, limit)?,
             kind,
         });
         Ok(())
@@ -782,7 +788,7 @@ mod tests {
         let mut state = sr();
         let path = record_path("pause-tx");
         state
-            .start_record(path.to_str().unwrap(), RecordKind::Log)
+            .start_record(path.to_str().unwrap(), RecordKind::Log, None)
             .unwrap();
         state
             .set_options(

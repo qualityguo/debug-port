@@ -173,10 +173,10 @@ test.describe('收发页记录流程', () => {
   })
 })
 
-test.describe('终端页记录', () => {
+test.describe('终端页保存（2026-12-19 用户口径：下载图标 + 面板，记录勾选框退役）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('终端页记录流程：勾选 → 对话框选文件 → 落盘是洗掉控制序列的可读文本；终端页不提供数据文件类型', async ({
+  test('实时保存流程：图标点开面板 → 填路径（可选拆分档）→ 开始保存 → 落盘是洗掉控制序列的可读文本', async ({
     shell,
   }) => {
     await withFiles({}, async (dir) => {
@@ -185,22 +185,83 @@ test.describe('终端页记录', () => {
       await waitOpen(shell)
       await expect.poll(async () => rowsText(shell), { timeout: 20_000 }).toContain('报时')
 
-      // 终端页没有数据文件类型：数据文件的选项在界面上不存在。
-      await expect(shell.page.locator('.opt-record-data')).toHaveCount(0)
+      // 图标点开面板：两段都在（保存当前数据 / 实时保存），拆分档三档。
+      await page.locator('.term-download').click()
+      const pop = page.locator('.term-page .record-pop')
+      await expect(pop).toBeVisible()
+      await expect(pop.locator('.record-now')).toContainText('保存当前数据')
+      await expect(pop.locator('.record-live')).toContainText('实时保存')
+      const split = pop.locator('.record-split')
+      await expect(split.locator('option')).toHaveText(['不拆分', '10MB', '50MB'])
 
-      // 勾「记录」：直接进文件对话框（没有类型选择这一步），挑位置保存。
+      // 填路径（对话框的缝也钉一条：浏览钮开的是文件对话框）、选 10MB 档
+      // （写不满不会拆，钉的是这一档真送进了核心）、开始保存。
       const target = join(dir, 'term-record.log')
-      await page.locator('.term-record input').click()
+      await pop.locator('.record-live-path').fill(target)
+      await split.selectOption('Mb10')
+      await pop.locator('.record-live-browse').click()
       const dialog = page.locator('.term-page .file-dialog')
-      await expect(page.locator('.record-kind-dialog')).toHaveCount(0)
       await expect(dialog).toBeVisible()
+      await dialog.locator('.file-dialog-cancel').click()
+      await expect(dialog).not.toBeVisible()
+      await pop.locator('.record-live-start').click()
+      await expect(page.locator('.notice')).toContainText('记录中')
+      // 记录中：图标亮（icon-btn-lit）、路径与拆分档锁住、按钮翻「停止保存」。
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
+      await expect(pop.locator('.record-live-path')).toBeDisabled()
+      await expect(split).toBeDisabled()
+      await expect(pop.locator('.record-live-stop')).toBeVisible()
+      await expect(pop.locator('.record-live-start')).toHaveCount(0)
+
+      // 落盘的是洗掉控制序列的可读文本：报时的文字在，ANSI 转义序列不在。
+      await expect
+        .poll(() => {
+          try {
+            return readFileSync(target, 'utf8')
+          } catch {
+            return ''
+          }
+        }, { timeout: 20_000 })
+        .toContain('报时')
+      const saved = readFileSync(target, 'utf8')
+      expect(saved).not.toContain('\x1b')
+
+      // 停止保存：图标熄掉、按钮翻回「开始保存」。
+      await pop.locator('.record-live-stop').click()
+      await expect(page.locator('.notice')).toContainText('已停止记录')
+      await expect(page.locator('.term-download')).not.toHaveClass(/icon-btn-lit/)
+      await expect(pop.locator('.record-live-start')).toBeVisible()
+    })
+  })
+
+  test('保存当前数据：文件名自动生成（终端日志_年月日_时分秒.txt），对话框挑位置后一次落盘', async ({
+    shell,
+  }) => {
+    await withFiles({}, async (dir) => {
+      const { page } = shell
+      await waitOpen(shell)
+      await expect.poll(async () => rowsText(shell), { timeout: 20_000 }).toContain('报时')
+
+      // 点「保存…」：对话框的文件名框已自动填好终端日志_年月日_时分秒.txt
+      // （只验形状，时刻是谁的都不该写死）。
+      await page.locator('.term-download').click()
+      const pop = page.locator('.term-page .record-pop')
+      await expect(pop).toBeVisible()
+      await pop.locator('.record-save-now').click()
+      const dialog = page.locator('.term-page .file-dialog')
+      await expect(dialog).toBeVisible()
+      const suggested = await dialog.locator('.file-dialog-name').inputValue()
+      expect(suggested).toMatch(/^终端日志_\d{8}_\d{6}\.txt$/)
+
+      // 手敲完整路径（文件名框吃绝对路径，旧版 QFileDialog 的常用路径之一）
+      // 再保存：现有内容一次落盘，面板顺带收掉（对话框的「保存」点了）。
+      const target = join(dir, 'snapshot.txt')
       await dialog.locator('.file-dialog-name').fill(target)
       await dialog.locator('.file-dialog-ok').click()
       await expect(dialog).not.toBeVisible()
-      await expect(page.locator('.term-record input')).toBeChecked()
-      await expect(page.locator('.notice')).toContainText('记录中')
+      await expect(page.locator('.notice')).toContainText('已保存')
 
-      // 落盘的是洗掉控制序列的可读文本：报时的文字在，ANSI 转义序列不在。
+      // 落盘 = 终端现有内容（报时的文字在，ANSI 转义序列不在）。
       await expect
         .poll(() => {
           try {
@@ -462,25 +523,30 @@ test.describe('刷新后的勾选框如实', () => {
   })
 })
 
-test.describe('终端页记录刷新', () => {
+test.describe('终端页实时保存刷新', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('刷新后终端页记录勾选框如实：核心在记录 → 勾着', async ({ shell }) => {
+  test('刷新后终端页保存入口如实：核心在记录 → 图标亮着', async ({ shell }) => {
     await withFiles({}, async (dir) => {
       const { page } = shell
       await waitOpen(shell)
       const target = join(dir, 'term-kept.log')
-      await page.locator('.term-record input').click()
-      const dialog = page.locator('.term-page .file-dialog')
-      await expect(dialog).toBeVisible()
-      await dialog.locator('.file-dialog-name').fill(target)
-      await dialog.locator('.file-dialog-ok').click()
-      await expect(page.locator('.term-record input')).toBeChecked()
+      await page.locator('.term-download').click()
+      const pop = page.locator('.term-page .record-pop')
+      await expect(pop).toBeVisible()
+      await pop.locator('.record-live-path').fill(target)
+      await pop.locator('.record-live-start').click()
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)
 
-      // 刷新网页：核心还在记录，终端页的勾选框如实勾着（票 26）。
+      // 刷新网页：核心还在记录，终端页的图标如实亮着（票 26）；面板重开时
+      // 按钮翻在「停止保存」那档。
       await page.reload()
       await waitOpen(shell)
-      await expect(page.locator('.term-record input')).toBeChecked({ timeout: 10_000 })
+      await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/, {
+        timeout: 10_000,
+      })
+      await page.locator('.term-download').click()
+      await expect(page.locator('.term-page .record-pop .record-live-stop')).toBeVisible()
     })
   })
 })

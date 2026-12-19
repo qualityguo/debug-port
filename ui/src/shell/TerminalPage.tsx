@@ -1,12 +1,13 @@
 // 终端页的完整界面（票 21）：左侧连接表单（串口/SSH 双模式）、右侧 xterm 终端
-// 与「记录」挂点。M0 保住的键入路径原样在（watchPage、流帧、onData），这一版
+// 与「保存」面板（2026-12-19 用户口径：记录勾选框换下载图标——保存当前数据、
+// 实时保存可按大小拆分）。M0 保住的键入路径原样在（watchPage、流帧、onData），这一版
 // 补上：连接语义走 connect（票 11 全语义，回答就是页面信息）、SSH 凭据记忆
 // （设置 terminal 键，密码不落盘，连接成功后核心写回）、逐键与快捷键
 // （Tab/Shift+Tab 由 xterm 送进板子不被焦点导航吃掉；Ctrl+Shift+C 复制、
 // Ctrl+V 粘贴换行统一转回车）、右键菜单（复制/粘贴/清屏）、行列随窗口变化
 // 同步 set_term_size、重连同目标不清屏（核心只广播清屏帧，界面照帧清）、
 // 空态提示。右键菜单的清屏走 clear_screen，人和 AI 看到同一份。
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { PageInfo } from '../generated/PageInfo'
@@ -18,6 +19,8 @@ import { FileDialog } from './FileDialog'
 import { pageOfKey } from './pagePos'
 import { useEchoHighlight } from './echoHighlight'
 import { IntentStatus, type IntentEntry } from './intentStatus'
+import { useOutsideDismiss } from './useOutsideDismiss'
+import { SPLIT_OPTIONS, dumpLines, terminalLogName } from './termSave'
 import { usePageShell } from './usePageShell'
 import { mountInPanel, type PanelSlots } from './panelSlots'
 import { tabSummaryText } from './tabSummary'
@@ -461,8 +464,8 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     })
   }, [page.conn_type, page.target])
   const [recording, setRecording] = useState(false)
-  // 记录勾选框绑定页面状态（票 26）：核心报的就是勾选框的值，外壳刷新后
-  // 核心还开着记录时如实勾着（只在 recording 变化的沿上对齐，流程里的乐观
+  // 记录开着没有绑定页面状态（票 26）：核心报的就是图标的状态，外壳刷新后
+  // 核心还开着记录时如实亮着（只在 recording 变化的沿上对齐，流程里的乐观
   // 更新不受影响）。
   useEffect(() => {
     void Promise.resolve().then(() => setRecording(info.recording))
@@ -474,7 +477,7 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   const closed = info.state === 'closed'
 
   // 可用性（票 ui-availability/03）：判定收口在 usabilityOf（票 01 的纯函数模块），
-  // 页面只消费判定结果挂 disabled——不在组件里手写条件。记录开关只在已连接可用
+  // 页面只消费判定结果挂 disabled——不在组件里手写条件。保存入口只在已连接可用
   // （actions）；串口/SSH 表单只在断开可编辑（params：connecting 置灰是
   // sr-side-groups/03 的追认照 spec 原文——本页 connecting 走摘要分支不渲染
   // 表单，这层置灰视觉不可见）。断开遮罩、未连接药丸、右键交互全禁（票
@@ -711,35 +714,100 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
     setDirty(true)
   }
 
-  /** 「记录」勾选框：类型固定可读文本（kind 'log'，终端页没有数据文件这一选）。
-   *  勾选先开文件对话框挑位置（票 22）；保存 = select_path 存进核心再开记录，
-   *  取消就还是没勾（界面状态和实际一致）。 */
-  const [fileDialog, setFileDialog] = useState(false)
-  const toggleRecord = (on: boolean) => {
-    if (!on) {
-      setRecording(false)
-      void connectionRef.current
-        ?.call('record', { page: page.id, on: false })
-        .then(() => notifyRef.current('已停止记录', undefined, 'ok'))
-      return
+  /** 「保存」面板（2026-12-19 用户口径，记录勾选框退役）：下载图标点开，
+   *  两段——「保存当前数据」把终端现有内容一次性写到文件（文件名自动生成，
+   *  位置经对话框挑）；「实时保存」挑路径、可按大小拆分，开始/停止走
+   *  record / select_path（接口语义不变，只换入口）。纯视图态：面板开合、
+   *  路径与拆分档都是本地状态，核心那边仍只认 record 的开与关。 */
+  const [savePop, setSavePop] = useState(false)
+  const [livePath, setLivePath] = useState('')
+  const [split, setSplit] = useState<'' | 'Mb10' | 'Mb50'>('')
+  /** 开着的文件对话框：'now' = 保存当前数据，'live' = 实时保存挑路径。 */
+  const [saveDialog, setSaveDialog] = useState<null | 'now' | 'live'>(null)
+  const closeSavePop = useCallback(() => setSavePop(false), [])
+  // 点别处收起、Esc 收起（收层机制归 shell/useOutsideDismiss）：锚点含面板
+  // 本体、入口图标与文件对话框——对话框开着时在里面挑位置不算外点（它在
+  // pointerdown 那一拍就豁免，click 里收对话框不会把面板顺手收走）。
+  useOutsideDismiss(savePop, '.record-pop, .term-download, .file-dialog', closeSavePop)
+
+  /** 打开面板那一下：路径框先吃页面存着的选中路径（刷新后核心还记得的那份）。 */
+  const openSavePop = () => {
+    if (!savePop && livePath === '' && info.selected_path) {
+      setLivePath(info.selected_path)
     }
-    setFileDialog(true)
+    setSavePop(!savePop)
   }
 
-  const pickRecordFile = async (path: string) => {
-    setFileDialog(false)
+  /** 终端现有内容的并排文本（xterm buffer 逐行 translateToString(true)）。 */
+  const dumpBuffer = (): string => {
+    const terminal = terminalRef.current
+    if (terminal === null) {
+      return ''
+    }
+    const buffer = terminal.buffer.active
+    return dumpLines({
+      length: buffer.length,
+      lineAt: (index) => buffer.getLine(index)?.translateToString(true),
+    })
+  }
+
+  /** 「保存…」：对话框挑完位置就落盘（save_snapshot，一次性，不追加）。 */
+  const saveNow = async (path: string) => {
+    setSaveDialog(null)
     const connection = connectionRef.current
     if (connection === null) {
       return
     }
-    await connection.call('select_path', { page: page.id, path })
-    const answer = await connection.call('record', { page: page.id, on: true, kind: 'log' })
+    const answer = await connection.call('save_snapshot', {
+      page: page.id,
+      path,
+      text: dumpBuffer(),
+    })
+    if (!answer.ok) {
+      notifyRef.current(answer.error ?? '保存没成', undefined, 'danger')
+      return
+    }
+    notifyRef.current(`已保存：${path}`, undefined, 'ok')
+  }
+
+  /** 实时保存挑完路径：只填进路径框，存不存等「开始保存」（那一步才
+   *  select_path + record，界面状态和实际一致）。 */
+  const pickLivePath = (path: string) => {
+    setSaveDialog(null)
+    setLivePath(path)
+  }
+
+  /** 「开始保存」：select_path 存进核心再开记录（带拆分档）；开不成报错带原因。 */
+  const startLive = async () => {
+    const connection = connectionRef.current
+    if (connection === null) {
+      return
+    }
+    if (livePath === '') {
+      notifyRef.current('请先选择保存路径', undefined, 'danger')
+      return
+    }
+    await connection.call('select_path', { page: page.id, path: livePath })
+    const answer = await connection.call('record', {
+      page: page.id,
+      on: true,
+      kind: 'log',
+      split: split === '' ? null : split,
+    })
     if (!answer.ok) {
       notifyRef.current(answer.error ?? '记录没开成', undefined, 'danger')
       return
     }
     setRecording(true)
-    notifyRef.current(`记录中：${path}`, undefined, 'ok')
+    notifyRef.current(`记录中：${livePath}`, undefined, 'ok')
+  }
+
+  /** 「停止保存」：record 关（界面状态和实际一致，取消就还是没开）。 */
+  const stopLive = () => {
+    setRecording(false)
+    void connectionRef.current
+      ?.call('record', { page: page.id, on: false })
+      .then(() => notifyRef.current('已停止记录', undefined, 'ok'))
   }
 
   /** 列目录的通路：对话框用页面自己的连接调 list_dir（ADR 0005）。 */
@@ -899,11 +967,12 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
       )}
       <div className="term-main">
         {/* 状态行（票 ui-polish3/01，原意图行 ai-operation-modes/02）：常驻渲染——
-            「记录」勾选框并入这一行，撤掉原来只放「记录」的 term-bar 行，终端
-            多出一行高度；「🤖 正在做：」提示默认态就画（2026-12-19 用户口径：
-            空的提示，格式与有意图时同一份），AI 申报了意图才换成可点的按钮，
-            与「记录」同容器。点开在下方浮出近期带意图标记的命令——浮层绝对
-            定位盖在终端上，不推走这一行与屏幕（ui-polish3）。 */}
+            「保存」图标（2026-12-19 用户口径，原「记录」勾选框的位置与挂点）
+            并入这一行，撤掉原来只放「记录」的 term-bar 行，终端多出一行高度；
+            「🤖 正在做：」提示默认态就画（2026-12-19 用户口径：空的提示，格式
+            与有意图时同一份），AI 申报了意图才换成可点的按钮，与「保存」同
+            容器。点开在下方浮出近期带意图标记的命令——浮层绝对定位盖在终端
+            上，不推走这一行与屏幕（ui-polish3）。 */}
         <div className="ai-intent">
           {intentView.active !== null ? (
             <button
@@ -931,18 +1000,102 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
               ))}
             </ul>
           )}
-          {/* 「记录」接口语义零改动（票 ui-polish3/01）：仍走 record /
-              select_path，类型选择与文件对话框照旧。 */}
-          <label className="term-record" title="把终端收到的输出整理成可读文本保存到文件（自动去除 ANSI 颜色/控制序列）">
-            <input
-              type="checkbox"
-              className="term-record-toggle"
-              checked={recording}
-              disabled={!usability.actions}
-              onChange={(event) => toggleRecord(event.target.checked)}
-            />
-            记录
-          </label>
+          {/* 「保存」入口（2026-12-19 用户口径，记录勾选框退役）：下载图标
+              钉行右端，点开面板（保存当前数据 / 实时保存）。开合与接口语义
+              见上面 savePop 一段。 */}
+          <button
+            type="button"
+            className={`icon-btn term-download${recording ? ' icon-btn-lit' : ''}`}
+            title="保存终端数据"
+            aria-label="保存终端数据"
+            aria-expanded={savePop}
+            disabled={!usability.actions}
+            onClick={() => openSavePop()}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path
+                d="M7.25 1.5h1.5v6.44l2.47-2.47 1.06 1.06L8 10.81 3.72 6.53l1.06-1.06 2.47 2.47V1.5z"
+                fill="currentColor"
+              />
+              <path d="M2.5 12h11v1.5h-11z" fill="currentColor" />
+            </svg>
+          </button>
+          {savePop && (
+            <div className="record-pop" role="dialog" aria-label="保存终端数据">
+              <section className="record-now">
+                <h3 className="record-pop-title">保存当前数据</h3>
+                <p className="record-pop-note">
+                  把终端里现有的内容一次性保存到文件。文件名自动生成（终端日志_年月日_时分秒.txt）。
+                </p>
+                <div className="record-pop-foot">
+                  <button
+                    className="record-save-now btn-primary"
+                    onClick={() => setSaveDialog('now')}
+                  >
+                    保存…
+                  </button>
+                </div>
+              </section>
+              <hr className="record-pop-rule" />
+              <section className="record-live">
+                <h3 className="record-pop-title">实时保存</h3>
+                <label className="record-live-row">
+                  <span>文件路径</span>
+                  <input
+                    className="record-live-path"
+                    value={livePath}
+                    disabled={recording || !usability.actions}
+                    onChange={(event) => setLivePath(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn record-live-browse"
+                    title="挑保存位置"
+                    aria-label="挑保存位置"
+                    disabled={recording || !usability.actions}
+                    onClick={() => setSaveDialog('live')}
+                  >
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                      <path
+                        d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3.2l1.2 1.5H13A1.5 1.5 0 0 1 14.5 6v6A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12V4.5z"
+                        fill="currentColor"
+                      />
+                    </svg>
+                  </button>
+                </label>
+                <label className="record-live-row">
+                  <span>按大小拆分</span>
+                  <select
+                    className="record-split"
+                    value={split}
+                    disabled={recording || !usability.actions}
+                    onChange={(event) => setSplit(event.target.value as '' | 'Mb10' | 'Mb50')}
+                  >
+                    {SPLIT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="record-pop-foot">
+                  {recording ? (
+                    <button className="record-live-stop btn-secondary" onClick={() => stopLive()}>
+                      停止保存
+                    </button>
+                  ) : (
+                    <button
+                      className="record-live-start btn-primary"
+                      disabled={!usability.actions}
+                      onClick={() => void startLive()}
+                    >
+                      开始保存
+                    </button>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
         </div>
         <div
           className="terminal-wrap"
@@ -993,13 +1146,19 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
           )}
         </div>
       </div>
-      {fileDialog && (
+      {saveDialog !== null && (
         <FileDialog
-          title="选择记录文件"
-          initialName={info.selected_path ?? 'recv.log'}
+          title={saveDialog === 'now' ? '保存当前数据' : '选择保存路径'}
+          initialName={
+            saveDialog === 'now'
+              ? terminalLogName(new Date())
+              : livePath !== ''
+                ? livePath
+                : (info.selected_path ?? '终端日志.txt')
+          }
           listDir={listDir}
-          onPick={(path) => void pickRecordFile(path)}
-          onCancel={() => setFileDialog(false)}
+          onPick={(path) => void (saveDialog === 'now' ? saveNow(path) : pickLivePath(path))}
+          onCancel={() => setSaveDialog(null)}
         />
       )}
     </div>

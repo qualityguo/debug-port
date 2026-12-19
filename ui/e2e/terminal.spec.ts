@@ -479,28 +479,29 @@ test.describe('终端页：滚动', () => {
 test.describe('可用性置灰（票 ui-availability/03）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('「记录」可用性跟随连接两态：连接后可用、断开真 disabled（遮罩药丸照旧）；连接表单半边随面板职责分离归票 02', async ({
+  test('「保存」入口可用性跟随连接两态：连接后可用、断开真 disabled（遮罩药丸照旧）；连接表单半边随面板职责分离归票 02', async ({
     shell,
   }) => {
     const { page } = shell
     await waitOpen(shell)
 
-    // 已连接：「记录」开关可用，断开遮罩退场。
-    await expect(page.locator('.term-record-toggle')).toBeEnabled()
+    // 已连接：「保存」图标可用，断开遮罩退场。
+    await expect(page.locator('.term-download')).toBeEnabled()
     await expect(page.locator('.terminal-offline')).toHaveCount(0)
 
     // 断开（接口触发——面板只管新建，panel-create-draft/01；断开/改配置归
-    // 连接管理入口，票 02）：「记录」真 disabled——不会误开一个不存在的记录
-    // 文件；断开遮罩与「未连接」药丸照旧在。
+    // 连接管理入口，票 02）：「保存」真 disabled——不会误开一个不存在的
+    // 记录文件；断开遮罩与「未连接」药丸照旧在。
     await callMethod(page, 'connect', { page: 'gui:0', open: false })
     await waitPageState(page, 'gui:0', 'closed')
     await expect(page.locator('.terminal-offline-pill')).toBeVisible()
-    await expect(page.locator('.term-record-toggle')).toBeDisabled()
-    // 真不可点：点了记录开关，记录状态不变（状态栏不弹提示、勾不上去）。
-    await page.locator('.term-record-toggle').click({ force: true })
+    await expect(page.locator('.term-download')).toBeDisabled()
+    // 真不可点：点了保存图标，面板不开（disabled 的按钮不吃 click）。
+    await page.locator('.term-download').click({ force: true })
+    await expect(page.locator('.record-pop')).toHaveCount(0)
     await expect(page.locator('.notice')).toHaveCount(0)
 
-    // 重开（接口）：遮罩退场，「记录」又亮。
+    // 重开（接口）：遮罩退场，「保存」又亮。
     const [host = '', port = ''] = (shell.ssh?.target ?? ':').split(':')
     await callMethod(page, 'connect', {
       page: 'gui:0',
@@ -512,30 +513,31 @@ test.describe('可用性置灰（票 ui-availability/03）', () => {
     })
     await waitPageState(page, 'gui:0', 'open')
     await expect(page.locator('.terminal-offline')).toHaveCount(0)
-    await expect(page.locator('.term-record-toggle')).toBeEnabled()
+    await expect(page.locator('.term-download')).toBeEnabled()
   })
 })
 
-test.describe('记录行并入意图行（票 ui-polish3/01）', () => {
+test.describe('保存入口并入意图行（票 ui-polish3/01；2026-12-19 用户口径换下载图标）', () => {
   test.use({ startup: { kind: 'ssh' } })
 
-  test('「记录」常驻在意图行那一行：无意图也可见、独立的 term-bar 行已撤', async ({ shell }) => {
+  test('「保存」图标常驻在意图行那一行：无意图也可见、独立的 term-bar 行已撤', async ({ shell }) => {
     const { page } = shell
     await waitOpen(shell)
-    // 常驻渲染：AI 没申报意图时这一行也在，「记录」直接可见（位置不再随意图
-    // 跳来跳去）；意图提示空着画——空的「🤖 正在做：」，格式与有意图时同一
-    // 份（2026-12-19 用户口径），不可点；原来只放「记录」的 term-bar 行已经
-    // 不存在。
+    // 常驻渲染：AI 没申报意图时这一行也在，「保存」图标直接可见（位置不再随
+    // 意图跳来跳去）；意图提示空着画——空的「🤖 正在做：」，格式与有意图时
+    // 同一份（2026-12-19 用户口径），不可点；原来只放「记录」的 term-bar 行
+    // 已经不存在，记录勾选框也退役（换下载图标）。
     await expect(page.locator('.term-main .ai-intent')).toBeVisible()
     await expect(page.locator('.term-main .ai-intent .ai-intent-line')).toHaveText('🤖 正在做：')
     await expect(page.locator('.term-main .ai-intent .ai-intent-line')).not.toHaveAttribute(
       'aria-expanded',
     )
-    await expect(page.locator('.term-main .ai-intent .term-record-toggle')).toBeVisible()
+    await expect(page.locator('.term-main .ai-intent .term-download')).toBeVisible()
     await expect(page.locator('.term-bar')).toHaveCount(0)
+    await expect(page.locator('.term-record')).toHaveCount(0)
   })
 
-  test('AI 申报意图时「🤖 正在做」与「记录」同容器', async ({ shell }) => {
+  test('AI 申报意图时「🤖 正在做」与「保存」图标同容器', async ({ shell }) => {
     const { page } = shell
     await waitOpen(shell)
     // AI 申报意图照 intent.spec.ts 的路数：没有 Origin 头的 WebSocket 是 AI，
@@ -545,14 +547,14 @@ test.describe('记录行并入意图行（票 ui-polish3/01）', () => {
       .poll(() => send(shell.url, '演示意图：查看内核日志'), { timeout: 20_000 })
       .toEqual({ ok: true, error: null })
     auto.close()
-    // 意图行出现，且「记录」勾选框就挂在同一个 .ai-intent 容器里。
+    // 意图行出现，且「保存」图标就挂在同一个 .ai-intent 容器里。
     const row = page.locator('.term-main .ai-intent', { has: page.locator('.ai-intent-line') })
     await expect(row.locator('.ai-intent-line')).toContainText('演示意图：查看内核日志')
-    await expect(row.locator('.term-record-toggle')).toBeVisible()
-    // 「记录」钉行右端（人工反馈：终端页与收发页一致，与「🤖 正在做」并列时
-    // 也在最右）：勾选框右缘贴状态行容器右缘，不跟意图文字走。
+    await expect(row.locator('.term-download')).toBeVisible()
+    // 「保存」钉行右端（原「记录」的位置不动，人工反馈与「🤖 正在做」并列时
+    // 也在最右）：图标右缘贴状态行容器右缘，不跟意图文字走。
     const rowBox = await row.boundingBox()
-    const recordBox = await row.locator('.term-record').boundingBox()
-    expect(rowBox!.x + rowBox!.width - recordBox!.x - recordBox!.width).toBeLessThan(4)
+    const downloadBox = await row.locator('.term-download').boundingBox()
+    expect(rowBox!.x + rowBox!.width - downloadBox!.x - downloadBox!.width).toBeLessThan(4)
   })
 })

@@ -112,7 +112,7 @@ test.describe('终端页的意图状态行', () => {
       timeout: LINE_TIMEOUT,
     })
     await expect(page.locator('.ai-intent-line')).not.toHaveAttribute('aria-expanded')
-    await expect(page.locator('.ai-intent .term-record-toggle')).toBeVisible()
+    await expect(page.locator('.ai-intent .term-download')).toBeVisible()
 
     // 带 intent 的 send：状态行显示该意图。
     await expect.poll(() => send(url, '确认目录结构')).toMatchObject({ ok: true })

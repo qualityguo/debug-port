@@ -1327,8 +1327,9 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 /* 「记录」勾选框（票 ui-polish3/01：挂在状态行 .ai-intent 里，位置不随有没有
-   意图跳来跳去）。钉行右端（人工反馈：终端页/收发页都一样，与「🤖 正在做」
-   并列时也在最右，不跟着意图文字走）。 */
+   意图跳来跳去）。钉行右端（人工反馈：与「🤖 正在做」并列时也在最右，不跟着
+   意图文字走）。收发页保留现状（2026-12-19 用户口径）；终端页的同位置已换成
+   下载图标 +「保存」面板（.term-download/.record-pop），这一条只剩收发页在用。 */
 .term-record {
   display: flex;
   align-items: center;
@@ -1341,6 +1342,86 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 
 .term-record:hover {
   color: var(--text);
+}
+
+/* 终端页的「保存」入口（2026-12-19 用户口径，记录勾选框退役）：下载图标
+   钉行右端（原「记录」的位置不动），按钮本体走卡头那段 .icon-btn/.icon-btn-lit
+   （24px、muted→hover 翻字色、记录中亮 accent）——这里只补两件事：吃掉行内
+   剩余宽钉到最右、面板的定位锚语义由 .ai-intent 自己的 relative 提供。 */
+.term-download {
+  margin-left: auto;
+  flex: none;
+}
+
+/* 「保存」面板（2026-12-19 用户口径）：挂在意图行正下方、右缘对齐图标，
+   盖在终端上不推走任何东西。皮肤照「⋯」连接弹层那套（conn-pop 同款：
+   菜单底、描边、8px 圆角、阴影、menu-in 微过渡），宽 24rem 装下两段。 */
+.record-pop {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0.2rem;
+  z-index: 30;
+  width: 24rem;
+  max-width: calc(100vw - 2rem);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg-menu);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 0.8rem;
+  color: var(--text);
+  text-align: left;
+  animation: menu-in var(--transition-ui);
+}
+
+.record-pop-title {
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* 「保存当前数据」的说明文字：muted 小一号，只作说明不参与交互。 */
+.record-pop-note {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+/* 两段的分隔线（图里那条细线）：主题变量的细描边档。 */
+.record-pop-rule {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+
+/* 行式表单：标签在左（4.5em，两条行对齐）、控件吃余宽；浏览钮是图标钮。 */
+.record-live-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.record-live-row > span {
+  flex: none;
+  width: 4.5em;
+  color: var(--text-muted);
+}
+
+.record-live-row input,
+.record-live-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 脚部按钮行：右对齐（图里「保存…」「开始保存」都在右下角）。 */
+.record-pop-foot {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .terminal-wrap {

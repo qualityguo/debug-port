@@ -26,9 +26,9 @@ use dbg_core::wire::{
     ListDirParams, ListDirResult, LogParams, NewPageParams, NewPageResult, PageId, PageState,
     PagesResult, PendingApprovalsResult, ReadAtParams, ReadAtResult, RecordParams, RecvParams,
     RecvResult, ReorderPagesParams, ReorderPagesResult, Request, ResolveApprovalParams,
-    ResolveApprovalResult, Response, ScreenParams, SelectPathParams, SendParams, SendResult,
-    SerialPortInfo, SerialPortsResult, SetAiWriteAllowedParams, SetSettingsParams,
-    SetTermSizeParams, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
+    ResolveApprovalResult, Response, SaveSnapshotParams, ScreenParams, SelectPathParams,
+    SendParams, SendResult, SerialPortInfo, SerialPortsResult, SetAiWriteAllowedParams,
+    SetSettingsParams, SetTermSizeParams, SettingsResult, Theme, ThemeResult, UpdateOptionsParams,
 };
 use dbg_transport::Spec;
 use serde_json::{Value, json};
@@ -358,6 +358,7 @@ const METHODS: &[&str] = &[
     "list_dir",
     "select_path",
     "record",
+    "save_snapshot",
     "log",
     "get_settings",
     "set_settings",
@@ -404,6 +405,7 @@ page_params!(
     DisconnectClientParams,
     SelectPathParams,
     RecordParams,
+    SaveSnapshotParams,
     LogParams,
 );
 
@@ -951,6 +953,7 @@ impl Core {
             "list_dir" => self.list_dir(id, params),
             "select_path" => self.select_path(id, params),
             "record" => self.record(id, params),
+            "save_snapshot" => self.save_snapshot(id, params),
             "log" => self.log(id, params),
             "get_settings" => to_response(
                 id,
@@ -1749,6 +1752,19 @@ impl Core {
             params,
             |session, params: RecordParams, page_ref| {
                 session.command(PageCommand::Record(params), page_ref)
+            },
+        )
+    }
+
+    /// `save_snapshot`（2026-12-19 用户口径「保存当前数据」）：把界面送来的
+    /// 现有内容一次性写到界面挑的文件。只动本地文件，不碰连接。
+    fn save_snapshot(&mut self, id: Option<u64>, params: Value) -> Response {
+        self.page_request(
+            id,
+            "save_snapshot",
+            params,
+            |session, params: SaveSnapshotParams, _| {
+                session.save_snapshot(&params).map(|result| json!(result))
             },
         )
     }
