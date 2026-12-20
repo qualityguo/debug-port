@@ -133,7 +133,7 @@ test.describe('记录类型选择', () => {
 test.describe('收发页记录流程', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('收发页记录流程：填路径开始保存核心实时落盘；面板收层不开始、空路径被拒并提示', async ({
+  test('收发页记录流程：填路径开始保存核心实时落盘（面板收层不开始、空路径被拒的 wiring 随票 arch-deepening-2/01 迁 vitest）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -144,20 +144,12 @@ test.describe('收发页记录流程', () => {
     await connectSerial(page, board.path)
 
     await withFiles({}, async (dir) => {
-      // 面板收层不算开始：Esc 收掉面板，图标不亮（老「取消则勾弹回」语义的
-      // 面板版——没开始就什么都没发生）。
-      await vis(page, '.term-download').click()
-      await page.keyboard.press('Escape')
-      await expect(vis(page, '.record-pop')).toHaveCount(0)
-      await expect(page.locator('.term-download')).not.toHaveClass(/icon-btn-lit/)
+      // 面板收层不开始、空路径被拒并提示：hook wiring 断言随票
+      // arch-deepening-2/01 迁 vitest（useSavePanel.test）。
 
-      // 空路径点开始保存：被拒并提示（老「未选路径被拒并提示」语义）。
-      await vis(page, '.term-download').click()
-      await vis(page, '.record-pop .record-live-start').click()
-      await expect(page.locator('.notice')).toContainText('请先选择保存路径')
-
-      // 这次选到底：路径填进输入框，开始保存，发一段，核心实时落盘。
+      // 选到底：图标开面板，路径填进输入框，开始保存，发一段，核心实时落盘。
       const target = join(dir, 'record-b.log')
+      await vis(page, '.term-download').click()
       await vis(page, '.record-pop .record-live-path').fill(target)
       await vis(page, '.record-pop .record-live-start').click()
       await expect(page.locator('.term-download')).toHaveClass(/icon-btn-lit/)

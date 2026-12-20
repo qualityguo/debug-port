@@ -401,7 +401,7 @@ test.describe('TCP Server 端到端（票 25）', () => {
 test.describe('接收区六项', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('接收区六项：ASCII/HEX（HEX 整帧一行）、自动换行+间隔（静默超间隔才换）、日志模式（默认开，每帧整行带时间戳/方向/字符集，TX 也占一行）、记录（未选路径被拒并提示）、暂停显示（显示/计数停，取消恢复）、锁定（不自动滚底）', async ({
+  test('接收区六项：ASCII/HEX（HEX 整帧一行）、自动换行+间隔（静默超间隔才换）、日志模式（默认开，每帧整行带时间戳/方向/字符集，TX 也占一行）、记录（空路径拒与面板收层的 wiring 随票 arch-deepening-2/01 迁 vitest）、暂停显示（显示/计数停，取消恢复）、锁定（不自动滚底）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -430,13 +430,9 @@ test.describe('接收区六项', () => {
       .toContain('[RX][GBK]68 69')
     await page.locator('.rx-encoding').selectOption('ascii')
 
-    // 记录：面板里空路径点开始保存被拒并提示（未选路径不落盘——老语义的
-    // 面板版），Esc 收层收尾。
-    await page.locator('.term-download').click()
-    await page.locator('.record-pop .record-live-start').click()
-    await expect(page.locator('.notice')).toContainText('请先选择保存路径')
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.record-pop')).toHaveCount(0)
+    // 记录（未选路径被拒并提示）与面板收层：hook wiring 断言随票
+    // arch-deepening-2/01 迁 vitest（useSavePanel.test），e2e 只留核心落盘
+    // 与观感场景。
 
     // 暂停显示（数据日志卡头的两态图标，票 config-popup/03）：显示与计数停住；
     // 取消后恢复（调试机持续说话的替身见 D6 场景，这里用一发暂停后的回显缺失

@@ -8,18 +8,19 @@
 // send_text，票 25）：AI 经接口写的原文经轮询读回，界面不再靠 TX 行反推。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PageInfo } from '../../generated/PageInfo'
-import type { ListDirResult } from '../../generated/ListDirResult'
 import type { RecordKind } from '../../generated/RecordKind'
 import type { SendChecksum } from '../../generated/SendChecksum'
 import type { Settings } from '../../generated/Settings'
 import type { Window } from '../../generated/Window'
 import type { CoreConnection } from '../../protocol/connection'
 import { FileDialog } from '../FileDialog'
-import { IntentStatus, type IntentEntry } from '../intentStatus'
+import { IntentLine } from '../intentLine'
+import { useIntentLine } from '../useIntentLine'
 import { usePageShell } from '../usePageShell'
 import type { NoticeTone } from '../notice'
 import { mountInPanel, type PanelSlots } from '../panelSlots'
 import { useOutsideDismiss } from '../useOutsideDismiss'
+import { useSavePanel } from '../useSavePanel'
 import { srLogName, SPLIT_OPTIONS } from '../termSave'
 import { tabSummaryText, connTypeLabel } from '../tabSummary'
 import { seedFromTarget, seedSerialParams, type ConnTargetSeed } from '../connTarget'
@@ -247,29 +248,6 @@ export function SendReceivePage({
   const [paused, setPaused] = useState(false)
   const [locked, setLocked] = useState(false)
   const [rxCharset, setRxCharset] = useState('gbk')
-  /** 记录开着没有：图标亮灭与面板锁存跟着它（轮询沿上对齐，见下面
-   *  page.recording 的效果；流程里的乐观更新不受影响）。 */
-  const [recordOn, setRecordOn] = useState(false)
-  /** 「保存」面板（2026-12-19 用户口径，终端页同款）：下载图标点开，两段——
-   *  「保存当前数据」把收发页现有内容一次性落盘（单栏混合日志，每行带
-   *  [RX]/[TX] 前缀——收发同文件、行行分得清）；「实时保存」挑路径、选类型
-   *  （数据文件/日志文件，旧「记录」的类型弹窗收进这一行）、可按大小拆分。
-   *  纯视图态：面板开合、路径、类型、拆分档都是本地状态，核心那边仍只认
-   *  record 的开与关。 */
-  const [savePop, setSavePop] = useState(false)
-  const [livePath, setLivePath] = useState('')
-  const [liveKind, setLiveKind] = useState<RecordKind>('log')
-  // 拆分档叫 liveSplit 不叫 split：收发页的 split 已被「收发分区显示」占着
-  // （rx_tx_split 的布尔），同名会撞。
-  const [liveSplit, setLiveSplit] = useState<'' | 'Mb10' | 'Mb50'>('')
-  /** 开着的保存文件对话框：'now' = 保存当前数据，'live' = 实时保存挑路径
-   *  （数据源挑文件另有 fileDialog 的 'source'，票 22 的老路）。 */
-  const [saveDialog, setSaveDialog] = useState<null | 'now' | 'live'>(null)
-  const closeSavePop = useCallback(() => setSavePop(false), [])
-  // 点别处收起、Esc 收起（收层机制归 shell/useOutsideDismiss，终端页同款）：
-  // 锚点含面板本体、入口图标与文件对话框——对话框开着时在里面挑位置不算外点
-  // （pointerdown 那一拍就豁免，click 里收对话框不会把面板顺手收走）。
-  useOutsideDismiss(savePop, '.record-pop, .term-download, .file-dialog', closeSavePop)
   const receiveRef = useRef<HTMLTextAreaElement | null>(null)
 
   // ---- 发送区 ----
@@ -376,16 +354,12 @@ export function SendReceivePage({
   // 重指 watchPage（流帧照旧认领下来防堆积，偏移连续）。显示日志不必重播种——
   // 换位窗口里被页号过滤掉的增量会以 seq 缺口现形，对账路（log 快照重来）自己
   // 接上，logFeed.test.ts 钉住这条。
-  // 意图状态行（票 sr-relayout/01）：终端页的机制照搬——ai_input 带意图才动，
-  // 聚合逻辑在 IntentStatus（纯逻辑可 vitest）；这里存快照供渲染，点开看近期
-  // 带意图的命令。收发页的事件路同一条（usePageShell 的 onPageEvent 按帧页号
-  // 认领，页内按 event 分流），与 page_log 的日志接续互不干扰。
-  const intent = useRef(new IntentStatus())
-  const [intentView, setIntentView] = useState<{
-    active: string | null
-    entries: readonly IntentEntry[]
-  }>({ active: null, entries: [] })
-  const [intentOpen, setIntentOpen] = useState(false)
+  // 意图状态行（票 sr-relayout/01，收拢归 shell/intentLine——票
+  // arch-deepening-2/01 盘点两页逐字双写）：终端页的机制照搬——ai_input 带意图
+  // 才动状态行，聚合逻辑在 IntentStatus（纯逻辑可 vitest）；这里只转事件，
+  // 渲染走 IntentLine 组件。收发页的事件路同一条（usePageShell 的 onPageEvent
+  // 按帧页号认领，页内按 event 分流），与 page_log 的日志接续互不干扰。
+  const intent = useIntentLine()
   const connectionRef = useRef<CoreConnection | null>(null)
   // ---- 接收区追加的批量 flush（ui-polish2/06）：page_log 一帧一拼 2MB 字符串
   // 在高吞吐下是每秒几十次的大复制——增量先攒进缓冲，按 rAF 一帧一 flush，
@@ -473,8 +447,7 @@ export function SendReceivePage({
       if (event.event === 'ai_input') {
         // 意图行（票 sr-relayout/01）：带意图才动状态行，缺的保持上一条；
         // ai_input 事件已由骨架按帧页号认领（别的页的不认）。
-        intent.current.follow(event)
-        setIntentView({ active: intent.current.active, entries: intent.current.entries })
+        intent.follow(event)
         return
       }
       if (event.event !== 'page_log') {
@@ -1027,18 +1000,10 @@ export function SendReceivePage({
     await updateOptions({ autosend: on })
   }
 
-  // ---- 文件选择对话框（票 22）：只剩数据源在挑（记录/保存的挑路径走上面
-  //  saveDialog 的 'live'/'now'，终端页同款） ----
+  // ---- 文件选择对话框（票 22）：只剩数据源在挑（记录/保存的挑路径归
+  //  useSavePanel 的 saveDialog 'live'/'now'，终端页同款；列目录通路
+  //  save.listDir 也归 hook） ----
   const [fileDialog, setFileDialog] = useState<null | 'source'>(null)
-
-  /** 列目录的通路：对话框用页面自己的连接调 list_dir（ADR 0005）。 */
-  const listDir = useCallback(async (path?: string): Promise<ListDirResult> => {
-    const answer = await call('list_dir', { path: path ?? null })
-    if (!answer.ok) {
-      throw new Error(answer.error ?? '列目录失败')
-    }
-    return answer.result as ListDirResult
-  }, [call])
 
   // ---- 文件数据源：图标点击先开对话框挑文件（票 22 的流程；票 config-popup/05
   //  起入口是卡头图标、「×」小片走取消）；取消 = 连路径一起清（旧
@@ -1079,73 +1044,29 @@ export function SendReceivePage({
     }
   }, [page.selected_path])
 
-  // 记录与数据源的开关绑定页面状态（票 26，性质同票 25 的 send_text）：核心
-  // 报的就是入口的值——外壳刷新后核心还开着记录/数据源时图标如实亮着、数据源
-  // 不再说「没选」。只在页面状态变化的沿上对齐，流程里的乐观更新（面板里
-  // 开成才亮、失败弹回）不受影响：轮询值反映的已是操作后的真相。
-  useEffect(() => {
-    void Promise.resolve().then(() => setRecordOn(page.recording))
-  }, [page.recording])
+  // 数据源的开关绑定页面状态（票 26，性质同票 25 的 send_text）：核心报的就
+  // 是入口的值——外壳刷新后核心还开着数据源时勾如实亮着、不再说「没选」。
+  // 只在页面状态变化的沿上对齐，流程里的乐观更新（保存成功才亮、失败弹回）
+  // 不受影响：轮询值反映的已是操作后的真相。记录开合的同款对齐归
+  // useSavePanel（票 arch-deepening-2/01）。
   useEffect(() => {
     void Promise.resolve().then(() => setSendFile(page.send_file))
   }, [page.send_file])
 
-  // ---- 「保存」面板的动作（终端页同款）。「开始保存」（保存当前数据）=
-  //  save_snapshot 一次落盘——单栏混合日志原样给，收/发行带 [RX]/[TX] 前缀，
-  //  收发同文件、行行分得清；「开始保存」（实时保存）= select_path 存进核心
-  //  再按面板里选下的类型开记录（带拆分档）；「停止保存」= record 关。取消
-  //  就还是没开——界面状态和实际一致；路径留在核心不动（数据源可能还用着它）。
-  const openSavePop = () => {
-    if (!savePop && livePath === '' && page.selected_path) {
-      setLivePath(page.selected_path)
-    }
-    setSavePop(!savePop)
-  }
-
-  const saveNow = async (path: string) => {
-    setSaveDialog(null)
-    const answer = await call('save_snapshot', { page: page.id, path, text: receiveText })
-    if (!answer.ok) {
-      notify(answer.error ?? '保存没成', undefined, 'danger')
-      return
-    }
-    notify(`已保存：${path}`, undefined, 'ok')
-  }
-
-  /** 实时保存挑完路径：只填进路径框，存不存等「开始保存」。 */
-  const pickLivePath = (path: string) => {
-    setSaveDialog(null)
-    setLivePath(path)
-  }
-
-  /** 「开始保存」（实时保存）：select_path 存进核心再开记录；开不成报错带
-   *  原因、图标不亮。 */
-  const startLive = async () => {
-    if (livePath === '') {
-      notify('请先选择保存路径', undefined, 'danger')
-      return
-    }
-    await call('select_path', { page: page.id, path: livePath })
-    const answer = await call('record', {
-      page: page.id,
-      on: true,
-      kind: liveKind,
-      split: liveSplit === '' ? null : liveSplit,
-    })
-    if (!answer.ok) {
-      setRecordOn(false)
-      notify(answer.error ?? '记录没开成', undefined, 'danger')
-      return
-    }
-    setRecordOn(true)
-    notify(`记录中：${livePath}`, undefined, 'ok')
-  }
-
-  /** 「停止保存」：record 关（界面状态和实际一致，取消就还是没开）。 */
-  const stopLive = () => {
-    setRecordOn(false)
-    void call('record', { page: page.id, on: false }).then(() => notify('已停止记录', undefined, 'ok'))
-  }
+  // ---- 「保存」面板（终端页同款；票 arch-deepening-2/01 收拢进 useSavePanel）：
+  //  「保存当前数据」= save_snapshot 一次落盘——单栏混合日志原样给，收/发行带
+  //  [RX]/[TX] 前缀，收发同文件、行行分得清；「开始保存」（实时保存）=
+  //  select_path 存进核心再按面板里选下的类型开记录（带拆分档）；「停止保存」
+  //  = record 关。取消就还是没开——界面状态和实际一致；路径留在核心不动
+  //  （数据源可能还用着它）。面板 JSX 留在本页。 ----
+  const save = useSavePanel({
+    pageId: page.id,
+    call,
+    notify,
+    coreRecording: page.recording,
+    selectedPath: page.selected_path,
+    snapshotText: () => receiveText,
+  })
 
   // ---- TCP Server 客户端栏：选一个或「全部」断开；断不存在的对端核心不出错 ----
   const [selectedClient, setSelectedClient] = useState('__all__')
@@ -1214,19 +1135,8 @@ export function SendReceivePage({
     }
   }, [menu])
 
-  // ---- 意图历史浮层（ui-polish3）：点开合、Esc 兜底收掉（终端页同款） ----
-  useEffect(() => {
-    if (!intentOpen) {
-      return
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIntentOpen(false)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [intentOpen])
+  // ---- 意图历史浮层（ui-polish3）的收层归 shell/intentLine
+  //  （票 arch-deepening-2/01，终端页同款） ----
 
   // ---- 定时发送弹层的收层（开合归上面的 openPop，与「⋯」的互斥在一处落地；
   //  纯视图态，弹层常驻 DOM、hidden 管显隐。锚点（闹钟图标 + 弹层）上的按下
@@ -1535,44 +1445,21 @@ export function SendReceivePage({
           config-popup/02）后它占满整行。 ---- */}
       <div className="sr-panes">
         <div className="ai-intent">
-          {intentView.active !== null ? (
-            <button
-              className="ai-intent-line"
-              title="AI 申报的当前意图，点开看近期带意图的命令"
-              aria-expanded={intentOpen}
-              onClick={() => setIntentOpen((open) => !open)}
-            >
-              🤖 正在做：{intentView.active}
-            </button>
-          ) : (
-            /* 空提示：不可点（没有历史可展开），指针不装手型（CSS 的
-               ai-intent-line-empty 档）。 */
-            <span className="ai-intent-line ai-intent-line-empty" title="AI 还没申报意图">
-              🤖 正在做：
-            </span>
-          )}
-          {intentView.active !== null && intentOpen && intentView.entries.length > 0 && (
-            <ul className="ai-intent-history" role="list">
-              {intentView.entries.map((entry, index) => (
-                <li key={index}>
-                  <span className="ai-intent-what">{entry.intent}</span>
-                  <code>{entry.text}</code>
-                </li>
-              ))}
-            </ul>
-          )}
+          {/* 意图行本体归 shell/intentLine（票 arch-deepening-2/01，终端页同款）：
+              空提示默认就画，申报了意图才换可点按钮，点开浮出近期命令。 */}
+          <IntentLine intent={intent} />
           {/* 「保存」入口（2026-12-19 用户口径，终端页同款）：下载图标钉行
               右端，点开面板（保存当前数据 / 实时保存）；记录中亮 accent。
               接口语义零改动：仍走 record / select_path，旧「记录」勾选先弹的
               「数据文件/日志文件」类型选择收进面板的实时保存行。 */}
           <button
             type="button"
-            className={`icon-btn term-download${recordOn ? ' icon-btn-lit' : ''}`}
+            className={`icon-btn term-download${save.recording ? ' icon-btn-lit' : ''}`}
             title="保存收发数据"
             aria-label="保存收发数据"
-            aria-expanded={savePop}
+            aria-expanded={save.savePop}
             disabled={!usability.actions}
-            onClick={() => openSavePop()}
+            onClick={() => save.toggleSavePop()}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
               <path
@@ -1582,7 +1469,7 @@ export function SendReceivePage({
               <path d="M2.5 12h11v1.5h-11z" fill="currentColor" />
             </svg>
           </button>
-          {savePop && (
+          {save.savePop && (
             <div className="record-pop" role="dialog" aria-label="保存收发数据">
               <section className="record-now">
                 <h3 className="record-pop-title">保存当前数据</h3>
@@ -1590,7 +1477,7 @@ export function SendReceivePage({
                   <p className="record-pop-note">把收发页里现有的内容一次性保存到文件。</p>
                   <button
                     className="record-save-now btn-primary"
-                    onClick={() => setSaveDialog('now')}
+                    onClick={() => save.openSaveDialog('now')}
                   >
                     开始保存
                   </button>
@@ -1603,17 +1490,17 @@ export function SendReceivePage({
                   <span>文件路径</span>
                   <input
                     className="record-live-path"
-                    value={livePath}
-                    disabled={recordOn || !usability.actions}
-                    onChange={(event) => setLivePath(event.target.value)}
+                    value={save.livePath}
+                    disabled={save.recording || !usability.actions}
+                    onChange={(event) => save.setLivePath(event.target.value)}
                   />
                   <button
                     type="button"
                     className="icon-btn record-live-browse"
                     title="挑保存位置"
                     aria-label="挑保存位置"
-                    disabled={recordOn || !usability.actions}
-                    onClick={() => setSaveDialog('live')}
+                    disabled={save.recording || !usability.actions}
+                    onClick={() => save.openSaveDialog('live')}
                   >
                     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                       <path
@@ -1627,9 +1514,9 @@ export function SendReceivePage({
                   <span>记录类型</span>
                   <select
                     className="record-kind"
-                    value={liveKind}
-                    disabled={recordOn || !usability.actions}
-                    onChange={(event) => setLiveKind(event.target.value as RecordKind)}
+                    value={save.liveKind}
+                    disabled={save.recording || !usability.actions}
+                    onChange={(event) => save.setLiveKind(event.target.value as RecordKind)}
                   >
                     <option value="data">数据文件</option>
                     <option value="log">日志文件</option>
@@ -1639,9 +1526,9 @@ export function SendReceivePage({
                   <span>按大小拆分</span>
                   <select
                     className="record-split"
-                    value={liveSplit}
-                    disabled={recordOn || !usability.actions}
-                    onChange={(event) => setLiveSplit(event.target.value as '' | 'Mb10' | 'Mb50')}
+                    value={save.liveSplit}
+                    disabled={save.recording || !usability.actions}
+                    onChange={(event) => save.setLiveSplit(event.target.value as '' | 'Mb10' | 'Mb50')}
                   >
                     {SPLIT_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -1649,10 +1536,10 @@ export function SendReceivePage({
                       </option>
                     ))}
                   </select>
-                  {recordOn ? (
+                  {save.recording ? (
                     <button
                       className="record-live-stop btn-secondary"
-                      onClick={() => stopLive()}
+                      onClick={() => save.stopLive()}
                     >
                       停止保存
                     </button>
@@ -1660,7 +1547,7 @@ export function SendReceivePage({
                     <button
                       className="record-live-start btn-primary"
                       disabled={!usability.actions}
-                      onClick={() => void startLive()}
+                      onClick={() => void save.startLive()}
                     >
                       开始保存
                     </button>
@@ -2152,26 +2039,26 @@ export function SendReceivePage({
       </section>
       </div>
       {renderMenu()}
-      {saveDialog !== null && (
+      {save.saveDialog !== null && (
         <FileDialog
-          title={saveDialog === 'now' ? '保存当前数据' : '选择保存路径'}
+          title={save.saveDialog === 'now' ? '保存当前数据' : '选择保存路径'}
           initialName={
-            saveDialog === 'now'
+            save.saveDialog === 'now'
               ? srLogName(new Date())
-              : livePath !== ''
-                ? livePath
+              : save.livePath !== ''
+                ? save.livePath
                 : srLogName(new Date())
           }
-          listDir={listDir}
-          onPick={(path) => void (saveDialog === 'now' ? saveNow(path) : pickLivePath(path))}
-          onCancel={() => setSaveDialog(null)}
+          listDir={save.listDir}
+          onPick={(path) => void (save.saveDialog === 'now' ? save.saveNow(path) : save.pickLivePath(path))}
+          onCancel={save.closeSaveDialog}
         />
       )}
       {fileDialog === 'source' && (
         <FileDialog
           title="选择数据源文件"
           initialName={page.selected_path ?? ''}
-          listDir={listDir}
+          listDir={save.listDir}
           onPick={(path) => void pickSourceFile(path)}
           onCancel={cancelSourceFile}
         />
