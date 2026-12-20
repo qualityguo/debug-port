@@ -277,11 +277,16 @@ export function SendReceivePage({
       }
     },
     ready: () => {
-      // 自动换行（票 sr-relayout/03；review 修复）：ready 这拍以界面当前勾选
-      // 同步核心（logView.wrapOptionForReady 现读）。原先无条件落 wrap:true，
-      // 用户取消勾选后重连会被强改回勾选——违反 spec story 19「重布局不改变
-      // 任何接口语义」；现在首启落默认勾选、取消后重连不被重置。
-      void updateOptions({ wrap: logView.wrapOptionForReady() })
+      // 自动换行与编码（票 sr-relayout/03；review 修复；2026-12-20 用户口径
+      // 默认编码改 HEX）：ready 这拍以界面当前勾选同步核心（三个 ref 现读）。
+      // 原先 wrap 无条件落 true，用户取消勾选后重连会被强改回勾选——违反
+      // spec story 19「重布局不改变任何接口语义」；现在首启落默认、取消后
+      // 重连不被重置（hex/send_hex 同款语义，默认 HEX 随首启落进核心）。
+      void updateOptions({
+        wrap: logView.wrapOptionForReady(),
+        hex: logView.hexOptionForReady(),
+        send_hex: sendCard.sendHexOptionForReady(),
+      })
       void logView.resync()
       // 节流器里攒着的发送框同步别再往已关的连接上打。
       return () => {

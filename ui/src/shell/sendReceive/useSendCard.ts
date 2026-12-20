@@ -67,7 +67,11 @@ export function useSendCard(options: SendCardOptions) {
 
   // ---- 发送区 atoms ----
   const [sendText, setSendText] = useState('')
-  const [sendHex, setSendHex] = useState(false)
+  // 默认编码 HEX（2026-12-20 用户口径，此前默认 ASCII）：发送框内容按 HEX
+  // 字节解析（非法字符报错）；选项镜像归核心（send_hex 键），ready 那拍现读
+  // 落核心（见 sendHexOptionForReady）。
+  const [sendHex, setSendHex] = useState(true)
+  const sendHexRef = useRef(true)
   const [sendEscape, setSendEscape] = useState(false)
   // 数据源的初始值直接取页面状态（票 config-popup/05：卡头图标与小片的首帧
   // 就要如实——刷新后核心还开着数据源时图标得亮、小片得在场）；随后的沿上
@@ -146,6 +150,7 @@ export function useSendCard(options: SendCardOptions) {
   const toggleSendHex = useCallback(
     (on: boolean) => {
       setSendHex(on)
+      sendHexRef.current = on
       void updateOptions({ send_hex: on })
     },
     [updateOptions],
@@ -226,6 +231,10 @@ export function useSendCard(options: SendCardOptions) {
     setAutosend(false)
   }, [])
 
+  /** ready 这拍落核心的 send_hex 现值（sendHexRef 现读——ready 闭包可能
+   *  落后于最新勾选，wrap 的 review 修复同款）。 */
+  const sendHexOptionForReady = useCallback(() => sendHexRef.current, [])
+
   /** 循环周期的间隔输入落定：非法回默认且输入框 visibly 回去（旧版的行为）。 */
   const settleAutosendInterval = useCallback(() => {
     const value = intervalOr(autosendInterval, AUTOSEND_INTERVAL)
@@ -305,6 +314,7 @@ export function useSendCard(options: SendCardOptions) {
     // 发送选项镜像
     sendHex,
     toggleSendHex,
+    sendHexOptionForReady,
     sendEscape,
     toggleSendEscape,
     sendNewline,

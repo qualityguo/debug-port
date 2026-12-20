@@ -130,6 +130,7 @@ describe('useSendCard 发送编排', () => {
     const { result } = renderHook((props) => useSendCard(props), { initialProps: h.options() })
     act(() => {
       result.current.syncSendBox('C:\\path')
+      result.current.toggleSendHex(false)
     })
     await act(async () => {
       await result.current.doSend()
@@ -181,6 +182,7 @@ describe('useSendCard 发送编排', () => {
     expect(h.calls).toEqual([])
     expect(h.notices).toEqual([{ text: '远程主机要填成 IP:端口', tone: 'danger' }])
     rerender(h.options({ isUdp: true, udpRemote: '1.2.3.4:9000' }))
+    act(() => result.current.toggleSendHex(false))
     h.answers.push({ ok: true, error: null, result: { sent: 2 } })
     await act(async () => {
       await result.current.doSend()

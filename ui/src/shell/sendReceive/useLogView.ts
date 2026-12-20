@@ -54,7 +54,11 @@ export function useLogView(options: LogViewOptions) {
   // 两栏各自的内容（增量按方向折算进来，log 快照对账时整段重拆）。
   const [rxLog, setRxLog] = useState('')
   const [txLog, setTxLog] = useState('')
-  const [hex, setHex] = useState(false)
+  // 默认编码 HEX（2026-12-20 用户口径，此前默认 ASCII）：显示格式归核心
+  // （hex 键），界面的初始值即默认值，ready 那拍现读落核心（见
+  // hexOptionForReady——与 wrap 同款的首启落默认、重连不重置）。
+  const [hex, setHex] = useState(true)
+  const hexRef = useRef(true)
   const [logMode, setLogMode] = useState(true)
   // 自动换行默认勾选（票 sr-relayout/03，照预览定稿；核心 wrap 键语义原样，
   // 默认值由界面初始 state 落）。
@@ -171,6 +175,9 @@ export function useLogView(options: LogViewOptions) {
 
   /** ready 这拍落核心的 wrap 现值（wrapRef 现读，界面当下的勾选）。 */
   const wrapOptionForReady = useCallback(() => wrapOptionFromState(wrapRef.current), [])
+  /** ready 这拍落核心的 hex 现值（hexRef 现读——ready 闭包可能落后于最新
+   *  勾选，wrap 的 review 修复同款）。 */
+  const hexOptionForReady = useCallback(() => hexRef.current, [])
 
   // ---- 数据日志卡的选项镜像：开关落 update_options（通路零改动），锁定例外
   //  （纯本地视图态）。 ----
@@ -184,6 +191,7 @@ export function useLogView(options: LogViewOptions) {
   const toggleHex = useCallback(
     (on: boolean) => {
       setHex(on)
+      hexRef.current = on
       void updateOptions({ hex: on })
     },
     [updateOptions],
@@ -342,6 +350,7 @@ export function useLogView(options: LogViewOptions) {
     resync,
     dropPendingAppend,
     wrapOptionForReady,
+    hexOptionForReady,
     // 显示内容与卡头选项镜像
     receiveText,
     rxLog,
