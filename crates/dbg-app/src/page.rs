@@ -1111,10 +1111,18 @@ impl PageSession {
         // append_newline 等同勾上发送框的回车选项。
         match (params.text.as_deref(), params.hex.as_deref()) {
             (Some(text), _) => sr.fill_text(text),
-            (None, Some(hex)) => {
+            (None, Some(hex)) if !hex.trim().is_empty() => {
                 let data = parse_hex_text(hex)?;
                 sr.fill_hex_display(to_hex_display(&data));
             }
+            // 空 HEX 当没填（发送框空着点发送，2026-12-20 默认编码 HEX 后是
+            // 发送按钮的常路）：这里不回填也不报错，往下走 do_send 按页面
+            // 状态发——挂着文件数据源时取文件字节。与空文本同款待遇：文件
+            // 分支在 prepare_payload 最先，真没得发时那头照样报「发送内容
+            // 为空」。此前空 HEX 在这层就 parse_hex_text 报错，把文件分支
+            // 整个短路了（record 501 的红、也是人的发送按钮在默认 HEX 下
+            // 挂数据源必红的根）。
+            (None, Some(_)) => {}
             (None, None) => unreachable!("顶部查过 text/hex 二选一"),
         }
         sr.set_send_newline(params.append_newline);

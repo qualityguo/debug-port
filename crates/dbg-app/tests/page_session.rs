@@ -1127,16 +1127,26 @@ async fn tcp_server_clients_show_up_in_the_page_state_and_can_be_disconnected() 
 // ---- 字节流订阅定稿：按偏移补字节、界面和 MCP 走同一份订阅 ----
 
 use dbg_core::wire::Frame;
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// 照界面的方式连一个 WebSocket 外壳（带令牌；界面的来源是实例自己的地址）。
+/// Origin 一并带上：界面外壳的判定就认它（本地接口那类不带 Origin 的外壳，
+/// 写按 AI 对待——send 走审批门）。
 async fn connect_ws(instance: &dbg_app::Instance) -> Ws {
     let url = format!("ws://{}/ws?token={}", instance.addr(), instance.token());
-    let (ws, _response) = connect_async(url).await.unwrap();
+    // 界面外壳的判定认 Origin（本地接口那类不带 Origin 的外壳，写按 AI
+    // 对待——send 走审批门）。标准握手请求造好后再补这个头。
+    let mut request = url.into_client_request().expect("WS 握手请求造得出来");
+    let origin = format!("http://{}", instance.addr());
+    request
+        .headers_mut()
+        .insert("Origin", origin.parse().expect("Origin 头解析得开"));
+    let (ws, _response) = connect_async(request).await.unwrap();
     ws
 }
 
@@ -2562,6 +2572,89 @@ async fn record_and_send_file_state_is_readable_back_through_pages() {
     .await;
     let page = pages(&client).await.into_iter().next().unwrap();
     assert!(!page.send_file);
+
+    std::fs::remove_dir_all(&dir).ok();
+    instance.shutdown().await;
+}
+
+#[tokio::test]
+async fn send_with_an_empty_hex_box_still_takes_the_file_data_source() {
+    // 空发送框点发送 + 挂着文件数据源：文件字节照发（record 501 的 e2e 暴露
+    // 的坑；2026-12-20 默认编码 HEX 后 hex:"" 是发送按钮的常路）。此前空 HEX
+    // 在 send 的预填层 parse_hex_text 就报「发送内容为空」，把 do_send 的
+    // 文件分支整个短路了；空文本（ASCII 档）没这层报错，所以默认 ASCII
+    // 时代没露头。语义口令：文件分支优先，发送框空不空不相干。
+    // send 走 Ui 外壳的 WS（照发送按钮的写来源；本地接口客户端的写归 AI、
+    // 空内容另有审批门的「内容为空」拒答，不是这条路）。
+    let board = PtyPair::open().unwrap();
+    let instance = start_empty().await;
+    let mut ui = connect_ws(&instance).await;
+    let client = LocalClient::connect(instance.addr(), instance.token())
+        .await
+        .unwrap();
+    call(&client, "new_page", serde_json::json!({})).await;
+    let info = call(
+        &client,
+        "connect",
+        serde_json::json!({
+            "page": "gui:0",
+            "conn_type": "serial",
+            "device": board.slave_path().to_string_lossy(),
+            "open": true,
+        }),
+    )
+    .await;
+    assert_eq!(info["state"], "open");
+    wait_until_page(&client, "串口连上", |page| {
+        page.state == PageState::Open
+    })
+    .await;
+
+    // 数据源文件（两字节），select_path 存路径、send_file_source 勾上（票 26
+    // 的同一条路）。
+    let dir = std::env::temp_dir().join(format!("dbg-port-hex-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let payload = dir.join("payload.bin");
+    std::fs::write(&payload, [0xDE, 0xAD]).unwrap();
+    call(
+        &client,
+        "select_path",
+        json!({ "page": "gui:0", "path": payload.to_string_lossy() }),
+    )
+    .await;
+    set_options(
+        &client,
+        options("gui:0", json!({ "send_file_source": true })),
+    )
+    .await;
+    let page = pages(&client).await.into_iter().next().unwrap();
+    assert!(page.send_file);
+
+    // 发送按钮的参数形状：HEX 档空框就是 hex:""（text/hex 二选一）。
+    let request = json!({
+        "id": 1,
+        "method": "send",
+        "params": { "page": "gui:0", "text": null, "hex": "", "append_newline": false },
+    });
+    ui.send(WsMessage::Text(request.to_string().into()))
+        .await
+        .unwrap();
+    let answer: dbg_core::wire::Response = loop {
+        let message = tokio::time::timeout(WAIT, ui.next())
+            .await
+            .expect("等回答超时")
+            .expect("外壳断了")
+            .unwrap();
+        if let WsMessage::Text(text) = message
+            && let Ok(answer) = serde_json::from_str(&text)
+        {
+            break answer;
+        }
+    };
+    assert!(answer.ok, "{:?}", answer.error);
+    let result = answer.result.expect("成功的回答带结果");
+    assert_eq!(result["sent"], 2);
+    assert_eq!(board.read(2, WAIT).await.unwrap(), &[0xDE, 0xAD]);
 
     std::fs::remove_dir_all(&dir).ok();
     instance.shutdown().await;
