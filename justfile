@@ -72,19 +72,26 @@ build-release-fake-board:
     cargo build --release -p dbg-transport --features testutil --example fake_board
 
 # 本机不编 release（弱机跑一次十几分钟）：CI 每次收口已上传二进制 artifact，
-# 从 main 最新成功的 run 下载到 bin，serve / e2e / 试用都从那里取。
-# 需要 gh CLI 已登录。本机确要编：CARGO_BUILD_JOBS=4 just build-release。
+# 从 main 最新成功的 run 下载：全量产物（含 examples）留在项目 bin/ 供 e2e / 试用，
+# 主二进制另装一份真实文件到用户态 ~/.local/bin（PATH 内），MCP 与终端都从那里取，
+# 与本仓库 checkout 位置解耦。需要 gh CLI 已登录。本机确要编：CARGO_BUILD_JOBS=4 just build-release。
 artifact:
     #!/usr/bin/env bash
     set -euo pipefail
     run_id=$(gh run list --workflow=ci --branch=main --status=success --limit 1 --json databaseId --jq '.[0].databaseId')
     echo "下载 run $run_id 的 debug-port artifact…"
-    rm -rf bin/debug-port bin/examples
-    mkdir -p bin
-    gh run download "$run_id" -n debug-port -D bin
-    find bin -type f -exec chmod +x {} \;
+    rm -rf bin/debug-port bin/examples target/artifact-download
+    mkdir -p bin target/artifact-download
+    gh run download "$run_id" -n debug-port -D target/artifact-download
+    find target/artifact-download -type f -exec chmod +x {} \;
+    cp -a target/artifact-download/. bin/
+    mkdir -p "$HOME/.local/bin"
+    rm -f "$HOME/.local/bin/debug-port"
+    install -m 0755 target/artifact-download/debug-port "$HOME/.local/bin/debug-port"
+    rm -rf target/artifact-download
     echo "产物就位："
     find bin -type f | sed 's/^/  /'
+    echo "  $HOME/.local/bin/debug-port（用户态，真实文件）"
 
 build-fake-board:
     cargo build -p dbg-transport --features testutil --example fake_board
