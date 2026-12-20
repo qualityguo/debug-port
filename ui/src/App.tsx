@@ -22,8 +22,7 @@ import type { AiWriteAllowedResult } from './generated/AiWriteAllowedResult'
 import { CoreConnection, readToken, type Status } from './protocol/connection'
 import type { NoticeTone } from './shell/notice'
 import { AiWriteToggle } from './shell/aiWrite'
-import { ApprovalGate, keyToChoice, type ApprovalChoice, type PendingApproval } from './shell/approval'
-import { Exemptions, type ExemptionsSnapshot } from './shell/exemptions'
+import type { PendingApproval } from './shell/approval'
 import { NoticeSlot } from './shell/notice'
 import { pageKindOf, resolveSelection } from './shell/pageArea'
 import { pageOfKey } from './shell/pagePos'
@@ -34,7 +33,8 @@ import { Tabbar } from './shell/tabbar'
 import { popupLeft } from './shell/popPosition'
 import { useOutsideDismiss } from './shell/useOutsideDismiss'
 import { usePopRegistry } from './shell/usePopRegistry'
-import { serializeSettingsWrite } from './shell/sendReceive/logic'
+import { useApprovals } from './shell/useApprovals'
+import { serializeSettingsWrite } from './shell/serializeSettingsWrite'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
@@ -124,34 +124,49 @@ export default function App() {
     toggle.onChange = setAiAllowed
     return toggle
   }, [])
-  // 审批框（票 ai-operation-modes/01）：单据存核心，外壳这份只画——初值连上
-  // 查一次，之后跟着 approval_pending / approval_resolved 事件走（机制在
-  // shell/approval）。实例在外壳层起一份，所有标签共用一个框。
-  const [approvals, setApprovals] = useState<PendingApproval[]>([])
-  const approvalGate = useMemo(() => {
-    const gate = new ApprovalGate()
-    gate.onChange = setApprovals
-    return gate
-  }, [])
-  // 框的开合（一键化，票 01 评审）：有新单据自动弹出；框上收起后靠状态栏的
-  // 待批提示唤回。挂着单据关掉框不算拒批——单据仍存核心，批与不批都另有其路。
-  const [approvalOpen, setApprovalOpen] = useState(true)
-  // 「本次不再询问」的勾选（ui-polish3 人工核对定稿）：勾上后允许 = allow-class。
-  const [approvalAgain, setApprovalAgain] = useState(false)
-  // 豁免白名单（票 01 评审；ai-write-waiting 解耦）：清单存核心，面板打开或
-  // 清完时查一次 list_exemptions，清除走 clear_exemptions 后重查。快照的
-  // open 位随票 arch-deepening-2/04 退役——开合的真相归弹层互斥集，这份只
-  // 剩清单（Exemptions 模型的 toggle 不再被外壳调）。
-  const [exemptions, setExemptions] = useState<ExemptionsSnapshot>({
-    open: false,
-    classes: [],
-  })
-  const exemptionsPanel = useMemo(() => {
-    const panel = new Exemptions()
-    panel.onChange = setExemptions
-    return panel
-  }, [])
+  // 外壳自己的连接现查：审批框 module 的裁决（resolve_approval）与免问清单的
+  // 查/清走它；连接本身在下面那条 effect 里起（页面列表、新建、退出同路）。
   const connectionRef = useRef<CoreConnection | null>(null)
+  const getConnection = useCallback(() => connectionRef.current, [])
+
+  // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
+  // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
+  // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
+  const current = resolveSelection(pages, selected)
+  const selectedIndex = pages.findIndex((page) => page.key === current)
+  // 状态栏计数的「当前页」（config-popup/01）：收发计数紧跟当前选中的页面。
+  // （入口状态点随菜单栏退役——每个页签自己的状态点在 Tabbar 里画。）
+  const currentPage = pages.find((page) => page.key === current) ?? null
+
+  // 弹层互斥集（票 arch-deepening-2/04，spec 决定 3）：外壳与页面两台互斥机
+  // 收成一台 registry——「+」菜单、页签「⋯」连接弹层、页面卡头弹层（收发页
+  // 「⋯」/定时发送）、免问白名单面板，谁开着、谁让位、互斥纪元，都在这一个
+  // hook 里。非模态浮层的开合是纯视图态，归外壳本地 state——默认关、开关不
+  // 持久化（配置值仍全在核心，ADR 0002）。切页签收连接弹层、弹层开着的那一
+  // 页没了就收，两条渲染期对齐也归它（selectedKey/pageKeys 递进去）。
+  const pops = usePopRegistry({
+    selectedKey: current,
+    pageKeys: pages.map((page) => page.key),
+  })
+  // App 内部读值走这份本地量（依赖数组认得住）；把手整体照票面下发给页面。
+  const popCurrent = pops.current
+
+  // 审批框 module（票 arch-deepening-2/05，spec 决定 4）：单据、框的开合
+  // （一键化）、整单落定的裁决（批准后自动切目标页 + 键盘）、免问白名单面板
+  // （互斥集 'exemptions' 位的开合与查/清接线）——同一个审批域收拢在
+  // shell/useApprovals。纯件清单存核心（shell/approval、shell/exemptions），
+  // 实例在 module 里起；App 只留 JSX（框体与状态栏入口）和事件路（下面
+  // effect 里的 followPending/followResolved 喂单据）。
+  const approvalBox = useApprovals({
+    connection: getConnection,
+    pages,
+    selectPage: setSelected,
+    notify,
+    pops,
+  })
+  // 事件路的三个稳定入口解出来（连接 effect 的依赖数组认它们，不认整个
+  // 把手——把手随渲染重建，挂进去连接要跟着重开）。
+  const { followPending, followResolved, init: initApprovals } = approvalBox
 
   // 确认框还开着、那个页面却没了（MCP 远程关闭不等人）：随事件自己收起。
   // 对账按 key：开着的时候清单换过位也不误收（页面还在，只是挪了位置）。
@@ -187,10 +202,10 @@ export default function App() {
       // 审批框跟着核心走（票 ai-operation-modes/01）：待批的单据入队，有了
       // 结果的收起。别的壳点的框，这边照样跟着。
       if (event.event === 'approval_pending') {
-        approvalGate.followPending(event.info)
+        followPending(event.info)
       }
       if (event.event === 'approval_resolved') {
-        approvalGate.followResolved(event.request)
+        followResolved(event.request)
       }
     }
     const start = async () => {
@@ -221,7 +236,7 @@ export default function App() {
       const pendingAnswer: Response = await connection.call('list_pending_approvals', {})
       if (pendingAnswer.ok) {
         const result = pendingAnswer.result as { requests?: PendingApproval[] } | null
-        approvalGate.init(result?.requests ?? [])
+        initApprovals(result?.requests ?? [])
       }
       const list = pagesOf(answer.result)
       // 重启后的初始选中：存下的 tabs.current 落回现在的清单（页面归核心重建，
@@ -260,32 +275,7 @@ export default function App() {
       connectionRef.current = null
       connection.close()
     }
-  }, [token, notices, aiWrite, approvalGate])
-
-  // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
-  // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
-  // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
-  const current = resolveSelection(pages, selected)
-  const selectedIndex = pages.findIndex((page) => page.key === current)
-  // 状态栏计数的「当前页」（config-popup/01）：收发计数紧跟当前选中的页面。
-  // （入口状态点随菜单栏退役——每个页签自己的状态点在 Tabbar 里画。）
-  const currentPage = pages.find((page) => page.key === current) ?? null
-
-  // 弹层互斥集（票 arch-deepening-2/04，spec 决定 3）：外壳与页面两台互斥机
-  // 收成一台 registry——「+」菜单、页签「⋯」连接弹层、页面卡头弹层（收发页
-  // 「⋯」/定时发送）、免问白名单面板，谁开着、谁让位、互斥纪元，都在这一个
-  // hook 里。非模态浮层的开合是纯视图态，归外壳本地 state——默认关、开关不
-  // 持久化（配置值仍全在核心，ADR 0002）。切页签收连接弹层、弹层开着的那一
-  // 页没了就收，两条渲染期对齐也归它（selectedKey/pageKeys 递进去）。
-  const pops = usePopRegistry({
-    selectedKey: current,
-    pageKeys: pages.map((page) => page.key),
-  })
-  // 免问白名单面板的开合（registry 的一员，票 arch-deepening-2/04 起）：面板
-  // 本体只画清单（存核心，Exemptions 那份），开合的真相就是 registry 这一位。
-  const exemptionsOpen = pops.isOpen({ kind: 'exemptions' })
-  // App 内部读值走这份本地量（依赖数组认得住）；把手整体照票面下发给页面。
-  const popCurrent = pops.current
+  }, [token, notices, aiWrite, followPending, followResolved, initApprovals])
 
   // 弹层开着时点别处收起、Esc 收起（收层机制收拢在 shell/useOutsideDismiss，
   // 评审修复；语义照旧版种类菜单的「点外收起」）：弹层内与页签栏上的按下不算
@@ -455,108 +445,6 @@ export default function App() {
     void serializeSettingsWrite(write).catch(() => {})
   }, [ready, status, pages, selectedIndex])
 
-  // 有新单据：框自动弹出（一键化）。收起过的框别抢着再开——只在新单据来到时弹。
-  // 渲染期直接调整状态（React 认可的模式），不走 effect。
-  const pendingCount = approvals.length
-  const [seenPending, setSeenPending] = useState(0)
-  if (pendingCount > seenPending) {
-    setSeenPending(pendingCount)
-    setApprovalOpen(true)
-  }
-  // 换单据（批完一张来了下一张）：勾选回默认不勾——每张都是新的决定（ui-polish3）。
-  const [seenRequest, setSeenRequest] = useState<number | null>(null)
-  if ((approvals[0]?.request ?? null) !== seenRequest) {
-    setSeenRequest(approvals[0]?.request ?? null)
-    setApprovalAgain(false)
-  }
-
-  // 审批框三选（票 ai-operation-modes/01）：把选择发给核心，单据由
-  // approval_resolved 事件收起；失败送状态栏提示。（定义在键盘 effect 之前，
-  // 避免访问先于声明的引用失效问题。）
-  const resolveApproval = (approval: PendingApproval, choice: ApprovalChoice) => {
-    const connection = connectionRef.current
-    if (connection === null) {
-      return
-    }
-    // 批准后跟到目标页（票 approval-follow-page/01）：鼠标、键盘 Enter、勾
-    // 「本次不再询问」三条批准路都汇进这个函数，切一处就条条一致。只有允许
-    // 才切——拒绝是拒绝，不打扰人手头的事（暂不处理只收框，根本不进这里）。
-    // 守卫：目标页已被关（key 不在清单里）就不切，界面不跳空；已在本页时
-    // setSelected 同值，React 免渲染、票 19 的设置写回也不触发。selected 是
-    // 外壳本地态，只切做裁决的这个窗口，别的窗口各自不动。
-    if (choice !== 'deny' && pageOfKey(pages, approval.page) !== null) {
-      setSelected(approval.page)
-    }
-    connection
-      .call('resolve_approval', { request: approval.request, choice })
-      .then((answer: Response) => {
-        if (!answer.ok) {
-          throw new Error(answer.error ?? '没说原因')
-        }
-      })
-      .catch((error: unknown) =>
-        notices.show(`审批没送出去：${error instanceof Error ? error.message : String(error)}`),
-      )
-  }
-
-  // 豁免白名单的重查（票 01 评审）：初查与清除后的重查都走这。
-  const refreshExemptions = (connection: CoreConnection) => {
-    connection
-      .call('list_exemptions', {})
-      .then((answer: Response) => {
-        if (answer.ok) {
-          const result = answer.result as { classes?: string[] } | null
-          exemptionsPanel.set(result?.classes ?? [])
-        }
-      })
-      .catch(() => {})
-  }
-
-  // 一键化（票 01 评审；ui-polish3 收敛）：框开着时的键盘批准——Enter 批、Esc 拒。
-  // 人在输入控件里敲字时不劫持按键。
-  useEffect(() => {
-    const approval = approvals[0]
-    if (!approvalOpen || approval === undefined) {
-      return
-    }
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as Element | null
-      if (
-        target !== null &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          (target instanceof HTMLElement && target.isContentEditable))
-      ) {
-        return
-      }
-      const choice = keyToChoice(event.key)
-      if (choice === null) {
-        return
-      }
-      // Enter 批的就是当下勾选状态下的允许：勾了「本次不再询问」即 allow-class。
-      resolveApproval(approval, choice === 'allow-once' && approvalAgain ? 'allow-class' : choice)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- resolveApproval 随渲染重建，捕获当下这份即可（它读 pages 做守卫，清单变了也重挂）
-  }, [approvalOpen, approvals, approvalAgain, pages])
-
-  // 豁免白名单（票 01 评审；ai-write-waiting 解耦）：面板开着时查一次现状
-  // （首查与清除后的重查都到这）。不再以审批框开着为前提——状态栏的独立
-  // 入口随时可看，总闸开着（不弹框）也一样。开合的真相在 registry
-  // （arch-deepening-2/04 起的一员），跟着它查。
-  useEffect(() => {
-    if (!exemptionsOpen) {
-      return
-    }
-    const connection = connectionRef.current
-    if (connection === null) {
-      return
-    }
-    refreshExemptions(connection)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshExemptions 随渲染重建，捕获当下这份即可
-  }, [exemptionsOpen])
-
   if (token === null) {
     return <p className="problem">地址里没有令牌。请从 debug-port 打印的那个地址进来。</p>
   }
@@ -598,24 +486,6 @@ export default function App() {
           notices.show(`AI 开关没翻过去：${reason}`, undefined, 'danger')
         }
       })
-  }
-
-  // 清豁免（票 01 评审）：class 给了只清那一条，没给全清；清完重查现状。
-  const clearExemptions = (classToClear?: string) => {
-    const connection = connectionRef.current
-    if (connection === null) {
-      return
-    }
-    connection
-      .call('clear_exemptions', classToClear === undefined ? {} : { class: classToClear })
-      .then((answer: Response) => {
-        if (!answer.ok) {
-          notices.show(`豁免没清掉：${answer.error ?? '没说原因'}`)
-          return
-        }
-        refreshExemptions(connection)
-      })
-      .catch(() => notices.show('豁免没清掉：和核心的连接断了'))
   }
 
   // 页面命令的通用收发（评审 D）：回答不 ok 提示核心原话，连接断了也提示一声；
@@ -756,7 +626,7 @@ export default function App() {
     }
   }
 
-  const approval = approvals[0]
+  const approval = approvalBox.approvals[0]
   // 弹层的落点（票 02）：第一拍量出来之前不显形——免得闪一下旧位置或 0,0。
   const popStyle: CSSProperties =
     popPos === null ? { visibility: 'hidden' } : { top: popPos.top, left: popPos.left }
@@ -863,13 +733,13 @@ export default function App() {
         <div className="statusbar-right">
           {/* 一键化（票 01 评审）：框收起了单据还在挂——状态栏常驻待批提示，
               点击唤回审批框。 */}
-          {approvals.length > 0 && !approvalOpen && (
+          {approvalBox.approvals.length > 0 && !approvalBox.open && (
             <button
               className="approval-summon"
-              onClick={() => setApprovalOpen(true)}
-              aria-label={`唤起审批框，${approvals.length} 条待批`}
+              onClick={() => approvalBox.summon()}
+              aria-label={`唤起审批框，${approvalBox.approvals.length} 条待批`}
             >
-              ⏳ {approvals.length} 条待批
+              ⏳ {approvalBox.approvals.length} 条待批
             </button>
           )}
           {/* 收发计数回状态栏（票 config-popup/03；2026-12-19 用户口径定址：右簇、
@@ -893,29 +763,22 @@ export default function App() {
             </span>
           )}
           {/* 豁免白名单的独立入口（票 ai-write-waiting）：不再挂在审批框里——
-              没有待批、总闸开着时也能查看与清理本会话授权过的豁免。 */}
+              没有待批、总闸开着时也能查看与清理本会话授权过的豁免。开合的
+              真相是互斥集的 'exemptions' 位（票 arch-deepening-2/04 起归
+              registry，票 arch-deepening-2/05 起开关由 shell/useApprovals
+              接线）；清单存核心，查询与清除的时机也在 module。 */}
           <div className="exemptions-standalone">
             <button
               className="btn-ghost approval-exemptions-toggle"
-              onClick={() => {
-                // 弹层一次只开一个（票 panel-create-draft/02；互斥集归 registry
-                // ——票 arch-deepening-2/04）：开 = 让位（页签栏弹层、页面卡头
-                // 弹层一并收，纪元加一）；这个浮层没有外点收层，互斥与收起都
-                // 只在开关这一拍显式做。
-                if (exemptionsOpen) {
-                  pops.close()
-                } else {
-                  pops.open({ kind: 'exemptions' })
-                }
-              }}
-              aria-expanded={exemptionsOpen}
+              onClick={() => approvalBox.toggleExemptions()}
+              aria-expanded={approvalBox.exemptionsOpen}
               title="本会话内免审批的命令类别（重启清空）"
             >
-              免问白名单（{exemptions.classes.length}）
+              免问白名单（{approvalBox.exemptions.length}）
             </button>
-            {exemptionsOpen && (
+            {approvalBox.exemptionsOpen && (
               <div className="exemptions-popover">
-                <ExemptionsList classes={exemptions.classes} onClear={clearExemptions} />
+                <ExemptionsList classes={approvalBox.exemptions} onClear={approvalBox.clearExemption} />
               </div>
             )}
           </div>
@@ -958,7 +821,7 @@ export default function App() {
           一屏一张、批完下一张。原文照抄（hex 标注 HEX），黑名单命中加红警示行。
           一键化（评审）：键盘 Enter 批、Esc 拒；框可收起，收起后状态栏
           的待批提示唤回。Tab 焦点圈禁与退出确认框同一套（ui-polish2/04）。 */}
-      {approval !== undefined && approvalOpen && (
+      {approval !== undefined && approvalBox.open && (
         <div className="confirm-backdrop">
           {/* 打开即聚焦框体（tabIndex=-1）：审批框的 Enter/Esc 是全局快捷键，
               聚焦在三选按钮上任一颗都会让 Enter 双触发（按钮 click + 全局键），
@@ -986,16 +849,17 @@ export default function App() {
             {approval.intent && <p className="approval-intent">🤖 意图：{approval.intent}</p>}
             {approval.danger !== null && <p className="approval-danger">{approval.danger}</p>}
             <p className="approval-hint">
-              还有 {approvals.length - 1} 条待批（Enter 批准，Esc 拒绝）
+              还有 {approvalBox.approvals.length - 1} 条待批（Enter 批准，Esc 拒绝）
             </p>
-            {/* 「本次不再询问」（ui-polish3）：勾上后点允许即折算成 allow-class，
+            {/* 「本次不再询问」（ui-polish3）：勾上后点允许即折算成 allow-class
+                （折算归 shell/useApprovals 的 resolve——三条批准路一处折），
                 但按钮文字保持「允许」不变（人工反馈：避免误读为全局永久放行）。
                 class 亮在勾选文案上；新单据来到时回默认不勾。 */}
             <label className="approval-again">
               <input
                 type="checkbox"
-                checked={approvalAgain}
-                onChange={(event) => setApprovalAgain(event.target.checked)}
+                checked={approvalBox.again}
+                onChange={(event) => approvalBox.setAgain(event.target.checked)}
               />
               本次不再询问（「{approval.class}」类）
             </label>
@@ -1004,22 +868,20 @@ export default function App() {
             <div className="confirm-actions">
               <button
                 className="approval-allow-once btn-primary"
-                onClick={() =>
-                  resolveApproval(approval, approvalAgain ? 'allow-class' : 'allow-once')
-                }
+                onClick={() => approvalBox.resolve(approval, 'allow-once')}
               >
                 允许
               </button>
               <button
                 className="approval-deny"
-                onClick={() => resolveApproval(approval, 'deny')}
+                onClick={() => approvalBox.resolve(approval, 'deny')}
               >
                 拒绝
               </button>
               {/* 暂不处理不表态：单据仍存核心，状态栏的待批提示唤回。 */}
               <button
                 className="approval-collapse btn-ghost"
-                onClick={() => setApprovalOpen(false)}
+                onClick={() => approvalBox.collapse()}
                 aria-label="暂不处理，稍后从状态栏的待批提示唤回"
                 title="单据先挂着，稍后从状态栏的「N 条待批」唤回"
               >
