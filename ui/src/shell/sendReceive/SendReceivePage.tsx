@@ -34,32 +34,26 @@ import {
   DEFAULT_STOP_BITS,
 } from '../serialOptions'
 import {
-  clampSplitter,
-  DEFAULT_WRAP,
   SEND_CARD_MIN_PX,
   escapeForCore,
   fileChipName,
   intervalOr,
-  logChunkDirection,
   parsePort,
   receiveSendText,
   rememberHistory,
   serialConnectParams,
   serialScanNotice,
-  splitLogColumns,
   splitRemote,
   splitterFromSettings,
   splitterToSettings,
-  trimDisplay,
-  wrapOptionForReady,
   createSettingsSaver,
   type SendBoxEcho,
   type SerialConnectForm,
   type SerialConnectParams,
   type SettingsSaver,
 } from './logic'
-import { emptyLogFeed, logFeedSeed, logFeedStep } from './logFeed'
 import { changedSerialParams, createReconnectQueue } from './reconnectQueue'
+import { useLogView } from './useLogView'
 import { EncodingSelect } from './EncodingSelect'
 import { SplitLog } from './SplitLog'
 import { usabilityOf, type ConnType as UsabilityConnType } from '../usability'
@@ -77,12 +71,9 @@ type ConnType = 'serial' | 'tcp-client' | 'tcp-server' | 'udp'
 
 const CONN_TYPES: ConnType[] = ['serial', 'tcp-client', 'tcp-server', 'udp']
 
-/** 自动换行间隔：默认 200 毫秒，范围 10..=3,600,000（附录 A.3）。 */
-const WRAP_INTERVAL = { min: 10, max: 3_600_000, fallback: 200 }
-/** 循环周期：默认 3000 毫秒（附录 C 第 4 条的行为修正），范围同上。 */
+/** 循环周期：默认 3000 毫秒（附录 C 第 4 条的行为修正），范围同上。换行的
+ *  间隔与显示文本上限随票 arch-deepening-2/02 归 useLogView。 */
 const LOOP_INTERVAL = { min: 10, max: 3_600_000, fallback: 3000 }
-/** 显示文本上限（附录 A.3 的 MAX_TEXT_LEN），界面那份同样裁。 */
-const MAX_TEXT_LEN = 2_000_000
 /** 串口扫描的定时轮询节奏（旧版就是定时轮询，数值旧码查不到，按 2 秒落地）。 */
 const SERIAL_SCAN_MS = 2000
 /** 发送框内容同步进核心的节流：人打字不必每键一调。 */
@@ -221,34 +212,9 @@ export function SendReceivePage({
   // 页面只消费判定结果挂 disabled，不在组件里手写条件。
   const usability = usabilityOf(page.state, asUsabilityConnType(connType))
 
-  // ---- 接收区 ----
-  const [receiveText, setReceiveText] = useState('')
-  // 收发分区显示（票 config-popup/04，「⋯」弹层里的开关）：开 = 数据日志并排
-  // 拆「收」「发」两栏，关 = 现状单栏混合（默认）。核心只存选项值
-  // （rx_tx_split，ADR 0002 的配置值归核心），过滤显示归外壳——两栏内容是
-  // 同一条 page_log 流按方向折算滤出来的两份，始终维护（开关即时生效）。
-  const [split, setSplit] = useState(false)
-  // 两栏各自的内容（增量按方向折算进来，log 快照对账时整段重拆）。
-  const [rxLog, setRxLog] = useState('')
-  const [txLog, setTxLog] = useState('')
-  const rxPaneRef = useRef<HTMLTextAreaElement | null>(null)
-  const txPaneRef = useRef<HTMLTextAreaElement | null>(null)
-  const [hex, setHex] = useState(false)
-  const [logMode, setLogMode] = useState(true)
-  // 自动换行默认勾选（票 sr-relayout/03，照预览定稿；核心 wrap 键语义原样，
-  // 默认值由界面初始 state 落）。
-  const [wrap, setWrap] = useState(DEFAULT_WRAP)
-  // ready 同步用的现读窗口（review 修复）：勾选随人操作翻新，ready 落核心的
-  // 一直是此刻界面的值——ready 闭包只随连接生命周期重建，可能落后于最新勾选。
-  const wrapRef = useRef(DEFAULT_WRAP)
-  // 自动换行间隔（review 修复钉单位）：值始终是「毫秒的字符串形」——输入框
-  // 中转、落核心的键是 wrap_interval_ms、设置快照 input.wrap_interval 与启动
-  // 回读全是毫秒数字的字符串，不再只靠 tooltip 背书。
-  const [wrapInterval, setWrapInterval] = useState('200')
-  const [paused, setPaused] = useState(false)
-  const [locked, setLocked] = useState(false)
-  const [rxCharset, setRxCharset] = useState('gbk')
-  const receiveRef = useRef<HTMLTextAreaElement | null>(null)
+  // ---- 接收区：显示内容 atoms、logFeed 接续、批量 flush、卡头选项镜像、
+  //  滚动钉底、分隔条、清空与客户端栏收拢进 useLogView（票 arch-deepening-2/02）。
+  //  调用点在 call/updateOptions 之后（依赖注入），见下方。 ----
 
   // ---- 发送区 ----
   const [sendText, setSendText] = useState('')
@@ -308,44 +274,12 @@ export function SendReceivePage({
     setOpenPop(openPop === pop ? null : pop)
   }
 
-  // ---- 分隔条（票 23）：接收区/发送区之间的高度，全局一份记忆 ----
-  // null 是没调过（接收区吃掉剩下的空间，照旧布局）；存了就按像素钉住。
-  const [recvHeight, setRecvHeight] = useState<number | null>(null)
-  const recvHeightRef = useRef<number | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const dragRef = useRef<{ startY: number; startHeight: number } | null>(null)
-  const pageRootRef = useRef<HTMLDivElement | null>(null)
-  const receiveAreaRef = useRef<HTMLElement | null>(null)
-  const sendAreaRef = useRef<HTMLElement | null>(null)
-  const applyRecvHeight = useCallback((height: number) => {
-    // 落之前按当前容器现夹：拖动那一拍夹过（onSplitterMove），但设置回放、
-    // 换页快照、窗口变矮都可能在别的尺寸下把陈旧高度塞回来——不夹就把发送
-    // 卡挤成负高，发送框连按钮溢出卡壳、压到状态栏上（2026-12-19 用户报）。
-    const containerHeight = pageRootRef.current?.getBoundingClientRect().height ?? 0
-    const clamped = containerHeight > 0 ? clampSplitter(height, containerHeight) : Math.round(height)
-    recvHeightRef.current = clamped
-    setRecvHeight(clamped)
-  }, [])
-
-  // 窗口变矮时现夹一遍（存档的高度是旧窗口的）；变高不放大——留旧值，要
-  // 更高再拖。
-  useEffect(() => {
-    const onResize = () => {
-      if (recvHeightRef.current !== null) {
-        applyRecvHeight(recvHeightRef.current)
-      }
-    }
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [applyRecvHeight])
-
   // ---- 设置快照：惰性建在 state 里（echoHighlight 同款写法，react-hooks/refs
   // 不许渲染期摸 ref）；定义挪到 call 之后（回调闭着它）。 ----
   const [hostHistory, setHostHistory] = useState<string[]>([])
   const [udpHistory, setUdpHistory] = useState<string[]>([])
 
-  // ---- 显示日志的接续：播种状态（logFeed，纯逻辑在 logFeed.ts）、自己连接的句柄 ----
-  const logRef = useRef(emptyLogFeed())
+  // ---- 自己连接的句柄（显示日志的接续/对账归 useLogView，票 arch-deepening-2/02）----
   // 身份只认稳定 key（票 reorder-stable-identity/02）：App 的槽位 React key 已按
   // key，换位时组件不重挂，key 终生不变；位置引用（gui:N 与流帧页号）现查现用，
   // 跟着最新清单走，任何地方不存位置号。接线骨架（连接生命周期、watchPage、
@@ -361,88 +295,14 @@ export function SendReceivePage({
   // 按帧页号认领，页内按 event 分流），与 page_log 的日志接续互不干扰。
   const intent = useIntentLine()
   const connectionRef = useRef<CoreConnection | null>(null)
-  // ---- 接收区追加的批量 flush（ui-polish2/06）：page_log 一帧一拼 2MB 字符串
-  // 在高吞吐下是每秒几十次的大复制——增量先攒进缓冲，按 rAF 一帧一 flush，
-  // trimDisplay 只在 flush 时做一次。「暂停显示」的丢弃路在核心侧，flush 不受
-  // 影响；「锁定」只管滚动。票 config-popup/04 起同一批增量按方向折算（块认
-  // TX 行前缀，logChunkDirection）分进「收」「发」两栏的缓冲，flush 一并落。 ----
-  const pendingAppendRef = useRef('')
-  const pendingRxRef = useRef('')
-  const pendingTxRef = useRef('')
-  const flushTimerRef = useRef<number | null>(null)
-  const flushAppend = () => {
-    flushTimerRef.current = null
-    const chunk = pendingAppendRef.current
-    if (chunk === '') {
-      return
-    }
-    const rx = pendingRxRef.current
-    const tx = pendingTxRef.current
-    pendingAppendRef.current = ''
-    pendingRxRef.current = ''
-    pendingTxRef.current = ''
-    setReceiveText((prev) => trimDisplay(prev + chunk, MAX_TEXT_LEN))
-    if (rx !== '') {
-      setRxLog((prev) => trimDisplay(prev + rx, MAX_TEXT_LEN))
-    }
-    if (tx !== '') {
-      setTxLog((prev) => trimDisplay(prev + tx, MAX_TEXT_LEN))
-    }
-  }
-  const applyAppend = (text: string) => {
-    pendingAppendRef.current += text
-    if (logChunkDirection(text) === 'tx') {
-      pendingTxRef.current += text
-    } else {
-      pendingRxRef.current += text
-    }
-    if (flushTimerRef.current === null) {
-      flushTimerRef.current = requestAnimationFrame(flushAppend)
-    }
-  }
-  /** 丢弃攒着的半截（对账重来前、卸载时）：种子盖住它之前的一切增量。 */
-  const dropPendingAppend = () => {
-    pendingAppendRef.current = ''
-    pendingRxRef.current = ''
-    pendingTxRef.current = ''
-    if (flushTimerRef.current !== null) {
-      cancelAnimationFrame(flushTimerRef.current)
-      flushTimerRef.current = null
-    }
-  }
-  /** 对账重来（wire/events.rs 的约定）：log 快照盖住它之前的一切增量。 */
-  const resync = async () => {
-    const connection = connectionRef.current
-    if (connection === null) {
-      return
-    }
-    // 页参数现查现用（票 reorder-stable-identity/02）：换位后 log 认的是
-    // key 此刻的位置引用。
-    const answer = await connection.call('log', { page: pageId() })
-    if (!answer.ok) {
-      // 一次性重试：seed 失败多半是连接刚断，轮询那边会如实亮出来。
-      return
-    }
-    const result = answer.result as { text?: string } | null
-    dropPendingAppend()
-    const text = trimDisplay(result?.text ?? '', MAX_TEXT_LEN)
-    setReceiveText(text)
-    // 两栏是同一段快照按行重拆的（splitLogColumns，纯逻辑在 logic.ts，票
-    // config-popup/04）：种子盖住单栏混合的同时也盖住两栏。
-    const columns = splitLogColumns(text)
-    setRxLog(columns.rx)
-    setTxLog(columns.tx)
-    // 种子（log 的快照）盖住它之前的一切增量：快照的回答在核心那一侧排在
-    // 它盖住的事件后头（同一条套接字按序到达），缓冲里的整段丢弃、序号取
-    // 最大（规则在 logFeed.ts，测试钉着）。
-    logFeedSeed(logRef.current)
-  }
   const { pageId } = usePageShell({
     page,
     token,
     connectionRef,
     // page_log 事件已由骨架按帧页号认领（别的页的不认，页号跟着换位重指翻新）；
-    // 序号有缺口就对账重来。
+    // 页内分流（增量缓冲 / seq 缺口对账）归 useLogView 的 onPageLog。logView
+    // 声明在下方（hook 依赖 call/updateOptions），事件回调执行时早已初始化——
+    // 与 ready→updateOptions 同款的闭包引用后声明。
     onPageEvent: (event) => {
       if (event.event === 'ai_input') {
         // 意图行（票 sr-relayout/01）：带意图才动状态行，缺的保持上一条；
@@ -450,32 +310,24 @@ export function SendReceivePage({
         intent.follow(event)
         return
       }
-      if (event.event !== 'page_log') {
-        return
-      }
-      const step = logFeedStep(logRef.current, event)
-      if (step.kind === 'append') {
-        applyAppend(step.text)
-        return
-      }
-      if (step.kind === 'resync') {
-        void resync()
+      if (event.event === 'page_log') {
+        logView.onPageLog(event)
       }
     },
     ready: () => {
-      // 自动换行（票 sr-relayout/03；review 修复）：ready 这拍以界面当前 state
-      // 同步核心（wrapOptionForReady，wrapRef 现读）。原先无条件落 wrap:true，
+      // 自动换行（票 sr-relayout/03；review 修复）：ready 这拍以界面当前勾选
+      // 同步核心（logView.wrapOptionForReady 现读）。原先无条件落 wrap:true，
       // 用户取消勾选后重连会被强改回勾选——违反 spec story 19「重布局不改变
       // 任何接口语义」；现在首启落默认勾选、取消后重连不被重置。
-      void updateOptions({ wrap: wrapOptionForReady(wrapRef.current) })
-      void resync()
+      void updateOptions({ wrap: logView.wrapOptionForReady() })
+      void logView.resync()
       // 节流器里攒着的发送框同步别再往已关的连接上打。
       return () => {
         if (sendSyncTimer.current !== null) {
           clearTimeout(sendSyncTimer.current)
           sendSyncTimer.current = null
         }
-        dropPendingAppend()
+        logView.dropPendingAppend()
       }
     },
   })
@@ -533,6 +385,31 @@ export function SendReceivePage({
     },
     [call, notify, page.id],
   )
+
+  // ---- 接收区收拢（票 arch-deepening-2/02）：显示内容 atoms、logFeed 接续
+  //  （批量 flush / seq 缺口对账）、卡头选项镜像、滚动钉底、分隔条、清空与
+  //  客户端栏全进 useLogView；本地接口一字不动（选项照旧走 update_options，
+  //  ADR-0002），hook 接受依赖不创造依赖。settings 写回与分隔条存档经窄注入
+  //  留在页面（读改写与并发排队归 settings saver）；saveSettings/saveSplitter
+  //  声明在下方，注入的 lambda 只在调用那拍读它们——ready→updateOptions
+  //  同款的闭包引用后声明。 ----
+  const logView = useLogView({
+    pageId: page.id,
+    pageRef: pageId,
+    call,
+    updateOptions,
+    notify,
+    saveWrapInterval: (value) => {
+      void saveSettings((draft) => {
+        draft.input.wrap_interval = value
+      })
+    },
+    onSplitterSettle: (recv, sendHeight) => {
+      void saveSplitter(recv, sendHeight)
+    },
+  })
+  // deps 数组里要用的稳定引用（渲染期就要读，不能等闭包执行——TDZ）。
+  const { applyRecvHeight, setWrapInterval } = logView
 
   // ---- 发送框：人打字经节流同步进核心（循环发送按核心那份发）；核心那份变了
   // （AI 经接口写，票 25 的读回）经轮询的 page.send_text 跟过来。 ----
@@ -621,7 +498,7 @@ export function SendReceivePage({
     return () => {
       alive = false
     }
-  }, [applyRecvHeight, call, settings])
+  }, [applyRecvHeight, call, settings, setWrapInterval])
 
   const saveSettings = useCallback(
     (mutate: (value: SettingsShape) => void) =>
@@ -633,56 +510,21 @@ export function SendReceivePage({
     [settings],
   )
 
-  // ---- 分隔条（票 23）：拖动与记忆 ----
-  // 拖完存一份全新的读改写（get_settings → 改 window.splitter → set_settings），
-  // 不走 settings.current 的快照——外壳的 tabs 写回随时可能动过全量，陈旧快照
-  // 会把别的键顶回去。窗口 resizing 到一半的量法：move 里现量容器。
-  const saveSplitter = useCallback(async () => {
-    const recv = recvHeightRef.current
-    const sendRect = sendAreaRef.current?.getBoundingClientRect()
-    if (recv === null || sendRect === undefined) {
+  // ---- 分隔条（票 23）的存档：拖完 hook 的 onSplitterUp 量好尺寸传过来，存
+  //  一份全新的读改写（get_settings → 改 window.splitter → set_settings），不走
+  //  settings.current 的快照——外壳的 tabs 写回随时可能动过全量，陈旧快照
+  //  会把别的键顶回去。拖动与高度记忆（applyRecvHeight/refs）归 useLogView。 ----
+  const saveSplitter = useCallback(async (recv: number | null, sendHeight: number | null) => {
+    if (recv === null || sendHeight === null) {
       return
     }
     // 现读现写（saveFresh，票 23 起的语义；票 1 起与别的写回串行排队）。
     await settings
       .saveFresh((draft) => {
-        draft.window = { ...draft.window, splitter: splitterToSettings(recv, sendRect.height) }
+        draft.window = { ...draft.window, splitter: splitterToSettings(recv, sendHeight) }
       })
       .catch(() => {})
   }, [settings])
-
-  const onSplitterDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    const area = receiveAreaRef.current
-    if (area === null) {
-      return
-    }
-    event.currentTarget.setPointerCapture(event.pointerId)
-    dragRef.current = {
-      startY: event.clientY,
-      startHeight: area.getBoundingClientRect().height,
-    }
-    setDragging(true)
-  }
-
-  const onSplitterMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current
-    if (drag === null) {
-      return
-    }
-    const containerHeight = pageRootRef.current?.getBoundingClientRect().height ?? 0
-    applyRecvHeight(
-      clampSplitter(drag.startHeight + (event.clientY - drag.startY), containerHeight),
-    )
-  }
-
-  const onSplitterUp = () => {
-    if (dragRef.current === null) {
-      return
-    }
-    dragRef.current = null
-    setDragging(false)
-    void saveSplitter()
-  }
 
   // 所有页面共用最后调的那一次（票 23）：别的页面调过分隔条，这条页面的设置快照
   // 还是旧的——被选中时重读一遍，落最新的那份位置。只在「没选中 → 选中」的沿上
@@ -706,9 +548,11 @@ export function SendReceivePage({
         return
       }
       // 只播种不回退（票 1）：此刻的读可能比刚落盘的写旧，别拿它盖快照。
+      // （等值的高度再 applyRecvHeight 一次，React 对同值 state 直接 bail，
+      // 不必拿 ref 比一遍——ref 已随票 02 收进 useLogView 不外露。）
       settings.adopt(value)
       const stored = splitterFromSettings(value.window?.splitter)
-      if (stored !== null && recvHeightRef.current !== stored.recv) {
+      if (stored !== null) {
         applyRecvHeight(stored.recv)
       }
     }
@@ -1065,56 +909,20 @@ export function SendReceivePage({
     notify,
     coreRecording: page.recording,
     selectedPath: page.selected_path,
-    snapshotText: () => receiveText,
+    snapshotText: () => logView.receiveText,
   })
 
-  // ---- TCP Server 客户端栏：选一个或「全部」断开；断不存在的对端核心不出错 ----
-  const [selectedClient, setSelectedClient] = useState('__all__')
-  const disconnectClient = async () => {
-    const peer = selectedClient === '__all__' ? '' : selectedClient
-    const answer = await call('disconnect_client', { page: page.id, peer })
-    if (answer.ok) {
-      notify(peer === '' ? '已断开全部客户端' : `已断开 ${peer}`, undefined, 'ok')
-    } else if (answer.error !== null) {
-      notify(answer.error, undefined, 'danger')
-    }
+  // ---- 循环周期的间隔输入落定：非法回默认且输入框 visibly 回去（旧版的行为）。
+  //  自动换行间隔的同款落定归 useLogView 的 settleWrapInterval（票 02）；
+  //  本段整段随票 arch-deepening-2/03 归 useSendCard。 ----
+  const settleLoopInterval = () => {
+    const value = intervalOr(autosendInterval, LOOP_INTERVAL)
+    setAutosendInterval(String(value))
+    void updateOptions({ autosend_interval_ms: value })
+    void saveSettings((draft) => {
+      draft.input.loop_interval = String(value)
+    })
   }
-
-  // ---- 间隔输入落定：非法回默认且输入框 visibly 回去（旧版的行为） ----
-  const settleInterval = (which: 'wrap' | 'loop') => {
-    if (which === 'wrap') {
-      const value = intervalOr(wrapInterval, WRAP_INTERVAL)
-      setWrapInterval(String(value))
-      void updateOptions({ wrap_interval_ms: value })
-      void saveSettings((draft) => {
-        draft.input.wrap_interval = String(value)
-      })
-    } else {
-      const value = intervalOr(autosendInterval, LOOP_INTERVAL)
-      setAutosendInterval(String(value))
-      void updateOptions({ autosend_interval_ms: value })
-      void saveSettings((draft) => {
-        draft.input.loop_interval = String(value)
-      })
-    }
-  }
-
-  // ---- 显示跟着新内容滚底，锁定（不自动滚底）时不拽。票 config-popup/04：
-  //  两栏各自滚动的语义与整栏一致——整栏/两栏谁在场谁滚，锁定都拦。 ----
-  useEffect(() => {
-    const el = receiveRef.current
-    if (el === null || locked) {
-      return
-    }
-    el.scrollTop = el.scrollHeight
-  }, [receiveText, locked, split])
-  useEffect(() => {
-    for (const el of [rxPaneRef.current, txPaneRef.current]) {
-      if (el !== null && !locked) {
-        el.scrollTop = el.scrollHeight
-      }
-    }
-  }, [rxLog, txLog, locked, split])
 
   // ---- 右键菜单：点别处、Esc 收起 ----
   useEffect(() => {
@@ -1146,14 +954,8 @@ export function SendReceivePage({
   // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
   //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役）。
   //  全选认点中的那一栏（票 config-popup/04：分栏后菜单可以开在两栏的
-  //  任意一栏上）；清空接收缓冲照整栏语义，两栏一起清。 ----
-  const clearReceive = useCallback(() => {
-    setReceiveText('')
-    setRxLog('')
-    setTxLog('')
-    // 清空有反馈（ui-polish2/02）：缓冲最长 2MB，用户得知道清空生效了。
-    notify('已清空接收缓冲', undefined, 'ok')
-  }, [notify])
+  //  任意一栏上）；清空接收缓冲照整栏语义，两栏一起清（落点归 useLogView 的
+  //  clearReceive，票 arch-deepening-2/02）。 ----
   const clearSend = useCallback(() => {
     syncSendBox('')
   }, [syncSendBox])
@@ -1170,7 +972,7 @@ export function SendReceivePage({
           role="menuitem"
           onClick={() => {
             if (clearsRxBuf) {
-              clearReceive()
+              logView.clearReceive()
             } else {
               clearSend()
             }
@@ -1212,7 +1014,7 @@ export function SendReceivePage({
 
   return (
     <div
-      ref={pageRootRef}
+      ref={logView.pageRootRef}
       className="send-receive"
       onKeyDown={(event) => {
         // Ctrl+Enter 只作用当前页：焦点在这个页面里、页面选中、连接开着才发。
@@ -1562,10 +1364,10 @@ export function SendReceivePage({
             空间）：分隔条拖的对象从「接收区」换成这张卡，量的语义不变（票
             23 的 window/splitter 记忆照旧全局共用）。 ---- */}
         <section
-          ref={receiveAreaRef}
+          ref={logView.receiveAreaRef}
           className="receive-area"
           aria-label="数据日志"
-          style={recvHeight !== null ? { flex: 'none', height: recvHeight } : undefined}
+          style={logView.recvHeight !== null ? { flex: 'none', height: logView.recvHeight } : undefined}
         >
         <div className="options-row sr-card-head">
           {/* 左侧 = 内容语义（票 config-popup/03）：标题 + 编码 + 字符集两下拉
@@ -1576,22 +1378,16 @@ export function SendReceivePage({
             编码{' '}
             <EncodingSelect
               className="rx-encoding"
-              hex={hex}
-              onEncoding={(on) => {
-                setHex(on)
-                void updateOptions({ hex: on })
-              }}
+              hex={logView.hex}
+              onEncoding={logView.toggleHex}
             />
           </label>
           <label>
             字符集{' '}
             <select
               className="rx-charset"
-              value={rxCharset}
-              onChange={(event) => {
-                setRxCharset(event.target.value)
-                void updateOptions({ rx_charset: event.target.value })
-              }}
+              value={logView.rxCharset}
+              onChange={(event) => logView.changeRxCharset(event.target.value)}
             >
               <option value="gbk">GBK</option>
               <option value="utf-8">UTF8</option>
@@ -1607,18 +1403,14 @@ export function SendReceivePage({
           <span className="sr-head-icons">
             <button
               type="button"
-              className={`icon-btn icon-paused${paused ? ' icon-btn-lit' : ''}`}
+              className={`icon-btn icon-paused${logView.paused ? ' icon-btn-lit' : ''}`}
               title="停止/开始接收显示"
-              aria-pressed={paused}
-              onClick={() => {
-                const on = !paused
-                setPaused(on)
-                void updateOptions({ paused: on })
-              }}
+              aria-pressed={logView.paused}
+              onClick={() => logView.togglePaused(!logView.paused)}
             >
               {/* 两态字形（预览基准 v3）：显示中画 ⏸（点了暂停），暂停画 ▶
                   （点了续显示）。 */}
-              {paused ? (
+              {logView.paused ? (
                 <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                   <path d="M5 3.5v9l8-4.5z" fill="currentColor" />
                 </svg>
@@ -1631,10 +1423,10 @@ export function SendReceivePage({
             </button>
             <button
               type="button"
-              className={`icon-btn icon-locked${locked ? ' icon-btn-lit' : ''}`}
+              className={`icon-btn icon-locked${logView.locked ? ' icon-btn-lit' : ''}`}
               title="锁定"
-              aria-pressed={locked}
-              onClick={() => setLocked(!locked)}
+              aria-pressed={logView.locked}
+              onClick={() => logView.toggleLocked(!logView.locked)}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <rect x="4" y="7" width="8" height="6" rx="1.5" fill="currentColor" />
@@ -1648,14 +1440,10 @@ export function SendReceivePage({
             </button>
             <button
               type="button"
-              className={`icon-btn icon-log-mode${logMode ? ' icon-btn-lit' : ''}`}
+              className={`icon-btn icon-log-mode${logView.logMode ? ' icon-btn-lit' : ''}`}
               title="日志模式"
-              aria-pressed={logMode}
-              onClick={() => {
-                const on = !logMode
-                setLogMode(on)
-                void updateOptions({ log_mode: on })
-              }}
+              aria-pressed={logView.logMode}
+              onClick={() => logView.toggleLogMode(!logView.logMode)}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <path
@@ -1692,23 +1480,18 @@ export function SendReceivePage({
                     <input
                       type="checkbox"
                       className="opt-wrap"
-                      checked={wrap}
-                      onChange={(event) => {
-                        const on = event.target.checked
-                        setWrap(on)
-                        wrapRef.current = on
-                        void updateOptions({ wrap: on })
-                      }}
+                      checked={logView.wrap}
+                      onChange={(event) => logView.toggleWrap(event.target.checked)}
                     />
                     自动换行
                   </label>
                   <input
                     className="opt-wrap-interval"
-                    value={wrapInterval}
+                    value={logView.wrapInterval}
                     inputMode="numeric"
                     title="自动换行间隔（毫秒）"
-                    onChange={(event) => setWrapInterval(event.target.value)}
-                    onBlur={() => settleInterval('wrap')}
+                    onChange={(event) => logView.setWrapInterval(event.target.value)}
+                    onBlur={logView.settleWrapInterval}
                   />
                   ms
                 </div>
@@ -1720,12 +1503,8 @@ export function SendReceivePage({
                     <input
                       type="checkbox"
                       className="opt-split"
-                      checked={split}
-                      onChange={(event) => {
-                        const on = event.target.checked
-                        setSplit(on)
-                        void updateOptions({ rx_tx_split: on })
-                      }}
+                      checked={logView.split}
+                      onChange={(event) => logView.toggleSplit(event.target.checked)}
                     />
                     收发分区显示
                   </label>
@@ -1738,14 +1517,14 @@ export function SendReceivePage({
         {/* 卡体的两种形态（票 config-popup/04）：关 = 现状单栏混合（默认）；
             开 = 并排「收」「发」两栏（SplitLog，各带小标题与计数）。单栏混合
             的内容始终维护，开关即时生效。 */}
-        {split ? (
+        {logView.split ? (
           <SplitLog
-            rxText={rxLog}
-            txText={txLog}
+            rxText={logView.rxLog}
+            txText={logView.txLog}
             rxCount={page.rx_count}
             txCount={page.tx_count}
-            rxRef={rxPaneRef}
-            txRef={txPaneRef}
+            rxRef={logView.rxPaneRef}
+            txRef={logView.txPaneRef}
             onLogMenu={(event) => {
               event.preventDefault()
               setMenu({ x: event.clientX, y: event.clientY, clearRxBuf: true, el: event.currentTarget })
@@ -1753,10 +1532,10 @@ export function SendReceivePage({
           />
         ) : (
           <textarea
-            ref={receiveRef}
+            ref={logView.receiveRef}
             className="receive-text"
             readOnly
-            value={receiveText}
+            value={logView.receiveText}
             onContextMenu={(event) => {
               event.preventDefault()
               setMenu({ x: event.clientX, y: event.clientY, clearRxBuf: true, el: event.currentTarget })
@@ -1768,21 +1547,21 @@ export function SendReceivePage({
       {/* ---- 分隔条（票 23）：拖动调数据日志卡的高度，松手记进设置全局共用
           （4px 窄缝 hover 显形，票 sr-relayout/01）。 ---- */}
       <div
-        className={`splitter${dragging ? ' splitter-dragging' : ''}`}
+        className={`splitter${logView.dragging ? ' splitter-dragging' : ''}`}
         role="separator"
         aria-orientation="horizontal"
         aria-label="收发区分隔条"
-        onPointerDown={onSplitterDown}
-        onPointerMove={onSplitterMove}
-        onPointerUp={onSplitterUp}
+        onPointerDown={logView.onSplitterDown}
+        onPointerMove={logView.onSplitterMove}
+        onPointerUp={logView.onSplitterUp}
       />
 
       {/* ---- 数据发送卡（数据日志卡钉住高度时，剩下的空间归它） ---- */}
       <section
-        ref={sendAreaRef}
+        ref={logView.sendAreaRef}
         className="send-area"
         aria-label="数据发送"
-        style={recvHeight !== null ? { flex: 1, minHeight: SEND_CARD_MIN_PX } : undefined}
+        style={logView.recvHeight !== null ? { flex: 1, minHeight: SEND_CARD_MIN_PX } : undefined}
       >
         <div className="options-row sr-card-head">
           {/* 标题紧挨编码/字符集下拉（票 sr-relayout/03）：发送编码从 ASCII/HEX
@@ -1845,8 +1624,8 @@ export function SendReceivePage({
               客户端{' '}
               <select
                 className="client-select"
-                value={selectedClient}
-                onChange={(event) => setSelectedClient(event.target.value)}
+                value={logView.selectedClient}
+                onChange={(event) => logView.setSelectedClient(event.target.value)}
               >
                 <option value="__all__">全部</option>
                 {page.clients.map((peer) => (
@@ -1855,7 +1634,7 @@ export function SendReceivePage({
                   </option>
                 ))}
               </select>
-              <button className="client-disconnect btn-secondary" onClick={() => void disconnectClient()}>
+              <button className="client-disconnect btn-secondary" onClick={() => void logView.disconnectClient()}>
                 断开
               </button>
             </span>
@@ -1985,7 +1764,7 @@ export function SendReceivePage({
                     disabled={!usability.actions}
                     title="循环发送周期（毫秒）"
                     onChange={(event) => setAutosendInterval(event.target.value)}
-                    onBlur={() => settleInterval('loop')}
+                    onBlur={() => settleLoopInterval()}
                   />
                   ms
                 </label>

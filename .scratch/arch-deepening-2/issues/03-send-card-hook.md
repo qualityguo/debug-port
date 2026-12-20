@@ -1,6 +1,6 @@
 # 3: 收发页抽 useSendCard hook（走查候选 1·发送窗口）
 
-**Status:** ready-for-agent
+**Status:** claimed（2026-12-20 开工，与票 02 同文件串行）
 
 **Spec:** `.scratch/arch-deepening-2/spec.md`（决定 2）
 

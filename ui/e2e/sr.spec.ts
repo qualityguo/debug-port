@@ -25,11 +25,6 @@ import { join } from 'node:path'
 import { expect, type ElementHandle, type Page } from '@playwright/test'
 import { callMethod, connectSerial, openConnPop, openPlusMenu, test, waitPageState } from './harness'
 
-/** 标题恰好是这几个字的标签（tab-shell 同款）：页签可见文本恒页名
- *  （2026-12-19 用户口径：连接状态不进标题），连没连都成立。 */
-const tabOf = (page: Page, title: string) =>
-  page.locator(`.tab:has(.tab-title:text-is("${title}"))`)
-
 /** AI 外壳的一嘴（intent.spec 同款）：Node 侧开一条不带 Origin 的 WebSocket，
  * 调一个本地接口方法。intent 行的分流只认 AI 外壳，页面里发的不算。 */
 function aiCall(
@@ -299,45 +294,9 @@ test.describe('连接三态显示与调试机拔出', () => {
   })
 })
 
-test.describe('TCP Server 客户端栏', () => {
-  test.use({ startup: { kind: 'send-receive' } })
-
-  test('TCP Server 客户端栏：客户端列表（PageInfo.clients）、选一个或「全部」断开；断开不存在的对端不出错（真客户端连入的端到端另见票 25 的场景）', async ({
-    shell,
-  }) => {
-    const { page } = shell
-    await expect(page.locator('.status')).toHaveText('已连接')
-
-    // 「+」菜单建一条收发页、⋯ 弹层里切 TCP Server 连上（监听打开即建立；
-    // 建页与连接分离——plus-direct-create/01）：客户端栏在它的页面上。占一个
-    // 端口再放手填进表单。
-    const probe = net.createServer()
-    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
-    const serverPort = (probe.address() as net.AddressInfo).port
-    await new Promise<void>((resolve) => probe.close(() => resolve()))
-    await openPlusMenu(page)
-    await page.locator('.tab-menu').getByRole('menuitem', { name: '收发页' }).click()
-    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toHaveClass(/tab-current/)
-    await openConnPop(page, '收发 2')
-    const pop = connPop(page)
-    await pop.locator('.conn-type').selectOption('tcp-server')
-    await pop.locator('[data-conn-form="tcp-server"] .conn-port').fill(String(serverPort))
-    await pop.locator('.conn-toggle').click()
-    await waitPageState(page, 'gui:1', 'open')
-    await expect(page.locator('.tabbar .tab', { hasText: '收发 2' })).toBeVisible()
-    // 没有客户端：下拉里只有「全部」（两页都挂着，页面体控件按可见槽取）。
-    await expect(vis(page, '.client-select')).toBeVisible()
-    await expect(vis(page, '.client-select option')).toHaveCount(1)
-
-    // 「全部」断开：对端不存在也不出错（核心对没有客户端的页面什么都不发生）。
-    await vis(page, '.client-disconnect').click()
-    await expect(page.locator('.notice')).toContainText('已断开全部客户端')
-    // 断掉监听（接口触发）：页签退回页名。
-    await callMethod(page, 'connect', { page: 'gui:1', open: false })
-    await waitPageState(page, 'gui:1', 'closed')
-    await expect(tabOf(page, '收发 2')).toBeVisible()
-  })
-})
+// TCP Server 客户端栏的 wiring 场景随票 arch-deepening-2/02 迁 vitest
+// （useLogView.test：选「全部」/选中单个的 peer 折算、断开提示、失败报错）；
+// 真客户端连入的栏在场与选断生效见下面的「TCP Server 端到端」场景。
 
 test.describe('TCP Server 端到端（票 25）', () => {
   test.use({ startup: { kind: 'send-receive' } })
