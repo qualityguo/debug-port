@@ -8,6 +8,7 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { PageInfo } from '../../generated/PageInfo'
+import type { PopRegistry } from '../usePopRegistry'
 import { controlTag } from '../testHelpers'
 import { SendReceivePage } from './SendReceivePage'
 
@@ -33,6 +34,17 @@ const page: PageInfo = {
   send_file: false,
 }
 
+/** 全关的互斥集替身：renderToString 只看首帧，弹层恒收起、开关不动作
+ *  （真把手归 App 的 usePopRegistry，票 arch-deepening-2/04）。 */
+const pops: PopRegistry = {
+  current: null,
+  epoch: 0,
+  open: () => {},
+  close: () => {},
+  toggle: () => {},
+  isOpen: () => false,
+}
+
 function renderPage(overrides?: Partial<PageInfo>): string {
   return renderToString(
     createElement(SendReceivePage, {
@@ -40,6 +52,7 @@ function renderPage(overrides?: Partial<PageInfo>): string {
       token: 't',
       active: true,
       notify: () => {},
+      pops,
     }),
   )
 }

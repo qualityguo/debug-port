@@ -6,6 +6,7 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { PageInfo } from './generated/PageInfo'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
+import { usePopRegistry } from './shell/usePopRegistry'
 import './index.css'
 import './App.css'
 
@@ -52,6 +53,9 @@ function Preview() {
   const [scene, setScene] = useState<Scene>('serial')
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
   const [instance, setInstance] = useState(0)
+  // 弹层互斥集（票 arch-deepening-2/04）：预览页也挂一份真的——卡头弹层
+  // （「⋯」/定时发送）在预览里照常能开（假页的稳定 key 是 1）。
+  const pops = usePopRegistry({ selectedKey: 1, pageKeys: [1] })
   const setRootTheme = (next: 'light' | 'dark') => {
     setTheme(next)
   }
@@ -89,6 +93,7 @@ function Preview() {
           token="preview"
           active
           notify={() => {}}
+          pops={pops}
         />
       </div>
     </main>

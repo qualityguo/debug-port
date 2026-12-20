@@ -33,15 +33,11 @@ import type { PanelSlots } from './shell/panelSlots'
 import { Tabbar } from './shell/tabbar'
 import { popupLeft } from './shell/popPosition'
 import { useOutsideDismiss } from './shell/useOutsideDismiss'
+import { usePopRegistry } from './shell/usePopRegistry'
 import { serializeSettingsWrite } from './shell/sendReceive/logic'
 import { TerminalPage } from './shell/TerminalPage'
 import { SendReceivePage } from './shell/sendReceive/SendReceivePage'
 import './App.css'
-
-/** 页签栏上开着的弹层（票 panel-create-draft/02；plus-direct-create/01 起
- *  「＋ 新建连接」面板位换成「+」的种类菜单）：「+」菜单，或某个页签「⋯」
- *  的连接弹层（记页面的稳定 key）。一次只开一个；null = 都关着。 */
-type OpenPop = { kind: 'add' } | { kind: 'conn'; key: number } | null
 
 /** 弹层在页签栏下方的间隙（px）：弹层挂在页签栏正下方。 */
 const POPUP_GAP = 4
@@ -84,13 +80,6 @@ export default function App() {
   const [selected, setSelected] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ text: string; tone: NoticeTone } | null>(null)
-  // 页签栏上开着的弹层（票 panel-create-draft/02 的互斥位，plus-direct-create/
-  // 01 起「+」菜单占原来的面板位——一次只开一个）：非模态浮层的开合是纯视图
-  // 态，归外壳本地 state——默认关、开关不持久化（配置值仍全在核心，ADR 0002）。
-  const [openPop, setOpenPop] = useState<OpenPop>(null)
-  // 弹层互斥的纪元（票 02「弹层一次只开一个」）：外壳每开一枚页签栏的弹层
-  // （或免问白名单）就加一，各页面看见它变了就收自己的卡头弹层。
-  const [popupEpoch, setPopupEpoch] = useState(0)
   // 弹层的落点与槽（「+」菜单留在页签栏里 CSS 锚定，不走这份折算；连接弹层
   // 是页签栏的兄弟节点，量锚点后给）：popPos 是视口坐标（第一拍量出来之前
   // 不显形，免得闪一下旧位置）；connSlot 是页签「⋯」弹层的容器——页面连接段
@@ -149,8 +138,10 @@ export default function App() {
   const [approvalOpen, setApprovalOpen] = useState(true)
   // 「本次不再询问」的勾选（ui-polish3 人工核对定稿）：勾上后允许 = allow-class。
   const [approvalAgain, setApprovalAgain] = useState(false)
-  // 豁免白名单面板（票 01 评审）：清单存核心，面板打开或清完时查一次
-  // list_exemptions；清除走 clear_exemptions 后重查。
+  // 豁免白名单（票 01 评审；ai-write-waiting 解耦）：清单存核心，面板打开或
+  // 清完时查一次 list_exemptions，清除走 clear_exemptions 后重查。快照的
+  // open 位随票 arch-deepening-2/04 退役——开合的真相归弹层互斥集，这份只
+  // 剩清单（Exemptions 模型的 toggle 不再被外壳调）。
   const [exemptions, setExemptions] = useState<ExemptionsSnapshot>({
     open: false,
     classes: [],
@@ -271,53 +262,50 @@ export default function App() {
     }
   }, [token, notices, aiWrite, approvalGate])
 
+  // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
+  // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
+  // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
+  const current = resolveSelection(pages, selected)
+  const selectedIndex = pages.findIndex((page) => page.key === current)
+  // 状态栏计数的「当前页」（config-popup/01）：收发计数紧跟当前选中的页面。
+  // （入口状态点随菜单栏退役——每个页签自己的状态点在 Tabbar 里画。）
+  const currentPage = pages.find((page) => page.key === current) ?? null
+
+  // 弹层互斥集（票 arch-deepening-2/04，spec 决定 3）：外壳与页面两台互斥机
+  // 收成一台 registry——「+」菜单、页签「⋯」连接弹层、页面卡头弹层（收发页
+  // 「⋯」/定时发送）、免问白名单面板，谁开着、谁让位、互斥纪元，都在这一个
+  // hook 里。非模态浮层的开合是纯视图态，归外壳本地 state——默认关、开关不
+  // 持久化（配置值仍全在核心，ADR 0002）。切页签收连接弹层、弹层开着的那一
+  // 页没了就收，两条渲染期对齐也归它（selectedKey/pageKeys 递进去）。
+  const pops = usePopRegistry({
+    selectedKey: current,
+    pageKeys: pages.map((page) => page.key),
+  })
+  // 免问白名单面板的开合（registry 的一员，票 arch-deepening-2/04 起）：面板
+  // 本体只画清单（存核心，Exemptions 那份），开合的真相就是 registry 这一位。
+  const exemptionsOpen = pops.isOpen({ kind: 'exemptions' })
+  // App 内部读值走这份本地量（依赖数组认得住）；把手整体照票面下发给页面。
+  const popCurrent = pops.current
+
   // 弹层开着时点别处收起、Esc 收起（收层机制收拢在 shell/useOutsideDismiss，
   // 评审修复；语义照旧版种类菜单的「点外收起」）：弹层内与页签栏上的按下不算
   // 外点——「+」菜单留在页签栏里，页签栏豁免外点收起；「⋯」弹层里的输入、
   // 下拉不误关，页签栏也豁免：开着弹层切页签不必反复开关，「⋯」弹层随切
-  // 页签收起另有一条明路（下面的渲染期对齐）；页签栏上另一枚入口（「⋯」/
-  // 「+」）点了是换弹层，不是外点。
+  // 页签收起另有一条明路（registry 的 selectedKey 守卫）；页签栏上另一枚入口
+  // （「⋯」/「+」）点了是换弹层，不是外点。
+  // 只看外壳自己的两枚（「+」菜单/页签「⋯」弹层）：页面卡头弹层的外点/Esc
+  // 收层在页面手里（锚点更细），免问白名单没有外点收层（互斥只在打开那一拍
+  // 显式做）。registry 的 close 收「当前开着的成员」，谁开着收谁。
   // Esc 那半边原先与两个确认框合用一条 effect，行为等价地归了
   // 钩子——同一拍 Esc 弹层与确认框照旧一起收。
-  const closePop = useCallback(() => {
-    setOpenPop(null)
-  }, [])
-  useOutsideDismiss(openPop !== null, '.tab-menu, .conn-pop, .tabbar', closePop)
+  const shellPopOpen = popCurrent?.kind === 'add' || popCurrent?.kind === 'conn'
+  useOutsideDismiss(shellPopOpen, '.tab-menu, .conn-pop, .tabbar', pops.close)
 
-  /** 开页签栏的弹层——互斥的显式落地（票 02「弹层一次只开一个」）：免问白
-   *  的浮层收掉（它没有外点收层），纪元加一叫各页面收自己的卡头弹层。 */
-  const openShellPopup = (pop: Exclude<OpenPop, null>) => {
-    if (exemptions.open) {
-      exemptionsPanel.toggle()
-    }
-    setPopupEpoch((epoch) => epoch + 1)
-    setOpenPop(pop)
-  }
   /** 「+」是开关（plus-direct-create/01，旧 menuOpen 的互斥位）：收起，或开
-   *  （别的弹层让位）。菜单纯视图态，没有要重置的形态。 */
-  const toggleAddMenu = () => {
-    if (openPop?.kind === 'add') {
-      setOpenPop(null)
-    } else {
-      openShellPopup({ kind: 'add' })
-    }
-  }
+   *  （registry 让位）。菜单纯视图态，没有要重置的形态。 */
+  const toggleAddMenu = () => pops.toggle({ kind: 'add' })
   /** 页签「⋯」是开关：同一页再点收起，别的页点了换过去（不切页）。 */
-  const toggleConnPopup = (key: number) => {
-    if (openPop?.kind === 'conn' && openPop.key === key) {
-      setOpenPop(null)
-    } else {
-      openShellPopup({ kind: 'conn', key })
-    }
-  }
-  /** 页面自己要开卡头弹层（「⋯」/定时发送）：外壳的弹层与免问白名单让位
-   *  （互斥的另一半，由页面经 onPagePopup 喊）。 */
-  const closeShellPopups = () => {
-    setOpenPop(null)
-    if (exemptions.open) {
-      exemptionsPanel.toggle()
-    }
-  }
+  const toggleConnPopup = (key: number) => pops.toggle({ kind: 'conn', key })
 
   // 弹层落点（票 02；plus-direct-create/01 起只管页签「⋯」的连接弹层——
   // 「+」菜单留在页签栏里 CSS 锚定）：弹层是页签栏的兄弟节点（CSS 锚不到页签
@@ -325,7 +313,7 @@ export default function App() {
   // 垂直恒在页签栏正下方，水平左缘对齐锚点并钳在视口内（折算在 shell/
   // popPosition，纯逻辑）；宽度量弹层自己。
   const placePop = useCallback(() => {
-    if (openPop?.kind !== 'conn') {
+    if (popCurrent?.kind !== 'conn') {
       return
     }
     const bar = barRef.current
@@ -344,7 +332,7 @@ export default function App() {
     setPopPos((prev) =>
       prev !== null && prev.top === next.top && prev.left === next.left ? prev : next,
     )
-  }, [openPop, connSlot])
+  }, [popCurrent, connSlot])
   // 每次提交后重量（清单轮询、页签换位/改名都会挪锚点）；useLayoutEffect：
   // 量完、落位都在绘制之前，不闪旧位置——第一拍（popPos 还是 null）不显形。
   useLayoutEffect(() => {
@@ -352,12 +340,12 @@ export default function App() {
   })
   // 窗口伸缩时钳制要重算（视口宽度变了）。
   useEffect(() => {
-    if (openPop === null) {
+    if (popCurrent === null) {
       return
     }
     window.addEventListener('resize', placePop)
     return () => window.removeEventListener('resize', placePop)
-  }, [openPop, placePop])
+  }, [popCurrent, placePop])
 
   // 草稿的供线随草稿退役（plus-direct-create/01）：外壳自己的连接现在只供
   // 外壳自己的调用；页面段落要发请求仍走各页自己的连接。
@@ -416,29 +404,6 @@ export default function App() {
       event.preventDefault()
       first.focus()
     }
-  }
-
-  // 选中的页面：`selected` 是用户的偏好（点哪个标签），`current` 是现在真正
-  // 选中的页面——偏好没了（页面被关）落回第一个，一个页面都没有就是 null。
-  // 每次渲染现算，不同步进状态：标签高亮、页面槽、终端焦点都看 `current`。
-  const current = resolveSelection(pages, selected)
-  const selectedIndex = pages.findIndex((page) => page.key === current)
-  // 状态栏计数的「当前页」（config-popup/01）：收发计数紧跟当前选中的页面。
-  // （入口状态点随菜单栏退役——每个页签自己的状态点在 Tabbar 里画。）
-  const currentPage = pages.find((page) => page.key === current) ?? null
-
-  // 切页签时开着的「⋯」弹层收起（票 02；拖动排序、× 关页不受影响）。渲染期
-  // 对齐（React 认可的「跟着变化调状态」写法，不走 effect）：选中变了就收。
-  const [seenCurrent, setSeenCurrent] = useState(current)
-  if (seenCurrent !== current) {
-    setSeenCurrent(current)
-    if (openPop?.kind === 'conn') {
-      setOpenPop(null)
-    }
-  }
-  // 弹层开着的那一页没了（× 关页、MCP 远程关页）：弹层跟着收。
-  if (openPop?.kind === 'conn' && !pages.some((page) => page.key === openPop.key)) {
-    setOpenPop(null)
   }
 
   // 标签栏的方向键切换（ui-polish2/04）：双手不离键盘能换页，循环走。
@@ -578,9 +543,10 @@ export default function App() {
 
   // 豁免白名单（票 01 评审；ai-write-waiting 解耦）：面板开着时查一次现状
   // （首查与清除后的重查都到这）。不再以审批框开着为前提——状态栏的独立
-  // 入口随时可看，总闸开着（不弹框）也一样。
+  // 入口随时可看，总闸开着（不弹框）也一样。开合的真相在 registry
+  // （arch-deepening-2/04 起的一员），跟着它查。
   useEffect(() => {
-    if (!exemptions.open) {
+    if (!exemptionsOpen) {
       return
     }
     const connection = connectionRef.current
@@ -589,7 +555,7 @@ export default function App() {
     }
     refreshExemptions(connection)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshExemptions 随渲染重建，捕获当下这份即可
-  }, [exemptions.open])
+  }, [exemptionsOpen])
 
   if (token === null) {
     return <p className="problem">地址里没有令牌。请从 debug-port 打印的那个地址进来。</p>
@@ -682,7 +648,8 @@ export default function App() {
   // 页面未连接（建页与连接分离），首连走这页页签的「⋯」弹层；连接失败不回滚
   // 建页，页签保留。
   const addPage = (kind: 'send_receive' | 'terminal') => {
-    setOpenPop(null)
+    // 菜单随手收起（建完即用；「点选即建」的裁定，plus-direct-create/01）。
+    pops.close()
     callNotifying('new_page', { plugin: kind }, '新建失败', (answer) => {
       const created = answer.result as { key?: number; title?: string } | null
       if (created?.key !== undefined) {
@@ -753,7 +720,7 @@ export default function App() {
 
   /** 某页的连接段有没有宿主：本页页签「⋯」的弹层开着、且容器已挂上（票 02）。 */
   const slotsFor = (page: PageInfo): PanelSlots | null =>
-    openPop?.kind === 'conn' && openPop.key === page.key && connSlot !== null
+    connSlot !== null && pops.isOpen({ kind: 'conn', key: page.key })
       ? { conn: connSlot }
       : null
 
@@ -781,8 +748,7 @@ export default function App() {
             active={active}
             panelSlots={slotsFor(page)}
             notify={notify}
-            popupEpoch={popupEpoch}
-            onPagePopup={closeShellPopups}
+            pops={pops}
           />
         )
       case 'unknown':
@@ -801,8 +767,8 @@ export default function App() {
       <Tabbar
         pages={pages}
         currentKey={current}
-        connOpenKey={openPop?.kind === 'conn' ? openPop.key : null}
-        menuOpen={openPop?.kind === 'add'}
+        connOpenKey={popCurrent?.kind === 'conn' ? popCurrent.key : null}
+        menuOpen={popCurrent?.kind === 'add'}
         dragKey={dragKey}
         dropKey={dropKey}
         onSelect={setSelected}
@@ -825,11 +791,12 @@ export default function App() {
         barRef={barRef}
       />
       {/* 「+」的种类菜单在 Tabbar 里（plus-direct-create/01，旧 tab-menu 回归）：
-          开合状态是这里的 openPop 'add' 位，落点归 CSS（锚加号正下方），外壳
+          开合状态是互斥集的 'add' 位（票 arch-deepening-2/04 起归
+          usePopRegistry），落点归 CSS（锚加号正下方），外壳
           不管几何。页签「⋯」的弹层：空容器，这一页的连接段 portal 进来
           （PanelSlots.conn）。切到别的页签的弹层时容器不重挂（同一个节点），
           内容随槽位换主。 */}
-      {openPop?.kind === 'conn' && (
+      {popCurrent?.kind === 'conn' && (
         <div className="conn-pop" id="conn-pop" ref={setConnSlot} style={popStyle} />
       )}
       <section className="page-area">
@@ -931,21 +898,22 @@ export default function App() {
             <button
               className="btn-ghost approval-exemptions-toggle"
               onClick={() => {
-                // 弹层一次只开一个（票 panel-create-draft/02）：这个浮层要开时，
-                // 页签栏的弹层收掉、各页面的卡头弹层跟着纪元收——这个浮层没有
-                // 外点收层，互斥只能在这一拍显式做。
-                if (!exemptions.open) {
-                  setOpenPop(null)
-                  setPopupEpoch((epoch) => epoch + 1)
+                // 弹层一次只开一个（票 panel-create-draft/02；互斥集归 registry
+                // ——票 arch-deepening-2/04）：开 = 让位（页签栏弹层、页面卡头
+                // 弹层一并收，纪元加一）；这个浮层没有外点收层，互斥与收起都
+                // 只在开关这一拍显式做。
+                if (exemptionsOpen) {
+                  pops.close()
+                } else {
+                  pops.open({ kind: 'exemptions' })
                 }
-                exemptionsPanel.toggle()
               }}
-              aria-expanded={exemptions.open}
+              aria-expanded={exemptionsOpen}
               title="本会话内免审批的命令类别（重启清空）"
             >
               免问白名单（{exemptions.classes.length}）
             </button>
-            {exemptions.open && (
+            {exemptionsOpen && (
               <div className="exemptions-popover">
                 <ExemptionsList classes={exemptions.classes} onClear={clearExemptions} />
               </div>

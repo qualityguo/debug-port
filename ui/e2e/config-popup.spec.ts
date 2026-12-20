@@ -14,6 +14,11 @@
 // 数据照常到（story 43 非模态的硬要求：收发页走键盘发送、终端页吃假调试机的报时流
 // 两条）、刷新后浮层默认关（story 15 的「不持久化」半边）。UDP / TCP Server 的
 // 连接建立路径走页签「⋯」弹层的连接表单（sr.spec 的四类型场景钉），不在此重建。
+// 票 arch-deepening-2/04 改判：弹层互斥集立成 usePopRegistry（hook，外壳一台
+// 机器），让位规则/开关/Esc 收当前/免问面板同规则的断言迁 vitest
+// （usePopRegistry.test 13 例，迁移即删除）；这里只留几何/观感与选项接线。
+// 点外/Esc 的收层接线另有 tab-shell.spec（菜单/连接弹层）与 sr.spec（卡头
+// 弹层的交互场景里顺带钉）压着，不在本票范围。
 
 import { expect, type Page } from '@playwright/test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -85,12 +90,12 @@ test.describe('「+」跟在页签后面走：「+」不再钉页签栏右端（
   })
 })
 
-test.describe('「+」开种类菜单，Esc/点外收起，菜单里点击不误关', () => {
-  test('点「+」菜单开（锚加号正下方、在视口内）；Esc 收起；菜单外 pointerdown 收起；页签栏上点击不算外点', async ({ shell }) => {
+test.describe('「+」开种类菜单（几何；开合/Esc/点外收的互斥行为迁 vitest——arch-deepening-2/04）', () => {
+  test('点「+」菜单开：默认关，开的落点锚在加号正下方、整块在视口内（Esc/点外收起与「收层豁免」断言随互斥集迁 vitest usePopRegistry.test；接线由 tab-shell.spec 压着）', async ({ shell }) => {
     const { page } = shell
     await expect(page.locator('.status')).toHaveText('已连接')
 
-    // 默认关；开关不持久化是纯视图态（本地 state），这里只验默认关与开合。
+    // 默认关；开关不持久化是纯视图态（外壳的弹层互斥集），这里只验默认关与开的落点。
     await expect(page.locator('.tab-menu')).toHaveCount(0)
 
     // 点「+」菜单开：锚在加号正下方（CSS），整块落在视口内。
@@ -115,21 +120,7 @@ test.describe('「+」开种类菜单，Esc/点外收起，菜单里点击不误
     expect(box!.x).toBeGreaterThanOrEqual(0)
     expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height)
     expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width)
-
-    // 菜单里的点击不误关（外点收起的判定认容器）：点菜单本体的内衬不算外点，
-    // 菜单项点了是建页（归建页场景），这里只验浮层语义。
-    await menu.click({ position: { x: 4, y: 4 } })
-    await expect(menu).toBeVisible()
-
-    // Esc 收起。
     await page.keyboard.press('Escape')
-    await expect(menu).toHaveCount(0)
-
-    // 再开：菜单外 pointerdown（状态栏）收起。
-    await openPlusMenu(page)
-    await expect(menu).toBeVisible()
-    await page.locator('.statusbar').click()
-    await expect(menu).toHaveCount(0)
   })
 
   test('页签把「+」推到视口右缘：菜单翻成往左展开，仍不出窗', async ({ shell }) => {
@@ -416,7 +407,7 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     await expect(mode).toHaveAttribute('aria-pressed', 'true')
   })
 
-  test('「⋯」弹层与定时发送弹层互斥（开其一关另一，spec 74）、Esc/点外收、弹层内点击不误关；自动换行开关生效（默认勾选，周期框落间隔）', async ({ shell }) => {
+  test('「⋯」弹层的开合/两弹层互斥/Esc/点外收迁 vitest（arch-deepening-2/04，usePopRegistry.test）；这里钉选项接线：自动换行默认勾选、周期框落核心值，日志模式关后换行生效', async ({ shell }) => {
     const { page, board } = shell
     if (board === undefined) {
       throw new Error('夹具没给出 PTY 调试机')
@@ -428,44 +419,16 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     const pop = page.locator('.sr-more-pop')
     await more.click()
     await expect(pop).toBeVisible()
-    // 自动换行默认勾选（界面初始 state 落）；周期框在（迁自接收设置组）。
+    // 自动换行默认勾选（界面初始 state 落）；周期框在（迁自接收设置组），
+    // 值是核心报的间隔。
     await expect(pop.locator('.opt-wrap')).toBeChecked()
     await expect(pop.locator('.opt-wrap-interval')).toHaveValue('200')
-    // 弹层里的点击不误关（面板同款语义）：开关勾选框，弹层还在。
-    await pop.locator('.opt-wrap').uncheck()
-    await expect(pop).toBeVisible()
-    await expect(pop.locator('.opt-wrap')).not.toBeChecked()
 
-    // Esc 收（照面板的收起机制）。
-    await page.keyboard.press('Escape')
-    await expect(pop).toHaveCount(0)
-    // 点外收：再开，点卡头标题（锚点之外）收起。
-    await more.click()
-    await expect(pop).toBeVisible()
-    await page.locator('.receive-area .sr-card-title').click()
-    await expect(pop).toHaveCount(0)
-    // ⋯ 按钮自己再点一下是开关（收起），不是「开着又开」。
-    await more.click()
-    await expect(pop).toBeVisible()
-    await more.click()
-    await expect(pop).toHaveCount(0)
-
-    // 弹层互斥（spec 74 的显式落地，评审修复）：⋯ 开着点闹钟——⋯ 收、定时开；
-    // 定时开着点 ⋯——定时收、⋯ 开。两枚卡头弹层共用一份开合状态。
-    await more.click()
-    await expect(pop).toBeVisible()
-    await page.locator('.icon-autosend').click()
-    await expect(pop).toHaveCount(0)
-    const alarmPop = page.locator('.autosend-pop')
-    await expect(alarmPop).toBeVisible()
-    await more.click()
-    await expect(alarmPop).toBeHidden()
-    await expect(pop).toBeVisible()
-
-    // 自动换行开关生效（日志模式关才换行）：勾上 + 间隔 10ms，发一句，
-    // 静默超间隔补换行。
+    // 自动换行开关生效（日志模式关才换行）：点日志模式（锚点外的按下，「⋯」
+    // 弹层照收层机制收掉），重开弹层勾上 + 间隔 10ms，发一句，静默超间隔补换行。
     await page.locator('.icon-log-mode').click()
     await more.click()
+    await expect(pop).toBeVisible()
     await pop.locator('.opt-wrap').check()
     await pop.locator('.opt-wrap-interval').fill('10')
     await pop.locator('.opt-wrap-interval').blur()
@@ -758,71 +721,13 @@ test.describe('「+」菜单开着时终端照常滚（spec story 43——票 co
   })
 })
 
-test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这一页的连接——开合、互斥、按键）', () => {
+test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这一页的连接——连接流与按键）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('「⋯」开合与互斥（弹层一次只开一个）：Esc/点外收、再点是开关；「＋ 新建连接」、卡头「⋯」、免问白名单与它两两互斥；切页签收', async ({ shell }) => {
-    const { page, board } = shell
-    if (board === undefined) {
-      throw new Error('夹具没给出 PTY 调试机')
-    }
-    await expect(page.locator('.status')).toHaveText('已连接')
-    await connectSerial(page, board.path)
-    const more = page.locator('.tabbar .tab', { hasText: '收发 1' }).locator('.tab-conn')
-
-    // 默认关；「⋯」是开关：开、再点收。
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-    await openConnPop(page, '收发 1')
-    await expect(page.locator('.conn-pop')).toBeVisible()
-    await more.click()
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-
-    // Esc 收（照面板的收起机制）。
-    await openConnPop(page, '收发 1')
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-
-    // 点外收：状态栏的 pointerdown 算外点。
-    await openConnPop(page, '收发 1')
-    await page.locator('.statusbar').click()
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-
-    // 弹层里的点击不误关（面板同款语义）：点头部的药丸不算外点。
-    await openConnPop(page, '收发 1')
-    await page.locator('.conn-pop .conn-state').click()
-    await expect(page.locator('.conn-pop')).toBeVisible()
-
-    // 「+」互斥（双向）：⋯ 开着点「+」——⋯ 收、菜单开；菜单开着点「⋯」
-    // ——菜单收、⋯ 开。
-    await page.locator('.tab-add').click()
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-    await expect(page.locator('.tab-menu')).toBeVisible()
-    await more.click()
-    await expect(page.locator('.tab-menu')).toHaveCount(0)
-    await expect(page.locator('.conn-pop')).toBeVisible()
-
-    // 卡头「⋯」互斥（双向，票面「卡头「⋯」」那一枚）。
-    await page.locator('.icon-more').click()
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-    await expect(page.locator('.sr-more-pop')).toBeVisible()
-    await more.click()
-    await expect(page.locator('.sr-more-pop')).toHaveCount(0)
-    await expect(page.locator('.conn-pop')).toBeVisible()
-
-    // 免问白名单互斥（双向）：它没有外点收层，互斥只能在打开那一拍显式做。
-    await page.locator('.approval-exemptions-toggle').click()
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-    await expect(page.locator('.exemptions-popover')).toBeVisible()
-    await more.click()
-    await expect(page.locator('.exemptions-popover')).toHaveCount(0)
-    await expect(page.locator('.conn-pop')).toBeVisible()
-
-    // 切页签收：加一条页签点过去，弹层收起（拖动排序、× 关页不受影响是
-    // tab-shell 的场景）。
-    const fresh = await addTerminalTab(page)
-    await fresh.click()
-    await expect(page.locator('.conn-pop')).toHaveCount(0)
-  })
+  // 开合/再点是开关/Esc/点外收/「+」「⋯」卡头/免问白名单两两互斥/切页签收
+  // ——互斥行为场景已迁 vitest（arch-deepening-2/04，usePopRegistry.test 13
+  // 例，迁移即删除）；弹层里的按键不越界归下面的专场景。这里的场景钉连接流
+  // 本身（弹层只是这页连接段的承载，开着是前提不是考点）。
 
   test('未连接的页：弹层里填参数点「连接」连上——头部药丸翻「已打开」、页签状态点翻绿', async ({ shell }) => {
     const { page, board } = shell

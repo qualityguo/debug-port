@@ -12,8 +12,8 @@
 // - 接受依赖，不创造依赖：call/updateOptions/notify/设置写回/UDP 记忆由页面
 //   注入；udpRemote 的 atom 留在页面（连接簇的 connectWithForm 也用它），hook
 //   只拿只读值与窄化的写回通路（rememberUdpRemote）。
-// - 卡头与卡体的 JSX 留在页面；定时发送弹层的开合（openPop 'autosend'）归
-//   页面（票 04 的 pop registry），hook 只供开关与周期。
+// - 卡头与卡体的 JSX 留在页面；定时发送弹层的开合（互斥集 'autosend' 位）归
+//   外壳的 pop registry（票 arch-deepening-2/04），hook 只供开关与周期。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SendChecksum } from '../../generated/SendChecksum'
 import type { NoticeTone } from '../notice'
@@ -315,7 +315,7 @@ export function useSendCard(options: SendCardOptions) {
     changeTxCharset,
     // 发送编排
     doSend,
-    // 循环发送（弹层开合归页面的 openPop，票 04）
+    // 循环发送（弹层开合归外壳的互斥集，票 arch-deepening-2/04）
     autosend,
     toggleAutosend,
     autosendOff,

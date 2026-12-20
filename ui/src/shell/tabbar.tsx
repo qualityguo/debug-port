@@ -247,7 +247,7 @@ export function Tabbar({
       </div>
       {/* 「+」= 新建（plus-direct-create/01，旧 tab-add 回归）：跟在页签后面
           走，没有页签就落在最左。种类菜单照旧版留在加号壳里（.tab-add-wrap
-          相对定位，菜单 CSS 锚在正下方）——开合状态归外壳（openPop 的互斥
+          相对定位，菜单 CSS 锚在正下方）——开合状态归外壳（互斥集的 'add'
           位），这里只画与转发；往哪边展开由 menuFlip 量出来。 */}
       <div className="tab-add-wrap" ref={addWrapRef} data-menu-flip={menuFlip || undefined}>
         <button

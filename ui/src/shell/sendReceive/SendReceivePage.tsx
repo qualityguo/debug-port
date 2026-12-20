@@ -20,6 +20,7 @@ import { usePageShell } from '../usePageShell'
 import type { NoticeTone } from '../notice'
 import { mountInPanel, type PanelSlots } from '../panelSlots'
 import { useOutsideDismiss } from '../useOutsideDismiss'
+import type { PopRegistry } from '../usePopRegistry'
 import { useSavePanel } from '../useSavePanel'
 import { srLogName, SPLIT_OPTIONS } from '../termSave'
 import { tabSummaryText, connTypeLabel } from '../tabSummary'
@@ -84,13 +85,11 @@ interface Props {
    *  一份）。票 panel-create-draft/02 起宿主是本页页签「⋯」的弹层：外壳只给
    *  弹层开着的那一页传槽，其余页面恒传 null。 */
   panelSlots?: PanelSlots | null
-  /** 页签栏弹层的互斥纪元（票 panel-create-draft/02「弹层一次只开一个」）：
-   *  外壳每开一枚自己的弹层（「＋ 新建连接」/ 页签「⋯」）或免问白名单就加一，
-   *  本页开着的卡头弹层（「⋯」/定时发送）看见它变了就收。缺省 0 = 不参与。 */
-  popupEpoch?: number
-  /** 本页要开卡头弹层（「⋯」/定时发送）时先喊一声：外壳据此收自己的弹层与
-   *  免问白名单——互斥的另一半。 */
-  onPagePopup?: () => void
+  /** 弹层互斥集（票 arch-deepening-2/04）：外壳那台 registry 的把手——本页
+   *  的卡头弹层（「⋯」/定时发送）带页 key 进集，开合/让位/收层的记账全在
+   *  外壳（popupEpoch/onPagePopup 那条单向口信随票退役，页面不再自持弹层
+   *  开合状态）。 */
+  pops: PopRegistry
 }
 
 interface SerialPort {
@@ -110,8 +109,7 @@ export function SendReceivePage({
   active,
   notify,
   panelSlots,
-  popupEpoch = 0,
-  onPagePopup,
+  pops,
 }: Props) {
   // ---- 页面信息（核心所有，随 App 的轮询进来） ----
   const connected = page.state === 'open'
@@ -224,31 +222,18 @@ export function SendReceivePage({
   } | null>(null)
 
   // ---- 卡头弹层的开合（票 config-popup/03「⋯」与票 05 定时发送共用一份）：
-  //  状态装的是「哪枚弹层开着」——spec 74「弹层一次只开一个」的显式互斥就在
-  //  这一处落地（评审修复：原先两枚各一个布尔、无显式互斥；票 05 Comments
-  //  偏离 5 预留的「归协调者」在此兑现）。收层照面板的机制（useOutsideDismiss：
-  //  pointerdown 外点 + Esc，评审修复收拢），各自锚点上的按下不算外点——
-  //  弹层里的输入、勾选不误关。 ----
-  const [openPop, setOpenPop] = useState<'more' | 'autosend' | null>(null)
-  const moreOpen = openPop === 'more'
-  const autosendOpen = openPop === 'autosend'
-  const closePops = useCallback(() => setOpenPop(null), [])
-  useOutsideDismiss(moreOpen, '.sr-more-anchor', closePops)
-  // 弹层一次只开一个——跨组件的那一半（票 panel-create-draft/02）：外壳开了
-  // 页签栏的弹层（「＋ 新建连接」/ 页签「⋯」）或免问白名单就把纪元加一，这里
-  // 跟着收自己的卡头弹层。渲染期对齐（React 认可的「跟着 props 调状态」
-  // 写法，不走 effect）。
-  const [seenPopupEpoch, setSeenPopupEpoch] = useState(popupEpoch)
-  if (seenPopupEpoch !== popupEpoch) {
-    setSeenPopupEpoch(popupEpoch)
-    setOpenPop(null)
-  }
-  /** 开本页的卡头弹层前先叫外壳收它的弹层（互斥的另一半）。 */
+  //  开合归外壳的弹层互斥集（票 arch-deepening-2/04）——本页两枚带页 key 进
+  //  registry，「弹层一次只开一个」（spec 74）在全外壳一台机器上落地：页签栏
+  //  的弹层、别的页的卡头弹层、免问白名单开着，本页这枚就让位收起；同一枚
+  //  再点是开关。收层照面板的机制（useOutsideDismiss：pointerdown 外点 + Esc，
+  //  评审修复收拢），各自锚点上的按下不算外点——弹层里的输入、勾选不误关。
+  //  ----
+  const moreOpen = pops.isOpen({ kind: 'more', key: page.key })
+  const autosendOpen = pops.isOpen({ kind: 'autosend', key: page.key })
+  useOutsideDismiss(moreOpen, '.sr-more-anchor', pops.close)
+  /** 开/收本页的卡头弹层：registry 的开关（同一枚再点收起，另一枚换过去）。 */
   const openPagePopup = (pop: 'more' | 'autosend') => {
-    if (openPop !== pop) {
-      onPagePopup?.()
-    }
-    setOpenPop(openPop === pop ? null : pop)
+    pops.toggle({ kind: pop, key: page.key })
   }
 
   // ---- 设置快照：惰性建在 state 里（echoHighlight 同款写法，react-hooks/refs
@@ -757,7 +742,8 @@ export function SendReceivePage({
   }
 
   // ---- 发送编排、循环发送、文件数据源簇归 useSendCard（票 arch-deepening-2/03，
-  //  调用点见上）；定时发送弹层的开合（openPop 'autosend'）留在页面（归票 04）。 ----
+  //  调用点见上）；定时发送弹层的开合（互斥集 'autosend' 位）随票
+  //  arch-deepening-2/04 归外壳的 registry。 ----
 
   // ---- 「保存」面板（终端页同款；票 arch-deepening-2/01 收拢进 useSavePanel）：
   //  「保存当前数据」= save_snapshot 一次落盘——单栏混合日志原样给，收/发行带
@@ -796,10 +782,10 @@ export function SendReceivePage({
   // ---- 意图历史浮层（ui-polish3）的收层归 shell/intentLine
   //  （票 arch-deepening-2/01，终端页同款） ----
 
-  // ---- 定时发送弹层的收层（开合归上面的 openPop，与「⋯」的互斥在一处落地；
-  //  纯视图态，弹层常驻 DOM、hidden 管显隐。锚点（闹钟图标 + 弹层）上的按下
-  //  不算外点——开关与周期框的输入不误关）。 ----
-  useOutsideDismiss(autosendOpen, '.autosend-anchor', closePops)
+  // ---- 定时发送弹层的收层（开合归上面的互斥集 pops，与「⋯」的互斥在外壳
+  //  一台机器上落地；纯视图态，弹层常驻 DOM、hidden 管显隐。锚点（闹钟图标
+  //  + 弹层）上的按下不算外点——开关与周期框的输入不误关）。 ----
+  useOutsideDismiss(autosendOpen, '.autosend-anchor', pops.close)
 
   // ---- 右键菜单的两件事（清空、全选），接收区/发送区各一套。字符集切换
   //  只走选项行的下拉（ui-polish3 票 03：同一件事一个入口，菜单项已退役）。
@@ -1555,7 +1541,8 @@ export function SendReceivePage({
             {/* 定时发送（票 config-popup/05）：闹钟图标开弹层——启用定时发送
                 开关 + 周期框，即现有循环发送 + 周期的重新安家（update_options
                 的 autosend/autosend_interval_ms 通路原样）。弹层常驻 DOM、
-                hidden 管显隐；与「⋯」弹层互斥（openPop 一份状态，spec 74），
+                hidden 管显隐；与「⋯」弹层互斥（互斥集一份状态，票
+                arch-deepening-2/04 起 spec 74 落在外壳的 registry），
                 点外/Esc 收（useOutsideDismiss）。 */}
             <span className="autosend-anchor">
               <button
