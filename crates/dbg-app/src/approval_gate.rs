@@ -378,7 +378,7 @@ impl ApprovalGate {
 }
 
 /// 挂起队列「swap-过滤-收走」的公共前半（`fire_due`、`drop_for_page` 用），
-/// 与 `core.rs` 的同名助手同形。
+/// 与 `connect_settler.rs` 的同名助手同形。
 fn drain_where<T>(queue: &mut Vec<T>, mut wanted: impl FnMut(&T) -> bool) -> Vec<T> {
     let mut rest = std::mem::take(queue);
     let mut taken = Vec::new();

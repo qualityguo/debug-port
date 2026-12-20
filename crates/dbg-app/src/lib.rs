@@ -4,6 +4,7 @@ pub mod addresses;
 pub mod approval;
 pub mod approval_gate;
 pub mod client;
+pub(crate) mod connect_settler;
 pub(crate) mod core;
 pub mod discovery;
 pub mod local_interface;

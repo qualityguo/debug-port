@@ -36,6 +36,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::approval_gate::{ApprovalGate, Ask, Due, Resolution, Resume, Submit};
+use crate::connect_settler::{ConnectSettler, HeldConnect, HeldRecv, ParkedRecv, PendingConnect};
 use crate::page::{
     ConnMsg, PageCommand, PageKey, PageKind, PageSession, SendReceiveMode, TermMode, WriteSource,
 };
@@ -65,29 +66,6 @@ const TO_CORE_CAPACITY: usize = 256;
 pub(crate) fn test_handle() -> (CoreHandle, mpsc::Receiver<ToCore>) {
     let (tx, rx) = mpsc::channel(TO_CORE_CAPACITY);
     (CoreHandle { tx }, rx)
-}
-
-/// 一个读者的 `recv` 欠条：核心手头没数据时把它扣着，新数据到了或到点了再答。
-/// 旧版是外壳每 30 毫秒轮询一次；新版等在核心这边，数据一到马上给。
-struct ParkedRecv {
-    shell: ShellId,
-    key: PageKey,
-    /// 扣条时解析好的页面写法，回答里的 `conn_id` 照它带回。
-    page_ref: String,
-    /// 调用的 `id`，回答原样带回。
-    id: Option<u64>,
-    params: RecvParams,
-    reply: oneshot::Sender<Response>,
-    deadline: tokio::time::Instant,
-}
-
-/// 扣着没答的 connect：连接事件到了再拿页面信息回答（同步建立的连接，
-/// 回答里已打开/已关闭得是事实，旧版开关的动作完成才回话）。
-struct PendingConnect {
-    key: PageKey,
-    id: Option<u64>,
-    page_ref: String,
-    reply: oneshot::Sender<Response>,
 }
 
 /// 外壳的编号，实例内不重复。
@@ -309,10 +287,11 @@ struct Core {
     /// 页面在 `pages` 里的位置就是它的引用：`gui:0` 是第一个。
     pages: Vec<PageSession>,
     shells: Vec<Shell>,
-    /// 扣着没答的 connect。
-    pending_connects: Vec<PendingConnect>,
-    /// 扣着没答的 recv：等新数据，或者等超时。
-    parked_recvs: Vec<ParkedRecv>,
+    /// 连接清算（票 arch-deepening-2/06，ADR 0007 的第三道 seam）：connect
+    /// 的扣回答与 recv 的欠条两本账都在 settler 里；核心只递事实（连接事件
+    /// 到了、数据到了、页面没了、超时刻），拿效果去现查页面信息、答两头
+    /// 的 oneshot，「先广播后回答」的次序仍归核心。
+    settler: ConnectSettler,
     /// 下一个页面会话的稳定键。
     next_key: u32,
     /// 全量设置：`get_settings`/`set_settings` 的状态，改了就落盘。
@@ -447,8 +426,9 @@ impl Core {
         Core {
             pages: Vec::new(),
             shells: Vec::new(),
-            pending_connects: Vec::new(),
-            parked_recvs: Vec::new(),
+            // 连接清算的两本账（ADR 0007 的第三道 seam）：状态全在 settler
+            // 里，核心只递事实、拿效果去答。
+            settler: ConnectSettler::new(),
             next_key: 1,
             settings,
             settings_path,
@@ -597,10 +577,12 @@ impl Core {
             .iter()
             .filter_map(|session| session.next_deadline())
             .min();
-        for parked in &self.parked_recvs {
+        // 扣着的 recv 有超时的到点时刻（清算在 settler，到点判断只认核心
+        // 递的时刻）。
+        if let Some(recv_deadline) = self.settler.next_deadline() {
             deadline = Some(match deadline {
-                Some(current) => current.min(parked.deadline),
-                None => parked.deadline,
+                Some(current) => current.min(recv_deadline),
+                None => recv_deadline,
             });
         }
         // 扣着的审批也有到点时刻（票 ai-operation-modes/01 的超时、票
@@ -626,14 +608,10 @@ impl Core {
         for session in &mut self.pages {
             session.fire_timers(now);
         }
-        for parked in drain_where(&mut self.parked_recvs, |parked| parked.deadline <= now) {
-            // 超时了：按现状回答（多半是空的，旧版超时也这么答）。
-            let answer = self.read_recv(parked.shell, parked.key, &parked.params);
-            let response = match answer {
-                Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
-                Err(error) => Response::error(parked.id, error),
-            };
-            let _ = parked.reply.send(response);
+        // 扣着的 recv 超时到点：settler 交回欠条，核心按现状回答（多半是
+        // 空的，旧版超时也这么答）。
+        for held in self.settler.due_recvs(now) {
+            self.answer_parked_recv(held);
         }
         // 扣着的审批到点没人批：视同拒绝落拒（票 ai-operation-modes/01）。
         // 最后一问拿裁决文案，先前扣着的问按「还在等」作废（票 ai-write-waiting）。
@@ -748,8 +726,9 @@ impl Core {
             }
             ToCore::ShellLeft { shell } => {
                 self.shells.retain(|s| s.id != shell);
-                // 外壳走了，它扣着的 recv 没人等了：连人带条子一起扔。
-                self.parked_recvs.retain(|parked| parked.shell != shell);
+                // 外壳走了，它扣着的 recv 没人等了：连人带条子一起扔
+                // （settler 只扔不答）。
+                self.settler.drop_for_shell(shell);
                 // 最后一个外壳走了：空闲计时从这一刻起算。
                 if self.shells.is_empty() {
                     self.arm_idle();
@@ -867,26 +846,34 @@ impl Core {
         self.settle_parked_recvs(key);
     }
 
-    /// 新数据到了：欠在这个页面上的 recv 逐条回答。
+    /// 新数据到了：欠在这个页面上的 recv 逐条回答。settler 按稳定键交回
+    /// 欠条，回答归核心——游标和解码状态都在核心这边（settler 不摸回答
+    /// 通道，ADR 0007 的第三道 seam）。
     fn settle_parked_recvs(&mut self, key: PageKey) {
-        for parked in drain_where(&mut self.parked_recvs, |parked| parked.key == key) {
-            let answer = self.read_recv(parked.shell, parked.key, &parked.params);
-            let response = match answer {
-                Ok(result) => Response::ok(parked.id, serde_json::to_value(result).unwrap()),
-                Err(error) => Response::error(parked.id, error),
-            };
-            let _ = parked.reply.send(response);
+        for held in self.settler.settle_recvs(key) {
+            self.answer_parked_recv(held);
         }
     }
 
+    /// 拿 `read_recv` 的现状答一条扣着的 recv（新数据到与超时到点同走这一份）。
+    fn answer_parked_recv(&mut self, held: HeldRecv) {
+        let answer = self.read_recv(held.recv.shell, held.recv.key, &held.recv.params);
+        let response = match answer {
+            Ok(result) => Response::ok(held.recv.id, serde_json::to_value(result).unwrap()),
+            Err(error) => Response::error(held.recv.id, error),
+        };
+        let _ = held.reply.send(response);
+    }
+
     /// 页面没了：欠在它上面的 recv 按「页面不存在」答掉，别让调用方白等。
+    /// settler 交回欠条；「总共几个页面」是核心的事实，报数归核心。
     fn settle_parked_recvs_as_gone(&mut self, key: PageKey) {
-        for parked in drain_where(&mut self.parked_recvs, |parked| parked.key == key) {
-            let _ = parked.reply.send(Response::error(
-                parked.id,
+        for held in self.settler.settle_recvs_as_gone(key) {
+            let _ = held.reply.send(Response::error(
+                held.recv.id,
                 format!(
                     "页面不存在: {}(共 {} 个页面)",
-                    parked.page_ref,
+                    held.recv.page_ref,
                     self.pages.len()
                 ),
             ));
@@ -1031,7 +1018,7 @@ impl Core {
 
     /// 收银台的「只广播不发回答」出口（评审修复：原来是
     /// `settle_and_reply(before, None, None)`，两个 `None` 不自解释）。connect
-    /// 的扣回答特例专用：回答已押进 `pending_connects` 等连接事件，这里只负责
+    /// 的扣回答特例专用：回答已押进 settler 的账里等连接事件，这里只负责
     /// 清单指纹的广播，回答由 [`Core::settle_connects`] 那头发。
     fn settle_only(&mut self, before: &[PageSignatureItem]) {
         if pages_signature(&self.pages) != before {
@@ -1391,14 +1378,17 @@ impl Core {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs_f64(params.timeout.max(0.0));
         let page_ref = params.page.clone();
-        self.parked_recvs.push(ParkedRecv {
-            shell,
-            key,
-            page_ref,
-            id,
-            params,
+        // 欠条递给 settler 扣着；回答的 oneshot 是随条的载荷，settler 从不发。
+        self.settler.hold_recv(HeldRecv {
+            recv: ParkedRecv {
+                shell,
+                key,
+                page_ref,
+                id,
+                params,
+                deadline,
+            },
             reply,
-            deadline,
         });
     }
 
@@ -1532,10 +1522,13 @@ impl Core {
             Ok(true) => {
                 // 扣回答：等连接事件（settle_connects 那头答）。三态变化照常
                 // 先广播（收银台的扣回答特例，走具名出口 settle_only）。
-                self.pending_connects.push(PendingConnect {
-                    key,
-                    id,
-                    page_ref: params.page,
+                // 单子递给 settler 扣着，回答的 oneshot 是随单的载荷。
+                self.settler.hold_connect(HeldConnect {
+                    connect: PendingConnect {
+                        key,
+                        id,
+                        page_ref: params.page,
+                    },
                     reply,
                 });
                 self.settle_only(before);
@@ -1543,32 +1536,27 @@ impl Core {
         }
     }
 
-    /// 某个页面的连接事件到了，把它欠着的 connect 都答掉：拿着此刻的页面信息回答。
+    /// 某个页面的连接事实到了，把它欠着的 connect 都答掉。settler 按稳定键
+    /// 交回欠条，核心拿着扣单时的写法**此刻**现查页面信息回答——换位窗口
+    /// 里查到的是此刻坐在那个位置上的会话，页面关了就如实报「页面不存在」。
     fn settle_connects(&mut self, key: PageKey) {
-        for pending in drain_where(&mut self.pending_connects, |pending| pending.key == key) {
-            let index = match self.find_page(&pending.page_ref) {
-                Ok(index) => index,
-                // 页面被关了：按现状如实回答。
-                Err(_) => self.pages.len(),
-            };
-            let info = match self.pages.get(index) {
-                Some(session) => session.info(pending.page_ref),
-                None => {
-                    let _ = pending.reply.send(Response::error(
-                        pending.id,
-                        format!(
-                            "页面不存在: {}(共 {} 个页面)",
-                            pending.page_ref,
-                            self.pages.len()
-                        ),
-                    ));
-                    continue;
+        for held in self.settler.settle_connects(key) {
+            let answer = match self.find_page(&held.connect.page_ref) {
+                Ok(index) => {
+                    let info = self.pages[index].info(held.connect.page_ref);
+                    Response::ok(held.connect.id, serde_json::to_value(info).unwrap())
                 }
+                // 页面被关了：按现状如实回答。
+                Err(_) => Response::error(
+                    held.connect.id,
+                    format!(
+                        "页面不存在: {}(共 {} 个页面)",
+                        held.connect.page_ref,
+                        self.pages.len()
+                    ),
+                ),
             };
-            let _ = pending.reply.send(Response::ok(
-                pending.id,
-                serde_json::to_value(info).unwrap(),
-            ));
+            let _ = held.reply.send(answer);
         }
     }
 
@@ -1891,24 +1879,6 @@ impl Core {
             },
         )
     }
-}
-
-/// 挂起队列「swap-过滤-应答」的公共前半（fire_due、settle_parked_recvs、
-/// settle_parked_recvs_as_gone、settle_connects 四处同型）：按 `wanted` 把要
-/// 处理的条目整个拿走，其余原样放回、先后顺序不变。应答的那一半留在调用方——
-/// 回答要用到整个 `self`，过滤和应答只能分两步。
-fn drain_where<T>(queue: &mut Vec<T>, mut wanted: impl FnMut(&T) -> bool) -> Vec<T> {
-    let mut rest = Vec::new();
-    std::mem::swap(&mut rest, queue);
-    let mut taken = Vec::new();
-    for item in rest {
-        if wanted(&item) {
-            taken.push(item);
-        } else {
-            queue.push(item);
-        }
-    }
-    taken
 }
 
 /// 窗口问到点人还没批的「还在等」回答（票 ai-write-waiting）：成功形状、
