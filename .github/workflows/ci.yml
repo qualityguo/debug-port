@@ -70,6 +70,8 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      # 本 job 不 checkout 仓库，gh 需要 GH_REPO 才能定位仓库
+      GH_REPO: ${{ github.repository }}
     steps:
       # artifact 根是 target/release/，下载后 debug-port 在 cwd 顶层
       - uses: actions/download-artifact@v4
