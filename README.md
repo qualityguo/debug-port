@@ -8,6 +8,23 @@
 - 用语：`GLOSSARY.md`（开发机 / 调试机、页面、游标等）
 - 调试机上要备什么：`docs/调试机准备.md`
 
+## 安装
+
+公开仓库，CI 在 main 每次收口后自动把主二进制滚动发布到 GitHub Releases（免认证直链，永久可下）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/qualityguo/debug-port/main/scripts/install.sh | bash
+```
+
+装到 `~/.local/bin/debug-port`。手动下载等价于：
+
+```sh
+curl -fsLO https://github.com/qualityguo/debug-port/releases/latest/download/debug-port-linux-amd64.tar.gz
+tar -xzf debug-port-linux-amd64.tar.gz && install -m 0755 debug-port ~/.local/bin/
+```
+
+本机开发：`just artifact` 同源下载并装用户态 bin；`just artifact-main` 取 main 上未发布的更新构建（需 gh 登录）。
+
 ## 功能
 
 ### 界面（浏览器外壳）

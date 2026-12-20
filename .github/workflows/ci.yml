@@ -58,3 +58,31 @@ jobs:
           path: |
             target/release/debug-port
             target/release/examples/fake_board
+
+  # main 收口后把主二进制滚动发布到 GitHub Releases 的 latest：
+  # https://github.com/qualityguo/debug-port/releases/latest/download/debug-port-linux-amd64.tar.gz
+  # 公开仓库免认证直链下载，是永久分发通道（CI artifact 默认 90 天过期）。
+  publish:
+    runs-on: ubuntu-latest
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # artifact 根是 target/release/，下载后 debug-port 在 cwd 顶层
+      - uses: actions/download-artifact@v4
+        with:
+          name: debug-port
+
+      - name: 打包并滚动发布 latest
+        run: |
+          chmod +x debug-port
+          tar -czf debug-port-linux-amd64.tar.gz debug-port
+          sha256sum debug-port-linux-amd64.tar.gz > debug-port-linux-amd64.tar.gz.sha256
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest \
+            --title "latest（main 收口）" \
+            --notes "main 分支最新成功构建，每次收口自动滚动更新。" \
+            debug-port-linux-amd64.tar.gz debug-port-linux-amd64.tar.gz.sha256

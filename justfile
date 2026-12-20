@@ -71,23 +71,39 @@ build-release:
 build-release-fake-board:
     cargo build --release -p dbg-transport --features testutil --example fake_board
 
-# 本机不编 release（弱机跑一次十几分钟）：CI 每次收口已上传二进制 artifact，
-# 从 main 最新成功的 run 下载：全量产物（含 examples）留在项目 bin/ 供 e2e / 试用，
-# 主二进制另装一份真实文件到用户态 ~/.local/bin（PATH 内），MCP 与终端都从那里取，
-# 与本仓库 checkout 位置解耦。需要 gh CLI 已登录。本机确要编：CARGO_BUILD_JOBS=4 just build-release。
+# 从 GitHub Releases 直链下载最新构建（公开仓库免认证，任意机器可用；
+# CI 在 main 每次收口后自动滚动发布 latest）：主二进制装真实文件到
+# ~/.local/bin（PATH 内，MCP 从那里取），项目 bin/ 留一份镜像。
+# 要比 release 更新的 main 未发布构建：just artifact-main（需 gh 登录）。
 artifact:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    url="https://github.com/qualityguo/debug-port/releases/latest/download/debug-port-linux-amd64.tar.gz"
+    echo "下载 $url …"
+    rm -rf bin/debug-port target/artifact-download
+    mkdir -p bin target/artifact-download
+    curl -fsSL -o target/artifact-download/pkg.tar.gz "$url"
+    tar -xzf target/artifact-download/pkg.tar.gz -C target/artifact-download
+    install -m 0755 target/artifact-download/debug-port "$HOME/.local/bin/debug-port"
+    cp target/artifact-download/debug-port bin/debug-port
+    chmod +x bin/debug-port
+    rm -rf target/artifact-download
+    echo "产物就位："
+    echo "  bin/debug-port"
+    echo "  $HOME/.local/bin/debug-port（用户态，真实文件）"
+
+# main 最新成功 CI run 的未发布构建（release 之前的新提交）。需要 gh CLI 已登录。
+artifact-main:
     #!/usr/bin/env bash
     set -euo pipefail
     run_id=$(gh run list --workflow=ci --branch=main --status=success --limit 1 --json databaseId --jq '.[0].databaseId')
     echo "下载 run $run_id 的 debug-port artifact…"
-    rm -rf bin/debug-port bin/examples target/artifact-download
+    rm -rf bin/debug-port target/artifact-download
     mkdir -p bin target/artifact-download
     gh run download "$run_id" -n debug-port -D target/artifact-download
     find target/artifact-download -type f -exec chmod +x {} \;
-    cp -a target/artifact-download/. bin/
-    mkdir -p "$HOME/.local/bin"
-    rm -f "$HOME/.local/bin/debug-port"
     install -m 0755 target/artifact-download/debug-port "$HOME/.local/bin/debug-port"
+    cp -a target/artifact-download/. bin/
     rm -rf target/artifact-download
     echo "产物就位："
     find bin -type f | sed 's/^/  /'
