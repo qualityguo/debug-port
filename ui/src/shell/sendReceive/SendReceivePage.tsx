@@ -35,25 +35,21 @@ import {
 } from '../serialOptions'
 import {
   SEND_CARD_MIN_PX,
-  escapeForCore,
   fileChipName,
-  intervalOr,
   parsePort,
-  receiveSendText,
   rememberHistory,
   serialConnectParams,
   serialScanNotice,
-  splitRemote,
   splitterFromSettings,
   splitterToSettings,
   createSettingsSaver,
-  type SendBoxEcho,
   type SerialConnectForm,
   type SerialConnectParams,
   type SettingsSaver,
 } from './logic'
 import { changedSerialParams, createReconnectQueue } from './reconnectQueue'
 import { useLogView } from './useLogView'
+import { useSendCard } from './useSendCard'
 import { EncodingSelect } from './EncodingSelect'
 import { SplitLog } from './SplitLog'
 import { usabilityOf, type ConnType as UsabilityConnType } from '../usability'
@@ -71,13 +67,8 @@ type ConnType = 'serial' | 'tcp-client' | 'tcp-server' | 'udp'
 
 const CONN_TYPES: ConnType[] = ['serial', 'tcp-client', 'tcp-server', 'udp']
 
-/** 循环周期：默认 3000 毫秒（附录 C 第 4 条的行为修正），范围同上。换行的
- *  间隔与显示文本上限随票 arch-deepening-2/02 归 useLogView。 */
-const LOOP_INTERVAL = { min: 10, max: 3_600_000, fallback: 3000 }
 /** 串口扫描的定时轮询节奏（旧版就是定时轮询，数值旧码查不到，按 2 秒落地）。 */
 const SERIAL_SCAN_MS = 2000
-/** 发送框内容同步进核心的节流：人打字不必每键一调。 */
-const SEND_TEXT_SYNC_MS = 300
 
 interface Props {
   page: PageInfo
@@ -216,23 +207,9 @@ export function SendReceivePage({
   //  滚动钉底、分隔条、清空与客户端栏收拢进 useLogView（票 arch-deepening-2/02）。
   //  调用点在 call/updateOptions 之后（依赖注入），见下方。 ----
 
-  // ---- 发送区 ----
-  const [sendText, setSendText] = useState('')
-  const [sendHex, setSendHex] = useState(false)
-  const [sendEscape, setSendEscape] = useState(false)
-  // 数据源的初始值直接取页面状态（票 config-popup/05：卡头图标与小片的首帧
-  // 就要如实——刷新后核心还开着数据源时图标得亮、小片得在场）；随后的沿上
-  // 对齐仍走下面的 effect（票 26 的语义不变）。
-  const [sendFile, setSendFile] = useState(page.send_file)
-  const [sendNewline, setSendNewline] = useState(false)
-  const [checksum, setChecksum] = useState<SendChecksum>('off')
-  const [autosend, setAutosend] = useState(false)
-  const [autosendInterval, setAutosendInterval] = useState('3000')
-  const [txCharset, setTxCharset] = useState('gbk')
-  const sendRef = useRef<HTMLTextAreaElement | null>(null)
-  const sendTextRef = useRef('')
-  /** 发送框的读回观察（票 25）：框内容、观察到的核心值、在路上的同步。 */
-  const echoRef = useRef<SendBoxEcho>({ box: '', known: '', pending: null })
+  // ---- 发送区：发送框节流同步与读回、doSend 编排、选项镜像、循环发送、
+  //  文件数据源簇收拢进 useSendCard（票 arch-deepening-2/03）。调用点在
+  //  useLogView 之后（依赖注入），见下方。 ----
 
   // ---- 右键菜单 ----
   // `clearRxBuf` 是「清空」的落点（评审修复：字段原名 target 'rx'/'tx'，分栏
@@ -323,10 +300,7 @@ export function SendReceivePage({
       void logView.resync()
       // 节流器里攒着的发送框同步别再往已关的连接上打。
       return () => {
-        if (sendSyncTimer.current !== null) {
-          clearTimeout(sendSyncTimer.current)
-          sendSyncTimer.current = null
-        }
+        sendCard.dropPendingSync()
         logView.dropPendingAppend()
       }
     },
@@ -411,57 +385,36 @@ export function SendReceivePage({
   // deps 数组里要用的稳定引用（渲染期就要读，不能等闭包执行——TDZ）。
   const { applyRecvHeight, setWrapInterval } = logView
 
-  // ---- 发送框：人打字经节流同步进核心（循环发送按核心那份发）；核心那份变了
-  // （AI 经接口写，票 25 的读回）经轮询的 page.send_text 跟过来。 ----
-  const sendSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  /** 只动框，不同步核心（页面状态读回用：观察值一起翻新）。 */
-  const setSendBox = useCallback((text: string) => {
-    setSendText(text)
-    sendTextRef.current = text
-  }, [])
-  const syncSendBox = useCallback(
-    (text: string) => {
-      setSendBox(text)
-      echoRef.current = { ...echoRef.current, pending: text }
-      if (sendSyncTimer.current !== null) {
-        clearTimeout(sendSyncTimer.current)
-      }
-      sendSyncTimer.current = setTimeout(() => {
-        sendSyncTimer.current = null
-        void (async () => {
-          const answer = await call('update_options', {
-            page: page.id,
-            send_text: sendTextRef.current,
-          })
-          if (answer.ok) {
-            // 回答是改完之后的页面信息：观察值翻新，随后的轮询就是回声，不再动框。
-            const result = answer.result as { send_text?: string } | null
-            echoRef.current = {
-              box: sendTextRef.current,
-              known: result?.send_text ?? sendTextRef.current,
-              pending: null,
-            }
-          } else {
-            // 没写进去：核心还持着旧值（观察值不动），在路上的记号摘掉。
-            echoRef.current = { ...echoRef.current, pending: null }
-          }
-        })()
-      }, SEND_TEXT_SYNC_MS)
+  // ---- 发送卡收拢（票 arch-deepening-2/03）：发送框节流同步与读回、doSend
+  //  编排、发送选项镜像、循环发送、文件数据源簇全进 useSendCard；本地接口
+  //  一字不动（send/update_options/select_path 参数照旧，ADR-0002）。udpRemote
+  //  的 atom 留在页面（连接簇的 connectWithForm 也用它），hook 拿只读值；
+  //  设置写回与 UDP 历史经窄注入留在页面（saveSettings 声明在下方，注入的
+  //  lambda 只在调用那拍读它们——ready→updateOptions 同款）。 ----
+  const sendCard = useSendCard({
+    pageId: page.id,
+    sendTextFromCore: page.send_text,
+    sendFileFromCore: page.send_file,
+    selectedPath: page.selected_path,
+    isUdp: connType === 'udp',
+    udpRemote,
+    call,
+    updateOptions,
+    notify,
+    saveLoopInterval: (value) => {
+      void saveSettings((draft) => {
+        draft.input.loop_interval = value
+      })
     },
-    [call, page.id, setSendBox],
-  )
-
-  // ---- 页面状态读回（票 25）：核心的发送框被别人（AI）写了，界面的框跟着走。 ----
-  useEffect(() => {
-    const next = receiveSendText(echoRef.current, page.send_text)
-    if (next === echoRef.current) {
-      // 自家同步在路上或自家回声：不跟。注意不能拿 next.box 回写输入框——
-      // 被忽略时 next 是旧观察（box 可能还是打字前的值），回写会把刚敲的字清掉。
-      return
-    }
-    echoRef.current = next
-    setSendBox(next.box)
-  }, [page.send_text, setSendBox])
+    rememberUdpRemote: (remote) => {
+      void saveSettings((draft) => {
+        draft.net.udp_remotes = rememberHistory(draft.net.udp_remotes, remote)
+        setUdpHistory(draft.net.udp_remotes)
+      })
+    },
+  })
+  // deps 数组里要用的稳定引用。
+  const { setAutosendInterval, autosendOff } = sendCard
 
   // ---- 设置：启动读一次播种表单，改了写回 set_settings（历史类记忆的通路） ----
   useEffect(() => {
@@ -498,7 +451,7 @@ export function SendReceivePage({
     return () => {
       alive = false
     }
-  }, [applyRecvHeight, call, settings, setWrapInterval])
+  }, [applyRecvHeight, call, settings, setAutosendInterval, setWrapInterval])
 
   const saveSettings = useCallback(
     (mutate: (value: SettingsShape) => void) =>
@@ -609,17 +562,18 @@ export function SendReceivePage({
     load()
   }, [connType, call])
 
-  // ---- 连接断开的界面侧弹回：循环发送的勾随核心一起停 ----
+  // ---- 连接断开的界面侧弹回：循环发送的勾随核心一起停（落点归 useSendCard
+  //  的 autosendOff，票 arch-deepening-2/03；连接态的沿归页面观察） ----
   const prevState = useRef(page.state)
   useEffect(() => {
     if (prevState.current === 'open' && page.state === 'closed') {
-      setAutosend(false)
+      autosendOff()
       if (page.reason !== null && page.reason !== undefined && page.reason !== '') {
         notify(`连接已断开：${page.reason}`, undefined, 'danger')
       }
     }
     prevState.current = page.state
-  }, [page.state, page.reason, notify])
+  }, [autosendOff, notify, page.reason, page.state])
 
   // ---- 连接的三个动作（旧版 toggle_port 拆开；页签「⋯」弹层的脚部按钮，
   //  票 panel-create-draft/02）：「连接」按表单连、「断开连接」断、「按新参数
@@ -802,100 +756,8 @@ export function SendReceivePage({
     }
   }
 
-  // ---- 发送（人点按钮 / Ctrl+Enter）：与人工点击同一条接口路（send 命令） ----
-  const doSend = async () => {
-    // UDP 先拦发送目标（双地址模型：远程主机栏只管发往哪儿；核心侧也会权威拦一遍）。
-    if (connType === 'udp' && splitRemote(udpRemote) === null) {
-      notify('远程主机要填成 IP:端口', undefined, 'danger')
-      return
-    }
-    const text = sendTextRef.current
-    const params: Record<string, unknown> = {
-      page: page.id,
-      text: sendHex ? null : escapeForCore(text, sendEscape),
-      hex: sendHex ? text : null,
-      append_newline: sendNewline,
-    }
-    const answer = await call('send', params)
-    if (!answer.ok) {
-      if (answer.error !== null) {
-        notify(answer.error, undefined, 'danger')
-      }
-      return
-    }
-    // 观察值翻新成这次发给核心的那份：随后的轮询是回声，不动框。HEX 发送核心
-    // 回填显示格式，轮询会把框对齐成显示格式（与接口语义一致）。
-    echoRef.current = { ...echoRef.current, known: String(params.text ?? params.hex ?? text) }
-    const result = answer.result as { sent?: number } | null
-    notify(`已发送 ${result?.sent ?? 0} 字节`, undefined, 'ok')
-    // UDP 的远程主机历史照旧版记在发送这一拍（发送成功 = 这个目标用过）。
-    if (connType === 'udp' && udpRemote !== '') {
-      void saveSettings((value) => {
-        value.net.udp_remotes = rememberHistory(value.net.udp_remotes, udpRemote)
-        setUdpHistory(value.net.udp_remotes)
-      })
-    }
-  }
-
-  // ---- 循环发送（票 ui-availability/02）：开关随操作区置灰，「未连接勾选弹回
-  //  提示」的守卫随真 disabled 退场（spec 决定 2）。 ----
-  const toggleAutosend = async (on: boolean) => {
-    setAutosend(on)
-    await updateOptions({ autosend: on })
-  }
-
-  // ---- 文件选择对话框（票 22）：只剩数据源在挑（记录/保存的挑路径归
-  //  useSavePanel 的 saveDialog 'live'/'now'，终端页同款；列目录通路
-  //  save.listDir 也归 hook） ----
-  const [fileDialog, setFileDialog] = useState<null | 'source'>(null)
-
-  // ---- 文件数据源：图标点击先开对话框挑文件（票 22 的流程；票 config-popup/05
-  //  起入口是卡头图标、「×」小片走取消）；取消 = 连路径一起清（旧
-  //  on_send_file_toggled(False) 的语义，send_file_path: '' 让核心两份状态
-  //  同步清掉）。保存 = select_path 存进核心，再开数据源。勾着开对话框：保存
-  //  成功才点亮，取消就还是没选（界面状态和实际一致）。 ----
-  const toggleSendFile = (on: boolean) => {
-    if (!on) {
-      setSendFile(false)
-      void updateOptions({ send_file_path: '', send_file_source: false })
-      return
-    }
-    setFileDialog('source')
-  }
-
-  const pickSourceFile = async (path: string) => {
-    setFileDialog(null)
-    await call('select_path', { page: page.id, path })
-    const ok = await updateOptions({ send_file_source: true })
-    setSendFile(ok)
-  }
-
-  const cancelSourceFile = () => {
-    // 取消选择：什么都不选，勾保持没勾上（路径留在核心不动——记录可能用着）。
-    setFileDialog(null)
-  }
-
-  // 核心那头的选中路径被清（AI 经 update_options 给空路径、或别的入口
-  // select_path 空串）时数据源的勾跟着取消——路径与数据源是同一份状态的双向
-  // 同步（票 15 的语义）。只在「从有到无」的变化沿上取消：路径本来就没有不算。
-  // setState 挪到微任务里（效果里同步 setState 会级联渲染，lint 也拦）。
-  const lastPath = useRef<string | null | undefined>(page.selected_path)
-  useEffect(() => {
-    const previous = lastPath.current
-    lastPath.current = page.selected_path
-    if (previous != null && page.selected_path == null) {
-      void Promise.resolve().then(() => setSendFile(false))
-    }
-  }, [page.selected_path])
-
-  // 数据源的开关绑定页面状态（票 26，性质同票 25 的 send_text）：核心报的就
-  // 是入口的值——外壳刷新后核心还开着数据源时勾如实亮着、不再说「没选」。
-  // 只在页面状态变化的沿上对齐，流程里的乐观更新（保存成功才亮、失败弹回）
-  // 不受影响：轮询值反映的已是操作后的真相。记录开合的同款对齐归
-  // useSavePanel（票 arch-deepening-2/01）。
-  useEffect(() => {
-    void Promise.resolve().then(() => setSendFile(page.send_file))
-  }, [page.send_file])
+  // ---- 发送编排、循环发送、文件数据源簇归 useSendCard（票 arch-deepening-2/03，
+  //  调用点见上）；定时发送弹层的开合（openPop 'autosend'）留在页面（归票 04）。 ----
 
   // ---- 「保存」面板（终端页同款；票 arch-deepening-2/01 收拢进 useSavePanel）：
   //  「保存当前数据」= save_snapshot 一次落盘——单栏混合日志原样给，收/发行带
@@ -911,18 +773,6 @@ export function SendReceivePage({
     selectedPath: page.selected_path,
     snapshotText: () => logView.receiveText,
   })
-
-  // ---- 循环周期的间隔输入落定：非法回默认且输入框 visibly 回去（旧版的行为）。
-  //  自动换行间隔的同款落定归 useLogView 的 settleWrapInterval（票 02）；
-  //  本段整段随票 arch-deepening-2/03 归 useSendCard。 ----
-  const settleLoopInterval = () => {
-    const value = intervalOr(autosendInterval, LOOP_INTERVAL)
-    setAutosendInterval(String(value))
-    void updateOptions({ autosend_interval_ms: value })
-    void saveSettings((draft) => {
-      draft.input.loop_interval = String(value)
-    })
-  }
 
   // ---- 右键菜单：点别处、Esc 收起 ----
   useEffect(() => {
@@ -956,9 +806,7 @@ export function SendReceivePage({
   //  全选认点中的那一栏（票 config-popup/04：分栏后菜单可以开在两栏的
   //  任意一栏上）；清空接收缓冲照整栏语义，两栏一起清（落点归 useLogView 的
   //  clearReceive，票 arch-deepening-2/02）。 ----
-  const clearSend = useCallback(() => {
-    syncSendBox('')
-  }, [syncSendBox])
+  const clearSend = () => sendCard.syncSendBox('')
 
   const renderMenu = () => {
     if (menu === null) {
@@ -1020,7 +868,7 @@ export function SendReceivePage({
         // Ctrl+Enter 只作用当前页：焦点在这个页面里、页面选中、连接开着才发。
         if (event.ctrlKey && event.key === 'Enter' && active && connected) {
           event.preventDefault()
-          void doSend()
+          void sendCard.doSend()
         }
       }}
     >
@@ -1571,22 +1419,16 @@ export function SendReceivePage({
             编码{' '}
             <EncodingSelect
               className="tx-encoding"
-              hex={sendHex}
-              onEncoding={(on) => {
-                setSendHex(on)
-                void updateOptions({ send_hex: on })
-              }}
+              hex={sendCard.sendHex}
+              onEncoding={sendCard.toggleSendHex}
             />
           </label>
           <label>
             字符集{' '}
             <select
               className="tx-charset"
-              value={txCharset}
-              onChange={(event) => {
-                setTxCharset(event.target.value)
-                void updateOptions({ tx_charset: event.target.value })
-              }}
+              value={sendCard.txCharset}
+              onChange={(event) => sendCard.changeTxCharset(event.target.value)}
             >
               <option value="gbk">GBK</option>
               <option value="utf-8">UTF8</option>
@@ -1599,13 +1441,9 @@ export function SendReceivePage({
             校验和{' '}
             <select
               className="opt-checksum"
-              value={checksum}
+              value={sendCard.checksum}
               disabled={!usability.actions}
-              onChange={(event) => {
-                const value = event.target.value as SendChecksum
-                setChecksum(value)
-                void updateOptions({ send_checksum: value })
-              }}
+              onChange={(event) => sendCard.changeChecksum(event.target.value as SendChecksum)}
             >
               <option value="off">None</option>
               <option value="sum8">ADD8</option>
@@ -1676,15 +1514,11 @@ export function SendReceivePage({
           <span className="send-head-icons">
             <button
               type="button"
-              className={`icon-btn icon-send-escape${sendEscape ? ' icon-btn-lit' : ''}`}
+              className={`icon-btn icon-send-escape${sendCard.sendEscape ? ' icon-btn-lit' : ''}`}
               title="解析转义（发送前解析 \n \t \x.. 转义）"
-              aria-pressed={sendEscape}
+              aria-pressed={sendCard.sendEscape}
               disabled={!usability.actions}
-              onClick={() => {
-                const on = !sendEscape
-                setSendEscape(on)
-                void updateOptions({ send_escape: on })
-              }}
+              onClick={() => sendCard.toggleSendEscape(!sendCard.sendEscape)}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <text x="1.5" y="12" fontSize="10" fontFamily="monospace" fill="currentColor">
@@ -1694,15 +1528,11 @@ export function SendReceivePage({
             </button>
             <button
               type="button"
-              className={`icon-btn icon-send-newline${sendNewline ? ' icon-btn-lit' : ''}`}
+              className={`icon-btn icon-send-newline${sendCard.sendNewline ? ' icon-btn-lit' : ''}`}
               title="自动回车"
-              aria-pressed={sendNewline}
+              aria-pressed={sendCard.sendNewline}
               disabled={!usability.actions}
-              onClick={() => {
-                const on = !sendNewline
-                setSendNewline(on)
-                void updateOptions({ send_newline: on })
-              }}
+              onClick={() => sendCard.toggleSendNewline(!sendCard.sendNewline)}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <path d="M7 4.5L3 8.5l4 4" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
@@ -1711,11 +1541,11 @@ export function SendReceivePage({
             </button>
             <button
               type="button"
-              className={`icon-btn icon-send-file${sendFile ? ' icon-btn-lit' : ''}`}
+              className={`icon-btn icon-send-file${sendCard.sendFile ? ' icon-btn-lit' : ''}`}
               title="文件数据源"
-              aria-pressed={sendFile}
+              aria-pressed={sendCard.sendFile}
               disabled={!usability.actions}
-              onClick={() => setFileDialog('source')}
+              onClick={sendCard.openFileDialog}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                 <path d="M5 2.5h4l3 3V13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" stroke="currentColor" strokeWidth="1.3" fill="none" />
@@ -1730,9 +1560,9 @@ export function SendReceivePage({
             <span className="autosend-anchor">
               <button
                 type="button"
-                className={`icon-btn icon-autosend${autosend ? ' icon-btn-lit' : ''}`}
+                className={`icon-btn icon-autosend${sendCard.autosend ? ' icon-btn-lit' : ''}`}
                 title="定时发送"
-                aria-pressed={autosend}
+                aria-pressed={sendCard.autosend}
                 aria-expanded={autosendOpen}
                 disabled={!usability.actions}
                 onClick={() => openPagePopup('autosend')}
@@ -1749,9 +1579,9 @@ export function SendReceivePage({
                   <input
                     type="checkbox"
                     className="opt-autosend"
-                    checked={autosend}
+                    checked={sendCard.autosend}
                     disabled={!usability.actions}
-                    onChange={(event) => void toggleAutosend(event.target.checked)}
+                    onChange={(event) => void sendCard.toggleAutosend(event.target.checked)}
                   />
                   启用定时发送
                 </label>
@@ -1759,12 +1589,12 @@ export function SendReceivePage({
                   周期{' '}
                   <input
                     className="opt-autosend-interval"
-                    value={autosendInterval}
+                    value={sendCard.autosendInterval}
                     inputMode="numeric"
                     disabled={!usability.actions}
                     title="循环发送周期（毫秒）"
-                    onChange={(event) => setAutosendInterval(event.target.value)}
-                    onBlur={() => settleLoopInterval()}
+                    onChange={(event) => sendCard.setAutosendInterval(event.target.value)}
+                    onBlur={sendCard.settleAutosendInterval}
                   />
                   ms
                 </label>
@@ -1775,7 +1605,7 @@ export function SendReceivePage({
               小片是一组状态。小片显文件名末段（fileChipName），悬停 title
               看全文；「×」= 取消文件数据源（toggleSendFile(false)，连路径
               一起清的旧语义）。 */}
-          {sendFile && page.selected_path != null && page.selected_path !== '' && (
+          {sendCard.sendFile && page.selected_path != null && page.selected_path !== '' && (
             <span className="file-chip">
               <span className="file-chip-name" title={page.selected_path}>
                 {fileChipName(page.selected_path)}
@@ -1785,7 +1615,7 @@ export function SendReceivePage({
                 className="file-chip-clear"
                 title="取消文件数据源"
                 aria-label="取消文件数据源"
-                onClick={() => toggleSendFile(false)}
+                onClick={() => sendCard.toggleSendFile(false)}
               >
                 ×
               </button>
@@ -1797,11 +1627,11 @@ export function SendReceivePage({
             发送框的高度仍归分隔条的记忆管（票 23 通路零改动）。 */}
         <div className="send-row">
           <textarea
-            ref={sendRef}
+            ref={sendCard.sendRef}
             className="send-text"
-            value={sendText}
+            value={sendCard.sendText}
             disabled={!usability.actions}
-            onChange={(event) => syncSendBox(event.target.value)}
+            onChange={(event) => sendCard.syncSendBox(event.target.value)}
             onContextMenu={(event) => {
               event.preventDefault()
               setMenu({ x: event.clientX, y: event.clientY, clearRxBuf: false, el: event.currentTarget })
@@ -1810,7 +1640,7 @@ export function SendReceivePage({
           <button
             className="send-button btn-primary"
             disabled={!usability.actions}
-            onClick={() => void doSend()}
+            onClick={() => void sendCard.doSend()}
           >
             发送
           </button>
@@ -1833,13 +1663,13 @@ export function SendReceivePage({
           onCancel={save.closeSaveDialog}
         />
       )}
-      {fileDialog === 'source' && (
+      {sendCard.fileDialog === 'source' && (
         <FileDialog
           title="选择数据源文件"
           initialName={page.selected_path ?? ''}
           listDir={save.listDir}
-          onPick={(path) => void pickSourceFile(path)}
-          onCancel={cancelSourceFile}
+          onPick={(path) => void sendCard.pickSourceFile(path)}
+          onCancel={sendCard.cancelSourceFile}
         />
       )}
     </div>

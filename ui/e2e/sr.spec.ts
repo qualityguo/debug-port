@@ -745,7 +745,7 @@ test.describe('字符集', () => {
 test.describe('发送区六项', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('发送区六项：ASCII/HEX（非法字符报错）、解析转义、文件数据源（未选拒绝提示）、自动回车、校验和（ADD8/XOR8 各追加一字节，None 不追加）', async ({
+  test('发送区六项：ASCII/HEX（非法字符报错）、解析转义、文件数据源（对话框开合与取消不点亮的 wiring 随票 arch-deepening-2/03 迁 vitest，选中的完整流程归发送卡头图标场景）、自动回车、校验和（ADD8/XOR8 各追加一字节，None 不追加）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -820,13 +820,9 @@ test.describe('发送区六项', () => {
       .toMatch(/41 42\n/)
     await page.locator('.rx-encoding').selectOption('ascii')
 
-    // 文件数据源：图标点击开文件选择对话框（票 22 的流程），取消则不点亮、
-    // 不出小片（选中的完整流程归发送卡头图标场景）。
-    await page.locator('.icon-send-file').click()
-    await expect(page.locator('.file-dialog')).toBeVisible()
-    await page.locator('.file-dialog-cancel').click()
-    await expect(page.locator('.icon-send-file')).toHaveAttribute('aria-pressed', 'false')
-    await expect(page.locator('.file-chip')).toHaveCount(0)
+    // 文件数据源的对话框开合/取消不点亮：wiring 断言随票 arch-deepening-2/03
+    // 迁 vitest（useSendCard.test）；选中的完整流程（ADR 0005 通路 + 小片）
+    // 归下面的「文件图标与小片」场景。
   })
 })
 
