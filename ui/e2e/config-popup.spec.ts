@@ -25,7 +25,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from './harness'
-import { connectSerial, callMethod, createPage, openConnPop, openPlusMenu, waitPageState } from './harness'
+import { connectSerial, callMethod, createPage, openConnPop, openPlusMenu, pickAsciiEncoding, waitPageState } from './harness'
 
 /** 等弹出微过渡播完再量几何（ui-polish2/04 的 100ms menu-in，tab-shell 先例）。 */
 const settleAnimations = (page: Page) =>
@@ -315,6 +315,8 @@ test.describe('已存在页面的连接不进「+」菜单（职责分离），�
 
     // 连上（夹具走接口——连接的界面路径是页签「⋯」弹层，sr/票 02 的场景钉）。
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 页签文本恒页名（2026-12-19 用户口径：连接状态不进标题）；「类型 · 目标」
     // 摘要退到悬停全文（title 属性）。等宽档随摘要进标题一起退役。
@@ -349,6 +351,8 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：暂停前后的回显按可读文本验，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 显示中：⏸ 灰（不亮，aria-pressed 如实）。
     const pause = page.locator('.icon-paused')
@@ -383,6 +387,8 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 默认：锁定没开（灰），日志模式默认开（分片一行 → 常亮）。
     const lock = page.locator('.icon-locked')
@@ -414,6 +420,8 @@ test.describe('数据日志卡头图标与「⋯」弹层（票 config-popup/03�
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：换行生效按可读文本验，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     const more = page.locator('.icon-more')
     const pop = page.locator('.sr-more-pop')
@@ -450,6 +458,8 @@ test.describe('状态栏收发计数（票 config-popup/03；2026-12-19 用户�
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：计数字节数对文本长度，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 位置：右簇里、免问白名单左边（临时提示钉正中，计数理论上在它右边）；
     // 和左簇也拉开了（页面连接药丸的右缘在计数左缘之前）。
@@ -583,6 +593,8 @@ test.describe('收发分区显示（票 config-popup/04）', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 开分区：两栏在场，小标题「收」「发」，卡头仍是唯一一个「数据日志」标题。
     await openSplit(page)
@@ -616,6 +628,8 @@ test.describe('收发分区显示（票 config-popup/04）', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
     await openSplit(page)
 
     // 计数随收发增长（两栏头上取核心 rx_count/tx_count；2026-12-19 用户口径
@@ -638,6 +652,8 @@ test.describe('收发分区显示（票 config-popup/04）', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
     await openSplit(page)
 
     // 暂停：两栏的文本都冻住（核心侧丢弃路照旧，两栏是同一份冻结流的两份）。
@@ -670,6 +686,8 @@ test.describe('「+」菜单开着时数据照常到（spec story 43，非模态
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 重开菜单（夹具连接走接口，菜单全程没开过）：菜单开着不碍事——发送
     // 交互全程不碰它（页签栏豁免外点，键盘路径更收不动它）。
@@ -756,6 +774,8 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     )
     await expect(pop.locator('.conn-state')).toHaveText(/已打开/)
     await expect(pop.locator('.conn-toggle')).toHaveText('断开连接')
+    // 默认编码 HEX（f0c0ae0）：回声按可读文本验，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // Esc 收起，数据路照常（连接是页面的，弹层只是视图）。
     await page.keyboard.press('Escape')
@@ -774,6 +794,8 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     await expect(page.locator('.status')).toHaveText('已连接')
     // 接口连接（页面连接段在弹层里——夹具的连接路解耦于界面，票 01 的先例）。
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
     // 两步 connect 的帧夹具从导航前就录着（页面自己的连接也在内），见 shell.wire。
 
     const dir = mkdtempSync(join(tmpdir(), 'dbg-e2e-connpop-'))
@@ -838,6 +860,8 @@ test.describe('页签「⋯」的连接弹层（票 panel-create-draft/02：这�
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await openConnPop(page, '收发 1')
     const pop = page.locator('.conn-pop')

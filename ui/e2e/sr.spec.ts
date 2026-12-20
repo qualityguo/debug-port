@@ -23,7 +23,7 @@ import dgram from 'node:dgram'
 import net from 'node:net'
 import { join } from 'node:path'
 import { expect, type ElementHandle, type Page } from '@playwright/test'
-import { callMethod, connectSerial, openConnPop, openPlusMenu, test, waitPageState } from './harness'
+import { callMethod, connectSerial, openConnPop, openPlusMenu, pickAsciiEncoding, test, waitPageState } from './harness'
 
 /** AI 外壳的一嘴（intent.spec 同款）：Node 侧开一条不带 Origin 的 WebSocket，
  * 调一个本地接口方法。intent 行的分流只认 AI 外壳，页面里发的不算。 */
@@ -167,6 +167,9 @@ test.describe('连接区：四种连接类型切换表单；非法端口被拦',
     )
     await page.locator('.statusbar').click()
     await expect(pop).toHaveCount(0)
+    // 默认编码 HEX（f0c0ae0）：过线内容按可读文本验，先切回 ASCII（本页
+    // 后面的 UDP 段沿用）。
+    await pickAsciiEncoding(page)
     await page.locator('.send-text').fill('form-to-core')
     await page.locator('.send-button').click()
     await expect.poll(() => received.join(''), { timeout: 10_000 }).toContain('form-to-core')
@@ -360,7 +363,7 @@ test.describe('TCP Server 端到端（票 25）', () => {
 test.describe('接收区六项', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('接收区六项：ASCII/HEX（HEX 整帧一行）、自动换行+间隔（静默超间隔才换）、日志模式（默认开，每帧整行带时间戳/方向/字符集，TX 也占一行）、记录（空路径拒与面板收层的 wiring 随票 arch-deepening-2/01 迁 vitest）、暂停显示（显示/计数停，取消恢复）、锁定（不自动滚底）', async ({
+  test('接收区六项：ASCII/HEX（默认 HEX，2026-12-20 用户口径；HEX 整帧一行）、自动换行+间隔（静默超间隔才换）、日志模式（默认开，每帧整行带时间戳/方向/字符集，TX 也占一行）、记录（空路径拒与面板收层的 wiring 随票 arch-deepening-2/01 迁 vitest）、暂停显示（显示/计数停，取消恢复）、锁定（不自动滚底）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -369,6 +372,11 @@ test.describe('接收区六项', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：出厂位钉一眼，本场景按可读文本发/看，切回
+    // ASCII（后面的 HEX 段自己显式切）。
+    await expect(page.locator('.rx-encoding')).toHaveValue('hex')
+    await expect(page.locator('.tx-encoding')).toHaveValue('hex')
+    await pickAsciiEncoding(page)
 
     // 日志模式默认开：TX 占一行，回显的 RX 占一行，都带时间戳/方向/字符集前缀。
     await page.locator('.send-text').fill('hi')
@@ -479,7 +487,7 @@ test.describe('接收区六项', () => {
 test.describe('卡片顶行（票 sr-relayout/03；计数/清零迁状态栏归 config-popup.spec 的票 03 场景）', () => {
   test.use({ startup: { kind: 'send-receive-pty' } })
 
-  test('自动换行默认勾选（「⋯」弹层里）；编码下拉选 HEX 落 update_options（核心按 HEX 显示）', async ({
+  test('自动换行默认勾选（「⋯」弹层里）；编码默认 HEX 落 update_options（核心按 HEX 显示，f0c0ae0）', async ({
     shell,
   }) => {
     const { page, board } = shell
@@ -487,11 +495,12 @@ test.describe('卡片顶行（票 sr-relayout/03；计数/清零迁状态栏归 
       throw new Error('夹具没给出 PTY 调试机')
     }
     await expect(page.locator('.status')).toHaveText('已连接')
-    // 编码下拉（数据日志顶行）选 HEX：发一发，回显按 HEX 显示——update_options
-    // 的 hex 键真的落到了核心。
-    await page.locator('.rx-encoding').selectOption('hex')
+    // 编码默认 HEX（f0c0ae0，2026-12-20 用户口径）：首启由 ready 把现值落
+    // 核心（hexOptionForReady 现读），发一发 hex 帧，回显按 HEX 显示——
+    // 默认真的落到了核心。
+    await expect(page.locator('.rx-encoding')).toHaveValue('hex')
     await connectSerial(page, board.path)
-    await page.locator('.send-text').fill('hi')
+    await page.locator('.send-text').fill('68 69')
     await page.locator('.send-button').click()
     await expect
       .poll(() => page.locator('.receive-text').inputValue(), { timeout: 10_000 })
@@ -718,6 +727,8 @@ test.describe('字符集', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本验字符集解码，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 默认 GBK。先来一行旧内容，再切接收字符集，已有内容保持原样。
     await page.locator('.send-text').fill('old-line')
@@ -754,6 +765,9 @@ test.describe('发送区六项', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：转义/回车段的显示按文本断言，先切回 ASCII；
+    // 后面 HEX 段自己显式切换（GG 非法字符、41 42 校验和）。
+    await pickAsciiEncoding(page)
 
     // HEX 非法字符报错：GG 发不出去，提示进状态栏。设置都在卡头上（票
     // config-popup/05），场景全程不再需要面板——发送交互不会误收浮层。
@@ -940,6 +954,8 @@ test.describe('发送卡头图标（票 config-popup/05）', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
     await page.locator('.send-text').fill('tick')
 
     // 弹层默认收起；点闹钟打开（启用定时发送 + 周期两件都在）。
@@ -1005,6 +1021,8 @@ test.describe('发送操作', () => {
     // 直接就是已打开——页签文本恒页名（连接状态看连接点翻绿）。
     await openPageViaApi(page, 'send_receive')
     await expect(page.locator('.tabbar .tab', { hasText: '收发 1' })).toBeVisible()
+    // 新页的原子默认编码 HEX（f0c0ae0）：按可读文本发，切回 ASCII。
+    await pickAsciiEncoding(page)
     await vis(page, '.send-text').fill('ctrl-enter')
     await vis(page, '.send-text').focus()
     await page.keyboard.press('Control+Enter')
@@ -1043,6 +1061,8 @@ test.describe('计数', () => {
     await expect(page.locator('.tx-count')).toHaveText('0')
 
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：字节数对文本长度，切回 ASCII。
+    await pickAsciiEncoding(page)
     await page.locator('.send-text').fill('count-me')
     await page.locator('.send-button').click()
     await expect.poll(() => page.locator('.tx-count').innerText(), { timeout: 10_000 }).not.toBe('0')
@@ -1132,6 +1152,8 @@ test.describe('右键菜单', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 接收区：菜单只有两项，清空真的清（界面这一份；核心的日志归 AI 的 screen）。
     await page.locator('.send-text').fill('menu-line')
@@ -1228,6 +1250,9 @@ test.describe('各项记忆', () => {
       .toBe(udpBindPort)
     // 当前页就是这条 UDP 页（gui:0 唯一一条）；页面体控件按可见槽取。
     await page.locator('.page-slot:not([hidden]) .conn-udp-remote').fill('192.0.2.10:6100')
+    // 默认编码 HEX（f0c0ae0）：远程主机历史记的是发送成功那一拍，按可读
+    // 文本发，切回 ASCII。
+    await pickAsciiEncoding(page)
     await page.locator('.send-text').fill('remember-udp')
     await page.locator('.send-button').click()
     await expect(page.locator('.notice')).toContainText('已发送', { timeout: 10_000 })

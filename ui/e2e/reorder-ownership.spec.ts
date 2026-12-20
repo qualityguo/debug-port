@@ -24,7 +24,7 @@
 import net from 'node:net'
 import type { ChildProcess } from 'node:child_process'
 import { expect, type Page } from '@playwright/test'
-import { callMethod, connectSerial, createPage, startFakeBoard, test, waitPageState, type Shell } from './harness'
+import { callMethod, connectSerial, createPage, pickAsciiEncoding, startFakeBoard, test, waitPageState, type Shell } from './harness'
 
 /** 标题恰好是这几个字的标签（tab-shell 同款）：标签块里还有个 ×，整块文本不是纯标题。
  *  页签文本恒页名（2026-12-19 用户口径：连接状态不进标题），连没连都成立；
@@ -144,6 +144,8 @@ async function connectTcpClient(page: Page, pageRef: string, host: string, port:
   await waitPageState(page, pageRef, 'open')
 }
 async function sendSr(page: Page, text: string): Promise<void> {
+  // 默认编码 HEX（f0c0ae0）：标记按可读文本发/看，发送前切回 ASCII（可见槽）。
+  await pickAsciiEncoding(page)
   await vis(page, '.send-text').fill(text)
   await vis(page, '.send-button').click()
 }

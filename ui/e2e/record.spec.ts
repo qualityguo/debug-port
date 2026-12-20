@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { connectSerial, test, waitPageState, type Shell } from './harness'
+import { connectSerial, pickAsciiEncoding, test, waitPageState, type Shell } from './harness'
 
 /** 终端画面的文本（xterm 各行的并排，照 terminal.spec.ts 的取法）。 */
 const rowsText = async (shell: Shell): Promise<string> =>
@@ -57,6 +57,8 @@ test.describe('文件选择对话框', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     // 点「文件数据源」图标打开对话框（对话框是两种用途共用的一个组件；图标
     // 在数据发送卡头上——票 config-popup/05，connectSerial 已把面板收起，
@@ -98,6 +100,8 @@ test.describe('记录类型选择', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await withFiles({}, async (dir) => {
       // 图标点开面板：实时保存行里有记录类型下拉，两个选项（旧版类型弹窗的
@@ -142,6 +146,8 @@ test.describe('收发页记录流程', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：落盘内容按可读文本验，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await withFiles({}, async (dir) => {
       // 面板收层不开始、空路径被拒并提示：hook wiring 断言随票
@@ -284,6 +290,8 @@ test.describe('落盘内容', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
     // 显示日志模式关掉（数据日志卡头的图标，票 config-popup/03）：记录照旧带
     // 前缀，不跟显示模式走。
     await page.locator('.icon-log-mode').click()
@@ -355,6 +363,8 @@ test.describe('暂停期间的记录', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await withFiles({}, async (dir) => {
       const target = join(dir, 'pause-record.log')
@@ -408,6 +418,8 @@ test.describe('路径保留', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await withFiles({}, async (dir) => {
       // 先用记录流程把路径选进去：填路径、开始保存、停止保存（路径存核心，
@@ -451,6 +463,8 @@ test.describe('刷新后的勾选框如实', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await withFiles({}, async (dir) => {
       // 先把记录开起来（面板流程：填路径、开始保存）。
@@ -491,6 +505,8 @@ test.describe('刷新后的勾选框如实', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await withFiles({ 'payload.bin': Buffer.from([0xde, 0xad]) }, async (dir) => {
       await vis(page, '.rx-encoding').selectOption('hex')
@@ -559,6 +575,8 @@ test.describe('发送文件数据源', () => {
     }
     await expect(page.locator('.status')).toHaveText('已连接')
     await connectSerial(page, board.path)
+    // 默认编码 HEX（f0c0ae0）：本场景按可读文本发/看，切回 ASCII。
+    await pickAsciiEncoding(page)
 
     await withFiles(
       { 'payload.bin': Buffer.from([0x00, 0x11, 0xff]), 'empty.bin': '' },

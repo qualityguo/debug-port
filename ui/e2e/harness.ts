@@ -342,6 +342,17 @@ export async function connectSerial(page: Page, device: string): Promise<void> {
 }
 
 /**
+ * 收发页默认编码是 HEX（f0c0ae0，2026-12-20 用户口径）：按「可读文本」发/
+ * 看的场景先切回 ASCII——两处「编码」下拉（数据日志显示、数据发送编码）
+ * 各一格，update_options 现值即生效。控件按可见页面槽取（多页并存时不误中
+ * 隐藏那份）。
+ */
+export async function pickAsciiEncoding(page: Page): Promise<void> {
+  await page.locator('.page-slot:not([hidden]) .rx-encoding').selectOption('ascii')
+  await page.locator('.page-slot:not([hidden]) .tx-encoding').selectOption('ascii')
+}
+
+/**
  * 起一块 PTY 回声调试机（接缝 4 的替身）：python3 开一对伪终端，从端路径打印出来
  * 当串口设备，写到主端的字节原样写回去。核心那头把从端设成原始模式
  * （serial 连接自己的事），字节两个方向都不走线路规程。
