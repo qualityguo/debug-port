@@ -129,3 +129,93 @@ test.describe('审批框（票 ai-operation-modes/01）', () => {
     await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
   })
 })
+
+test.describe('审批框与人的键入、浮层（票 approval-vs-typing）', () => {
+  test.use({ startup: { kind: 'ssh' } })
+
+  /** xterm 画面里的全部文字（敲进去的标记靠它断言）。 */
+  const rows = async (page: Page): Promise<string> =>
+    (await page.locator('.xterm-rows').textContent()) ?? ''
+
+  /** 带 intent 的 send（approval.spec 顶上的 send 第二参是命令文本——意图行
+   *  的场景要的是 intent，intent.spec.ts 同款）。 */
+  const sendWithIntent = (url: string, intent: string) =>
+    aiCall(url, 'send', { page: 'gui:0', text: 'ls', hex: null, append_newline: true, intent })
+
+  test('框弹出不抢终端焦点（票 approval-vs-typing/01）：人敲的键继续进板子、密码的回车不被当成批准，批完焦点送回终端', async ({
+    shell,
+  }) => {
+    const { page, url } = shell
+    await waitLive(page)
+
+    // 人在终端里敲着（假板子回显键入——标记进了画面就是焦点在终端）。
+    await page.keyboard.type('pass')
+    await expect.poll(async () => rows(page)).toContain('pass')
+
+    // AI 恰在这时发写：框弹出来。
+    const pending = send(url, 'uname -a')
+    await expect(approvalBox(page)).toBeVisible({ timeout: WAIT })
+
+    // 焦点没被抢走：接着敲的标记继续进板子（回显出现），而不是掉进框里——
+    // 此前框 autoFocus 抢焦点，这一段全部无声丢失，手敲密码就挂在这。
+    await page.keyboard.type('zz-typing')
+    await expect.poll(async () => rows(page)).toContain('zz-typing')
+
+    // 密码的回车也进板子：终端的输入框是 textarea，全局 Enter 批准的键盘
+    // 裁决自动让路——框不会被人的回车关掉。
+    await page.keyboard.press('Enter')
+    await expect(approvalBox(page)).toBeVisible()
+
+    // 点允许：AI 的写落板（回答 ok），框收起。
+    await approvalBox(page).locator('.approval-allow-once').click()
+    await expect.poll(async () => (await pending).ok, { timeout: WAIT }).toBe(true)
+    await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
+
+    // 批完焦点送回终端（「抢走不还」的另一半）：接着敲的键还在进板子。
+    await page.keyboard.type('yy-focus')
+    await expect.poll(async () => rows(page)).toContain('yy-focus')
+  })
+
+  test('意图历史浮层开着时审批框照常在最上（票 approval-vs-typing/03）：点允许不用先收浮层', async ({
+    shell,
+  }) => {
+    const { page, url } = shell
+    await waitLive(page)
+
+    // 先放一条带意图的写过去（这回人点允许），意图行才有内容、历史浮层才
+    // 开得出来。
+    const first = sendWithIntent(url, '确认目录结构')
+    await expect(approvalBox(page)).toBeVisible({ timeout: WAIT })
+    await approvalBox(page).locator('.approval-allow-once').click()
+    await expect.poll(async () => (await first).ok, { timeout: WAIT }).toBe(true)
+    await expect(page.locator('.ai-intent-line')).toContainText('确认目录结构', {
+      timeout: WAIT,
+    })
+
+    // 人点开意图历史浮层（正看着近期命令）。
+    await page.locator('.ai-intent-line').click()
+    await expect(page.locator('.ai-intent-history li').first()).toBeVisible({ timeout: WAIT })
+
+    // AI 又发一条写：框在浮层开着时弹出。模态压过浮层——浮层中心此刻点到
+    // 的是审批框的幕布（此前幕布 z-index 20 被浮层 30 压住，人必须先收浮层
+    // 才能批，用户实测的「不顺手」就在这）。
+    const second = send(url, 'uname -a')
+    await expect(approvalBox(page)).toBeVisible({ timeout: WAIT })
+    const hitBackdrop = await page.evaluate(() => {
+      const pop = document.querySelector('.ai-intent-history')
+      if (pop === null) {
+        return false
+      }
+      const rect = pop.getBoundingClientRect()
+      const at = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      return at !== null && at.closest('.confirm-backdrop') !== null
+    })
+    expect(hitBackdrop).toBe(true)
+
+    // 直接点允许：框收起、写落板，浮层原样开着。
+    await approvalBox(page).locator('.approval-allow-once').click()
+    await expect.poll(async () => (await second).ok, { timeout: WAIT }).toBe(true)
+    await expect(approvalBox(page)).toHaveCount(0, { timeout: WAIT })
+    await expect(page.locator('.ai-intent-history')).toBeVisible()
+  })
+})

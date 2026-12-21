@@ -200,16 +200,19 @@ describe('input from the keyboard', () => {
     expect(socket.sentBinary()).toEqual([encodeWrite(1, Uint8Array.of(0x6c, 0x73, 0x0d))])
   })
 
-  it('drops typed bytes until a page is chosen: there is nowhere to send them', () => {
+  it('holds typed bytes until a page is chosen, then sends them (票 approval-vs-typing/02)', () => {
     const { connection, socket } = connect()
     socket.open()
 
     connection.send(Uint8Array.of(0x61))
-
     expect(socket.sent).toEqual([])
+
+    // 页面选定的那一拍，攒下的键入补发出去（不无声丢）。
+    connection.watchPage(1, 7)
+    expect(socket.sentBinary()).toEqual([encodeWrite(1, Uint8Array.of(0x61))])
   })
 
-  it('shows nothing and sends nothing until a page is chosen', () => {
+  it('shows nothing until a page is chosen; held keystrokes replay ahead of new ones', () => {
     const { connection, socket, output } = connect()
     socket.open()
 
@@ -219,9 +222,59 @@ describe('input from the keyboard', () => {
     expect(output).toEqual([])
     expect(socket.sent).toEqual([])
 
+    // 选定后：先补发人在页面选定前敲的（按敲的次序），新敲的跟在后面。
     connection.watchPage(1, 7)
     connection.send(Uint8Array.of(0x61))
-    expect(socket.sentBinary()).toEqual([encodeWrite(1, Uint8Array.of(0x61))])
+    expect(socket.sentBinary()).toEqual([
+      encodeWrite(1, Uint8Array.of(0x61)),
+      encodeWrite(1, Uint8Array.of(0x61)),
+    ])
+  })
+
+  it('holds keystrokes typed during the handshake and flushes them once open (票 approval-vs-typing/02)', () => {
+    const { connection, socket } = connect()
+    // 页面先选定、套接字还握手中：攒着（此时发不出去）。
+    connection.watchPage(1, 7)
+    connection.send(Uint8Array.of(0x6c, 0x73, 0x0d))
+    expect(socket.sent).toEqual([])
+
+    socket.open()
+    expect(socket.sentBinary()).toEqual([encodeWrite(1, Uint8Array.of(0x6c, 0x73, 0x0d))])
+  })
+
+  it('reports keystrokes as dropped instead of losing them silently (票 approval-vs-typing/02)', () => {
+    const { connection, socket } = connect()
+    const dropped: number[] = []
+    connection.onDropped = (bytes) => dropped.push(bytes)
+
+    // 握手没完成人就在敲：攒着（不报——还没丢）。
+    connection.send(Uint8Array.of(0x61, 0x62))
+    expect(dropped).toEqual([])
+
+    // 核心断了：攒着的随连接清掉，报数。
+    socket.close()
+    expect(dropped).toEqual([2])
+
+    // 断了之后还敲的：当场报数，不攒（套接字不会自己活过来）。
+    connection.send(Uint8Array.of(0x63))
+    expect(dropped).toEqual([2, 1])
+    expect(socket.sent).toEqual([])
+  })
+
+  it('drops keystrokes past the hold limit and reports them, keeping the head (票 approval-vs-typing/02)', () => {
+    const { connection, socket } = connect()
+    socket.open()
+    const dropped: number[] = []
+    connection.onDropped = (bytes) => dropped.push(bytes)
+
+    // 上限内攒着；超限的那块当场丢并报数——保头弃尾（开头的是先敲的）。
+    connection.send(new Uint8Array(16 * 1024))
+    expect(dropped).toEqual([])
+    connection.send(Uint8Array.of(0x61))
+    expect(dropped).toEqual([1])
+
+    connection.watchPage(1, 7)
+    expect(socket.sentBinary()).toEqual([encodeWrite(1, new Uint8Array(16 * 1024))])
   })
 })
 

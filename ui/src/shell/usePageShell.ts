@@ -54,6 +54,8 @@ export interface PageShellOptions {
   /** 连接层回调，骨架只转发：页面自己的输出路与清屏路。 */
   onOutput?: (text: string) => void
   onClear?: () => void
+  /** 没送出去的键入（连接没就绪真丢了）报给页面，页面送状态栏提示。 */
+  onDropped?: (bytes: number) => void
   /** 按 key 认领到本页的事件（ai_input / page_log）；页内自己按种类分流。 */
   onPageEvent?: (event: CoreEvent) => void
   /** 连接建好、watchPage 之前叫一次：页面做自己的一次性建立（终端页造
@@ -100,6 +102,9 @@ export function usePageShell(options: PageShellOptions): {
     }
     if (options.onClear !== undefined) {
       connection.onClear = options.onClear
+    }
+    if (options.onDropped !== undefined) {
+      connection.onDropped = options.onDropped
     }
     connection.onEvent = (event: CoreEvent) => {
       if (event.event === 'pages_changed') {

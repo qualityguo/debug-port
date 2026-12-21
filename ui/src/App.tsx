@@ -416,6 +416,44 @@ export default function App() {
     document.title = (pageTitle !== undefined ? `${pageTitle} — ` : '') + 'debug-port'
   }, [pages, current])
 
+  // 审批框的焦点礼让（票 approval-vs-typing/01，框不再无条件抢焦点）：框弹出
+  // 时人可能正在终端里敲字——密码无回显，抢焦点就是丢键入，登录就挂。焦点在
+  // 终端上就不抢：键入继续进板子，xterm 的输入框是 textarea，全局 Enter/Esc
+  // 裁决也自动让路，不会把密码的回车当成「批准」。焦点在别处才落到框上，
+  // 键盘批准照旧。框关掉（批完/暂不处理）时按钮随框卸载、焦点常落到 body，
+  // 这时送回终端让人接着敲——「抢走不还」的另一半。礼让时状态栏说一声，
+  // 人知道框在等、键盘还在自己手里。
+  const approvalDialogRef = useRef<HTMLDivElement | null>(null)
+  const approvalOpen = approvalBox.approvals[0] !== undefined && approvalBox.open
+  const approvalOpenWas = useRef(false)
+  useEffect(() => {
+    const was = approvalOpenWas.current
+    approvalOpenWas.current = approvalOpen
+    if (approvalOpen && !was) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.closest('.terminal') !== null) {
+        notify('AI 写待审批弹出：终端焦点没动，点框里的按钮处理', undefined, 'warn')
+        return
+      }
+      approvalDialogRef.current?.focus()
+    }
+    if (!approvalOpen && was) {
+      // 框关掉了：焦点若跟着框一起没了（点了按钮、按钮随框卸载——Chromium
+      // 这一刻 activeElement 还指着已脱钩的节点），都算「无处可去」，送回
+      // 终端让人接着敲；焦点真的在别的活元素上就不动它。
+      const active = document.activeElement
+      const orphaned =
+        active === null ||
+        active === document.body ||
+        !(active instanceof Node && active.isConnected)
+      if (orphaned) {
+        document
+          .querySelector<HTMLElement>('.page-slot:not([hidden]) .terminal textarea')
+          ?.focus()
+      }
+    }
+  }, [approvalOpen, notify])
+
   // 设置写回（票 19）：新建、关闭、排序、选中变化都把 tabs 折算好写回
   // `set_settings`——先读全量再改 tabs，别动别的键。写回时机：清单或选中
   // 一变就写，经得起刷新与重启。恢复归核心（ADR 0002），外壳只做这一半。
@@ -823,17 +861,19 @@ export default function App() {
           的待批提示唤回。Tab 焦点圈禁与退出确认框同一套（ui-polish2/04）。 */}
       {approval !== undefined && approvalBox.open && (
         <div className="confirm-backdrop">
-          {/* 打开即聚焦框体（tabIndex=-1）：审批框的 Enter/Esc 是全局快捷键，
-              聚焦在三选按钮上任一颗都会让 Enter 双触发（按钮 click + 全局键），
-              聚焦框体最稳。 */}
+          {/* 打开即聚焦框体改为「焦点礼让」（票 approval-vs-typing/01，见上面
+              的 effect）：焦点在终端上时框不抢——人敲的键继续进板子；焦点在
+              别处时框照旧拿焦点，Enter/Esc 全局快捷键仍由聚焦的框体接（聚焦
+              在三选按钮上任一颗都会让 Enter 双触发，聚焦框体最稳）。这里只
+              挂 ref 与 Tab 圈禁；聚焦动作在 effect 里按焦点在哪决定。 */}
           <div
+            ref={approvalDialogRef}
             className="confirm approval-dialog"
             role="dialog"
             aria-modal="true"
             aria-label="AI 写待审批"
             onKeyDown={trapFocus}
             tabIndex={-1}
-            autoFocus
           >
             {/* 目标页带标题（票 approval-follow-page/01）：框上原来的数字是
                 页面 key，人读不出对应哪个页签——标题取外壳的页面清单，批前

@@ -45,6 +45,10 @@ type SocketFactory = (url: string) => WebSocket
 /** `WebSocket.OPEN`：写死一个数，省得测的时候非得有浏览器的全局对象。 */
 const SOCKET_OPEN = 1
 
+/** 键入攒着的上限（字节）：连接没就绪时人还在敲，攒过这条线就丢新进的那块
+ *  并报数。上限只为防失控增长（页面一直没选定、握手一直不来），不为省内存。 */
+const WRITE_HOLD_LIMIT = 16 * 1024
+
 export class CoreConnection {
   /** 终端收到的字符。一帧可能只有半个字符，这里给的总是拼好的。 */
   onOutput: (text: string) => void = () => {}
@@ -54,6 +58,9 @@ export class CoreConnection {
   /** 核心广播的清屏帧到了（只有盯着的那页会喊）：这个页面的屏幕被清了，
    *  字节流本身不动。界面（终端页）收到就清自己的画面。 */
   onClear: (page: Page) => void = () => {}
+  /** 没送出去的键入（硬断线清掉的、攒满挤掉的）报给界面，一次一报字节数
+   *  ——击键无声消失是登录丢字的帮凶（票 approval-vs-typing/02），这里让它现形。 */
+  onDropped: (bytes: number) => void = () => {}
   /** 盯着的页面的字节流统计；页面没选定时不动。 */
   readonly stats = new ByteStreamStats()
 
@@ -70,6 +77,10 @@ export class CoreConnection {
   private queued: string[] = []
   /** 还没选定页面时到的流帧，选定了再倒给终端：页面的输出不等人。 */
   private early: Uint8Array[] = []
+  /** 就绪前（握手没完成、页面没选定）的键入先攒着，就绪了立刻补发：击键
+   *  是人在敲，迟到的总比丢了的强（票 approval-vs-typing/02）。 */
+  private heldWrites: Uint8Array[] = []
+  private heldWriteBytes = 0
   private readonly waiting = new Map<
     number,
     { resolve: (response: Response) => void; reject: (error: Error) => void }
@@ -88,10 +99,18 @@ export class CoreConnection {
       for (const request of this.queued.splice(0)) {
         this.socket.send(request)
       }
+      // 握手没完成时攒下的键入，一并补发（页面已选定的话）。
+      this.flushHeldWrites()
     }
     this.socket.onmessage = (event) => this.onMessage(event.data)
     this.socket.onclose = () => {
       this.onStatus('disconnected')
+      // 攒着没发的键入随连接一起没了：数目报给界面，别无声消失。
+      if (this.heldWrites.length > 0) {
+        this.onDropped(this.heldWriteBytes)
+        this.heldWrites = []
+        this.heldWriteBytes = 0
+      }
       // 核心断了，等着的调用都没有回答。
       for (const pending of this.waiting.values()) {
         pending.reject(new Error('和核心的连接断了，方法没有回答。'))
@@ -110,14 +129,45 @@ export class CoreConnection {
     for (const bytes of this.early.splice(0)) {
       this.onStream(bytes)
     }
+    // 页面选定了：攒着的键入这拍有处可去（套接字还握手中的话等 onopen）。
+    this.flushHeldWrites()
   }
 
-  /** 往盯着的页面里写字节，就是键入。 */
+  /** 往盯着的页面里写字节，就是键入。连接没就绪（握手没完成、页面没选定）
+   *  时先攒着，就绪即补发；硬断了攒不住，数目报给 onDropped——不再无声丢。 */
   send(data: Uint8Array) {
+    if (this.page !== null && this.socket.readyState === SOCKET_OPEN) {
+      this.socket.send(encodeWrite(this.page, data))
+      return
+    }
+    this.holdWrite(data)
+  }
+
+  /** 键入的去处之二：CONNECTING 或页面没选定的短窗口先攒着；CLOSING/CLOSED
+   *  （套接字不会自己活过来）与攒过上限的当场丢并报数。 */
+  private holdWrite(data: Uint8Array) {
+    if (this.socket.readyState > SOCKET_OPEN) {
+      this.onDropped(data.byteLength)
+      return
+    }
+    if (this.heldWriteBytes + data.byteLength > WRITE_HOLD_LIMIT) {
+      this.onDropped(data.byteLength)
+      return
+    }
+    this.heldWrites.push(data)
+    this.heldWriteBytes += data.byteLength
+  }
+
+  /** 就绪的那一拍（握手完成、页面选定）补发攒下的键入，按人敲的次序。 */
+  private flushHeldWrites() {
     if (this.page === null || this.socket.readyState !== SOCKET_OPEN) {
       return
     }
-    this.socket.send(encodeWrite(this.page, data))
+    const chunks = this.heldWrites.splice(0)
+    this.heldWriteBytes = 0
+    for (const chunk of chunks) {
+      this.socket.send(encodeWrite(this.page, chunk))
+    }
   }
 
   /** 调一个方法，等核心回答。核心拒绝了照常回答（`ok` 是 false）；连接断了才算没回答。 */

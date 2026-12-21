@@ -194,6 +194,11 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
       echo.reset()
       terminalRef.current?.clear()
     },
+    // 没送出去的键入（票 approval-vs-typing/02）：连接没就绪期间的击键连接层
+    // 攒着补发；真丢了（硬断线、攒满）这里送状态栏——不再无声消失。
+    onDropped: (bytes) => {
+      notifyRef.current(`有 ${bytes} 字节键入没发出去（连接没就绪）`, undefined, 'danger')
+    },
     // ai_input 事件（票 03）：核心广播的 AI 输入原文记为「待匹配的 AI 输入」，
     // 随后的回显字节里 best-effort 找出来整段染青。事件已由骨架按帧页号认领
     // （别的页的不认，页号跟着换位重指翻新）；事件走在写入的回答之前（票 02
@@ -457,6 +462,31 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
 
   const closed = info.state === 'closed'
+
+  // 终端失焦提示（票 approval-vs-typing/01 的配套）：连接开着而焦点不在终端
+  // 时点亮一枚小提示——密码无回显，焦点丢了键入就无声丢失，这枚提示是唯一
+  // 的现场证据（人看得出「现在敲键盘进不了板子」）。focusin/out 挂在终端容器
+  // 上（xterm 的输入 textarea 在里面），焦点挪到容器里的别的元素不算走。
+  const [terminalFocused, setTerminalFocused] = useState(true)
+  useEffect(() => {
+    const el = host.current
+    if (el === null) {
+      return
+    }
+    const onFocusIn = () => setTerminalFocused(true)
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget !== null && el.contains(event.relatedTarget as Node)) {
+        return
+      }
+      setTerminalFocused(false)
+    }
+    el.addEventListener('focusin', onFocusIn)
+    el.addEventListener('focusout', onFocusOut)
+    return () => {
+      el.removeEventListener('focusin', onFocusIn)
+      el.removeEventListener('focusout', onFocusOut)
+    }
+  }, [])
 
   // 可用性（票 ui-availability/03）：判定收口在 usabilityOf（票 01 的纯函数模块），
   // 页面只消费判定结果挂 disabled——不在组件里手写条件。保存入口只在已连接可用
@@ -993,6 +1023,13 @@ export function TerminalPage({ page, token, active, notify, panelSlots }: Props)
           {closed && (
             <div className="terminal-offline">
               <span className="terminal-offline-pill">未连接</span>
+            </div>
+          )}
+          {/* 失焦提示（票 approval-vs-typing/01）：只在已连接且焦点不在终端时
+              显形——断开有自己的「未连接」药丸，别抢戏。 */}
+          {connected && !terminalFocused && (
+            <div className="terminal-focus-hint" role="status">
+              未聚焦：点一下终端，键入才会进板子
             </div>
           )}
           {menu !== null && (

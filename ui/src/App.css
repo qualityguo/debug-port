@@ -544,6 +544,11 @@
 }
 
 /* 关闭确认：连接还没断就 × 了，弹出来问一声（文案照旧版）。 */
+/* 模态层压过页面里的一切浮层（票 approval-vs-typing/03）：设备候选、收发
+   「⋯」/定时弹层到 40，意图历史、保存面板等到 30——模态 60 起步，浮层开着
+   时审批框照常在最上面可点。此前 20 被浮层压住是实测 bug：意图历史浮层开着
+   时审批框弹出来点不到，必须先收浮层才能批。文件对话框（.dialog-overlay）
+   同一条层序。 */
 .confirm-backdrop {
   position: fixed;
   inset: 0;
@@ -551,7 +556,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 20;
+  z-index: 60;
   /* 进场微过渡（ui-polish2/04）：100ms 淡入，回应「弹出来确认」。 */
   animation: fade-in var(--transition-ui);
   /* 小屏上框超高可滚时，滚动不链到背后的页面（web-design-guidelines 审查）。 */
@@ -1253,9 +1258,15 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 }
 
 .ai-intent-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  /* 长意图截断在行内（2026-12-21 用户反馈：「AI 正在做」把状态行撑得太宽）：
+     超出行宽的意图文字以省略号收尾，全文在按钮的 title 里。块式 + overflow
+     是 text-overflow 的前提；flex:0 1 auto + min-width:0 让它可被压缩。 */
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   border: none;
   background: none;
   padding: 0.2rem 0.2rem;
@@ -1281,12 +1292,15 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
 
 .ai-intent-history {
   /* 悬浮展开：面板浮在状态行正下方，盖在终端上，收起后终端纹丝不动。
-     超高内部滚动，阴影与边界和右键菜单同一档语言。 */
+     超高内部滚动，阴影与边界和右键菜单同一档语言。
+     收窄收矮（2026-12-21 用户反馈：浮层太宽太长）：宽收在 24rem（原
+     min-width 34rem 起步就宽），高收在 9rem——浮层是「看一眼」，不是日志
+     全文；单条命令的行数钳制在下面 code 那条。 */
   position: absolute;
   top: calc(100% + 2px);
   left: 0.2rem;
   z-index: 30;
-  min-width: min(34rem, 80vw);
+  width: min(24rem, 80vw);
   box-shadow: var(--shadow);
   margin: 0;
   padding: 0.3rem 0.8rem;
@@ -1295,7 +1309,7 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   border-radius: 6px;
   background: var(--bg-panel);
   font-size: 0.8rem;
-  max-height: 12rem;
+  max-height: 9rem;
   overflow: auto;
 }
 
@@ -1315,6 +1329,11 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   color: var(--text-muted);
   white-space: pre-wrap;
   word-break: break-all;
+  /* 单条命令最多三行（2026-12-21 用户反馈：浮层太长）：更长的以省略号收尾。 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* 「保存」面板的入口（2026-12-19 用户口径，记录勾选框退役）：下载图标
@@ -1446,6 +1465,22 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   height: 8px;
   border-radius: 50%;
   background: var(--text-faint);
+}
+
+/* 失焦提示（票 approval-vs-typing/01）：已连接而焦点不在终端时浮在右上角，
+   语言照「未连接」药丸同一份（面板底、描边、胶囊），色淡一档——它说的是
+   「现在敲键盘进不了板子」，密码无回显时的唯一现场证据。 */
+.terminal-focus-hint {
+  position: absolute;
+  top: 0.8rem;
+  right: 0.8rem;
+  z-index: 5;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.2rem 0.9rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
 /* 右键菜单：复制、粘贴、清屏。 */
@@ -2414,11 +2449,12 @@ input:not([type='checkbox']):not([type='radio']):not(:disabled):hover {
   background: var(--hover);
 }
 
-/* 文件选择对话框（票 22：外壳自己的，路径经 select_path 存进核心）。 */
+/* 文件选择对话框（票 22：外壳自己的，路径经 select_path 存进核心）。模态
+   层序跟 .confirm-backdrop 同一条（approval-vs-typing/03：60 起步）。 */
 .dialog-overlay {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: 60;
   display: flex;
   align-items: center;
   justify-content: center;

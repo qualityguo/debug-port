@@ -11,7 +11,9 @@ export function IntentLine({ intent }: { intent: IntentLineState }) {
       {intent.view.active !== null ? (
         <button
           className="ai-intent-line"
-          title="AI 申报的当前意图，点开看近期带意图的命令"
+          /* 全文进 title：长意图在行内被省略号截断（用户反馈「太宽」）后，
+             悬停仍能读全。 */
+          title={`AI 申报的当前意图：${intent.view.active}（点开看近期带意图的命令）`}
           aria-expanded={intent.open}
           onClick={intent.toggle}
         >
